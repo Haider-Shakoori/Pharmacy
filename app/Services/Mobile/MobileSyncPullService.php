@@ -4,6 +4,7 @@ namespace App\Services\Mobile;
 
 use App\Models\Branch;
 use App\Models\Customer;
+use App\Models\InventoryAdjustment;
 use App\Models\Medicine;
 use App\Models\Permission;
 use App\Models\ProductBatch;
@@ -86,6 +87,12 @@ class MobileSyncPullService
                     'created_at',
                     'updated_at',
                 ]),
+                'inventory_adjustments' => InventoryAdjustment::query()
+                    ->with('lines')
+                    ->select([
+                        'id', 'number', 'stock_location_id', 'reason_code', 'status',
+                        'notes', 'created_by', 'posted_by', 'posted_at', 'created_at', 'updated_at',
+                    ]),
                 'inventory' => ProductBatch::query()->select([
                     'id',
                     'medicine_id',
@@ -107,7 +114,17 @@ class MobileSyncPullService
                     'created_at',
                     'updated_at',
                 ]),
-                'sales' => Sale::query()\n                    ->with(['lines', 'payments'])\n                    ->select([\n                        'id', 'sale_number', 'stock_location_id', 'customer_id',\n                        'prescription_reference', 'prescriber_name', 'prescription_date',\n                        'business_date', 'status', 'currency', 'subtotal', 'discount_total',\n                        'tax_total', 'grand_total', 'paid_total', 'due_total', 'change_total',\n                        'payment_status', 'idempotency_key', 'notes', 'created_by',\n                        'held_at', 'completed_at', 'created_at', 'updated_at',\n                    ]),\n                'supplier_payments' => SupplierPayment::query()
+                'sales' => Sale::query()
+                    ->with(['lines', 'payments'])
+                    ->select([
+                        'id', 'sale_number', 'stock_location_id', 'customer_id',
+                        'prescription_reference', 'prescriber_name', 'prescription_date',
+                        'business_date', 'status', 'currency', 'subtotal', 'discount_total',
+                        'tax_total', 'grand_total', 'paid_total', 'due_total', 'change_total',
+                        'payment_status', 'idempotency_key', 'notes', 'created_by',
+                        'held_at', 'completed_at', 'created_at', 'updated_at',
+                    ]),
+                'supplier_payments' => SupplierPayment::query()
                     ->select([
                         'id', 'purchase_invoice_id', 'supplier_id', 'payment_number', 'amount',
                         'currency', 'stock_location_id', 'method', 'reference', 'paid_at',
@@ -291,6 +308,27 @@ class MobileSyncPullService
                     'expiry_tracking_required' => (bool) $row->expiry_tracking_required,
                     'is_active' => (bool) $row->is_active,
                     'notes' => $row->notes,
+                    'is_deleted' => false,
+                    'server_created_at' => $row->created_at->toISOString(),
+                    'server_updated_at' => $row->updated_at->toISOString(),
+                ],
+                'inventory_adjustments' => [
+                    'id' => $row->id,
+                    'number' => $row->number,
+                    'stock_location_id' => $row->stock_location_id,
+                    'reason_code' => $row->reason_code,
+                    'status' => $row->status,
+                    'notes' => $row->notes,
+                    'created_by' => $row->created_by,
+                    'posted_by' => $row->posted_by,
+                    'posted_at' => $row->posted_at?->toISOString(),
+                    'lines' => $row->lines->map(fn ($line): array => [
+                        'id' => $line->id,
+                        'inventory_adjustment_id' => $line->inventory_adjustment_id,
+                        'product_batch_id' => $line->product_batch_id,
+                        'quantity_delta' => (string) $line->quantity_delta,
+                        'reason' => $line->reason,
+                    ])->all(),
                     'is_deleted' => false,
                     'server_created_at' => $row->created_at->toISOString(),
                     'server_updated_at' => $row->updated_at->toISOString(),
