@@ -4,8 +4,14 @@ namespace App\Services\Mobile;
 
 use App\Models\Customer;
 use App\Models\Medicine;
+use App\Models\ProductBatch;
+use App\Models\PurchaseInvoice;
 use App\Models\StockLocation;
+use App\Models\StockMovement;
+use App\Models\Supplier;
 use App\Models\User;
+use App\Services\Inventory\InventoryAdjustmentService;
+use App\Services\Purchasing\RecordSupplierPayment;
 use App\Services\Sales\PosSaleService;
 use App\Services\Sync\SyncAccessContext;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -21,6 +27,7 @@ class MobileSyncPushService
     public function __construct(
         private readonly PosSaleService $sales,
         private readonly MobileGoodsReceiptService $goodsReceipts,
+        private readonly InventoryAdjustmentService $inventoryAdjustments,
     ) {}
 
     public function push(
@@ -54,16 +61,36 @@ class MobileSyncPushService
             );
         }
 
+        if ($eventType === 'purchase.invoice.created') {
+            return $this->pushPurchaseInvoice($context, $payload, $idempotencyKey);
+        }
+
+        if ($eventType === 'goods.receipt.posted') {
+            return $this->pushDesktopGoodsReceipt($context, $payload, $idempotencyKey);
+        }
+
+        if ($eventType === 'goods_receipt.create') {
+            return $this->pushGoodsReceipt($context, $payload, $idempotencyKey);
+        }
+
+        if ($eventType === 'supplier.payment.recorded') {
+            return $this->pushSupplierPayment($context, $payload, $idempotencyKey);
+        }
+
+        if ($eventType === 'inventory.adjusted') {
+            return $this->pushInventoryAdjustment($context, $payload, $idempotencyKey);
+        }
+
+        if ($eventType === 'supplier.returned') {
+            return $this->pushSupplierReturn($context, $payload, $idempotencyKey);
+        }
+
         if ($eventType === 'customer.upsert') {
             return $this->pushCustomerUpsert(
                 $context,
                 $payload,
                 $idempotencyKey,
             );
-        }
-
-        if ($eventType === 'goods_receipt.create') {
-            return $this->pushGoodsReceipt($context, $payload, $idempotencyKey);
         }
 
         if ($eventType !== 'sale.completed') {
@@ -182,6 +209,101 @@ class MobileSyncPushService
         }
     }
 
+    private function pushPurchaseInvoice(
+        SyncAccessContext $context,
+        array $payload,
+        string $idempotencyKey,
+    ): array {
+        if (! in_array('purchases.manage', $context->permissions, true)) {
+            return $this->rejected($idempotencyKey, 'permission_denied',
+                'The signed-in pharmacy user cannot synchronize purchase invoices.');
+        }
+
+        if (($payload['idempotency_key'] ?? null) !== $idempotencyKey) {
+            return $this->rejected($idempotencyKey, 'idempotency_mismatch',
+                'The event and payload idempotency keys do not match.');
+        }
+
+        $validator = Validator::make($payload, [
+            'local_id' => ['required', 'string', 'max:64'],
+            'invoice_number' => ['required', 'string', 'max:80'],
+            'supplier_code' => ['required', 'string', 'max:60'],
+            'invoice_date' => ['required', 'date'],
+            'due_date' => ['nullable', 'date'],
+            'currency' => ['required', 'string', 'size:3'],
+            'subtotal' => ['required', 'numeric', 'min:0'],
+            'discount_total' => ['required', 'numeric', 'min:0'],
+            'landed_cost_total' => ['required', 'numeric', 'min:0'],
+            'grand_total' => ['required', 'numeric', 'min:0'],
+            'notes' => ['nullable', 'string', 'max:2000'],
+        ]);
+        if ($validator->fails()) {
+            return $this->rejected($idempotencyKey, 'validation_failed',
+                (string) collect($validator->errors()->all())->first());
+        }
+
+        try {
+            return $context->tenant->run(function () use (
+                $context, $payload, $idempotencyKey
+            ): array {
+                $existing = PurchaseInvoice::query()
+                    ->where('invoice_number', trim((string) $payload['invoice_number']))
+                    ->first();
+                if ($existing !== null) {
+                    return [
+                        'idempotency_key' => $idempotencyKey,
+                        'status' => 'accepted',
+                        'aggregate_type' => 'purchase_invoice',
+                        'local_id' => $payload['local_id'] ?? null,
+                        'server_id' => $existing->id,
+                        'invoice_number' => $existing->invoice_number,
+                    ];
+                }
+
+                $supplier = Supplier::query()
+                    ->where('code', trim((string) $payload['supplier_code']))
+                    ->firstOrFail();
+
+                $invoice = PurchaseInvoice::query()->create([
+                    'supplier_id' => $supplier->id,
+                    'invoice_number' => $payload['invoice_number'],
+                    'invoice_date' => $payload['invoice_date'],
+                    'due_date' => $payload['due_date'] ?? null,
+                    'currency' => strtoupper((string) $payload['currency']),
+                    'status' => 'open',
+                    'subtotal' => $payload['subtotal'],
+                    'discount_total' => $payload['discount_total'],
+                    'landed_cost_total' => $payload['landed_cost_total'],
+                    'grand_total' => $payload['grand_total'],
+                    'paid_total' => 0,
+                    'balance_due' => $payload['grand_total'],
+                    'created_by' => (int) $context->userId,
+                    'notes' => $payload['notes'] ?? null,
+                ]);
+
+                return [
+                    'idempotency_key' => $idempotencyKey,
+                    'status' => 'accepted',
+                    'aggregate_type' => 'purchase_invoice',
+                    'local_id' => $payload['local_id'] ?? null,
+                    'server_id' => $invoice->id,
+                    'invoice_number' => $invoice->invoice_number,
+                ];
+            });
+        } catch (ValidationException $exception) {
+            return $this->rejected($idempotencyKey, 'validation_failed',
+                (string) collect($exception->errors())->flatten()->first());
+        } catch (ModelNotFoundException $exception) {
+            return $this->rejected($idempotencyKey, 'reference_missing',
+                'The supplier could not be resolved.');
+        } catch (Throwable $exception) {
+            report($exception);
+
+            return $this->rejected($idempotencyKey, 'server_error',
+                'The server could not process this purchase invoice.', retryable: true);
+        }
+    }
+
     private function pushGoodsReceipt(
         SyncAccessContext $context,
         array $payload,
@@ -221,6 +343,381 @@ class MobileSyncPushService
             report($exception);
 
             return $this->rejected($idempotencyKey, 'server_error', 'Could not capture receipt.', retryable: true);
+        }
+    }
+
+    private function pushDesktopGoodsReceipt(
+        SyncAccessContext $context,
+        array $payload,
+        string $idempotencyKey,
+    ): array {
+        if (! in_array('inventory.manage', $context->permissions, true)
+            && ! in_array('purchases.manage', $context->permissions, true)) {
+            return $this->rejected($idempotencyKey, 'permission_denied',
+                'The signed-in pharmacy user cannot synchronize goods receipts.');
+        }
+
+        if (($payload['idempotency_key'] ?? null) !== $idempotencyKey) {
+            return $this->rejected($idempotencyKey, 'idempotency_mismatch',
+                'The event and payload idempotency keys do not match.');
+        }
+
+        $validator = Validator::make($payload, [
+            'local_id' => ['required', 'string', 'max:64'],
+            'receipt_number' => ['required', 'string', 'max:80'],
+            'stock_location_code' => ['required', 'string', 'max:60'],
+            'lines' => ['required', 'array', 'min:1', 'max:250'],
+            'lines.*.medicine_code' => ['required', 'string', 'max:80'],
+            'lines.*.batch_number' => ['nullable', 'string', 'max:120'],
+            'lines.*.quantity' => ['required', 'numeric', 'gt:0'],
+            'lines.*.purchase_cost' => ['required', 'numeric', 'min:0'],
+            'lines.*.sale_price' => ['nullable', 'numeric', 'min:0'],
+            'lines.*.expires_at' => ['nullable', 'date'],
+        ]);
+        if ($validator->fails()) {
+            return $this->rejected($idempotencyKey, 'validation_failed',
+                (string) collect($validator->errors()->all())->first());
+        }
+
+        try {
+            return $context->tenant->run(function () use (
+                $context, $payload, $idempotencyKey
+            ): array {
+                $location = StockLocation::query()
+                    ->where('code', trim((string) $payload['stock_location_code']))
+                    ->firstOrFail();
+
+                foreach ($payload['lines'] as $index => $line) {
+                    $medicine = Medicine::query()
+                        ->where('medicine_code', trim((string) $line['medicine_code']))
+                        ->firstOrFail();
+
+                    $query = ProductBatch::query()
+                        ->where('medicine_id', $medicine->id)
+                        ->where('stock_location_id', $location->id);
+                    $batchNumber = trim((string) ($line['batch_number'] ?? ''));
+                    if ($batchNumber !== '') {
+                        $query->where('batch_number', $batchNumber);
+                    }
+                    $batch = $query->orderBy('expires_at')->first();
+
+                    if ($batch === null) {
+                        $batch = ProductBatch::query()->create([
+                            'medicine_id' => $medicine->id,
+                            'stock_location_id' => $location->id,
+                            'branch_id' => $location->branch_id,
+                            'batch_number' => $batchNumber !== '' ? $batchNumber : null,
+                            'batch_key' => 'desktop-'.$payload['local_id'].'-'.$index,
+                            'manufactured_at' => $line['manufactured_at'] ?? null,
+                            'expires_at' => $line['expires_at'] ?? null,
+                            'status' => 'active',
+                            'received_quantity' => 0,
+                            'available_quantity' => 0,
+                            'purchase_cost' => $line['purchase_cost'],
+                            'sale_price' => $line['sale_price'] ?? null,
+                        ]);
+                    }
+
+                    $this->inventoryAdjustments->post(
+                        $batch,
+                        (string) $line['quantity'],
+                        'purchase_receipt',
+                        'Goods receipt '.$payload['receipt_number'].' synchronized from desktop.',
+                        (int) $context->userId,
+                        $idempotencyKey.':'.$index,
+                    );
+                }
+
+                return [
+                    'idempotency_key' => $idempotencyKey,
+                    'status' => 'accepted',
+                    'aggregate_type' => 'goods_receipt',
+                    'local_id' => $payload['local_id'] ?? null,
+                    'server_id' => $payload['receipt_number'],
+                    'receipt_number' => $payload['receipt_number'],
+                ];
+            });
+        } catch (ValidationException $exception) {
+            return $this->rejected($idempotencyKey, 'validation_failed',
+                (string) collect($exception->errors())->flatten()->first());
+        } catch (ModelNotFoundException $exception) {
+            return $this->rejected($idempotencyKey, 'reference_missing',
+                'The goods receipt medicine or stock location could not be resolved.');
+        } catch (Throwable $exception) {
+            report($exception);
+
+            return $this->rejected($idempotencyKey, 'server_error',
+                'The server could not process this goods receipt.', retryable: true);
+        }
+    }
+
+    private function pushSupplierPayment(
+        SyncAccessContext $context,
+        array $payload,
+        string $idempotencyKey,
+    ): array {
+        if (! in_array('purchases.pay', $context->permissions, true)
+            && ! in_array('purchases.manage', $context->permissions, true)) {
+            return $this->rejected($idempotencyKey, 'permission_denied',
+                'The signed-in pharmacy user cannot synchronize supplier payments.');
+        }
+
+        if (($payload['idempotency_key'] ?? null) !== $idempotencyKey) {
+            return $this->rejected($idempotencyKey, 'idempotency_mismatch',
+                'The event and payload idempotency keys do not match.');
+        }
+
+        $validator = Validator::make($payload, [
+            'local_id' => ['required', 'string', 'max:64'],
+            'invoice_number' => ['required', 'string', 'max:80'],
+            'amount' => ['required', 'numeric', 'gt:0'],
+            'currency' => ['required', 'string', 'size:3'],
+            'method' => ['required', Rule::in(['cash', 'bank', 'hawala', 'other'])],
+            'reference' => ['nullable', 'string', 'max:160'],
+            'paid_at' => ['required', 'date'],
+            'notes' => ['nullable', 'string', 'max:2000'],
+        ]);
+        if ($validator->fails()) {
+            return $this->rejected($idempotencyKey, 'validation_failed',
+                (string) collect($validator->errors()->all())->first());
+        }
+
+        try {
+            return $context->tenant->run(function () use (
+                $context, $payload, $idempotencyKey
+            ): array {
+                $invoice = PurchaseInvoice::query()
+                    ->where('invoice_number', trim((string) $payload['invoice_number']))
+                    ->firstOrFail();
+
+                $payment = app(RecordSupplierPayment::class)->record(
+                    $invoice,
+                    [
+                        'amount' => $payload['amount'],
+                        'currency' => strtoupper((string) $payload['currency']),
+                        'method' => $payload['method'],
+                        'reference' => $payload['reference'] ?? null,
+                        'paid_at' => $payload['paid_at'],
+                        'idempotency_key' => $idempotencyKey,
+                        'notes' => $payload['notes'] ?? null,
+                    ],
+                    (int) $context->userId,
+                );
+
+                return [
+                    'idempotency_key' => $idempotencyKey,
+                    'status' => 'accepted',
+                    'aggregate_type' => 'supplier_payment',
+                    'local_id' => $payload['local_id'] ?? null,
+                    'server_id' => $payment->id,
+                    'payment_number' => $payment->payment_number,
+                    'server_updated_at' => $payment->updated_at?->toISOString(),
+                ];
+            });
+        } catch (ValidationException $exception) {
+            return $this->rejected($idempotencyKey, 'validation_failed',
+                (string) collect($exception->errors())->flatten()->first());
+        } catch (ModelNotFoundException $exception) {
+            return $this->rejected($idempotencyKey, 'reference_missing',
+                'The supplier invoice could not be resolved.');
+        } catch (Throwable $exception) {
+            report($exception);
+
+            return $this->rejected($idempotencyKey, 'server_error',
+                'The server could not process this supplier payment.', retryable: true);
+        }
+    }
+
+    private function pushInventoryAdjustment(
+        SyncAccessContext $context,
+        array $payload,
+        string $idempotencyKey,
+    ): array {
+        if (! in_array('inventory.adjust', $context->permissions, true)
+            && ! in_array('inventory.manage', $context->permissions, true)) {
+            return $this->rejected($idempotencyKey, 'permission_denied',
+                'The signed-in pharmacy user cannot synchronize inventory adjustments.');
+        }
+
+        if (($payload['idempotency_key'] ?? null) !== $idempotencyKey) {
+            return $this->rejected($idempotencyKey, 'idempotency_mismatch',
+                'The event and payload idempotency keys do not match.');
+        }
+
+        $validator = Validator::make($payload, [
+            'local_id' => ['required', 'string', 'max:64'],
+            'number' => ['required', 'string', 'max:80'],
+            'stock_location_code' => ['required', 'string', 'max:60'],
+            'medicine_code' => ['required', 'string', 'max:80'],
+            'batch_number' => ['nullable', 'string', 'max:120'],
+            'quantity_delta' => ['required', 'numeric', 'not_in:0'],
+            'reason_code' => ['required', 'string', 'max:50'],
+            'reason' => ['required', 'string', 'max:500'],
+        ]);
+        if ($validator->fails()) {
+            return $this->rejected($idempotencyKey, 'validation_failed',
+                (string) collect($validator->errors()->all())->first());
+        }
+
+        try {
+            return $context->tenant->run(function () use (
+                $context, $payload, $idempotencyKey
+            ): array {
+                $medicine = Medicine::query()
+                    ->where('medicine_code', trim((string) $payload['medicine_code']))
+                    ->firstOrFail();
+                $location = StockLocation::query()
+                    ->where('code', trim((string) $payload['stock_location_code']))
+                    ->firstOrFail();
+                $query = ProductBatch::query()
+                    ->where('medicine_id', $medicine->id)
+                    ->where('stock_location_id', $location->id);
+                $batchNumber = trim((string) ($payload['batch_number'] ?? ''));
+                if ($batchNumber !== '') {
+                    $query->where('batch_number', $batchNumber);
+                }
+                $batch = $query->orderBy('expires_at')->firstOrFail();
+                $adjustment = $this->inventoryAdjustments->post(
+                    $batch,
+                    (string) $payload['quantity_delta'],
+                    trim((string) $payload['reason_code']),
+                    trim((string) $payload['reason']),
+                    (int) $context->userId,
+                    $idempotencyKey,
+                );
+
+                return [
+                    'idempotency_key' => $idempotencyKey,
+                    'status' => 'accepted',
+                    'aggregate_type' => 'inventory_adjustment',
+                    'local_id' => $payload['local_id'] ?? null,
+                    'server_id' => $adjustment->id,
+                    'number' => $payload['number'],
+                    'server_updated_at' => $adjustment->updated_at?->toISOString(),
+                ];
+            });
+        } catch (ValidationException $exception) {
+            return $this->rejected($idempotencyKey, 'validation_failed',
+                (string) collect($exception->errors())->flatten()->first());
+        } catch (ModelNotFoundException $exception) {
+            return $this->rejected($idempotencyKey, 'reference_missing',
+                'The inventory adjustment batch, medicine, or stock location could not be resolved.');
+        } catch (Throwable $exception) {
+            report($exception);
+
+            return $this->rejected($idempotencyKey, 'server_error',
+                'The server could not process this inventory adjustment.', retryable: true);
+        }
+    }
+
+    private function pushSupplierReturn(
+        SyncAccessContext $context,
+        array $payload,
+        string $idempotencyKey,
+    ): array {
+        if (! in_array('inventory.adjust', $context->permissions, true)
+            && ! in_array('inventory.manage', $context->permissions, true)) {
+            return $this->rejected($idempotencyKey, 'permission_denied',
+                'The signed-in pharmacy user cannot synchronize supplier returns.');
+        }
+
+        if (($payload['idempotency_key'] ?? null) !== $idempotencyKey) {
+            return $this->rejected($idempotencyKey, 'idempotency_mismatch',
+                'The event and payload idempotency keys do not match.');
+        }
+
+        $validator = Validator::make($payload, [
+            'local_id' => ['required', 'string', 'max:64'],
+            'return_number' => ['required', 'string', 'max:80'],
+            'return_date' => ['required', 'date'],
+            'supplier_code' => ['required', 'string', 'max:60'],
+            'stock_location_code' => ['required', 'string', 'max:60'],
+            'medicine_code' => ['required', 'string', 'max:80'],
+            'batch_number' => ['nullable', 'string', 'max:120'],
+            'quantity' => ['required', 'numeric', 'gt:0'],
+            'total_cost' => ['required', 'numeric', 'min:0'],
+            'source_invoice_number' => ['nullable', 'string', 'max:80'],
+            'reason' => ['required', 'string', 'max:500'],
+            'notes' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        if ($validator->fails()) {
+            return $this->rejected($idempotencyKey, 'validation_failed',
+                (string) collect($validator->errors()->all())->first());
+        }
+
+        try {
+            return $context->tenant->run(function () use (
+                $context, $payload, $idempotencyKey
+            ): array {
+                $medicine = Medicine::query()
+                    ->where('medicine_code', trim((string) $payload['medicine_code']))
+                    ->firstOrFail();
+
+                $location = StockLocation::query()
+                    ->where('code', trim((string) $payload['stock_location_code']))
+                    ->firstOrFail();
+
+                $batchQuery = ProductBatch::query()
+                    ->where('medicine_id', $medicine->id)
+                    ->where('stock_location_id', $location->id);
+
+                $batchNumber = trim((string) ($payload['batch_number'] ?? ''));
+                if ($batchNumber !== '') {
+                    $batchQuery->where('batch_number', $batchNumber);
+                }
+
+                $batch = $batchQuery->orderBy('expires_at')->firstOrFail();
+                $alreadyProcessed = StockMovement::query()
+                    ->where('idempotency_key', $idempotencyKey)
+                    ->exists();
+                $quantity = (string) $payload['quantity'];
+                $reason = 'Supplier return '.$payload['return_number'].': '.$payload['reason'];
+
+                $adjustment = $this->inventoryAdjustments->post(
+                    $batch,
+                    '-'.$quantity,
+                    'supplier_return',
+                    $reason,
+                    (int) $context->userId,
+                    $idempotencyKey,
+                );
+
+                $invoiceNumber = trim((string) ($payload['source_invoice_number'] ?? ''));
+                if (! $alreadyProcessed && $invoiceNumber !== '') {
+                    $invoice = PurchaseInvoice::query()
+                        ->where('invoice_number', $invoiceNumber)
+                        ->first();
+                    if ($invoice !== null) {
+                        $invoice->balance_due = max(
+                            0,
+                            (float) $invoice->balance_due - (float) $payload['total_cost'],
+                        );
+                        $invoice->save();
+                    }
+                }
+
+                return [
+                    'idempotency_key' => $idempotencyKey,
+                    'status' => 'accepted',
+                    'aggregate_type' => 'supplier_return',
+                    'local_id' => $payload['local_id'] ?? null,
+                    'server_id' => $adjustment->id,
+                    'return_number' => $payload['return_number'],
+                    'server_updated_at' => $adjustment->updated_at?->toISOString(),
+                ];
+            });
+        } catch (ValidationException $exception) {
+            return $this->rejected($idempotencyKey, 'validation_failed',
+                (string) collect($exception->errors())->flatten()->first());
+        } catch (ModelNotFoundException $exception) {
+            return $this->rejected($idempotencyKey, 'reference_missing',
+                'The supplier return batch, medicine, or stock location could not be resolved.');
+        } catch (Throwable $exception) {
+            report($exception);
+
+            return $this->rejected($idempotencyKey, 'server_error',
+                'The server could not process this supplier return.', retryable: true);
         }
     }
 

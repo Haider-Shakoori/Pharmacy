@@ -4,6 +4,7 @@ namespace App\Services\Inventory;
 
 use App\Models\InventoryAdjustment;
 use App\Models\ProductBatch;
+use App\Models\StockMovement;
 use App\Services\Accounting\OperationalAccountingService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -22,9 +23,22 @@ class InventoryAdjustmentService
         string $reasonCode,
         string $reason,
         int $userId,
+        ?string $idempotencyKey = null,
     ): InventoryAdjustment {
-        return DB::transaction(function () use ($batch, $quantityDelta, $reasonCode, $reason, $userId): InventoryAdjustment {
+        return DB::transaction(function () use ($batch, $quantityDelta, $reasonCode, $reason, $userId, $idempotencyKey): InventoryAdjustment {
             $locked = ProductBatch::query()->lockForUpdate()->findOrFail($batch->id);
+
+            if ($idempotencyKey !== null && $idempotencyKey !== '') {
+                $existingMovement = StockMovement::query()
+                    ->where('idempotency_key', $idempotencyKey)
+                    ->first();
+
+                if ($existingMovement !== null) {
+                    return InventoryAdjustment::query()
+                        ->with('lines')
+                        ->findOrFail($existingMovement->source_id);
+                }
+            }
 
             if ($locked->status === 'recalled') {
                 throw ValidationException::withMessages([
@@ -53,7 +67,7 @@ class InventoryAdjustmentService
                 'adjustment',
                 InventoryAdjustment::class,
                 $adjustment->id,
-                "adjustment:{$adjustment->id}:{$line->id}",
+                $idempotencyKey ?: "adjustment:{$adjustment->id}:{$line->id}",
                 $userId,
                 $line->id,
                 $reason,
