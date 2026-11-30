@@ -9,6 +9,7 @@ use App\Models\Permission;
 use App\Models\ProductBatch;
 use App\Models\PurchaseOrder;
 use App\Models\Role;
+use App\Models\Sale;
 use App\Models\StockLocation;
 use App\Models\Supplier;
 use App\Models\User;
@@ -104,7 +105,7 @@ class MobileSyncPullService
                     'created_at',
                     'updated_at',
                 ]),
-                'purchase_orders' => PurchaseOrder::query()
+                'sales' => Sale::query()\n                    ->with(['lines', 'payments'])\n                    ->select([\n                        'id', 'sale_number', 'stock_location_id', 'customer_id',\n                        'prescription_reference', 'prescriber_name', 'prescription_date',\n                        'business_date', 'status', 'currency', 'subtotal', 'discount_total',\n                        'tax_total', 'grand_total', 'paid_total', 'due_total', 'change_total',\n                        'payment_status', 'idempotency_key', 'notes', 'created_by',\n                        'held_at', 'completed_at', 'created_at', 'updated_at',\n                    ]),\n                'purchase_orders' => PurchaseOrder::query()
                     ->with(['lines' => fn ($query) => $query->with('medicine:id,batch_tracking_required,expiry_tracking_required')])
                     ->select([
                         'id', 'supplier_id', 'number', 'status', 'order_date',
@@ -298,6 +299,63 @@ class MobileSyncPullService
                     'purchase_cost' => (string) $row->purchase_cost,
                     'status' => $row->status,
                     'last_movement_at' => $row->last_movement_at?->toISOString(),
+                    'is_deleted' => false,
+                    'server_created_at' => $row->created_at->toISOString(),
+                    'server_updated_at' => $row->updated_at->toISOString(),
+                ],
+                'sales' => [
+                    'id' => $row->id,
+                    'sale_number' => $row->sale_number,
+                    'stock_location_id' => $row->stock_location_id,
+                    'customer_id' => $row->customer_id,
+                    'prescription_reference' => $row->prescription_reference,
+                    'prescriber_name' => $row->prescriber_name,
+                    'prescription_date' => $row->prescription_date?->toDateString(),
+                    'business_date' => $row->business_date?->toDateString(),
+                    'status' => $row->status,
+                    'currency' => $row->currency,
+                    'subtotal' => (string) $row->subtotal,
+                    'discount_total' => (string) $row->discount_total,
+                    'tax_total' => (string) $row->tax_total,
+                    'grand_total' => (string) $row->grand_total,
+                    'paid_total' => (string) $row->paid_total,
+                    'due_total' => (string) $row->due_total,
+                    'change_total' => (string) $row->change_total,
+                    'payment_status' => $row->payment_status,
+                    'idempotency_key' => $row->idempotency_key,
+                    'notes' => $row->notes,
+                    'created_by' => $row->created_by,
+                    'held_at' => $row->held_at?->toISOString(),
+                    'completed_at' => $row->completed_at?->toISOString(),
+                    'lines' => $row->lines->map(fn ($line): array => [
+                        'id' => $line->id,
+                        'sale_id' => $line->sale_id,
+                        'medicine_id' => $line->medicine_id,
+                        'description' => $line->description,
+                        'sale_unit' => $line->sale_unit,
+                        'quantity' => (string) $line->quantity,
+                        'unit_price' => (string) $line->unit_price,
+                        'discount_amount' => (string) $line->discount_amount,
+                        'tax_amount' => (string) $line->tax_amount,
+                        'line_total' => (string) $line->line_total,
+                        'cost_total' => (string) $line->cost_total,
+                        'prescription_required' => (bool) $line->prescription_required,
+                        'created_at' => $line->created_at?->toISOString(),
+                        'updated_at' => $line->updated_at?->toISOString(),
+                    ])->all(),
+                    'payments' => $row->payments->map(fn ($payment): array => [
+                        'id' => $payment->id,
+                        'sale_id' => $payment->sale_id,
+                        'payment_number' => $payment->payment_number,
+                        'method' => $payment->method,
+                        'amount' => (string) $payment->amount,
+                        'currency' => $payment->currency,
+                        'reference' => $payment->reference,
+                        'paid_at' => $payment->paid_at?->toISOString(),
+                        'created_by' => $payment->created_by,
+                        'created_at' => $payment->created_at?->toISOString(),
+                        'updated_at' => $payment->updated_at?->toISOString(),
+                    ])->all(),
                     'is_deleted' => false,
                     'server_created_at' => $row->created_at->toISOString(),
                     'server_updated_at' => $row->updated_at->toISOString(),
