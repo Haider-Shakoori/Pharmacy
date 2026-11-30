@@ -8,6 +8,7 @@ use App\Models\Medicine;
 use App\Models\Permission;
 use App\Models\ProductBatch;
 use App\Models\PurchaseOrder;
+use App\Models\PurchaseInvoice;
 use App\Models\Role;
 use App\Models\Sale;
 use App\Models\StockLocation;
@@ -105,7 +106,15 @@ class MobileSyncPullService
                     'created_at',
                     'updated_at',
                 ]),
-                'sales' => Sale::query()\n                    ->with(['lines', 'payments'])\n                    ->select([\n                        'id', 'sale_number', 'stock_location_id', 'customer_id',\n                        'prescription_reference', 'prescriber_name', 'prescription_date',\n                        'business_date', 'status', 'currency', 'subtotal', 'discount_total',\n                        'tax_total', 'grand_total', 'paid_total', 'due_total', 'change_total',\n                        'payment_status', 'idempotency_key', 'notes', 'created_by',\n                        'held_at', 'completed_at', 'created_at', 'updated_at',\n                    ]),\n                'purchase_orders' => PurchaseOrder::query()
+                'sales' => Sale::query()\n                    ->with(['lines', 'payments'])\n                    ->select([\n                        'id', 'sale_number', 'stock_location_id', 'customer_id',\n                        'prescription_reference', 'prescriber_name', 'prescription_date',\n                        'business_date', 'status', 'currency', 'subtotal', 'discount_total',\n                        'tax_total', 'grand_total', 'paid_total', 'due_total', 'change_total',\n                        'payment_status', 'idempotency_key', 'notes', 'created_by',\n                        'held_at', 'completed_at', 'created_at', 'updated_at',\n                    ]),\n                'purchase_invoices' => PurchaseInvoice::query()
+                    ->select([
+                        'id', 'supplier_id', 'purchase_order_id', 'goods_receipt_id',
+                        'invoice_number', 'supplier_invoice_number', 'invoice_date', 'due_date',
+                        'currency', 'status', 'subtotal', 'discount_total', 'landed_cost_total',
+                        'grand_total', 'paid_total', 'balance_due', 'created_by', 'notes',
+                        'created_at', 'updated_at',
+                    ]),
+                'purchase_orders' => PurchaseOrder::query()
                     ->with(['lines' => fn ($query) => $query->with('medicine:id,batch_tracking_required,expiry_tracking_required')])
                     ->select([
                         'id', 'supplier_id', 'number', 'status', 'order_date',
@@ -356,6 +365,29 @@ class MobileSyncPullService
                         'created_at' => $payment->created_at?->toISOString(),
                         'updated_at' => $payment->updated_at?->toISOString(),
                     ])->all(),
+                    'is_deleted' => false,
+                    'server_created_at' => $row->created_at->toISOString(),
+                    'server_updated_at' => $row->updated_at->toISOString(),
+                ],
+                'purchase_invoices' => [
+                    'id' => $row->id,
+                    'supplier_id' => $row->supplier_id,
+                    'purchase_order_id' => $row->purchase_order_id,
+                    'goods_receipt_id' => $row->goods_receipt_id,
+                    'invoice_number' => $row->invoice_number,
+                    'supplier_invoice_number' => $row->supplier_invoice_number,
+                    'invoice_date' => $row->invoice_date?->toDateString(),
+                    'due_date' => $row->due_date?->toDateString(),
+                    'currency' => $row->currency,
+                    'status' => $row->status,
+                    'subtotal' => (string) $row->subtotal,
+                    'discount_total' => (string) $row->discount_total,
+                    'landed_cost_total' => (string) $row->landed_cost_total,
+                    'grand_total' => (string) $row->grand_total,
+                    'paid_total' => (string) $row->paid_total,
+                    'balance_due' => (string) $row->balance_due,
+                    'created_by' => $row->created_by,
+                    'notes' => $row->notes,
                     'is_deleted' => false,
                     'server_created_at' => $row->created_at->toISOString(),
                     'server_updated_at' => $row->updated_at->toISOString(),
