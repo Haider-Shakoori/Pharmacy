@@ -15,7 +15,8 @@ class InventoryAdjustmentService
     public function __construct(
         private readonly StockMovementService $movements,
         private readonly OperationalAccountingService $accounting,
-    ) {}
+    ) {
+    }
 
     public function post(
         ProductBatch $batch,
