@@ -10,8 +10,9 @@ use App\Models\StockLocation;
 use App\Models\StockMovement;
 use App\Models\Supplier;
 use App\Models\User;
-use App\Services\Sales\PosSaleService;
 use App\Services\Inventory\InventoryAdjustmentService;
+use App\Services\Purchasing\RecordSupplierPayment;
+use App\Services\Sales\PosSaleService;
 use App\Services\Sync\SyncAccessContext;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Carbon;
@@ -297,6 +298,7 @@ class MobileSyncPushService
                 'The supplier could not be resolved.');
         } catch (Throwable $exception) {
             report($exception);
+
             return $this->rejected($idempotencyKey, 'server_error',
                 'The server could not process this purchase invoice.', retryable: true);
         }
@@ -443,6 +445,7 @@ class MobileSyncPushService
                 'The goods receipt medicine or stock location could not be resolved.');
         } catch (Throwable $exception) {
             report($exception);
+
             return $this->rejected($idempotencyKey, 'server_error',
                 'The server could not process this goods receipt.', retryable: true);
         }
@@ -487,7 +490,7 @@ class MobileSyncPushService
                     ->where('invoice_number', trim((string) $payload['invoice_number']))
                     ->firstOrFail();
 
-                $payment = app(\App\Services\Purchasing\RecordSupplierPayment::class)->record(
+                $payment = app(RecordSupplierPayment::class)->record(
                     $invoice,
                     [
                         'amount' => $payload['amount'],
@@ -519,6 +522,7 @@ class MobileSyncPushService
                 'The supplier invoice could not be resolved.');
         } catch (Throwable $exception) {
             report($exception);
+
             return $this->rejected($idempotencyKey, 'server_error',
                 'The server could not process this supplier payment.', retryable: true);
         }
@@ -600,6 +604,7 @@ class MobileSyncPushService
                 'The inventory adjustment batch, medicine, or stock location could not be resolved.');
         } catch (Throwable $exception) {
             report($exception);
+
             return $this->rejected($idempotencyKey, 'server_error',
                 'The server could not process this inventory adjustment.', retryable: true);
         }
@@ -710,6 +715,7 @@ class MobileSyncPushService
                 'The supplier return batch, medicine, or stock location could not be resolved.');
         } catch (Throwable $exception) {
             report($exception);
+
             return $this->rejected($idempotencyKey, 'server_error',
                 'The server could not process this supplier return.', retryable: true);
         }
