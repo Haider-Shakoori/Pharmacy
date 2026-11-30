@@ -1197,3 +1197,60 @@ class MobileSyncPushService
                         ->first();
                 }
             }
+
+            if ($medicine === null) {
+                throw (new ModelNotFoundException)->setModel(
+                    Medicine::class,
+                    [$medicineId],
+                );
+            }
+
+            $line['medicine_id'] = (string) $medicine->id;
+            $lines[] = $line;
+        }
+
+        return [
+            'stock_location_id' => (string) $location->id,
+            'customer_id' => $customer?->id,
+            'lines' => $lines,
+        ];
+    }
+
+    private function validationConflict(array $errors): array
+    {
+        $message = (string) (
+            collect($errors)->flatten()->first()
+            ?? 'The synchronized sale was rejected.'
+        );
+
+        if (array_key_exists('closing', $errors)) {
+            return ['daily_closing_conflict', $message];
+        }
+
+        $normalized = Str::lower($message);
+
+        if (Str::contains($normalized, [
+            'insufficient eligible stock',
+            'no sellable priced stock',
+        ])) {
+            return ['stock_conflict', $message];
+        }
+
+        return ['validation_failed', $message];
+    }
+
+    private function rejected(
+        string $idempotencyKey,
+        string $code,
+        string $message,
+        bool $retryable = false,
+    ): array {
+        return [
+            'idempotency_key' => $idempotencyKey,
+            'status' => 'rejected',
+            'code' => $code,
+            'message' => $message,
+            'retryable' => $retryable,
+        ];
+    }
+}
