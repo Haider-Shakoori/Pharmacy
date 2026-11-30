@@ -11,6 +11,7 @@ use App\Models\StockMovement;
 use App\Models\Supplier;
 use App\Models\User;
 use App\Services\Sales\PosSaleService;
+use App\Services\Mobile\MobileGoodsReceiptService;
 use App\Services\Inventory\InventoryAdjustmentService;
 use App\Services\Sync\SyncAccessContext;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -25,6 +26,7 @@ class MobileSyncPushService
 {
     public function __construct(
         private readonly PosSaleService $sales,
+        private readonly MobileGoodsReceiptService $goodsReceipts,
         private readonly InventoryAdjustmentService $inventoryAdjustments,
     ) {}
 
@@ -64,6 +66,10 @@ class MobileSyncPushService
         }
 
         if ($eventType === 'goods.receipt.posted') {
+            return $this->pushDesktopGoodsReceipt($context, $payload, $idempotencyKey);
+        }
+
+        if ($eventType === 'goods_receipt.create') {
             return $this->pushGoodsReceipt($context, $payload, $idempotencyKey);
         }
 
@@ -298,6 +304,48 @@ class MobileSyncPushService
     }
 
     private function pushGoodsReceipt(
+        SyncAccessContext $context,
+        array $payload,
+        string $idempotencyKey,
+    ): array {
+        if (! in_array('purchases.manage', $context->permissions, true)) {
+            return $this->rejected($idempotencyKey, 'permission_denied', 'Purchasing permission is required.');
+        }
+
+        if ($idempotencyKey === '' || strlen($idempotencyKey) > 120 ||
+            ($payload['idempotency_key'] ?? null) !== $idempotencyKey) {
+            return $this->rejected($idempotencyKey, 'idempotency_mismatch', 'A matching idempotency key is required.');
+        }
+
+        try {
+            return $context->tenant->run(function () use ($context, $payload, $idempotencyKey): array {
+                $user = User::query()->whereKey($context->userId)->where('is_active', true)->firstOrFail();
+                $receipt = $this->goodsReceipts->capture($user, $payload, $idempotencyKey);
+
+                return [
+                    'idempotency_key' => $idempotencyKey,
+                    'status' => 'accepted',
+                    'aggregate_type' => 'goods_receipt',
+                    'local_id' => $payload['local_id'] ?? null,
+                    'server_id' => $receipt->id,
+                    'receipt_number' => $receipt->receipt_number,
+                    'inventory_status' => $receipt->status,
+                    'server_updated_at' => $receipt->updated_at?->toISOString(),
+                ];
+            });
+        } catch (ValidationException $exception) {
+            return $this->rejected($idempotencyKey, 'validation_failed',
+                (string) (collect($exception->errors())->flatten()->first() ?? 'Invalid receipt.'));
+        } catch (ModelNotFoundException $exception) {
+            return $this->rejected($idempotencyKey, 'reference_missing', 'The user or purchase order no longer exists.');
+        } catch (Throwable $exception) {
+            report($exception);
+
+            return $this->rejected($idempotencyKey, 'server_error', 'Could not capture receipt.', retryable: true);
+        }
+    }
+
+    private function pushDesktopGoodsReceipt(
         SyncAccessContext $context,
         array $payload,
         string $idempotencyKey,
@@ -1149,60 +1197,3 @@ class MobileSyncPushService
                         ->first();
                 }
             }
-
-            if ($medicine === null) {
-                throw (new ModelNotFoundException)->setModel(
-                    Medicine::class,
-                    [$medicineId],
-                );
-            }
-
-            $line['medicine_id'] = (string) $medicine->id;
-            $lines[] = $line;
-        }
-
-        return [
-            'stock_location_id' => (string) $location->id,
-            'customer_id' => $customer?->id,
-            'lines' => $lines,
-        ];
-    }
-
-    private function validationConflict(array $errors): array
-    {
-        $message = (string) (
-            collect($errors)->flatten()->first()
-            ?? 'The synchronized sale was rejected.'
-        );
-
-        if (array_key_exists('closing', $errors)) {
-            return ['daily_closing_conflict', $message];
-        }
-
-        $normalized = Str::lower($message);
-
-        if (Str::contains($normalized, [
-            'insufficient eligible stock',
-            'no sellable priced stock',
-        ])) {
-            return ['stock_conflict', $message];
-        }
-
-        return ['validation_failed', $message];
-    }
-
-    private function rejected(
-        string $idempotencyKey,
-        string $code,
-        string $message,
-        bool $retryable = false,
-    ): array {
-        return [
-            'idempotency_key' => $idempotencyKey,
-            'status' => 'rejected',
-            'code' => $code,
-            'message' => $message,
-            'retryable' => $retryable,
-        ];
-    }
-}
