@@ -13,6 +13,7 @@ use App\Models\Role;
 use App\Models\Sale;
 use App\Models\StockLocation;
 use App\Models\Supplier;
+use App\Models\SupplierPayment;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
@@ -106,7 +107,13 @@ class MobileSyncPullService
                     'created_at',
                     'updated_at',
                 ]),
-                'sales' => Sale::query()\n                    ->with(['lines', 'payments'])\n                    ->select([\n                        'id', 'sale_number', 'stock_location_id', 'customer_id',\n                        'prescription_reference', 'prescriber_name', 'prescription_date',\n                        'business_date', 'status', 'currency', 'subtotal', 'discount_total',\n                        'tax_total', 'grand_total', 'paid_total', 'due_total', 'change_total',\n                        'payment_status', 'idempotency_key', 'notes', 'created_by',\n                        'held_at', 'completed_at', 'created_at', 'updated_at',\n                    ]),\n                'purchase_invoices' => PurchaseInvoice::query()
+                'sales' => Sale::query()\n                    ->with(['lines', 'payments'])\n                    ->select([\n                        'id', 'sale_number', 'stock_location_id', 'customer_id',\n                        'prescription_reference', 'prescriber_name', 'prescription_date',\n                        'business_date', 'status', 'currency', 'subtotal', 'discount_total',\n                        'tax_total', 'grand_total', 'paid_total', 'due_total', 'change_total',\n                        'payment_status', 'idempotency_key', 'notes', 'created_by',\n                        'held_at', 'completed_at', 'created_at', 'updated_at',\n                    ]),\n                'supplier_payments' => SupplierPayment::query()
+                    ->select([
+                        'id', 'purchase_invoice_id', 'supplier_id', 'payment_number', 'amount',
+                        'currency', 'stock_location_id', 'method', 'reference', 'paid_at',
+                        'idempotency_key', 'created_by', 'notes', 'created_at', 'updated_at',
+                    ]),
+                'purchase_invoices' => PurchaseInvoice::query()
                     ->select([
                         'id', 'supplier_id', 'purchase_order_id', 'goods_receipt_id',
                         'invoice_number', 'supplier_invoice_number', 'invoice_date', 'due_date',
@@ -365,6 +372,24 @@ class MobileSyncPullService
                         'created_at' => $payment->created_at?->toISOString(),
                         'updated_at' => $payment->updated_at?->toISOString(),
                     ])->all(),
+                    'is_deleted' => false,
+                    'server_created_at' => $row->created_at->toISOString(),
+                    'server_updated_at' => $row->updated_at->toISOString(),
+                ],
+                'supplier_payments' => [
+                    'id' => $row->id,
+                    'purchase_invoice_id' => $row->purchase_invoice_id,
+                    'supplier_id' => $row->supplier_id,
+                    'payment_number' => $row->payment_number,
+                    'amount' => (string) $row->amount,
+                    'currency' => $row->currency,
+                    'stock_location_id' => $row->stock_location_id,
+                    'method' => $row->method,
+                    'reference' => $row->reference,
+                    'paid_at' => $row->paid_at?->toISOString(),
+                    'idempotency_key' => $row->idempotency_key,
+                    'created_by' => $row->created_by,
+                    'notes' => $row->notes,
                     'is_deleted' => false,
                     'server_created_at' => $row->created_at->toISOString(),
                     'server_updated_at' => $row->updated_at->toISOString(),
