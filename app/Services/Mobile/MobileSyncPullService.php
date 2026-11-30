@@ -4,6 +4,9 @@ namespace App\Services\Mobile;
 
 use App\Models\Branch;
 use App\Models\Customer;
+use App\Models\CashierShift;
+use App\Models\DailyClosing;
+use App\Models\Expense;
 use App\Models\InventoryAdjustment;
 use App\Models\Medicine;
 use App\Models\Permission;
@@ -92,6 +95,29 @@ class MobileSyncPullService
                     ->select([
                         'id', 'number', 'stock_location_id', 'reason_code', 'status',
                         'notes', 'created_by', 'posted_by', 'posted_at', 'created_at', 'updated_at',
+                    ]),
+                'expenses' => Expense::query()
+                    ->select([
+                        'id', 'expense_number', 'expense_account_id', 'payment_account_id',
+                        'stock_location_id', 'business_date', 'currency', 'amount', 'payee',
+                        'reference', 'notes', 'status', 'idempotency_key', 'created_by',
+                        'posted_at', 'reversed_at', 'created_at', 'updated_at',
+                    ]),
+                'cashier_shifts' => CashierShift::query()
+                    ->select([
+                        'id', 'stock_location_id', 'user_id', 'business_date', 'status',
+                        'opening_cash', 'expected_cash', 'counted_cash', 'variance',
+                        'opened_at', 'closed_at', 'closing_notes', 'created_at', 'updated_at',
+                    ]),
+                'daily_closings' => DailyClosing::query()
+                    ->with('events')
+                    ->select([
+                        'id', 'stock_location_id', 'business_date', 'status', 'gross_sales',
+                        'discount_total', 'returns_total', 'cash_collected', 'bank_collected',
+                        'mobile_collected', 'credit_sales', 'opening_cash', 'expected_cash',
+                        'counted_cash', 'variance', 'finalized_by', 'approved_by', 'reopened_by',
+                        'finalized_at', 'approved_at', 'reopened_at', 'closing_notes',
+                        'reopen_reason', 'created_at', 'updated_at',
                     ]),
                 'inventory' => ProductBatch::query()->select([
                     'id',
@@ -328,6 +354,68 @@ class MobileSyncPullService
                         'product_batch_id' => $line->product_batch_id,
                         'quantity_delta' => (string) $line->quantity_delta,
                         'reason' => $line->reason,
+                    ])->all(),
+                    'is_deleted' => false,
+                    'server_created_at' => $row->created_at->toISOString(),
+                    'server_updated_at' => $row->updated_at->toISOString(),
+                ],
+                'expenses' => [
+                    'id' => $row->id, 'expense_number' => $row->expense_number,
+                    'expense_account_id' => $row->expense_account_id,
+                    'payment_account_id' => $row->payment_account_id,
+                    'stock_location_id' => $row->stock_location_id,
+                    'business_date' => $row->business_date?->toDateString(),
+                    'currency' => $row->currency, 'amount' => (string) $row->amount,
+                    'payee' => $row->payee, 'reference' => $row->reference,
+                    'notes' => $row->notes, 'status' => $row->status,
+                    'idempotency_key' => $row->idempotency_key,
+                    'created_by' => $row->created_by,
+                    'posted_at' => $row->posted_at?->toISOString(),
+                    'reversed_at' => $row->reversed_at?->toISOString(),
+                    'is_deleted' => false,
+                    'server_created_at' => $row->created_at->toISOString(),
+                    'server_updated_at' => $row->updated_at->toISOString(),
+                ],
+                'cashier_shifts' => [
+                    'id' => $row->id, 'stock_location_id' => $row->stock_location_id,
+                    'user_id' => $row->user_id, 'business_date' => $row->business_date?->toDateString(),
+                    'status' => $row->status, 'opening_cash' => (string) $row->opening_cash,
+                    'expected_cash' => $row->expected_cash === null ? null : (string) $row->expected_cash,
+                    'counted_cash' => $row->counted_cash === null ? null : (string) $row->counted_cash,
+                    'variance' => $row->variance === null ? null : (string) $row->variance,
+                    'opened_at' => $row->opened_at?->toISOString(),
+                    'closed_at' => $row->closed_at?->toISOString(),
+                    'closing_notes' => $row->closing_notes,
+                    'is_deleted' => false,
+                    'server_created_at' => $row->created_at->toISOString(),
+                    'server_updated_at' => $row->updated_at->toISOString(),
+                ],
+                'daily_closings' => [
+                    'id' => $row->id, 'stock_location_id' => $row->stock_location_id,
+                    'business_date' => $row->business_date?->toDateString(),
+                    'status' => $row->status, 'gross_sales' => (string) $row->gross_sales,
+                    'discount_total' => (string) $row->discount_total,
+                    'returns_total' => (string) $row->returns_total,
+                    'cash_collected' => (string) $row->cash_collected,
+                    'bank_collected' => (string) $row->bank_collected,
+                    'mobile_collected' => (string) $row->mobile_collected,
+                    'credit_sales' => (string) $row->credit_sales,
+                    'opening_cash' => (string) $row->opening_cash,
+                    'expected_cash' => (string) $row->expected_cash,
+                    'counted_cash' => $row->counted_cash === null ? null : (string) $row->counted_cash,
+                    'variance' => $row->variance === null ? null : (string) $row->variance,
+                    'finalized_by' => $row->finalized_by, 'approved_by' => $row->approved_by,
+                    'reopened_by' => $row->reopened_by,
+                    'finalized_at' => $row->finalized_at?->toISOString(),
+                    'approved_at' => $row->approved_at?->toISOString(),
+                    'reopened_at' => $row->reopened_at?->toISOString(),
+                    'closing_notes' => $row->closing_notes,
+                    'reopen_reason' => $row->reopen_reason,
+                    'events' => $row->events->map(fn ($event): array => [
+                        'id' => $event->id, 'daily_closing_id' => $event->daily_closing_id,
+                        'event_type' => $event->event_type, 'actor_id' => $event->actor_id,
+                        'reason' => $event->reason, 'snapshot' => $event->snapshot,
+                        'occurred_at' => $event->occurred_at?->toISOString(),
                     ])->all(),
                     'is_deleted' => false,
                     'server_created_at' => $row->created_at->toISOString(),
