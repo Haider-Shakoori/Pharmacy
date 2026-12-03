@@ -7,6 +7,8 @@ return [
     'deployment_target' => 'هدف نشر',
     'low_bandwidth' => 'حالت اینترنت کم‌سرعت',
     'offline_ready' => 'معماری آفلاین‌محور',
+    'theme_dark' => 'فعال‌کردن حالت تاریک',
+    'theme_light' => 'فعال‌کردن حالت روشن',
     'coming_batch' => 'مرحله :batch',
     'login' => [
         'title' => 'ورود به دواخانه',
