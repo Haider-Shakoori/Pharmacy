@@ -130,10 +130,10 @@
                     </section>
 
                     <section class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                        <div class="flex justify-between"><h2 class="font-black">Payments</h2><button type="button" @click="payments.push({method:'cash',amount:0,reference:''})" class="text-sm font-bold text-teal-700">+ Split</button></div>
+                        <div class="flex justify-between"><h2 class="font-black">Payments</h2><button type="button" @click="payments.push({method:'cash',amount:0,reference:''})" class="text-sm font-bold text-teal-700">+ Split</button></div>@if($allowCreditSales)<p class="mt-2 text-xs text-slate-500">With a customer selected, any remaining balance is recorded as credit (within their credit limit).</p>@endif
                         <template x-for="(payment,index) in payments" :key="index">
                             <div class="mt-3 grid grid-cols-[100px_1fr_34px] gap-2">
-                                <select x-model="payment.method" @change="fillCash()" class="rounded-lg border border-slate-300 px-2 py-2 text-sm"><option value="cash">Cash</option><option value="bank">Bank</option><option value="mobile">Mobile</option><option value="credit">Credit</option></select>
+                                <select x-model="payment.method" @change="fillCash()" class="rounded-lg border border-slate-300 px-2 py-2 text-sm"><option value="cash">Cash</option><option value="bank">Bank</option><option value="mobile">Mobile</option>@if($allowCreditSales)<option value="credit">Credit</option>@endif</select>
                                 <input type="number" min="0" step="0.01" x-model.number="payment.amount" class="rounded-lg border border-slate-300 px-2 py-2 text-end text-sm">
                                 <button type="button" @click="payments.splice(index,1)" class="rounded-lg text-red-600 hover:bg-red-50">×</button>
                             </div>

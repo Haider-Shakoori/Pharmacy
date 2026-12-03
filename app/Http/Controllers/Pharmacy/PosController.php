@@ -22,6 +22,7 @@ class PosController extends Controller
             'locations' => StockLocation::query()->with('branch:id,name')->where('is_active', true)->orderByDesc('is_default')->orderBy('name')->get(),
             'customers' => Customer::query()->where('is_active', true)->orderBy('name')->limit(500)->get(),
             'recentSales' => Sale::query()->with('customer:id,name')->where('status', 'completed')->latest('completed_at')->limit(10)->get(),
+            'allowCreditSales' => app(\App\Services\Settings\PharmacySettings::class)->sales(app(\App\Support\Tenancy\TenantContext::class)->tenant())['allow_credit_sales'],
         ]);
     }
 

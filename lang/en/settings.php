@@ -26,5 +26,8 @@ return [
     'warn_unsynced' => 'Warn about unsynced Android devices before closing',
     'offline_note' => 'Late offline transactions for an already closed date will use the controlled exception flow; they will never silently rewrite a closing.',
     'save' => 'Save settings',
+    'sales_policy' => 'Sales policy',
+    'allow_credit_sales' => 'Allow credit sales',
+    'credit_sales_help' => 'When enabled, an unpaid sale balance is added to the selected customer account, subject to its credit limit.',
     'saved' => 'Pharmacy settings saved.',
 ];

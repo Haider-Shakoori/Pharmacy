@@ -14,6 +14,7 @@ use App\Services\Accounting\OperationalAccountingService;
 use App\Services\DailyClosing\BusinessDateResolver;
 use App\Services\DailyClosing\DailyClosingService;
 use App\Services\Inventory\FefoAllocator;
+use App\Services\Settings\PharmacySettings;
 use App\Support\Tenancy\TenantContext;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
@@ -29,6 +30,7 @@ class PosSaleService
         private readonly BusinessDateResolver $businessDates,
         private readonly DailyClosingService $dailyClosing,
         private readonly TenantContext $tenantContext,
+        private readonly PharmacySettings $settings,
     ) {}
 
     public function checkout(User $user, array $data): Sale
@@ -206,6 +208,7 @@ class PosSaleService
                 $customer,
                 $data['payments'],
                 $grandTotal,
+                $this->settings->sales($tenant)['allow_credit_sales'],
             );
 
             $sale->update([
@@ -226,7 +229,7 @@ class PosSaleService
         });
     }
 
-    private function postSettlements(Sale $sale, User $user, ?Customer $customer, array $payments, BigDecimal $grandTotal): array
+    private function postSettlements(Sale $sale, User $user, ?Customer $customer, array $payments, BigDecimal $grandTotal, bool $allowCreditSales): array
     {
         $paid = BigDecimal::zero();
         $credit = BigDecimal::zero();
@@ -236,6 +239,10 @@ class PosSaleService
             $amount = BigDecimal::of((string) $payment['amount']);
 
             if ($payment['method'] === 'credit') {
+                if (! $allowCreditSales) {
+                    throw ValidationException::withMessages(['payments' => 'Credit sales are disabled in Pharmacy Settings.']);
+                }
+
                 if (! $customer) {
                     throw ValidationException::withMessages(['customer_id' => 'A customer is required for credit sales.']);
                 }
@@ -261,10 +268,35 @@ class PosSaleService
         $settled = $paid->plus($credit);
 
         if ($settled->isLessThan($grandTotal)) {
-            throw ValidationException::withMessages(['payments' => 'Payments and credit do not cover the sale total.']);
+            if (! $allowCreditSales) {
+                throw ValidationException::withMessages(['payments' => 'Payments are short. Enable credit sales in Pharmacy Settings to allow an unpaid balance.']);
+            }
+
+            if (! $customer) {
+                throw ValidationException::withMessages(['customer_id' => 'Select a customer to record the unpaid balance as credit.']);
+            }
+
+            $shortfall = $grandTotal->minus($settled);
+            $credit = $credit->plus($shortfall);
+            $settled = $settled->plus($shortfall);
+
+            SalePayment::query()->create([
+                'sale_id' => $sale->id,
+                'payment_number' => 'PAY-'.Str::upper(Str::ulid()),
+                'method' => 'credit',
+                'amount' => $this->decimal($shortfall),
+                'currency' => 'AFN',
+                'reference' => null,
+                'paid_at' => now(),
+                'created_by' => $user->id,
+            ]);
         }
 
         if ($credit->isGreaterThan(BigDecimal::zero())) {
+            if (! $allowCreditSales) {
+                throw ValidationException::withMessages(['payments' => 'Credit sales are disabled in Pharmacy Settings.']);
+            }
+
             if ($credit->isGreaterThan(BigDecimal::of($customer->credit_limit))) {
                 throw ValidationException::withMessages(['payments' => 'Credit amount exceeds this customer credit limit.']);
             }
