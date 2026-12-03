@@ -22,16 +22,20 @@ class ProductionReadinessService
         $this->add($checks, 'environment.debug', ! (bool) config('app.debug'), 'APP_DEBUG is disabled.', 'APP_DEBUG must be false in production.');
 
         $appUrl = (string) config('app.url');
-        $deploymentHost = (string) config('pharmacy.deployment_host');
         $appHost = parse_url($appUrl, PHP_URL_HOST);
+        $centralDomains = array_map(
+            static fn (mixed $domain): string => strtolower(rtrim((string) $domain, '.')),
+            (array) config('tenancy.central_domains', []),
+        );
+        $normalizedAppHost = is_string($appHost) ? strtolower(rtrim($appHost, '.')) : '';
 
         $this->add($checks, 'environment.https', str_starts_with($appUrl, 'https://'), 'APP_URL uses HTTPS.', 'APP_URL must use HTTPS.');
         $this->add(
             $checks,
             'environment.host',
-            $deploymentHost !== '' && is_string($appHost) && hash_equals($deploymentHost, $appHost),
-            'APP_URL matches the pharmacy deployment host.',
-            'APP_URL host must match PHARMACY_DEPLOYMENT_HOST.',
+            $normalizedAppHost !== '' && in_array($normalizedAppHost, $centralDomains, true),
+            'APP_URL host is registered as a central application domain.',
+            'APP_URL host must be one of the configured central domains.',
         );
         $this->add($checks, 'environment.app_key', $this->validApplicationKey(), 'APP_KEY is configured.', 'APP_KEY is missing or invalid.');
 

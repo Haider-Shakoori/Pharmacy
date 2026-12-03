@@ -18,8 +18,14 @@ class ProductionReadinessTest extends TestCase
         config([
             'app.env' => 'production',
             'app.debug' => false,
-            'app.url' => 'https://pharmacy.businessos.af',
-            'pharmacy.deployment_host' => 'pharmacy.businessos.af',
+            'app.url' => 'https://darmaltoon.com',
+            'pharmacy.deployment_host' => 'pharmacy.darmaltoon.com',
+            'tenancy.central_domains' => [
+                'pharmacy.darmaltoon.com',
+                'darmaltoon.com',
+                'register.pharmacy.darmaltoon.com',
+                'downloads.pharmacy.darmaltoon.com',
+            ],
             'pharmacy.provisioning.driver' => 'cpanel',
             'pharmacy.cpanel.host' => 'https://cpanel.example.test:2083',
             'pharmacy.cpanel.username' => 'businessos',
