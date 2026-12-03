@@ -23,7 +23,7 @@ return [
         'alerts' => 'خبرتیاوې',
         'dashboard' => 'ډشبورډ',
         'medicines' => 'درمل',
-        'medicine_labels' => 'د درملو لېبلونه'
+        'medicine_labels' => 'د درملو لېبلونه',
         'inventory' => 'ذخیره او بچونه',
         'suppliers' => 'عرضه کوونکي او پېرود',
         'pos' => 'POS / خرڅلاو',
