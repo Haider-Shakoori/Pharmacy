@@ -9,6 +9,8 @@ use App\Models\Medicine;
 use App\Models\Sale;
 use App\Models\StockLocation;
 use App\Services\Sales\PosSaleService;
+use App\Services\Settings\PharmacySettings;
+use App\Support\Tenancy\TenantContext;
 use Brick\Math\BigDecimal;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -16,13 +18,13 @@ use Illuminate\View\View;
 
 class PosController extends Controller
 {
-    public function index(): View
+    public function index(TenantContext $tenantContext, PharmacySettings $settings): View
     {
         return view('pharmacy.pos.index', [
             'locations' => StockLocation::query()->with('branch:id,name')->where('is_active', true)->orderByDesc('is_default')->orderBy('name')->get(),
             'customers' => Customer::query()->where('is_active', true)->orderBy('name')->limit(500)->get(),
             'recentSales' => Sale::query()->with('customer:id,name')->where('status', 'completed')->latest('completed_at')->limit(10)->get(),
-            'allowCreditSales' => app(\App\Services\Settings\PharmacySettings::class)->sales(app(\App\Support\Tenancy\TenantContext::class)->tenant())['allow_credit_sales'],
+            'allowCreditSales' => $settings->sales($tenantContext->tenant())['allow_credit_sales'],
         ]);
     }
 
