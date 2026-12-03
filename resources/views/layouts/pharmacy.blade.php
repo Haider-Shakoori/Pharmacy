@@ -4,6 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#0B82F6">
+    <script>try { document.documentElement.dataset.theme = localStorage.getItem('darmaltoon.theme') === 'dark' ? 'dark' : 'light'; } catch (e) { document.documentElement.dataset.theme = 'light'; }</script>
     <title>@yield('title', __('pharmacy.product'))</title>
     @vite(['resources/css/app.css', 'resources/js/app.js'])
 </head>
@@ -11,7 +12,7 @@
 @hasSection('fullscreen')
     @yield('content')
 @else
-<div class="dt-shell lg:flex" x-data="{ mobileNav: false, compact: false, init() { try { this.compact = localStorage.getItem('darmaltoon.sidebar.compact') === '1' } catch(e) {} }, toggleSidebar() { this.compact = !this.compact; try { localStorage.setItem('darmaltoon.sidebar.compact', this.compact ? '1' : '0') } catch(e) {} } }">
+<div class="dt-shell lg:flex" x-data="{ mobileNav: false, compact: false, theme: 'light', init() { try { this.compact = localStorage.getItem('darmaltoon.sidebar.compact') === '1'; this.theme = localStorage.getItem('darmaltoon.theme') === 'dark' ? 'dark' : 'light' } catch(e) {} document.documentElement.dataset.theme = this.theme }, toggleSidebar() { this.compact = !this.compact; try { localStorage.setItem('darmaltoon.sidebar.compact', this.compact ? '1' : '0') } catch(e) {} }, toggleTheme() { this.theme = this.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = this.theme; try { localStorage.setItem('darmaltoon.theme', this.theme) } catch(e) {} } }">
     <aside id="desktopPharmacySidebar" class="dt-sidebar hidden shrink-0 border-e lg:block" :class="{ 'dt-sidebar-compact': compact }">
         @include('pharmacy.partials.sidebar')
     </aside>
@@ -33,6 +34,11 @@
                 </div>
 
                 <div class="dt-locale flex items-center gap-2 text-xs font-semibold">
+                    <button type="button" class="dt-theme-toggle" @click="toggleTheme()" :aria-label="theme === 'dark' ? @js(__('pharmacy.theme_light')) : @js(__('pharmacy.theme_dark'))" :title="theme === 'dark' ? @js(__('pharmacy.theme_light')) : @js(__('pharmacy.theme_dark'))">
+                        <svg x-show="theme === 'light'" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="h-4 w-4"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"></path></svg>
+                        <svg x-show="theme === 'dark'" x-cloak aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="h-4 w-4"><path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z"></path></svg>
+                        <span class="sr-only" x-text="theme === 'dark' ? @js(__('pharmacy.theme_light')) : @js(__('pharmacy.theme_dark'))"></span>
+                    </button>
                     @foreach (['en' => 'EN', 'fa' => 'دری', 'ps' => 'پښتو'] as $locale => $label)
                         <a href="{{ route('pharmacy.locale.switch', $locale) }}"
                            class="rounded-md px-2.5 py-1.5 {{ app()->getLocale() === $locale ? 'bg-teal-700 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200' }}">{{ $label }}</a>
