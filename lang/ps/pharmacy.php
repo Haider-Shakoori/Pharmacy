@@ -7,6 +7,9 @@ return [
     'deployment_target' => 'د خپرولو هدف',
     'low_bandwidth' => 'د کم انټرنېټ حالت',
     'offline_ready' => 'آفلاین-لومړی جوړښت',
+    'layout' => 'د بڼې ډول',
+    'layout_classic' => 'کلاسیک',
+    'layout_glassy' => 'شیشه‌یي',
     'coming_batch' => 'پړاو :batch',
     'login' => [
         'title' => 'درملتون ته ننوتل',

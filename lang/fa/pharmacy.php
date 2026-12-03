@@ -7,6 +7,9 @@ return [
     'deployment_target' => 'هدف نشر',
     'low_bandwidth' => 'حالت اینترنت کم‌سرعت',
     'offline_ready' => 'معماری آفلاین‌محور',
+    'layout' => 'سبک نمایش',
+    'layout_classic' => 'کلاسیک',
+    'layout_glassy' => 'شیشه‌ای',
     'coming_batch' => 'مرحله :batch',
     'login' => [
         'title' => 'ورود به دواخانه',

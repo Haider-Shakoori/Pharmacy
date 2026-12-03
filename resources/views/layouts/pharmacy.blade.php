@@ -4,6 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#0B82F6">
+    <script>try { document.documentElement.dataset.layoutTheme = localStorage.getItem('darmaltoon.layout') === 'classic' ? 'classic' : 'glassy'; } catch (e) { document.documentElement.dataset.layoutTheme = 'glassy'; }</script>
     <title>@yield('title', __('pharmacy.product'))</title>
     @vite(['resources/css/app.css', 'resources/js/app.js'])
 </head>
@@ -11,7 +12,7 @@
 @hasSection('fullscreen')
     @yield('content')
 @else
-<div class="dt-shell lg:flex" x-data="{ mobileNav: false, compact: false, init() { try { this.compact = localStorage.getItem('darmaltoon.sidebar.compact') === '1' } catch(e) {} }, toggleSidebar() { this.compact = !this.compact; try { localStorage.setItem('darmaltoon.sidebar.compact', this.compact ? '1' : '0') } catch(e) {} } }">
+<div class="dt-shell lg:flex" x-data="{ mobileNav: false, compact: false, layoutTheme: 'glassy', init() { try { this.compact = localStorage.getItem('darmaltoon.sidebar.compact') === '1'; this.layoutTheme = localStorage.getItem('darmaltoon.layout') === 'classic' ? 'classic' : 'glassy' } catch(e) {} document.documentElement.dataset.layoutTheme = this.layoutTheme }, toggleSidebar() { this.compact = !this.compact; try { localStorage.setItem('darmaltoon.sidebar.compact', this.compact ? '1' : '0') } catch(e) {} }, setLayoutTheme(theme) { this.layoutTheme = theme === 'classic' ? 'classic' : 'glassy'; document.documentElement.dataset.layoutTheme = this.layoutTheme; try { localStorage.setItem('darmaltoon.layout', this.layoutTheme) } catch(e) {} } }">
     <aside id="desktopPharmacySidebar" class="dt-sidebar hidden shrink-0 border-e lg:block" :class="{ 'dt-sidebar-compact': compact }">
         @include('pharmacy.partials.sidebar')
     </aside>
@@ -33,6 +34,10 @@
                 </div>
 
                 <div class="dt-locale flex items-center gap-2 text-xs font-semibold">
+                    <select class="dt-layout-select" x-model="layoutTheme" @change="setLayoutTheme($event.target.value)" aria-label="{{ __('pharmacy.layout') }}" title="{{ __('pharmacy.layout') }}">
+                        <option value="classic">{{ __('pharmacy.layout_classic') }}</option>
+                        <option value="glassy">{{ __('pharmacy.layout_glassy') }}</option>
+                    </select>
                     @foreach (['en' => 'EN', 'fa' => 'دری', 'ps' => 'پښتو'] as $locale => $label)
                         <a href="{{ route('pharmacy.locale.switch', $locale) }}"
                            class="rounded-md px-2.5 py-1.5 {{ app()->getLocale() === $locale ? 'bg-teal-700 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200' }}">{{ $label }}</a>
