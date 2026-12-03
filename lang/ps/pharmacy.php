@@ -7,6 +7,8 @@ return [
     'deployment_target' => 'د خپرولو هدف',
     'low_bandwidth' => 'د کم انټرنېټ حالت',
     'offline_ready' => 'آفلاین-لومړی جوړښت',
+    'theme_dark' => 'تیاره بڼه فعاله کړئ',
+    'theme_light' => 'روښانه بڼه فعاله کړئ',
     'coming_batch' => 'پړاو :batch',
     'login' => [
         'title' => 'درملتون ته ننوتل',
