@@ -7,6 +7,8 @@ return [
     'deployment_target' => 'Deployment target',
     'low_bandwidth' => 'Low-bandwidth mode',
     'offline_ready' => 'Offline-first architecture',
+    'theme_dark' => 'Switch to dark mode',
+    'theme_light' => 'Switch to light mode',
     'coming_batch' => 'Batch :batch',
     'login' => [
         'title' => 'Pharmacy Login',
