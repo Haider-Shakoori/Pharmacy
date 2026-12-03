@@ -1,4 +1,5 @@
 import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
+import 'package:businessos_pharmacy/core/localization/module_strings.dart';
 import 'package:businessos_pharmacy/features/purchasing/data/goods_receipt_draft.dart';
 import 'package:businessos_pharmacy/features/purchasing/data/goods_receipt_draft_store.dart';
 import 'package:businessos_pharmacy/features/purchasing/data/offline_goods_receipt_queue.dart';
@@ -26,6 +27,7 @@ class GoodsReceiptWorksheet extends StatefulWidget {
 }
 
 class _GoodsReceiptWorksheetState extends State<GoodsReceiptWorksheet> {
+  ModuleStrings get strings => ModuleStrings.of(context);
   late final List<_LineInputs> inputs;
   List<String> errors = <String>[];
   bool saving = false;
@@ -84,11 +86,8 @@ class _GoodsReceiptWorksheetState extends State<GoodsReceiptWorksheet> {
                 },
           });
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Receiving draft saved on this device.'),
-          ),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(strings.draftSaved)));
       }
     } catch (error) {
       if (mounted) {
@@ -157,13 +156,8 @@ class _GoodsReceiptWorksheetState extends State<GoodsReceiptWorksheet> {
       await GoodsReceiptDraftStore(widget.database)
           .delete(widget.purchaseOrderId);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Receipt queued offline. Stock is unchanged until server inventory posting.',
-          ),
-        ),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(strings.receiptQueued)));
       Navigator.of(context).pop();
     } catch (error) {
       if (mounted) {
@@ -177,14 +171,15 @@ class _GoodsReceiptWorksheetState extends State<GoodsReceiptWorksheet> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text('Receiving • ${widget.orderNumber}')),
+      appBar: AppBar(
+        title: Text(
+          strings.receiving.replaceAll('{order}', widget.orderNumber),
+        ),
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: <Widget>[
-          const Text(
-            'Save this receipt to the offline sync queue. The server will '
-            'validate it before inventory can be posted.',
-          ),
+          Text(strings.receivingInstructions),
           const SizedBox(height: 12),
           for (final line in inputs)
             Card(
@@ -209,8 +204,8 @@ class _GoodsReceiptWorksheetState extends State<GoodsReceiptWorksheet> {
                       keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),
-                      decoration: const InputDecoration(
-                        labelText: 'Received quantity',
+                      decoration: InputDecoration(
+                        labelText: strings.receivedQuantity,
                       ),
                     ),
                     TextField(
@@ -218,8 +213,8 @@ class _GoodsReceiptWorksheetState extends State<GoodsReceiptWorksheet> {
                       keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),
-                      decoration: const InputDecoration(
-                        labelText: 'Bonus quantity',
+                      decoration: InputDecoration(
+                        labelText: strings.bonusQuantity,
                       ),
                     ),
                     TextField(
@@ -227,18 +222,18 @@ class _GoodsReceiptWorksheetState extends State<GoodsReceiptWorksheet> {
                       keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),
-                      decoration: const InputDecoration(labelText: 'Unit cost'),
+                      decoration: InputDecoration(labelText: strings.unitCost),
                     ),
                     TextField(
                       controller: line.batch,
-                      decoration: const InputDecoration(
-                        labelText: 'Batch number',
+                      decoration: InputDecoration(
+                        labelText: strings.batchNumber,
                       ),
                     ),
                     TextField(
                       controller: line.expiry,
-                      decoration: const InputDecoration(
-                        labelText: 'Expiry date (YYYY-MM-DD)',
+                      decoration: InputDecoration(
+                        labelText: strings.expiryDate,
                       ),
                     ),
                   ],
@@ -257,12 +252,12 @@ class _GoodsReceiptWorksheetState extends State<GoodsReceiptWorksheet> {
           OutlinedButton.icon(
             onPressed: saving ? null : _saveDraft,
             icon: const Icon(Icons.save_outlined),
-            label: const Text('Save draft on device'),
+            label: Text(strings.saveDraftOnDevice),
           ),
           FilledButton.icon(
             onPressed: saving ? null : _queueReceipt,
             icon: const Icon(Icons.save_outlined),
-            label: Text(saving ? 'Saving...' : 'Queue goods receipt'),
+            label: Text(saving ? strings.saving : strings.queueGoodsReceipt),
           ),
         ],
       ),

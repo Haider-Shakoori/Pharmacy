@@ -1,5 +1,7 @@
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/config/app_environment.dart';
+import 'package:businessos_pharmacy/core/localization/app_strings.dart';
+import 'package:businessos_pharmacy/core/localization/module_strings.dart';
 import 'package:businessos_pharmacy/features/medicines/data/medicine_registration_api.dart';
 import 'package:businessos_pharmacy/features/medicines/data/medicine_registration_submission.dart';
 import 'package:businessos_pharmacy/features/medicines/domain/medicine_registration_fields.dart';
@@ -52,7 +54,9 @@ class _MedicineRegistrationDialogState
         controller: controller,
         decoration: InputDecoration(labelText: label),
         validator: (value) {
-          if (value == null || value.trim().isEmpty) return 'Required';
+          if (value == null || value.trim().isEmpty) {
+            return ModuleStrings.of(context).required;
+          }
           if (controller == _units || controller == _reorder) {
             final number = double.tryParse(value.trim());
             if (number == null ||
@@ -60,7 +64,7 @@ class _MedicineRegistrationDialogState
                 (controller == _units && (number <= 0 || number > 99999999)) ||
                 (controller == _reorder &&
                     (number < 0 || number > 999999999))) {
-              return 'Enter a valid number';
+              return ModuleStrings.of(context).enterValidNumber;
             }
           }
           return null;
@@ -70,6 +74,7 @@ class _MedicineRegistrationDialogState
   }
 
   Future<void> _submit() async {
+    final ModuleStrings strings = ModuleStrings.of(context);
     if (_submitting || !_key.currentState!.validate() || !_approved) return;
     final client = http.Client();
     setState(() => _submitting = true);
@@ -98,9 +103,9 @@ class _MedicineRegistrationDialogState
       if (mounted) Navigator.of(context).pop(id);
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Registration failed: $error')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(strings.registrationFailed('$error'))),
+        );
       }
     } finally {
       client.close();
@@ -110,8 +115,10 @@ class _MedicineRegistrationDialogState
 
   @override
   Widget build(BuildContext context) {
+    final ModuleStrings strings = ModuleStrings.of(context);
+    final AppStrings appStrings = AppStrings.of(context);
     return AlertDialog(
-      title: const Text('Register medicine'),
+      title: Text(strings.registerMedicine),
       content: SizedBox(
         width: 440,
         child: SingleChildScrollView(
@@ -120,29 +127,29 @@ class _MedicineRegistrationDialogState
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text('Reviewed: ${widget.handoff.brandName}'),
-                _field('Medicine code', _code),
-                _field('Purchase unit', _purchase),
-                _field('Sale unit', _sale),
-                _field('Units per purchase unit', _units),
-                _field('Reorder level', _reorder),
+                Text(strings.reviewedMedicine(widget.handoff.brandName)),
+                _field(strings.medicineCode, _code),
+                _field(strings.purchaseUnit, _purchase),
+                _field(strings.saleUnit, _sale),
+                _field(strings.unitsPerPurchaseUnit, _units),
+                _field(strings.reorderLevel, _reorder),
                 SwitchListTile(
-                  title: const Text('Prescription required'),
+                  title: Text(strings.prescriptionRequired),
                   value: _prescription,
                   onChanged: (value) => setState(() => _prescription = value),
                 ),
                 SwitchListTile(
-                  title: const Text('Batch tracking'),
+                  title: Text(strings.batchTracking),
                   value: _batch,
                   onChanged: (value) => setState(() => _batch = value),
                 ),
                 SwitchListTile(
-                  title: const Text('Expiry tracking'),
+                  title: Text(strings.expiryTracking),
                   value: _expiry,
                   onChanged: (value) => setState(() => _expiry = value),
                 ),
                 CheckboxListTile(
-                  title: const Text('I approve this medicine registration'),
+                  title: Text(strings.approveMedicineRegistration),
                   value: _approved,
                   onChanged: (value) =>
                       setState(() => _approved = value ?? false),
@@ -155,11 +162,11 @@ class _MedicineRegistrationDialogState
       actions: [
         TextButton(
           onPressed: _submitting ? null : () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(strings.cancel),
         ),
         FilledButton(
           onPressed: _submitting || !_approved ? null : _submit,
-          child: Text(_submitting ? 'Registering…' : 'Register'),
+          child: Text(_submitting ? appStrings.registering : strings.register),
         ),
       ],
     );

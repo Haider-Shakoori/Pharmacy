@@ -15,6 +15,8 @@ class ScannerStrings {
     );
   }
 
+  static ScannerStrings forLocale(AppLocale locale) => ScannerStrings._(locale);
+
   String _t(String key) {
     return _table[locale]?[key] ?? _table[AppLocale.english]![key] ?? key;
   }

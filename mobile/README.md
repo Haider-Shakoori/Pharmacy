@@ -5,8 +5,12 @@ This directory contains the offline-first Flutter client for Darmaltoon Pharmacy
 ## Current implementation and verification
 
 - Material 3 application with English, Dari and Pashto localization and RTL support.
+- Blue Darmaltoon visual system with KPI dashboard, alert strips, offline POS status,
+  inventory urgency indicators, and localized medicine-registration review UI.
 - Encrypted device configuration and Local / Cloud / Automatic endpoint selection.
 - Drift/SQLite offline storage, device registration, offline POS and sync components.
+- Local-only OCR accepts multiple local label images and always produces a pharmacist-review
+  draft; it never uploads images or falls back to cloud OCR automatically.
 - Purchasing screens include a local receiving worksheet, persisted drafts and an offline goods-receipt outbox.
 - Goods receipts are **not inventory postings**: stock must remain unchanged until an authenticated, idempotent server operation validates and posts the receipt.
 - The goods-receipt validator requires at least one **positive received quantity**; a bonus-only receipt is currently rejected. Do not treat bonus-only receipt support as implemented.

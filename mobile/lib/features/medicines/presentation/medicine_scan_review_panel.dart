@@ -1,3 +1,4 @@
+import 'package:businessos_pharmacy/core/localization/module_strings.dart';
 import 'package:businessos_pharmacy/features/medicines/domain/medicine_scan_review.dart';
 import 'package:businessos_pharmacy/features/medicines/domain/offline_medicine_text_parser.dart';
 import 'package:flutter/material.dart';
@@ -52,47 +53,48 @@ class _MedicineScanReviewPanelState extends State<MedicineScanReviewPanel> {
 
   @override
   Widget build(BuildContext context) {
+    final ModuleStrings strings = ModuleStrings.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Text('Review scanned medicine details'),
+        Text(strings.reviewScannedDetails),
         const SizedBox(height: 8),
         TextField(
           controller: _brand,
-          decoration: const InputDecoration(labelText: 'Brand name *'),
+          decoration: InputDecoration(labelText: strings.brandNameRequired),
         ),
         TextField(
           controller: _generic,
-          decoration: const InputDecoration(labelText: 'Generic name'),
+          decoration: InputDecoration(labelText: strings.genericName),
         ),
         TextField(
           controller: _strength,
-          decoration: const InputDecoration(labelText: 'Strength'),
+          decoration: InputDecoration(labelText: strings.strength),
         ),
         TextField(
           controller: _dosage,
-          decoration: const InputDecoration(labelText: 'Dosage form'),
+          decoration: InputDecoration(labelText: strings.dosageForm),
         ),
         TextField(
           controller: _barcode,
-          decoration: const InputDecoration(labelText: 'Barcode'),
+          decoration: InputDecoration(labelText: strings.barcode),
         ),
         if (widget.draft.batchNumber != null || widget.draft.expiresAt != null)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
             child: Text(
-              'Batch and expiry belong to stock receiving, not medicine registration.',
+              strings.batchExpiryReceivingNote,
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
         ExpansionTile(
-          title: const Text('Recognized source text'),
+          title: Text(strings.recognizedSourceText),
           children: [SelectableText(widget.draft.sourceText)],
         ),
         CheckboxListTile(
           value: _confirmed,
           onChanged: (value) => setState(() => _confirmed = value ?? false),
-          title: const Text('I have checked the medicine label and details'),
+          title: Text(strings.confirmLabelDetails),
         ),
         FilledButton(
           onPressed: !_confirmed || _brand.text.trim().isEmpty
@@ -109,7 +111,7 @@ class _MedicineScanReviewPanelState extends State<MedicineScanReviewPanel> {
                   );
                   widget.onConfirmed(reviewed);
                 },
-          child: const Text('Use reviewed details'),
+          child: Text(strings.useReviewedDetails),
         ),
       ],
     );

@@ -164,6 +164,21 @@ class AppStrings {
   String get registeredDevice => _value('registeredDevice');
   String get unregisterDevice => _value('unregisterDevice');
   String get registrationRequired => _value('registrationRequired');
+  String get trialIntro => _value('trialIntro');
+  String get pharmacyCode => _value('pharmacyCode');
+  String get startTrial => _value('startTrial');
+  String get notRegistered => _value('notRegistered');
+  String get registerPharmacy => _value('registerPharmacy');
+  String get alreadyLicensed => _value('alreadyLicensed');
+  String get saveRegistrationFailed => _value('saveRegistrationFailed');
+  String get accessExpires => _value('accessExpires');
+  String get offlineLeaseExpires => _value('offlineLeaseExpires');
+  String get offlineTransactionsUnavailable =>
+      _value('offlineTransactionsUnavailable');
+  String get onlineSessionExpired => _value('onlineSessionExpired');
+  String get pharmacyCodeHint => _value('pharmacyCodeHint');
+  String get registrationOpenFailed => _value('registrationOpenFailed');
+  String get licensingNotConfigured => _value('licensingNotConfigured');
   String get noServerConfigured => _value('noServerConfigured');
   String get posSearch => _value('posSearch');
   String get posSearchHint => _value('posSearchHint');
@@ -287,7 +302,7 @@ class AppStrings {
       'purchases': 'Purchases',
       'alerts': 'Alerts',
       'settings': 'Settings',
-      'appName': 'BusinessOS Pharmacy',
+      'appName': 'Darmaltoon Pharmacy',
       'foundation': 'Offline-ready mobile foundation',
       'foundationBody': 'The local database, offline POS and synchronization engine are enabled in the next mobile batches.',
       'pos': 'POS',
@@ -351,6 +366,24 @@ class AppStrings {
       'registeredDevice': 'Registered device',
       'unregisterDevice': 'Change pharmacy / unregister',
       'registrationRequired': 'Device registration is required before transactional POS is enabled.',
+      'trialIntro':
+          'Already have a Darmaltoon pharmacy? Start your 7-day trial.',
+      'pharmacyCode': 'Pharmacy code',
+      'startTrial': 'Start 7-Day Trial',
+      'notRegistered': 'Not registered? Register your pharmacy',
+      'registerPharmacy': 'Open Darmaltoon registration',
+      'alreadyLicensed':
+          'Already licensed? Register this device with your license key.',
+      'saveRegistrationFailed':
+          'Unable to save registration. Please try again.',
+      'accessExpires': 'Access expires: ',
+      'offlineLeaseExpires': 'Offline lease expires: ',
+      'offlineTransactionsUnavailable': 'Offline transactions are unavailable until the lease is renewed. Connect to the pharmacy server and synchronize.',
+      'onlineSessionExpired': 'The online session has expired. Connect to the pharmacy server and synchronize to renew it.',
+      'pharmacyCodeHint': 'e.g. kabul-central',
+      'registrationOpenFailed': 'Unable to open Darmaltoon registration page.',
+      'licensingNotConfigured':
+          'The Darmaltoon licensing server is not configured.',
       'noServerConfigured':
           'No reachable server is configured for the selected connection mode.',
       'posSearch': 'Search medicine',
@@ -451,7 +484,7 @@ class AppStrings {
       'purchases': 'خریدها',
       'alerts': 'هشدارها',
       'settings': 'تنظیمات',
-      'appName': 'فارمسی BusinessOS',
+      'appName': 'فارمسی Darmaltoon',
       'foundation': 'بنیاد موبایل آماده برای کار آفلاین',
       'foundationBody': 'دیتابیس محلی، فروش آفلاین و سیستم همگام‌سازی در مراحل بعدی موبایل فعال می‌شوند.',
       'pos': 'فروش',
@@ -517,6 +550,20 @@ class AppStrings {
       'unregisterDevice': 'تغییر فارمسی / لغو ثبت',
       'registrationRequired':
           'پیش از فعال‌شدن فروش تراکنشی، ثبت دستگاه الزامی است.',
+      'trialIntro': 'فارمسی Darmaltoon دارید؟ آزمایش ۷ روزه را آغاز کنید.',
+      'pharmacyCode': 'کد فارمسی',
+      'startTrial': 'آغاز آزمایش ۷ روزه',
+      'notRegistered': 'ثبت نشده‌اید؟ فارمسی خود را ثبت کنید',
+      'registerPharmacy': 'بازکردن ثبت‌نام Darmaltoon',
+      'alreadyLicensed': 'جواز دارید؟ این دستگاه را با کلید جواز ثبت کنید.',
+      'saveRegistrationFailed': 'ثبت ذخیره نشد. لطفاً دوباره تلاش کنید.',
+      'accessExpires': 'دسترسی ختم می‌شود: ',
+      'offlineLeaseExpires': 'جواز آفلاین ختم می‌شود: ',
+      'offlineTransactionsUnavailable': 'تا تمدید جواز، معاملات آفلاین در دسترس نیست. برای تمدید به سرور فارمسی وصل و همگام‌سازی کنید.',
+      'onlineSessionExpired': 'جلسه آنلاین ختم شده است. برای تمدید به سرور فارمسی وصل و همگام‌سازی کنید.',
+      'pharmacyCodeHint': 'مثلاً kabul-central',
+      'registrationOpenFailed': 'صفحه ثبت‌نام Darmaltoon باز نشد.',
+      'licensingNotConfigured': 'سرور جواز Darmaltoon تنظیم نشده است.',
       'noServerConfigured':
           'برای حالت اتصال انتخاب‌شده هیچ سرور قابل دسترس تنظیم نشده است.',
       'posSearch': 'جستجوی دوا',
@@ -616,7 +663,7 @@ class AppStrings {
       'purchases': 'پېرودنې',
       'alerts': 'خبرتیاوې',
       'settings': 'تنظیمات',
-      'appName': 'BusinessOS فارمسي',
+      'appName': 'Darmaltoon فارمسي',
       'foundation': 'د آفلاین کار لپاره چمتو موبایل بنسټ',
       'foundationBody': 'ځايي ډیټابیس، آفلاین پلور او همغږي په راتلونکو موبایل پړاوونو کې فعالېږي.',
       'pos': 'پلور',
@@ -682,6 +729,20 @@ class AppStrings {
       'unregisterDevice': 'فارمسي بدلول / ثبت لغوه کول',
       'registrationRequired':
           'د معاملاتي پلور له فعالېدو مخکې د وسیلې ثبت اړین دی.',
+      'trialIntro': 'Darmaltoon فارمسي لرئ؟ خپله ۷ ورځنۍ آزموینه پیل کړئ.',
+      'pharmacyCode': 'د فارمسي کوډ',
+      'startTrial': '۷ ورځنۍ آزموینه پیل کړئ',
+      'notRegistered': 'ثبت نه یاست؟ خپله فارمسي ثبت کړئ',
+      'registerPharmacy': 'د Darmaltoon ثبت پرانیزئ',
+      'alreadyLicensed': 'جواز لرئ؟ دا وسیله د جواز له کیلي سره ثبت کړئ.',
+      'saveRegistrationFailed': 'ثبت خوندي نه شو. مهرباني وکړئ بیا هڅه وکړئ.',
+      'accessExpires': 'د لاسرسي پای: ',
+      'offlineLeaseExpires': 'د آفلاین جواز پای: ',
+      'offlineTransactionsUnavailable': 'تر څو چې جواز نوي شي، آفلاین معاملې شتون نه لري. د نوي کولو لپاره د فارمسي له سرور سره ونښلئ او همغږي وکړئ.',
+      'onlineSessionExpired': 'آنلاین ناسته پای ته رسېدلې. د نوي کولو لپاره د فارمسي له سرور سره ونښلئ او همغږي وکړئ.',
+      'pharmacyCodeHint': 'لکه kabul-central',
+      'registrationOpenFailed': 'د Darmaltoon ثبت پاڼه پرانیستل نشوه.',
+      'licensingNotConfigured': 'د Darmaltoon د جواز سرور نه دی تنظیم شوی.',
       'noServerConfigured':
           'د ټاکل شوي نښلون حالت لپاره د لاسرسي وړ سرور نه دی تنظیم شوی.',
       'posSearch': 'د درملو لټون',

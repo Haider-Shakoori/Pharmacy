@@ -45,6 +45,7 @@ void main() {
         expect(request.method, 'POST');
         expect(request.url.path, '/api/v1/mobile/medicines/duplicate-check');
         expect(request.headers['Authorization'], 'Bearer token');
+        expect(request.headers['Content-Type'], 'application/json');
         expect(jsonDecode(request.body), {
           'brand_name': 'Example',
           'barcode': '12345678',

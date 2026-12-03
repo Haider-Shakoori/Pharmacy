@@ -15,11 +15,21 @@ void main() {
   test('cloud mode requires HTTPS', () {
     expect(
       () => ServerEndpoint.fromInput(
-        'http://demo.pharmacy.businessos.af',
+        'http://192.168.1.20',
         ServerEndpointKind.cloud,
       ),
       throwsFormatException,
     );
+  });
+
+  test('canonical Darmaltoon cloud endpoint is accepted', () {
+    final ServerEndpoint endpoint = ServerEndpoint.fromInput(
+      'https://darmaltoon.com',
+      ServerEndpointKind.cloud,
+    );
+
+    expect(endpoint.uri.scheme, 'https');
+    expect(endpoint.uri.host, 'darmaltoon.com');
   });
 
   test('public HTTP host is rejected in local mode', () {

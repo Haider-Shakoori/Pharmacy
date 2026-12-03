@@ -359,15 +359,15 @@ class _AppShellState extends ConsumerState<AppShell> {
                                       await Clipboard.setData(
                                         ClipboardData(
                                           text: [
-                                            'Brand: ${handoff.brandName}',
+                                            '${s.clipboardBrand}: ${handoff.brandName}',
                                             if (handoff.genericName != null)
-                                              'Generic: ${handoff.genericName}',
+                                              '${s.clipboardGeneric}: ${handoff.genericName}',
                                             if (handoff.strength != null)
-                                              'Strength: ${handoff.strength}',
+                                              '${s.clipboardStrength}: ${handoff.strength}',
                                             if (handoff.dosageForm != null)
-                                              'Form: ${handoff.dosageForm}',
+                                              '${s.clipboardForm}: ${handoff.dosageForm}',
                                             if (handoff.barcode != null)
-                                              'Barcode: ${handoff.barcode}',
+                                              '${s.clipboardBarcode}: ${handoff.barcode}',
                                           ].join('\\n'),
                                         ),
                                       );
@@ -406,13 +406,13 @@ class _AppShellState extends ConsumerState<AppShell> {
                         subtitle: Text(
                           [
                             if (_reviewedScan!.genericName != null)
-                              'Generic: ${_reviewedScan!.genericName}',
+                              '${s.clipboardGeneric}: ${_reviewedScan!.genericName}',
                             if (_reviewedScan!.strength != null)
-                              'Strength: ${_reviewedScan!.strength}',
+                              '${s.clipboardStrength}: ${_reviewedScan!.strength}',
                             if (_reviewedScan!.dosageForm != null)
-                              'Form: ${_reviewedScan!.dosageForm}',
+                              '${s.clipboardForm}: ${_reviewedScan!.dosageForm}',
                             if (_reviewedScan!.barcode != null)
-                              'Barcode: ${_reviewedScan!.barcode}',
+                              '${s.clipboardBarcode}: ${_reviewedScan!.barcode}',
                             s.reviewedDraftOnly,
                           ].join('\n'),
                         ),
@@ -426,15 +426,15 @@ class _AppShellState extends ConsumerState<AppShell> {
                                 final draft = _reviewedScan;
                                 if (draft == null) return;
                                 final fields = [
-                                  'Brand: ${draft.brandName}',
+                                  '${s.clipboardBrand}: ${draft.brandName}',
                                   if (draft.genericName != null)
-                                    'Generic: ${draft.genericName}',
+                                    '${s.clipboardGeneric}: ${draft.genericName}',
                                   if (draft.strength != null)
-                                    'Strength: ${draft.strength}',
+                                    '${s.clipboardStrength}: ${draft.strength}',
                                   if (draft.dosageForm != null)
-                                    'Form: ${draft.dosageForm}',
+                                    '${s.clipboardForm}: ${draft.dosageForm}',
                                   if (draft.barcode != null)
-                                    'Barcode: ${draft.barcode}',
+                                    '${s.clipboardBarcode}: ${draft.barcode}',
                                 ];
                                 await Clipboard.setData(
                                   ClipboardData(text: fields.join('\n')),

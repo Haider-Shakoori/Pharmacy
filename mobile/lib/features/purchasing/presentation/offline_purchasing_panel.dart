@@ -4,6 +4,7 @@ import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
 import 'package:businessos_pharmacy/core/database/database_providers.dart';
 import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
+import 'package:businessos_pharmacy/core/localization/module_strings.dart';
 import 'package:businessos_pharmacy/features/purchasing/data/purchase_receiving_summary.dart';
 import 'package:businessos_pharmacy/features/purchasing/presentation/goods_receipt_worksheet.dart';
 import 'package:drift/drift.dart' hide Column;
@@ -17,19 +18,18 @@ class OfflinePurchasingPanel extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final ModuleStrings strings = ModuleStrings.of(context);
     final registration = ref.watch(mobileRegistrationProvider);
     return registration.when(
       loading: () => const Center(child: CircularProgressIndicator()),
-      error: (error, _) => Text('Registration error: $error'),
+      error: (error, _) => Text('${strings.registerToViewPurchasing}: $error'),
       data: (MobileRegistration? user) {
         if (user == null) {
-          return const Text('Register this device to view purchasing records.');
+          return Text(strings.registerToViewPurchasing);
         }
         if (!user.permissions.contains('purchases.manage') &&
             !user.permissions.contains('inventory.manage')) {
-          return const Text(
-            'Purchasing access is not permitted for this user.',
-          );
+          return Text(strings.purchasingNotPermitted);
         }
         return ref
             .watch(pharmacyDatabaseProvider)
@@ -293,20 +293,22 @@ class _PurchasingBrowserState extends State<_PurchasingBrowser> {
 
   @override
   Widget build(BuildContext context) {
+    final ModuleStrings strings = ModuleStrings.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Text('Purchasing', style: Theme.of(context).textTheme.headlineSmall),
-        const SizedBox(height: 6),
-        const Text(
-          'Synced orders and suppliers are read-only. Receipts can be queued offline; stock updates after server synchronization.',
+        Text(
+          strings.purchasing,
+          style: Theme.of(context).textTheme.headlineSmall,
         ),
+        const SizedBox(height: 6),
+        Text(strings.purchasingSubtitle),
         Align(
           alignment: Alignment.centerRight,
           child: TextButton.icon(
             onPressed: () => setState(_refresh),
             icon: const Icon(Icons.refresh),
-            label: const Text('Refresh purchasing data'),
+            label: Text(strings.refreshPurchasing),
           ),
         ),
         if (_orders)
@@ -369,15 +371,15 @@ class _PurchasingBrowserState extends State<_PurchasingBrowser> {
           ),
         const SizedBox(height: 12),
         SegmentedButton<bool>(
-          segments: const <ButtonSegment<bool>>[
+          segments: <ButtonSegment<bool>>[
             ButtonSegment(
               value: false,
-              label: Text('Suppliers'),
+              label: Text(strings.suppliers),
               icon: Icon(Icons.local_shipping_outlined),
             ),
             ButtonSegment(
               value: true,
-              label: Text('Orders'),
+              label: Text(strings.orders),
               icon: Icon(Icons.receipt_long_outlined),
             ),
           ],
@@ -389,9 +391,7 @@ class _PurchasingBrowserState extends State<_PurchasingBrowser> {
           controller: _search,
           decoration: InputDecoration(
             prefixIcon: const Icon(Icons.search),
-            hintText: _orders
-                ? 'Search order or supplier'
-                : 'Search supplier, code or phone',
+            hintText: _orders ? strings.searchOrder : strings.searchSupplier,
             border: const OutlineInputBorder(),
           ),
           onChanged: (_) => _change(),

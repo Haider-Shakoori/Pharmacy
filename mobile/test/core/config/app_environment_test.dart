@@ -10,11 +10,19 @@ void main() {
       expect(environment.isApiConfigured, isFalse);
     });
 
-    test('requires https for non-local endpoints', () {
+    test('accepts the canonical Darmaltoon HTTPS endpoint', () {
+      final AppEnvironment environment = AppEnvironment.fromValues(
+        apiBaseUrl: 'https://demo.darmaltoon.com',
+      );
+
+      expect(environment.apiBaseUri?.scheme, 'https');
+      expect(environment.apiBaseUri?.host, 'demo.darmaltoon.com');
+      expect(environment.isApiConfigured, isTrue);
+    });
+
+    test('rejects public HTTP endpoints', () {
       expect(
-        () => AppEnvironment.fromValues(
-          apiBaseUrl: 'http://demo.pharmacy.businessos.af',
-        ),
+        () => AppEnvironment.fromValues(apiBaseUrl: 'http://example.com'),
         throwsFormatException,
       );
     });

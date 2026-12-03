@@ -171,17 +171,17 @@ class MobileRegistrationClient {
       rethrow;
     } on TimeoutException {
       throw const MobileRegistrationException(
-        'The BusinessOS licensing server did not respond in time.',
+        'The Darmaltoon licensing server did not respond in time.',
         retryable: true,
       );
     } on FormatException {
       throw const MobileRegistrationException(
-        'The BusinessOS licensing server returned an invalid response.',
+        'The Darmaltoon licensing server returned an invalid response.',
         retryable: true,
       );
     } on Object {
       throw const MobileRegistrationException(
-        'The BusinessOS licensing server could not be reached.',
+        'The Darmaltoon licensing server could not be reached.',
         retryable: true,
       );
     }

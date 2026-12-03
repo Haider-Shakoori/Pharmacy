@@ -4,7 +4,16 @@ Development changes are kept on the feature branch until the final review. Do no
 
 ## Development integration gates (before physical-device testing)
 
-The feature branch has passed all five automated GitHub workflows at commit `8edeaeb2`. These gates still need explicit integration evidence; do not mark them complete from CI alone.
+### Implemented development scope
+
+- Dashboard visual hierarchy, low-stock/expiry alerts, POS offline status, and inventory status chips are implemented.
+- English, Dari, and Pashto strings cover registration, scanner, OCR review, medicine registration, and pharmacist handoff flows.
+- OCR is local-only, supports multiple local label images, rejects remote paths, and requires pharmacist confirmation before registration.
+- Laravel mobile registration, trial registration, duplicate-check, and medicine-create contracts are covered by client tests and source compatibility audits.
+
+These items are implementation status only; they do not replace physical-device or end-to-end acceptance evidence.
+
+CI results are commit-specific and must be checked on the exact commit under review. These gates still need explicit integration evidence; do not mark them complete from CI alone.
 
 - [ ] **Goods receiving:** Enqueue a receipt offline, replay the same idempotency key twice, confirm one server receipt and accepted acknowledgments, and confirm stock does not change before separate authorized inventory posting. Test over-receiving and permissions.
 - [ ] **Offline POS:** Verify offline sale creation, batch/expiry stock allocation, duplicate push replay, and balanced payments across disconnect/reconnect.
@@ -34,6 +43,31 @@ Provide the following environment variables through a protected CI environment o
 - `DARMALTOON_ANDROID_KEY_PASSWORD`
 
 Do not commit a keystore or signing passwords. Without all four variables, the Android release signing configuration is intentionally omitted. Never distribute an unsigned or debug-signed release.
+
+## Reproducible unsigned Android verification build
+
+The Flutter version and package constraints are defined by `mobile/pubspec.yaml`
+and the repository workflow files. From the repository root, use a clean CI or
+local checkout and run:
+
+```powershell
+Set-Location mobile
+flutter --version
+flutter pub get
+dart run build_runner build --delete-conflicting-outputs
+flutter analyze
+flutter test
+flutter build apk --release --no-tree-shake-icons
+```
+
+The current app version is `0.1.0+1`; Flutter passes its version name and code
+to Android `versionName` and `versionCode`. With no signing environment
+variables, Gradle intentionally leaves the release APK unsigned. The expected
+verification output is:
+`mobile/build/app/outputs/flutter-apk/app-release.apk`.
+
+This output is for local/CI verification only. Do not upload or distribute it,
+and do not commit the generated `build/`, `.dart_tool/`, APK, or signing files.
 
 ## iOS signing (only when release is approved)
 

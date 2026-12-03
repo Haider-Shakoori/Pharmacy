@@ -511,7 +511,36 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    Icon(
+                      Icons.point_of_sale_rounded,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        strings.pos,
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                    Chip(
+                      avatar: Icon(
+                        Icons.cloud_off_rounded,
+                        size: 16,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                      label: Text(strings.syncPending),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(strings.posBody),
+                const SizedBox(height: 14),
                 TextField(
                   controller: _searchController,
                   decoration: InputDecoration(

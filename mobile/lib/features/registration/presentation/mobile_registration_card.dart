@@ -2,6 +2,7 @@ import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_client.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
 import 'package:businessos_pharmacy/core/config/app_environment.dart';
+import 'package:businessos_pharmacy/core/config/darmaltoon_links.dart';
 import 'package:businessos_pharmacy/core/database/database_providers.dart';
 import 'package:businessos_pharmacy/core/device/device_identity.dart';
 import 'package:businessos_pharmacy/core/device/device_identity_service.dart';
@@ -137,12 +138,14 @@ class _MobileRegistrationCardState
       }
       setState(() {
         _registering = false;
-        _error = 'Unable to save registration. Please try again.';
+        _error = strings.saveRegistrationFailed;
       });
     }
   }
 
   Future<void> _startTrial() async {
+    final AppStrings strings = AppStrings.of(context);
+
     setState(() {
       _registering = true;
       _error = null;
@@ -158,9 +161,7 @@ class _MobileRegistrationCardState
       final ConnectionProfile profile = await profileRepository.load();
       final Uri? apiBaseUri = AppEnvironment.current.apiBaseUri;
       if (apiBaseUri == null) {
-        throw const MobileRegistrationException(
-          'The Darmaltoon licensing server is not configured.',
-        );
+        throw MobileRegistrationException(strings.licensingNotConfigured);
       }
       final ServerEndpoint licensingEndpoint = ServerEndpoint.fromUri(
         apiBaseUri,
@@ -223,7 +224,7 @@ class _MobileRegistrationCardState
       }
       setState(() {
         _registering = false;
-        _error = 'Unable to save registration. Please try again.';
+        _error = strings.saveRegistrationFailed;
       });
     }
   }
@@ -316,11 +317,11 @@ class _MobileRegistrationCardState
                   Text('${current.userName} • ${current.userEmail}'),
                   const SizedBox(height: 8),
                   Text(
-                    'Access expires: ${current.accessExpiresAt.toLocal()}',
+                    '${strings.accessExpires}${current.accessExpiresAt.toLocal()}',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                   Text(
-                    'Offline lease expires: ${current.leaseExpiresAt.toLocal()}',
+                    '${strings.offlineLeaseExpires}${current.leaseExpiresAt.toLocal()}',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                   if (current.accessExpired ||
@@ -328,8 +329,8 @@ class _MobileRegistrationCardState
                     const SizedBox(height: 8),
                     Text(
                       current.leaseExpired
-                          ? 'Offline transactions are unavailable until the lease is renewed. Connect to the pharmacy server and synchronize.'
-                          : 'The online session has expired. Connect to the pharmacy server and synchronize to renew it.',
+                          ? strings.offlineTransactionsUnavailable
+                          : strings.onlineSessionExpired,
                       style: TextStyle(
                         color: Theme.of(context).colorScheme.error,
                       ),
@@ -362,7 +363,7 @@ class _MobileRegistrationCardState
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  'Already have a Darmaltoon pharmacy? Start your 7-day trial.',
+                  strings.trialIntro,
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
                 const SizedBox(height: 12),
@@ -370,9 +371,9 @@ class _MobileRegistrationCardState
                   controller: _pharmacyCodeController,
                   autocorrect: false,
                   enableSuggestions: false,
-                  decoration: const InputDecoration(
-                    labelText: 'Pharmacy code',
-                    hintText: 'e.g. kabul-central',
+                  decoration: InputDecoration(
+                    labelText: strings.pharmacyCode,
+                    hintText: strings.pharmacyCodeHint,
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -406,14 +407,14 @@ class _MobileRegistrationCardState
                   onPressed: _registering ? null : _startTrial,
                   icon: const Icon(Icons.schedule_rounded),
                   label: Text(
-                    _registering ? strings.registering : 'Start 7-Day Trial',
+                    _registering ? strings.registering : strings.startTrial,
                   ),
                 ),
                 const SizedBox(height: 12),
                 TextButton.icon(
                   onPressed: () async {
                     final Uri url = Uri.parse(
-                      'https://darmaltoon.com/demo.html?lang=en&request=trial',
+                      DarmaltoonLinks.trialRegistration,
                     );
                     final bool opened = await launchUrl(
                       url,
@@ -422,22 +423,18 @@ class _MobileRegistrationCardState
                     if (!mounted) return;
                     if (!opened) {
                       ScaffoldMessenger.of(this.context).showSnackBar(
-                        const SnackBar(
-                          content: Text(
-                            'Unable to open Darmaltoon registration page.',
-                          ),
-                        ),
+                        SnackBar(content: Text(strings.registrationOpenFailed)),
                       );
                     }
                   },
                   icon: const Icon(Icons.open_in_browser_rounded),
-                  label: const Text('Not registered? Register your pharmacy'),
+                  label: Text(strings.notRegistered),
                 ),
                 const SizedBox(height: 20),
                 const Divider(),
                 const SizedBox(height: 12),
                 Text(
-                  'Already licensed? Register this device with your license key.',
+                  strings.alreadyLicensed,
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
                 const SizedBox(height: 12),

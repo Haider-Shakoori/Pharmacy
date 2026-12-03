@@ -1,6 +1,7 @@
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
 import 'package:businessos_pharmacy/core/database/database_providers.dart';
 import 'package:businessos_pharmacy/core/localization/module_strings.dart';
+import 'package:businessos_pharmacy/core/theme/app_theme.dart';
 import 'package:businessos_pharmacy/features/catalog/data/offline_catalog_browser.dart';
 import 'package:businessos_pharmacy/features/reports/data/offline_sales_summary.dart';
 import 'package:flutter/material.dart';
@@ -128,15 +129,15 @@ class _HomeDashboardState extends ConsumerState<HomeDashboard> {
               label: s.salesToday,
               value: '${summary.total.compact} AFN',
               icon: Icons.payments_outlined,
-              color: const Color(0xFF1E9E5A),
+              color: AppColors.success,
               background: const Color(0xFFDAF5E6),
             ),
             _KpiTile(
               label: s.invoices,
               value: '${summary.salesCount}',
               icon: Icons.receipt_long_outlined,
-              color: const Color(0xFF1557C0),
-              background: const Color(0xFFDDEAFF),
+              color: AppColors.primary,
+              background: AppColors.primaryContainer,
             ),
             _KpiTile(
               label: s.lowStock,
@@ -168,6 +169,28 @@ class _HomeDashboardState extends ConsumerState<HomeDashboard> {
             ),
           ],
         ),
+        if (overview.outOfStock > 0) ...<Widget>[
+          const SizedBox(height: 10),
+          _DashboardAlert(
+            icon: Icons.inventory_2_outlined,
+            label: s.lowStock,
+            value: '${overview.outOfStock}',
+            color: AppColors.warning,
+            background: const Color(0xFFFFE9D6),
+            onTap: () => widget.onNavigate(2, null),
+          ),
+        ],
+        if (overview.expiringBatches > 0) ...<Widget>[
+          const SizedBox(height: 8),
+          _DashboardAlert(
+            icon: Icons.event_busy_outlined,
+            label: s.expiringSoon,
+            value: '${overview.expiringBatches}',
+            color: AppColors.danger,
+            background: const Color(0xFFFDE4E4),
+            onTap: () => widget.onNavigate(2, null),
+          ),
+        ],
         const SizedBox(height: 12),
         Card(
           child: Padding(
@@ -276,7 +299,7 @@ class _HomeDashboardState extends ConsumerState<HomeDashboard> {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: <Widget>[
-                    Icon(link.icon, color: const Color(0xFF1557C0)),
+                    Icon(link.icon, color: AppColors.primary),
                     const SizedBox(height: 6),
                     Text(
                       link.label,
@@ -334,7 +357,7 @@ class _SalesBars extends StatelessWidget {
                       decoration: BoxDecoration(
                         color: day.count == 0
                             ? const Color(0xFFD5DCE8)
-                            : const Color(0xFF1557C0),
+                            : AppColors.primary,
                         borderRadius: BorderRadius.circular(6),
                       ),
                     ),
@@ -409,6 +432,57 @@ class _KpiTile extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _DashboardAlert extends StatelessWidget {
+  const _DashboardAlert({
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.color,
+    required this.background,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final String value;
+  final Color color;
+  final Color background;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: background,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          child: Row(
+            children: <Widget>[
+              Icon(icon, color: color, size: 20),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  label,
+                  style: TextStyle(color: color, fontWeight: FontWeight.w700),
+                ),
+              ),
+              Text(
+                value,
+                style: TextStyle(color: color, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(width: 4),
+              Icon(Icons.chevron_right_rounded, color: color),
+            ],
+          ),
+        ),
       ),
     );
   }

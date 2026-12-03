@@ -3,6 +3,7 @@ import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart
 import 'package:businessos_pharmacy/core/database/database_providers.dart';
 import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
 import 'package:businessos_pharmacy/core/localization/module_strings.dart';
+import 'package:businessos_pharmacy/core/theme/app_theme.dart';
 import 'package:businessos_pharmacy/features/catalog/data/offline_catalog_browser.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -365,9 +366,25 @@ class _StockBodyState extends State<_StockBody> {
                       ],
                     ),
                   ),
-                  const Icon(
-                    Icons.chevron_right_rounded,
-                    color: Colors.blueGrey,
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: <Widget>[
+                      const Icon(
+                        Icons.chevron_right_rounded,
+                        color: Colors.blueGrey,
+                      ),
+                      const SizedBox(height: 4),
+                      _StockStatusChip(
+                        label: item.available.isZero ? s.lowStock : s.stock,
+                        color: item.available.isZero
+                            ? AppColors.warning
+                            : AppColors.success,
+                        background: item.available.isZero
+                            ? const Color(0xFFFFE9D6)
+                            : const Color(0xFFE1F5EA),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -457,6 +474,37 @@ class _BatchRow {
   const _BatchRow({required this.medicine, required this.batch});
   final StockMedicineSnapshot medicine;
   final StockBatchSnapshot batch;
+}
+
+class _StockStatusChip extends StatelessWidget {
+  const _StockStatusChip({
+    required this.label,
+    required this.color,
+    required this.background,
+  });
+
+  final String label;
+  final Color color;
+  final Color background;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: color,
+          fontSize: 11,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    );
+  }
 }
 
 String _formatDate(DateTime? value) {

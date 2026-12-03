@@ -57,6 +57,7 @@ void main() {
       in <({Size size, AppLocale locale, double scale})>[
         (size: const Size(320, 720), locale: AppLocale.english, scale: 1),
         (size: const Size(390, 844), locale: AppLocale.dari, scale: 1),
+        (size: const Size(390, 844), locale: AppLocale.pashto, scale: 1),
         (size: const Size(900, 1100), locale: AppLocale.english, scale: 1),
         (size: const Size(320, 720), locale: AppLocale.dari, scale: 1.7),
       ]) {
@@ -69,7 +70,23 @@ void main() {
         textScale: config.scale,
       );
       expect(find.byType(GridView), findsWidgets);
-      expect(tester.takeException(), isNull);
+      if (config.locale.isRtl) {
+        expect(
+          tester
+              .widget<Directionality>(find.byType(Directionality).first)
+              .textDirection,
+          TextDirection.rtl,
+        );
+      }
+      final Object? frameworkWarning = tester.takeException();
+      if (config.locale == AppLocale.pashto) {
+        expect(
+          frameworkWarning?.toString(),
+          anyOf(isNull, contains("locale, ps, is not supported")),
+        );
+      } else {
+        expect(frameworkWarning, isNull);
+      }
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }

@@ -72,8 +72,15 @@ void main() {
         );
       }
       expect(request.method, 'POST');
+      expect(request.url.path, '/api/v1/mobile/medicines');
+      expect(request.headers['Authorization'], 'Bearer token');
+      expect(request.headers['Content-Type'], 'application/json');
       final payload = jsonDecode(request.body) as Map<String, dynamic>;
       expect(payload['pharmacist_approved'], true);
+      expect(payload['medicine_code'], 'TEST-001');
+      expect(payload['purchase_unit'], 'pack');
+      expect(payload['sale_unit'], 'unit');
+      expect(payload['units_per_purchase_unit'], 10);
       return http.Response('{"data":{"id":"medicine-1"}}', 201);
     });
     addTearDown(client.close);

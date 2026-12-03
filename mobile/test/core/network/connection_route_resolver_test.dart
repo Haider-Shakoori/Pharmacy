@@ -10,7 +10,7 @@ void main() {
     ServerEndpointKind.local,
   );
   final ServerEndpoint cloud = ServerEndpoint.fromInput(
-    'https://demo.pharmacy.businessos.af',
+    'https://demo.darmaltoon.com',
     ServerEndpointKind.cloud,
   );
 

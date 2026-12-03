@@ -18,6 +18,8 @@ class ModuleStrings {
     );
   }
 
+  static ModuleStrings forLocale(AppLocale locale) => ModuleStrings._(locale);
+
   String _t(String key) {
     return _table[locale]?[key] ?? _table[AppLocale.english]![key] ?? key;
   }
@@ -89,6 +91,27 @@ class ModuleStrings {
   String get storageBody => _t('storageBody');
   String get addStorageLocation => _t('addStorageLocation');
   String get storageComingSoon => _t('storageComingSoon');
+  String get purchasing => _t('purchasing');
+  String get purchasingSubtitle => _t('purchasingSubtitle');
+  String get registerToViewPurchasing => _t('registerToViewPurchasing');
+  String get purchasingNotPermitted => _t('purchasingNotPermitted');
+  String get refreshPurchasing => _t('refreshPurchasing');
+  String get suppliers => _t('suppliers');
+  String get orders => _t('orders');
+  String get searchSupplier => _t('searchSupplier');
+  String get searchOrder => _t('searchOrder');
+  String get receiving => _t('receiving');
+  String get receivingInstructions => _t('receivingInstructions');
+  String get receivedQuantity => _t('receivedQuantity');
+  String get bonusQuantity => _t('bonusQuantity');
+  String get unitCost => _t('unitCost');
+  String get batchNumber => _t('batchNumber');
+  String get expiryDate => _t('expiryDate');
+  String get saveDraftOnDevice => _t('saveDraftOnDevice');
+  String get queueGoodsReceipt => _t('queueGoodsReceipt');
+  String get saving => _t('saving');
+  String get draftSaved => _t('draftSaved');
+  String get receiptQueued => _t('receiptQueued');
 
   // Reports
   String get reports => _t('reports');
@@ -138,6 +161,48 @@ class ModuleStrings {
 
   // Medicine scan review
   String get scanLabel => _t('scanLabel');
+  String get scanOffline => _t('scanOffline');
+  String get camera => _t('camera');
+  String get gallery => _t('gallery');
+  String imagesAdded(int count) => _fill(
+    count == 1 ? 'oneImageAdded' : 'manyImagesAdded',
+    <String, String>{'count': '$count'},
+  );
+  String get discardScan => _t('discardScan');
+  String get scanError => _t('scanError');
+  String get reviewScannedDetails => _t('reviewScannedDetails');
+  String get brandNameRequired => _t('brandNameRequired');
+  String get genericName => _t('genericName');
+  String get strength => _t('strength');
+  String get dosageForm => _t('dosageForm');
+  String get barcode => _t('barcode');
+  String get batchExpiryReceivingNote => _t('batchExpiryReceivingNote');
+  String get recognizedSourceText => _t('recognizedSourceText');
+  String get confirmLabelDetails => _t('confirmLabelDetails');
+  String get useReviewedDetails => _t('useReviewedDetails');
+  String get registerMedicine => _t('registerMedicine');
+  String reviewedMedicine(String name) =>
+      _fill('reviewedMedicine', <String, String>{'name': name});
+  String get medicineCode => _t('medicineCode');
+  String get purchaseUnit => _t('purchaseUnit');
+  String get saleUnit => _t('saleUnit');
+  String get unitsPerPurchaseUnit => _t('unitsPerPurchaseUnit');
+  String get reorderLevel => _t('reorderLevel');
+  String get prescriptionRequired => _t('prescriptionRequired');
+  String get batchTracking => _t('batchTracking');
+  String get expiryTracking => _t('expiryTracking');
+  String get approveMedicineRegistration => _t('approveMedicineRegistration');
+  String get cancel => _t('cancel');
+  String get register => _t('register');
+  String get required => _t('required');
+  String get enterValidNumber => _t('enterValidNumber');
+  String registrationFailed(String error) =>
+      _fill('registrationFailed', <String, String>{'error': error});
+  String get clipboardBrand => _t('clipboardBrand');
+  String get clipboardGeneric => _t('clipboardGeneric');
+  String get clipboardStrength => _t('clipboardStrength');
+  String get clipboardForm => _t('clipboardForm');
+  String get clipboardBarcode => _t('clipboardBarcode');
   String get scanDraftNote => _t('scanDraftNote');
   String get registerReviewed => _t('registerReviewed');
   String get registerNeedsApproval => _t('registerNeedsApproval');
@@ -255,6 +320,29 @@ class ModuleStrings {
       'profitLoss': 'Profit & Loss',
       'profitLossDetail': 'Needs cost and expense data from the server',
       'purchaseReport': 'Purchase Report',
+      'purchasing': 'Purchasing',
+      'purchasingSubtitle': 'Synced orders and suppliers are read-only. Receipts can be queued offline; stock updates after synchronization.',
+      'registerToViewPurchasing':
+          'Register this device to view purchasing records.',
+      'purchasingNotPermitted':
+          'Purchasing access is not permitted for this user.',
+      'refreshPurchasing': 'Refresh purchasing data',
+      'suppliers': 'Suppliers',
+      'orders': 'Orders',
+      'searchSupplier': 'Search supplier, code or phone',
+      'searchOrder': 'Search order or supplier',
+      'receiving': 'Receiving • {order}',
+      'receivingInstructions': 'Save this receipt to the offline sync queue. The server will validate it before inventory can be posted.',
+      'receivedQuantity': 'Received quantity',
+      'bonusQuantity': 'Bonus quantity',
+      'unitCost': 'Unit cost',
+      'batchNumber': 'Batch number',
+      'expiryDate': 'Expiry date (YYYY-MM-DD)',
+      'saveDraftOnDevice': 'Save draft on device',
+      'queueGoodsReceipt': 'Queue goods receipt',
+      'saving': 'Saving...',
+      'draftSaved': 'Receiving draft saved on this device.',
+      'receiptQueued': 'Receipt queued offline. Stock is unchanged until server inventory posting.',
       'purchaseReportDetail': 'Needs supplier purchase history from the server',
       'financialReport': 'Financial Report',
       'financialReportDetail': 'Needs receivables and payables from the server',
@@ -270,6 +358,46 @@ class ModuleStrings {
       'increaseQuantity': 'Increase quantity',
       'eachSuffix': 'each',
       'scanLabel': 'Scan medicine label',
+      'scanOffline': 'Scan medicine label (offline)',
+      'camera': 'Camera',
+      'gallery': 'Gallery',
+      'oneImageAdded':
+          '1 local image added. Add another label image before review.',
+      'manyImagesAdded':
+          '{count} local images added. Add another label image before review.',
+      'discardScan': 'Discard scan',
+      'scanError': 'Unable to scan offline. Enter medicine details manually.',
+      'reviewScannedDetails': 'Review scanned medicine details',
+      'brandNameRequired': 'Brand name *',
+      'genericName': 'Generic name',
+      'strength': 'Strength',
+      'dosageForm': 'Dosage form',
+      'barcode': 'Barcode',
+      'batchExpiryReceivingNote': 'Batch and expiry belong to stock receiving, not medicine registration.',
+      'recognizedSourceText': 'Recognized source text',
+      'confirmLabelDetails': 'I have checked the medicine label and details',
+      'useReviewedDetails': 'Use reviewed details',
+      'registerMedicine': 'Register medicine',
+      'reviewedMedicine': 'Reviewed: {name}',
+      'medicineCode': 'Medicine code',
+      'purchaseUnit': 'Purchase unit',
+      'saleUnit': 'Sale unit',
+      'unitsPerPurchaseUnit': 'Units per purchase unit',
+      'reorderLevel': 'Reorder level',
+      'prescriptionRequired': 'Prescription required',
+      'batchTracking': 'Batch tracking',
+      'expiryTracking': 'Expiry tracking',
+      'approveMedicineRegistration': 'I approve this medicine registration',
+      'cancel': 'Cancel',
+      'register': 'Register',
+      'required': 'Required',
+      'enterValidNumber': 'Enter a valid number',
+      'registrationFailed': 'Registration failed: {error}',
+      'clipboardBrand': 'Brand',
+      'clipboardGeneric': 'Generic',
+      'clipboardStrength': 'Strength',
+      'clipboardForm': 'Form',
+      'clipboardBarcode': 'Barcode',
       'scanDraftNote': 'Offline draft — pharmacist review required',
       'registerReviewed': 'Register reviewed medicine',
       'registerNeedsApproval':
@@ -383,6 +511,29 @@ class ModuleStrings {
       'profitLoss': 'سود و زیان',
       'profitLossDetail': 'به داده‌های بهای تمام‌شده و هزینه از سرور نیاز دارد',
       'purchaseReport': 'گزارش خرید',
+      'purchasing': 'خریداری',
+      'purchasingSubtitle': 'سفارش‌ها و تأمین‌کننده‌های همگام‌شده فقط خواندنی‌اند. رسیدها می‌توانند آفلاین در صف قرار گیرند؛ موجودی پس از همگام‌سازی به‌روزرسانی می‌شود.',
+      'registerToViewPurchasing':
+          'برای دیدن سوابق خرید، این دستگاه را ثبت کنید.',
+      'purchasingNotPermitted': 'این کاربر اجازهٔ دسترسی به خریداری را ندارد.',
+      'refreshPurchasing': 'تازه‌سازی اطلاعات خریداری',
+      'suppliers': 'تأمین‌کننده‌ها',
+      'orders': 'سفارش‌ها',
+      'searchSupplier': 'جستجوی تأمین‌کننده، کد یا تلفن',
+      'searchOrder': 'جستجوی سفارش یا تأمین‌کننده',
+      'receiving': 'دریافت • {order}',
+      'receivingInstructions': 'این رسید را در صف همگام‌سازی آفلاین ذخیره کنید. سرور پیش از ثبت موجودی آن را بررسی می‌کند.',
+      'receivedQuantity': 'مقدار دریافت‌شده',
+      'bonusQuantity': 'مقدار اضافی',
+      'unitCost': 'قیمت واحد',
+      'batchNumber': 'شمارهٔ بچ',
+      'expiryDate': 'تاریخ انقضا (YYYY-MM-DD)',
+      'saveDraftOnDevice': 'ذخیرهٔ پیش‌نویس روی دستگاه',
+      'queueGoodsReceipt': 'صف‌کردن رسید کالا',
+      'saving': 'در حال ذخیره...',
+      'draftSaved': 'پیش‌نویس دریافت روی این دستگاه ذخیره شد.',
+      'receiptQueued':
+          'رسید به صف آفلاین اضافه شد. موجودی تا ثبت در سرور تغییر نمی‌کند.',
       'purchaseReportDetail': 'به تاریخچهٔ خرید تأمین‌کننده از سرور نیاز دارد',
       'financialReport': 'گزارش مالی',
       'financialReportDetail': 'به طلب‌ها و بدهی‌ها از سرور نیاز دارد',
@@ -398,6 +549,45 @@ class ModuleStrings {
       'increaseQuantity': 'افزایش تعداد',
       'eachSuffix': 'هر کدام',
       'scanLabel': 'اسکن برچسب دوا',
+      'scanOffline': 'اسکن برچسب دوا (آفلاین)',
+      'camera': 'کمره',
+      'gallery': 'گالری',
+      'oneImageAdded': '۱ تصویر محلی اضافه شد. پیش از بررسی تصویر دیگری از برچسب اضافه کنید.',
+      'manyImagesAdded': '{count} تصویر محلی اضافه شد. پیش از بررسی تصویر دیگری از برچسب اضافه کنید.',
+      'discardScan': 'رد کردن اسکن',
+      'scanError': 'اسکن آفلاین انجام نشد. جزئیات دوا را دستی وارد کنید.',
+      'reviewScannedDetails': 'جزئیات اسکن‌شده دوا را بررسی کنید',
+      'brandNameRequired': 'نام تجارتی *',
+      'genericName': 'نام جنریک',
+      'strength': 'قوت',
+      'dosageForm': 'شکل دوا',
+      'barcode': 'بارکد',
+      'batchExpiryReceivingNote':
+          'بچ و تاریخ انقضا مربوط دریافت موجودی است، نه ثبت دوا.',
+      'recognizedSourceText': 'متن تشخیص‌شده',
+      'confirmLabelDetails': 'برچسب و جزئیات دوا را بررسی کرده‌ام',
+      'useReviewedDetails': 'استفاده از جزئیات بررسی‌شده',
+      'registerMedicine': 'ثبت دوا',
+      'reviewedMedicine': 'بررسی‌شده: {name}',
+      'medicineCode': 'کد دوا',
+      'purchaseUnit': 'واحد خرید',
+      'saleUnit': 'واحد فروش',
+      'unitsPerPurchaseUnit': 'تعداد در واحد خرید',
+      'reorderLevel': 'سطح سفارش مجدد',
+      'prescriptionRequired': 'نسخه الزامی است',
+      'batchTracking': 'ردیابی بچ',
+      'expiryTracking': 'ردیابی انقضا',
+      'approveMedicineRegistration': 'ثبت این دوا را تأیید می‌کنم',
+      'cancel': 'لغو',
+      'register': 'ثبت',
+      'required': 'الزامی',
+      'enterValidNumber': 'یک عدد معتبر وارد کنید',
+      'registrationFailed': 'ثبت ناموفق بود: {error}',
+      'clipboardBrand': 'نام تجارتی',
+      'clipboardGeneric': 'جنریک',
+      'clipboardStrength': 'قوت',
+      'clipboardForm': 'شکل',
+      'clipboardBarcode': 'بارکد',
       'scanDraftNote': 'پیش‌نویس آفلاین — بررسی توسط داروساز لازم است',
       'registerReviewed': 'ثبت دوای بررسی‌شده',
       'registerNeedsApproval': 'ثبت آنلاین به تأیید داروساز نیاز دارد.',
@@ -512,6 +702,29 @@ class ModuleStrings {
       'profitLoss': 'ګټه او زیان',
       'profitLossDetail': 'د سرور څخه د لګښت او مصارفو معلومات غواړي',
       'purchaseReport': 'د پېرود راپور',
+      'purchasing': 'پېرودنه',
+      'purchasingSubtitle': 'همغږي شوي امرونه او برابرونکي یوازې د لوستلو لپاره دي. رسیدونه آفلاین کتار کېدای شي؛ ذخیره له همغږۍ وروسته تازه کېږي.',
+      'registerToViewPurchasing':
+          'د پېرود ریکارډونو لیدلو لپاره دا وسیله ثبت کړئ.',
+      'purchasingNotPermitted': 'دې کارن ته د پېرودنې اجازه نشته.',
+      'refreshPurchasing': 'د پېرودنې معلومات تازه کړئ',
+      'suppliers': 'برابرونکي',
+      'orders': 'امرونه',
+      'searchSupplier': 'برابرونکی، کوډ یا ټیلیفون ولټوئ',
+      'searchOrder': 'امر یا برابرونکی ولټوئ',
+      'receiving': 'ترلاسه کول • {order}',
+      'receivingInstructions': 'دا رسید د آفلاین همغږۍ کتار ته وساتئ. سرور به یې د ذخیرې له ثبت مخکې تایید کړي.',
+      'receivedQuantity': 'ترلاسه شوی مقدار',
+      'bonusQuantity': 'اضافي مقدار',
+      'unitCost': 'د واحد بیه',
+      'batchNumber': 'د بستې شمېره',
+      'expiryDate': 'د ختمېدو نېټه (YYYY-MM-DD)',
+      'saveDraftOnDevice': 'په وسیله کې مسوده وساتئ',
+      'queueGoodsReceipt': 'د توکو رسید کتار کړئ',
+      'saving': 'خوندي کېږي...',
+      'draftSaved': 'د ترلاسه کولو مسوده په دې وسیله کې وساتل شوه.',
+      'receiptQueued':
+          'رسید آفلاین کتار شو. د سرور تر ثبت پورې ذخیره نه بدلېږي.',
       'purchaseReportDetail': 'د سرور څخه د تهیه‌کوونکي د پېرود تاریخچه غواړي',
       'financialReport': 'مالي راپور',
       'financialReportDetail':
@@ -528,6 +741,46 @@ class ModuleStrings {
       'increaseQuantity': 'مقدار زیات کړئ',
       'eachSuffix': 'هر یو',
       'scanLabel': 'د درملو لیبل سکن کړئ',
+      'scanOffline': 'د درملو لیبل سکن کړئ (آفلاین)',
+      'camera': 'کمره',
+      'gallery': 'ګالري',
+      'oneImageAdded':
+          '۱ ځايي انځور اضافه شو. له کتنې مخکې د لیبل بل انځور اضافه کړئ.',
+      'manyImagesAdded': '{count} ځايي انځورونه اضافه شول. له کتنې مخکې د لیبل بل انځور اضافه کړئ.',
+      'discardScan': 'سکن رد کړئ',
+      'scanError': 'آفلاین سکن ونه شو. د درملو معلومات په لاس ولیکئ.',
+      'reviewScannedDetails': 'د سکن شوو درملو معلومات وڅېړئ',
+      'brandNameRequired': 'تجارتي نوم *',
+      'genericName': 'جنریک نوم',
+      'strength': 'قوت',
+      'dosageForm': 'د درملو بڼه',
+      'barcode': 'بارکوډ',
+      'batchExpiryReceivingNote':
+          'بچ او د ختمېدو نېټه د ذخیرې د ترلاسه کولو برخه ده، نه د درملو ثبت.',
+      'recognizedSourceText': 'پېژندل شوی اصلي متن',
+      'confirmLabelDetails': 'ما د درملو لیبل او معلومات کتلي دي',
+      'useReviewedDetails': 'بیاکتل شوي معلومات وکاروئ',
+      'registerMedicine': 'درمل ثبت کړئ',
+      'reviewedMedicine': 'بیاکتل شوی: {name}',
+      'medicineCode': 'د درملو کوډ',
+      'purchaseUnit': 'د اخیستلو واحد',
+      'saleUnit': 'د پلور واحد',
+      'unitsPerPurchaseUnit': 'په هر اخیستلو واحد کې مقدار',
+      'reorderLevel': 'د بیا فرمایش کچه',
+      'prescriptionRequired': 'نسخه اړینه ده',
+      'batchTracking': 'د بستې څارنه',
+      'expiryTracking': 'د ختمېدو څارنه',
+      'approveMedicineRegistration': 'زه د دې درملو ثبت تاییدوم',
+      'cancel': 'لغوه',
+      'register': 'ثبت کړئ',
+      'required': 'اړین دی',
+      'enterValidNumber': 'سمه شمېره ولیکئ',
+      'registrationFailed': 'ثبت ناکام شو: {error}',
+      'clipboardBrand': 'تجارتي نوم',
+      'clipboardGeneric': 'جنریک',
+      'clipboardStrength': 'قوت',
+      'clipboardForm': 'بڼه',
+      'clipboardBarcode': 'بارکوډ',
       'scanDraftNote': 'آفلاین مسوده — د درماسټ بیاکتنه اړینه ده',
       'registerReviewed': 'بیاکتل شوې درمل ثبت کړئ',
       'registerNeedsApproval': 'آنلاین ثبت د درماسټ تایید ته اړتیا لري.',

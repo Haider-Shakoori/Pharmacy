@@ -44,7 +44,7 @@ void main() {
         userName: 'Pharmacist',
         userEmail: 'pharmacist@example.test',
         permissions: const <String>['pos.sell'],
-        cloudBaseUrl: 'https://kabul.pharmacy.businessos.af',
+        cloudBaseUrl: 'https://kabul.darmaltoon.com',
       );
 
       await repository.save(registration);

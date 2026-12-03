@@ -210,7 +210,7 @@ class _ConnectionModeCardState extends State<ConnectionModeCard> {
                     controller: _cloudController,
                     decoration: InputDecoration(
                       labelText: strings.cloudServer,
-                      hintText: 'https://tenant.pharmacy.businessos.af',
+                      hintText: 'https://tenant.darmaltoon.com',
                       helperText: strings.cloudServerHelp,
                     ),
                   ),
