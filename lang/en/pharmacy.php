@@ -7,6 +7,9 @@ return [
     'deployment_target' => 'Deployment target',
     'low_bandwidth' => 'Low-bandwidth mode',
     'offline_ready' => 'Offline-first architecture',
+    'layout' => 'Layout style',
+    'layout_classic' => 'Classic',
+    'layout_glassy' => 'Glassy',
     'coming_batch' => 'Batch :batch',
     'login' => [
         'title' => 'Pharmacy Login',
