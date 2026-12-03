@@ -23,6 +23,7 @@ return [
         'alerts' => 'Alerts',
         'dashboard' => 'Dashboard',
         'medicines' => 'Medicines',
+        'medicine_labels' => 'Medicine labels',
         'inventory' => 'Inventory & Batches',
         'suppliers' => 'Suppliers & Purchasing',
         'pos' => 'Web POS',
