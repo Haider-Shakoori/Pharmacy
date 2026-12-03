@@ -15,6 +15,7 @@ use Illuminate\Database\Eloquent\Model;
     'currency',
     'daily_closing',
     'inventory_policy',
+    'sales_policy',
 ])]
 class PharmacySetting extends Model
 {
@@ -29,6 +30,7 @@ class PharmacySetting extends Model
         return [
             'daily_closing' => 'array',
             'inventory_policy' => 'array',
+            'sales_policy' => 'array',
         ];
     }
 }

@@ -20,6 +20,7 @@ class SettingsController extends Controller
             'profile' => $settings->profile($tenant),
             'closing' => $settings->dailyClosing($tenant),
             'inventory' => $settings->inventory($tenant),
+            'sales' => $settings->sales($tenant),
         ]);
     }
 
@@ -56,6 +57,9 @@ class SettingsController extends Controller
                 'near_expiry_days' => $validated['near_expiry_days'],
                 'block_expired_sales' => $validated['block_expired_sales'],
                 'fefo_enabled' => $validated['fefo_enabled'],
+            ],
+            [
+                'allow_credit_sales' => $validated['allow_credit_sales'],
             ],
         );
 

@@ -51,6 +51,7 @@ class PharmacySettings
                         'currency' => $business?->billing_currency ?? 'AFN',
                         'daily_closing' => self::DAILY_CLOSING_DEFAULTS,
                         'inventory_policy' => self::INVENTORY_DEFAULTS,
+                        'sales_policy' => self::SALES_DEFAULTS,
                     ],
                 );
             },
@@ -98,6 +99,18 @@ class PharmacySettings
         return $settings;
     }
 
+    public const SALES_DEFAULTS = [
+        'allow_credit_sales' => true,
+    ];
+
+    public function sales(Tenant $tenant): array
+    {
+        $settings = array_replace(self::SALES_DEFAULTS, $this->record($tenant)->sales_policy ?? []);
+        $settings['allow_credit_sales'] = (bool) $settings['allow_credit_sales'];
+
+        return $settings;
+    }
+
     public function timezone(Tenant $tenant): string
     {
         return $this->record($tenant)->timezone;
@@ -113,8 +126,9 @@ class PharmacySettings
         array $profile,
         array $dailyClosing,
         ?array $inventory = null,
+        ?array $sales = null,
     ): void {
-        $this->inside($tenant, function () use ($tenant, $profile, $dailyClosing, $inventory): void {
+        $this->inside($tenant, function () use ($tenant, $profile, $dailyClosing, $inventory, $sales): void {
             $record = $this->record($tenant);
             $record->fill([
                 'display_name' => $profile['name'],
@@ -127,6 +141,10 @@ class PharmacySettings
                 'inventory_policy' => array_replace(
                     self::INVENTORY_DEFAULTS,
                     $inventory ?? $record->inventory_policy ?? [],
+                ),
+                'sales_policy' => array_replace(
+                    self::SALES_DEFAULTS,
+                    $sales ?? $record->sales_policy ?? [],
                 ),
             ])->save();
         });

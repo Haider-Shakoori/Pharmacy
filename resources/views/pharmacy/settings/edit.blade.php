@@ -141,6 +141,16 @@
             </div>
         </section>
 
+        <section class="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+            <h2 class="text-lg font-bold">{{ __('settings.sales_policy') }}</h2>
+            <p class="mt-1 text-sm text-slate-500">{{ __('settings.credit_sales_help') }}</p>
+            <label class="mt-4 flex items-center gap-3 rounded-xl border border-slate-200 px-3 py-3 text-sm font-medium">
+                <input type="hidden" name="allow_credit_sales" value="0">
+                <input type="checkbox" name="allow_credit_sales" value="1" @checked(old('allow_credit_sales', $sales['allow_credit_sales']))>
+                <span>{{ __('settings.allow_credit_sales') }}</span>
+            </label>
+        </section>
+
         <button class="rounded-xl bg-blue-700 px-5 py-3 text-sm font-bold text-white">{{ __('settings.save') }}</button>
     </form>
 </div>

@@ -17,6 +17,7 @@ class UpdateSettingsRequest extends FormRequest
             'warn_unsynced_devices_before_close' => $this->boolean('warn_unsynced_devices_before_close'),
             'block_expired_sales' => $this->boolean('block_expired_sales'),
             'fefo_enabled' => $this->boolean('fefo_enabled'),
+            'allow_credit_sales' => $this->boolean('allow_credit_sales'),
         ]);
     }
 
@@ -48,6 +49,7 @@ class UpdateSettingsRequest extends FormRequest
             'near_expiry_days' => ['required', 'integer', 'min:1', 'max:3650'],
             'block_expired_sales' => ['required', 'boolean'],
             'fefo_enabled' => ['required', 'boolean'],
+            'allow_credit_sales' => ['required', 'boolean'],
         ];
     }
 }
