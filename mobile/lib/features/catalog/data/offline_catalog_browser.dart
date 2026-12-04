@@ -24,8 +24,8 @@ class OfflineCatalogBrowser {
   final PharmacyDatabase _database;
 
   /// Finds exact brand-name matches in the locally synced catalog.
-  /// The local schema has no barcode column: medicine_code is an internal
-  /// identifier and must never be mistaken for a scanned product barcode.
+  /// Match the actual cached barcode as well as the brand. Internal medicine
+  /// codes are not product barcodes.
   /// Generic names alone are not duplicates (many brands share an ingredient).
   /// This advisory lookup does not replace server-side duplicate validation.
   Future<List<String>> possibleDuplicateMedicineNames({
@@ -40,9 +40,14 @@ class OfflineCatalogBrowser {
     final rows = await _database
         .customSelect(
           'SELECT DISTINCT brand_name FROM local_medicines '
-          'WHERE is_deleted = 0 AND LOWER(TRIM(brand_name)) = LOWER(?) '
+          'WHERE is_deleted = 0 AND (LOWER(TRIM(brand_name)) = LOWER(?) '
+          'OR (? <> \'\' AND TRIM(COALESCE(barcode, \'\')) = ?)) '
           'ORDER BY brand_name COLLATE NOCASE LIMIT 20',
-          variables: <Variable<Object>>[Variable<String>(brand)],
+          variables: <Variable<Object>>[
+            Variable<String>(brand),
+            Variable<String>(barcode?.trim() ?? ''),
+            Variable<String>(barcode?.trim() ?? ''),
+          ],
         )
         .get();
     return rows

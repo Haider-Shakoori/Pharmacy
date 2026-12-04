@@ -17,6 +17,9 @@ class LocalMedicines extends Table {
   TextColumn get id => text()();
   TextColumn get medicineCode => text().nullable()();
   TextColumn get barcode => text().nullable()();
+  TextColumn get strength => text().nullable()();
+  TextColumn get dosageForm => text().nullable()();
+  TextColumn get medicineCategoryId => text().nullable()();
   TextColumn get brandName => text()();
   TextColumn get genericName => text().nullable()();
   TextColumn get saleUnit =>
@@ -185,11 +188,16 @@ final class PharmacyDatabase extends _$PharmacyDatabase {
       );
 
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 5;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onUpgrade: (Migrator m, int from, int to) async {
+      if (from < 5) {
+        await m.addColumn(localMedicines, localMedicines.strength);
+        await m.addColumn(localMedicines, localMedicines.dosageForm);
+        await m.addColumn(localMedicines, localMedicines.medicineCategoryId);
+      }
       if (from < 4) {
         await m.addColumn(localMedicines, localMedicines.barcode);
       }

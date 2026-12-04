@@ -13,6 +13,7 @@ import 'package:businessos_pharmacy/core/localization/module_strings.dart';
 import 'package:businessos_pharmacy/core/localization/scanner_strings.dart';
 import 'package:businessos_pharmacy/core/theme/app_theme.dart';
 import 'package:businessos_pharmacy/core/theme/darmaltoon_widgets.dart';
+import 'package:businessos_pharmacy/core/widgets/medicine_barcode_scanner.dart';
 import 'package:businessos_pharmacy/features/catalog/data/offline_catalog_browser.dart';
 import 'package:businessos_pharmacy/features/pos/data/held_sale_repository.dart';
 import 'package:businessos_pharmacy/features/pos/data/offline_pos_catalog_repository.dart';
@@ -27,7 +28,6 @@ import 'package:drift/drift.dart' hide Column;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class OfflinePosPanel extends ConsumerWidget {
@@ -255,7 +255,7 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
   Future<void> _scanBarcode() async {
     final String? code = await Navigator.of(context).push<String>(
       MaterialPageRoute<String>(
-        builder: (BuildContext context) => const _PosBarcodeScanner(),
+        builder: (BuildContext context) => const MedicineBarcodeScanner(),
       ),
     );
     if (!mounted || code == null || code.isEmpty) return;
@@ -1683,125 +1683,6 @@ class _PosCustomerPickerState extends State<_PosCustomerPicker> {
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _PosBarcodeScanner extends StatefulWidget {
-  const _PosBarcodeScanner();
-
-  @override
-  State<_PosBarcodeScanner> createState() => _PosBarcodeScannerState();
-}
-
-class _PosBarcodeScannerState extends State<_PosBarcodeScanner> {
-  final MobileScannerController _controller = MobileScannerController(
-    detectionSpeed: DetectionSpeed.noDuplicates,
-  );
-  bool _handled = false;
-
-  Future<void> _enterCodeManually() async {
-    final ScannerStrings sc = ScannerStrings.of(context);
-    final TextEditingController input = TextEditingController();
-    final String? code = await showDialog<String>(
-      context: context,
-      builder: (BuildContext dialogContext) => AlertDialog(
-        title: Text(sc.enterCodeTitle),
-        content: TextField(
-          controller: input,
-          autofocus: true,
-          textInputAction: TextInputAction.done,
-          decoration: InputDecoration(labelText: sc.barcodeOrQrValue),
-          onSubmitted: (String value) =>
-              Navigator.of(dialogContext).pop(value.trim()),
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: Text(sc.cancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(input.text.trim()),
-            child: Text(sc.search),
-          ),
-        ],
-      ),
-    );
-    input.dispose();
-    if (!mounted || _handled || code == null || code.isEmpty) return;
-    _handled = true;
-    Navigator.of(context).pop(code);
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _onDetect(BarcodeCapture capture) {
-    if (_handled || capture.barcodes.isEmpty) return;
-    String? value;
-    for (final Barcode barcode in capture.barcodes) {
-      final String? candidate = barcode.rawValue;
-      if (candidate != null && candidate.trim().isNotEmpty) {
-        value = candidate.trim();
-        break;
-      }
-    }
-    if (value == null) return;
-    _handled = true;
-    Navigator.of(context).pop(value);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final ScannerStrings sc = ScannerStrings.of(context);
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(sc.scanTitle),
-        actions: <Widget>[
-          IconButton(
-            tooltip: sc.toggleFlash,
-            onPressed: () => _controller.toggleTorch(),
-            icon: const Icon(Icons.flashlight_on_outlined),
-          ),
-          IconButton(
-            tooltip: sc.enterCodeManually,
-            onPressed: _enterCodeManually,
-            icon: const Icon(Icons.keyboard_outlined),
-          ),
-        ],
-      ),
-      body: Stack(
-        children: <Widget>[
-          MobileScanner(
-            controller: _controller,
-            onDetect: _onDetect,
-            errorBuilder:
-                (BuildContext context, MobileScannerException error) => Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Text(sc.cameraUnavailable(error.errorCode.name)),
-                  ),
-                ),
-          ),
-          Align(
-            alignment: Alignment.bottomCenter,
-            child: SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Text(sc.alignBarcode),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }
