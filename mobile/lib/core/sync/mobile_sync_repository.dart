@@ -266,6 +266,9 @@ class MobileSyncRepository {
       'suppliers',
       'purchase_orders',
       'stock_locations',
+      'sales',
+      'purchase_invoices',
+      'supplier_payments',
     };
     if (!supportedStreams.contains(page.stream)) {
       throw const FormatException('Unsupported local synchronization stream.');
@@ -290,9 +293,15 @@ class MobileSyncRepository {
             break;
           case 'customers':
             await _applyCustomer(item);
+            await _applyCustomerFinance(item);
             break;
           case 'suppliers':
             await _applySupplier(item);
+            break;
+          case 'sales':
+          case 'purchase_invoices':
+          case 'supplier_payments':
+            await _applyFinance(page.stream, item);
             break;
           case 'stock_locations':
             await _applyStockLocation(item);
@@ -305,6 +314,24 @@ class MobileSyncRepository {
               'Unsupported local synchronization stream.',
             );
         }
+      }
+
+      if ([
+        'sales',
+        'purchase_invoices',
+        'supplier_payments',
+      ].contains(page.stream)) {
+        await _database.customStatement(
+          """
+          INSERT INTO app_metadata (key, value, updated_at) VALUES (?, ?, ?)
+          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+          """,
+          [
+            'finance.complete.v1:${page.stream}',
+            page.hasMore ? '0' : '1',
+            _seconds(DateTime.now()),
+          ],
+        );
       }
 
       final int now = _seconds(DateTime.now());
@@ -641,6 +668,152 @@ class MobileSyncRepository {
     }
 
     return total;
+  }
+
+  String _financeAmount(Map<String, dynamic> item, String field) {
+    if (item[field] == null) {
+      throw FormatException('Missing financial value: $field');
+    }
+    final amount = FixedDecimal.parse(item[field].toString());
+    if (amount.isNegative) {
+      throw FormatException('Negative financial value: $field');
+    }
+    return amount.toString();
+  }
+
+  String _financeCurrency(Map<String, dynamic> item) {
+    final currency = _requiredSnapshotId(item, 'currency');
+    if (!RegExp(r'^[A-Z]{3}$').hasMatch(currency)) {
+      throw const FormatException('Invalid currency');
+    }
+    return currency;
+  }
+
+  Future<void> _applyCustomerFinance(Map<String, dynamic> item) async {
+    final credit = item['credit_limit'] == null
+        ? null
+        : _financeAmount(item, 'credit_limit');
+    await _database.customStatement(
+      """
+      INSERT INTO local_customer_finance (id, credit_limit, email, created_at, server_updated_at)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        credit_limit = CASE WHEN ? = 1 THEN excluded.credit_limit ELSE local_customer_finance.credit_limit END,
+        email = CASE WHEN ? = 1 THEN excluded.email ELSE local_customer_finance.email END,
+        created_at = COALESCE(excluded.created_at, local_customer_finance.created_at),
+        server_updated_at = excluded.server_updated_at
+      WHERE excluded.server_updated_at >= local_customer_finance.server_updated_at
+      """,
+      [
+        _requiredSnapshotId(item, 'id'),
+        credit,
+        item['email']?.toString(),
+        _optionalSnapshotTimestamp(item, 'server_created_at'),
+        _serverSeconds(item),
+        item.containsKey('credit_limit') ? 1 : 0,
+        item.containsKey('email') ? 1 : 0,
+      ],
+    );
+  }
+
+  Future<void> _applyFinance(String stream, Map<String, dynamic> item) async {
+    final id = _requiredSnapshotId(item, 'id');
+    final stamp = _serverSeconds(item);
+    final deleted = _snapshotBool(item, 'is_deleted') ? 1 : 0;
+    final currency = _financeCurrency(item);
+    if (stream == 'sales') {
+      final lines = item['lines'];
+      final payments = item['payments'];
+      if (lines is! List ||
+          payments is! List ||
+          lines.any((x) => x is! Map) ||
+          payments.any((x) => x is! Map)) {
+        throw const FormatException('Invalid sale history.');
+      }
+      // Persist only fields needed by history; no prescription or cost details.
+      final safePayments = <Map<String, String>>[];
+      for (final payment in payments.cast<Map<String, dynamic>>()) {
+        safePayments.add({
+          'method': _requiredSnapshotId(payment, 'method'),
+          'amount': _financeAmount(payment, 'amount'),
+          'paid_at': _optionalSnapshotTimestamp(payment, 'paid_at') ?? '',
+        });
+      }
+      await _database.customStatement(
+        """
+        INSERT INTO local_finance_sales (id, customer_id, number, business_date, status, currency, total, paid, due, line_count, payments_json, is_deleted, server_updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET customer_id=excluded.customer_id, number=excluded.number,
+          business_date=excluded.business_date,status=excluded.status,currency=excluded.currency,
+          total=excluded.total,paid=excluded.paid,due=excluded.due,line_count=excluded.line_count,
+          payments_json=excluded.payments_json,is_deleted=excluded.is_deleted,server_updated_at=excluded.server_updated_at
+        WHERE excluded.server_updated_at >= local_finance_sales.server_updated_at
+        """,
+        [
+          id,
+          item['customer_id']?.toString(),
+          _requiredSnapshotId(item, 'sale_number'),
+          item['business_date']?.toString() ?? '',
+          _requiredSnapshotId(item, 'status'),
+          currency,
+          _financeAmount(item, 'grand_total'),
+          _financeAmount(item, 'paid_total'),
+          _financeAmount(item, 'due_total'),
+          lines.length,
+          jsonEncode(safePayments),
+          deleted,
+          stamp,
+        ],
+      );
+    } else if (stream == 'purchase_invoices') {
+      await _database.customStatement(
+        """
+        INSERT INTO local_finance_invoices (id,supplier_id,number,invoice_date,due_date,status,currency,total,paid,due,is_deleted,server_updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET supplier_id=excluded.supplier_id,number=excluded.number,
+          invoice_date=excluded.invoice_date,due_date=excluded.due_date,status=excluded.status,currency=excluded.currency,
+          total=excluded.total,paid=excluded.paid,due=excluded.due,is_deleted=excluded.is_deleted,server_updated_at=excluded.server_updated_at
+        WHERE excluded.server_updated_at >= local_finance_invoices.server_updated_at
+        """,
+        [
+          id,
+          _requiredSnapshotId(item, 'supplier_id'),
+          _requiredSnapshotId(item, 'invoice_number'),
+          item['invoice_date']?.toString(),
+          item['due_date']?.toString(),
+          _requiredSnapshotId(item, 'status'),
+          currency,
+          _financeAmount(item, 'grand_total'),
+          _financeAmount(item, 'paid_total'),
+          _financeAmount(item, 'balance_due'),
+          deleted,
+          stamp,
+        ],
+      );
+    } else {
+      await _database.customStatement(
+        """
+        INSERT INTO local_finance_supplier_payments (id,supplier_id,invoice_id,number,amount,currency,method,paid_at,is_deleted,server_updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET supplier_id=excluded.supplier_id,invoice_id=excluded.invoice_id,
+          number=excluded.number,amount=excluded.amount,currency=excluded.currency,method=excluded.method,
+          paid_at=excluded.paid_at,is_deleted=excluded.is_deleted,server_updated_at=excluded.server_updated_at
+        WHERE excluded.server_updated_at >= local_finance_supplier_payments.server_updated_at
+        """,
+        [
+          id,
+          _requiredSnapshotId(item, 'supplier_id'),
+          _requiredSnapshotId(item, 'purchase_invoice_id'),
+          _requiredSnapshotId(item, 'payment_number'),
+          _financeAmount(item, 'amount'),
+          currency,
+          _requiredSnapshotId(item, 'method'),
+          _optionalSnapshotTimestamp(item, 'paid_at') ?? '',
+          deleted,
+          stamp,
+        ],
+      );
+    }
   }
 
   Future<void> _applyCustomer(Map<String, dynamic> item) {

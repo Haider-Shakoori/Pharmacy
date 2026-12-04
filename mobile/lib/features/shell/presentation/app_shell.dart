@@ -5,8 +5,8 @@ import 'package:businessos_pharmacy/core/localization/module_strings.dart';
 import 'package:businessos_pharmacy/core/theme/app_theme.dart';
 import 'package:businessos_pharmacy/core/theme/darmaltoon_widgets.dart';
 import 'package:businessos_pharmacy/features/alerts/presentation/operational_alerts_card.dart';
-import 'package:businessos_pharmacy/features/catalog/presentation/offline_catalog_panels.dart';
 import 'package:businessos_pharmacy/features/catalog/presentation/stock_workspace.dart';
+import 'package:businessos_pharmacy/features/finance/presentation/finance_workspace.dart';
 import 'package:businessos_pharmacy/features/medicines/presentation/medicine_catalog_workspace.dart';
 import 'package:businessos_pharmacy/features/pos/presentation/offline_pos_panel.dart';
 import 'package:businessos_pharmacy/features/purchasing/presentation/offline_purchasing_panel.dart';
@@ -180,7 +180,11 @@ class _AppShellState extends ConsumerState<AppShell> {
                     const SizedBox(height: 16),
                     if (_moreSection == 'Inventory') const StockWorkspace(),
                     if (_moreSection == 'Customers')
-                      const OfflineCustomersPanel(),
+                      const FinanceWorkspace(section: FinanceSection.customers),
+                    if (_moreSection == 'Suppliers')
+                      const FinanceWorkspace(section: FinanceSection.suppliers),
+                    if (_moreSection == 'Finance')
+                      const FinanceWorkspace(section: FinanceSection.overview),
                     if (_moreSection == 'Purchases')
                       const OfflinePurchasingPanel(),
                     if (_moreSection == 'Alerts') const OperationalAlertsCard(),
@@ -244,9 +248,17 @@ List<_MoreModule> _moreModules(ModuleStrings s) => <_MoreModule>[
     icon: Icons.people_alt_rounded,
     section: 'Customers',
   ),
-  _MoreModule(label: s.moduleSuppliers, icon: Icons.storefront_outlined),
+  _MoreModule(
+    label: s.moduleSuppliers,
+    icon: Icons.storefront_outlined,
+    section: 'Suppliers',
+  ),
   _MoreModule(label: s.moduleReports, icon: Icons.bar_chart_rounded, tab: 3),
-  _MoreModule(label: s.moduleFinance, icon: Icons.account_balance_outlined),
+  _MoreModule(
+    label: s.moduleFinance,
+    icon: Icons.account_balance_outlined,
+    section: 'Finance',
+  ),
   _MoreModule(label: s.moduleTransfers, icon: Icons.swap_horiz_rounded),
   _MoreModule(
     label: s.moduleAlerts,

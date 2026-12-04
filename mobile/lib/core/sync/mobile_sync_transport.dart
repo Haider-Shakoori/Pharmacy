@@ -104,6 +104,9 @@ class HttpMobileSyncTransport implements MobileSyncTransport {
       'suppliers',
       'purchase_orders',
       'stock_locations',
+      'sales',
+      'purchase_invoices',
+      'supplier_payments',
     };
     if (!allowedStreams.contains(stream)) {
       throw const MobileSyncException('Unsupported synchronization stream.');

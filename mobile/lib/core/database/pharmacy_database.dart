@@ -74,6 +74,7 @@ class LocalCustomers extends Table {
   TextColumn get name => text()();
   TextColumn get phone => text().nullable()();
   TextColumn get balance => text().withDefault(const Constant<String>('0'))();
+
   BoolColumn get isDeleted =>
       boolean().withDefault(const Constant<bool>(false))();
   DateTimeColumn get serverUpdatedAt => dateTime().nullable()();
@@ -202,7 +203,7 @@ final class PharmacyDatabase extends _$PharmacyDatabase {
       );
 
   @override
-  int get schemaVersion => 6;
+  int get schemaVersion => 7;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -273,6 +274,46 @@ final class PharmacyDatabase extends _$PharmacyDatabase {
           is_deleted INTEGER NOT NULL DEFAULT 0, server_updated_at INTEGER
         )
       ''');
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS local_customer_finance (
+          id TEXT PRIMARY KEY, credit_limit TEXT, email TEXT, created_at TEXT,
+          server_updated_at INTEGER NOT NULL
+        )
+      """);
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS local_finance_sales (
+          id TEXT PRIMARY KEY, customer_id TEXT, number TEXT NOT NULL,
+          business_date TEXT NOT NULL, status TEXT NOT NULL, currency TEXT NOT NULL,
+          total TEXT NOT NULL, paid TEXT NOT NULL, due TEXT NOT NULL,
+          line_count INTEGER NOT NULL, payments_json TEXT NOT NULL,
+          is_deleted INTEGER NOT NULL, server_updated_at INTEGER NOT NULL
+        )
+      """);
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS local_finance_invoices (
+          id TEXT PRIMARY KEY, supplier_id TEXT NOT NULL, number TEXT NOT NULL,
+          invoice_date TEXT, due_date TEXT, status TEXT NOT NULL, currency TEXT NOT NULL,
+          total TEXT NOT NULL, paid TEXT NOT NULL, due TEXT NOT NULL,
+          is_deleted INTEGER NOT NULL, server_updated_at INTEGER NOT NULL
+        )
+      """);
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS local_finance_supplier_payments (
+          id TEXT PRIMARY KEY, supplier_id TEXT NOT NULL, invoice_id TEXT NOT NULL,
+          number TEXT NOT NULL, amount TEXT NOT NULL, currency TEXT NOT NULL,
+          method TEXT NOT NULL, paid_at TEXT NOT NULL,
+          is_deleted INTEGER NOT NULL, server_updated_at INTEGER NOT NULL
+        )
+      """);
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS finance_sales_customer ON local_finance_sales(customer_id, business_date)',
+      );
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS finance_invoices_supplier ON local_finance_invoices(supplier_id, invoice_date)',
+      );
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS finance_payments_supplier ON local_finance_supplier_payments(supplier_id, paid_at)',
+      );
       await customStatement('PRAGMA foreign_keys = ON');
       await customStatement('PRAGMA journal_mode = WAL');
     },

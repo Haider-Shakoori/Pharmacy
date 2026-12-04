@@ -353,7 +353,7 @@ class OfflineCatalogBrowser {
       SELECT id, name, phone, balance
       FROM local_customers
       WHERE is_deleted = 0
-        AND (name LIKE ? OR COALESCE(phone, '') LIKE ?)
+        AND (name LIKE ? ESCAPE '!' OR COALESCE(phone, '') LIKE ? ESCAPE '!')
       ORDER BY name COLLATE NOCASE, id
       LIMIT 100 OFFSET ?
       ''',

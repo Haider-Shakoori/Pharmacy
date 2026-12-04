@@ -141,6 +141,26 @@ class MobileSyncEngine {
       'suppliers',
       'purchase_orders',
       'stock_locations',
+      if (registration.permissions.any(
+        (p) => [
+          'customers.manage',
+          'pos.sell',
+          'accounting.manage',
+          'reports.view',
+        ].contains(p),
+      ))
+        'sales',
+      if (registration.permissions.any(
+        (p) => [
+          'purchases.manage',
+          'purchases.pay',
+          'accounting.manage',
+          'reports.view',
+        ].contains(p),
+      )) ...[
+        'purchase_invoices',
+        'supplier_payments',
+      ],
     ]) {
       String? cursor = await repository.checkpoint(stream);
       int pageCount = 0;
