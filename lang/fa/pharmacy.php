@@ -23,6 +23,7 @@ return [
         'alerts' => 'هشدارها',
         'dashboard' => 'داشبورد',
         'medicines' => 'ادویه',
+        'medicine_labels' => 'برچسب دواها',
         'inventory' => 'موجودی و بچ‌ها',
         'suppliers' => 'تأمین‌کنندگان و خرید',
         'pos' => 'فروش',
