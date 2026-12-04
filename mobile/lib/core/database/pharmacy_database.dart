@@ -16,6 +16,7 @@ class AppMetadata extends Table {
 class LocalMedicines extends Table {
   TextColumn get id => text()();
   TextColumn get medicineCode => text().nullable()();
+  TextColumn get barcode => text().nullable()();
   TextColumn get brandName => text()();
   TextColumn get genericName => text().nullable()();
   TextColumn get saleUnit =>
@@ -184,11 +185,14 @@ final class PharmacyDatabase extends _$PharmacyDatabase {
       );
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onUpgrade: (Migrator m, int from, int to) async {
+      if (from < 4) {
+        await m.addColumn(localMedicines, localMedicines.barcode);
+      }
       if (from < 3) {
         await customStatement('''
           CREATE TABLE IF NOT EXISTS local_suppliers (

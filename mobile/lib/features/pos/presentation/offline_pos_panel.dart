@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_repository.dart';
@@ -9,16 +11,24 @@ import 'package:businessos_pharmacy/core/licensing/offline_lease_verifier.dart';
 import 'package:businessos_pharmacy/core/localization/app_strings.dart';
 import 'package:businessos_pharmacy/core/localization/module_strings.dart';
 import 'package:businessos_pharmacy/core/localization/scanner_strings.dart';
+import 'package:businessos_pharmacy/core/theme/app_theme.dart';
+import 'package:businessos_pharmacy/core/theme/darmaltoon_widgets.dart';
+import 'package:businessos_pharmacy/features/catalog/data/offline_catalog_browser.dart';
+import 'package:businessos_pharmacy/features/pos/data/held_sale_repository.dart';
 import 'package:businessos_pharmacy/features/pos/data/offline_pos_catalog_repository.dart';
 import 'package:businessos_pharmacy/features/pos/data/offline_pos_checkout_service.dart';
 import 'package:businessos_pharmacy/features/pos/domain/offline_pos_models.dart';
+import 'package:businessos_pharmacy/features/pos/domain/pos_payment_plan.dart';
 import 'package:businessos_pharmacy/features/pos/domain/pos_search_gate.dart';
 import 'package:businessos_pharmacy/features/receipt/data/offline_receipt_repository.dart';
 import 'package:businessos_pharmacy/features/receipt/domain/offline_receipt.dart';
 import 'package:businessos_pharmacy/features/receipt/presentation/receipt_print_sheet.dart';
+import 'package:drift/drift.dart' hide Column;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class OfflinePosPanel extends ConsumerWidget {
   const OfflinePosPanel({this.openScannerOnEntry = false, super.key});
@@ -30,9 +40,6 @@ class OfflinePosPanel extends ConsumerWidget {
     final AppStrings strings = AppStrings.of(context);
     final AsyncValue<MobileRegistration?> registration = ref.watch(
       mobileRegistrationProvider,
-    );
-    final AsyncValue<PharmacyDatabase> database = ref.watch(
-      pharmacyDatabaseProvider,
     );
 
     return registration.when(
@@ -57,19 +64,22 @@ class OfflinePosPanel extends ConsumerWidget {
           );
         }
 
-        return database.when(
-          loading: () => const Center(child: CircularProgressIndicator()),
-          error: (Object error, StackTrace stackTrace) =>
-              Text(error.toString()),
-          data: (PharmacyDatabase pharmacyDatabase) => _OfflinePosBody(
-            database: pharmacyDatabase,
-            openScannerOnEntry: openScannerOnEntry,
-            registration: mobileRegistration,
-            registrationRepository: ref.read(
-              mobileRegistrationRepositoryProvider,
-            ),
-          ),
-        );
+        return ref
+            .watch(pharmacyDatabaseProvider)
+            .when(
+              loading: () => const Center(child: CircularProgressIndicator()),
+              error: (Object error, StackTrace stackTrace) =>
+                  Text(error.toString()),
+              data: (PharmacyDatabase pharmacyDatabase) => _OfflinePosBody(
+                key: ValueKey((pharmacyDatabase, mobileRegistration.userId)),
+                database: pharmacyDatabase,
+                openScannerOnEntry: openScannerOnEntry,
+                registration: mobileRegistration,
+                registrationRepository: ref.read(
+                  mobileRegistrationRepositoryProvider,
+                ),
+              ),
+            );
       },
     );
   }
@@ -79,6 +89,7 @@ class _OfflinePosBody extends StatefulWidget {
   const _OfflinePosBody({
     required this.database,
     required this.openScannerOnEntry,
+    super.key,
     required this.registration,
     required this.registrationRepository,
   });
@@ -104,7 +115,13 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
   final List<_CartEntry> _cart = <_CartEntry>[];
   List<OfflineReceipt> _recentReceipts = <OfflineReceipt>[];
   String? _locationId;
-  String _paymentMethod = 'cash';
+  late final HeldSaleRepository _heldRepository;
+  List<HeldSale> _held = [];
+  CustomerSnapshot? _customer;
+  String _filter = 'all';
+  Timer? _searchDebounce;
+  bool _searching = false;
+  bool _working = false;
   bool _loading = true;
   bool _entryScannerOpened = false;
   bool _checkingOut = false;
@@ -115,6 +132,10 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
     super.initState();
     _catalog = OfflinePosCatalogRepository(widget.database);
     _receipts = OfflineReceiptRepository(widget.database);
+    _heldRepository = HeldSaleRepository(
+      widget.database,
+      widget.registration.userId,
+    );
     final OfflineLeaseAuthorizer leaseAuthorizer = OfflineLeaseAuthorizer(
       database: widget.database,
       registrationRepository: widget.registrationRepository,
@@ -144,6 +165,7 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchController.dispose();
     super.dispose();
   }
@@ -152,6 +174,7 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
     try {
       final List<String> locations = await _catalog.stockLocationIds();
       final List<OfflineReceipt> recent = await _receipts.recentCompleted();
+      final held = await _heldRepository.list();
       final String? selected = locations.isEmpty ? null : locations.first;
 
       if (!mounted) {
@@ -161,6 +184,7 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
       setState(() {
         _locations = locations;
         _recentReceipts = recent;
+        _held = held;
         _locationId = selected;
         _loading = false;
       });
@@ -187,9 +211,15 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
 
   Future<void> _search() async {
     final int generation = _searchGate.begin();
+    if (mounted) setState(() => _searching = true);
     final String? locationId = _locationId;
     if (locationId == null) {
-      if (mounted) setState(() => _results = <OfflinePosCatalogItem>[]);
+      if (mounted) {
+        setState(() {
+          _results = <OfflinePosCatalogItem>[];
+          _searching = false;
+        });
+      }
       return;
     }
 
@@ -197,6 +227,10 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
       final List<OfflinePosCatalogItem> results = await _catalog.search(
         stockLocationId: locationId,
         query: _searchController.text,
+        frequent: _filter == 'frequent',
+        lowStockThreshold: _filter == 'low'
+            ? widget.registration.lowStockThreshold
+            : null,
       );
 
       if (!mounted || !_searchGate.isCurrent(generation)) {
@@ -204,6 +238,7 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
       }
       setState(() {
         _results = results;
+        _searching = false;
         _error = null;
       });
     } on Object catch (error) {
@@ -211,6 +246,7 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
         return;
       }
       setState(() {
+        _searching = false;
         _error = error.toString();
       });
     }
@@ -223,16 +259,35 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
       ),
     );
     if (!mounted || code == null || code.isEmpty) return;
+    _searchDebounce?.cancel();
     _searchController.text = code;
+    setState(() => _filter = 'all');
     await _search();
   }
 
   void _add(OfflinePosCatalogItem item) {
+    if (_working || _checkingOut) return;
     final int index = _cart.indexWhere(
       (_CartEntry entry) => entry.item.medicineId == item.medicineId,
     );
 
+    final nextQuantity = index < 0
+        ? FixedDecimal.parse('1')
+        : FixedDecimal.parse(_cart[index].quantity) + FixedDecimal.parse('1');
+    if (nextQuantity.compareTo(item.availableQuantity) > 0) {
+      setState(
+        () => _error = _posText(
+          context,
+          'Not enough stock.',
+          'موجودی کافی نیست.',
+          'زېرمه بسنه نه کوي.',
+        ),
+      );
+      return;
+    }
+    if (index < 0 && _cart.length >= 100) return;
     setState(() {
+      _error = null;
       if (index >= 0) {
         final _CartEntry existing = _cart[index];
         final FixedDecimal next =
@@ -247,19 +302,6 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
             discount: '0.0000',
           ),
         );
-      }
-    });
-  }
-
-  void _changeQuantity(_CartEntry entry, bool increase) {
-    final FixedDecimal one = FixedDecimal.parse('1');
-    final FixedDecimal current = FixedDecimal.parse(entry.quantity);
-    final FixedDecimal next = increase ? current + one : current - one;
-    setState(() {
-      if (!next.isPositive) {
-        _cart.remove(entry);
-      } else {
-        entry.quantity = next.toString();
       }
     });
   }
@@ -281,6 +323,7 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
       builder: (BuildContext context) {
         return AlertDialog(
           title: Text(entry.item.brandName),
+          scrollable: true,
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
@@ -293,6 +336,9 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
               ),
               TextField(
                 controller: price,
+                enabled: widget.registration.permissions.contains(
+                  'pos.price_override',
+                ),
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
@@ -300,6 +346,9 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
               ),
               TextField(
                 controller: discount,
+                enabled: widget.registration.permissions.contains(
+                  'pos.discount',
+                ),
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
@@ -321,15 +370,22 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
       },
     );
 
-    if (save == true) {
+    if (save == true && mounted) {
       try {
         final FixedDecimal parsedQuantity = FixedDecimal.parse(quantity.text);
         final FixedDecimal parsedPrice = FixedDecimal.parse(price.text);
         final FixedDecimal parsedDiscount = FixedDecimal.parse(discount.text);
 
         if (!parsedQuantity.isPositive ||
+            parsedQuantity.compareTo(entry.item.availableQuantity) > 0 ||
             parsedPrice.isNegative ||
-            parsedDiscount.isNegative) {
+            parsedDiscount.isNegative ||
+            parsedDiscount.compareTo(parsedQuantity.multiply(parsedPrice)) >
+                0 ||
+            (!widget.registration.permissions.contains('pos.price_override') &&
+                parsedPrice != entry.item.salePrice) ||
+            (!widget.registration.permissions.contains('pos.discount') &&
+                parsedDiscount.isPositive)) {
           throw const FormatException('Invalid value.');
         }
 
@@ -351,35 +407,6 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
     discount.dispose();
   }
 
-  FixedDecimal get _subtotal {
-    FixedDecimal value = FixedDecimal.zero;
-
-    for (final _CartEntry entry in _cart) {
-      try {
-        value += FixedDecimal.parse(entry.quantity)
-            .multiply(FixedDecimal.parse(entry.unitPrice));
-      } on FormatException {
-        return FixedDecimal.zero;
-      }
-    }
-
-    return value;
-  }
-
-  FixedDecimal get _discountTotal {
-    FixedDecimal value = FixedDecimal.zero;
-
-    for (final _CartEntry entry in _cart) {
-      try {
-        value += FixedDecimal.parse(entry.discount);
-      } on FormatException {
-        return FixedDecimal.zero;
-      }
-    }
-
-    return value;
-  }
-
   FixedDecimal get _total {
     FixedDecimal value = FixedDecimal.zero;
 
@@ -397,440 +424,730 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
     return value;
   }
 
-  Future<void> _complete() async {
-    final AppStrings strings = AppStrings.of(context);
-    final String? locationId = _locationId;
-    if (_checkingOut || locationId == null || _cart.isEmpty) {
+  List<OfflinePosLineInput> get _lines => [
+    for (final entry in _cart)
+      OfflinePosLineInput(
+        medicineId: entry.item.medicineId,
+        quantity: entry.quantity,
+        unitPrice: entry.unitPrice,
+        discountAmount: entry.discount,
+      ),
+  ];
+
+  Future<void> _chooseCustomer() async {
+    final choice = await Navigator.of(context).push<_CustomerChoice>(
+      MaterialPageRoute(
+        builder: (_) => _PosCustomerPicker(database: widget.database),
+      ),
+    );
+    if (mounted && choice != null) setState(() => _customer = choice.customer);
+  }
+
+  Future<void> _hold() async {
+    final location = _locationId;
+    if (location == null || _cart.isEmpty || _working || _checkingOut) return;
+    setState(() => _working = true);
+    try {
+      await _heldRepository.hold(location, _lines, customerId: _customer?.id);
+      if (!mounted) return;
+      setState(() {
+        _cart.clear();
+        _customer = null;
+        _error = null;
+      });
+      final holds = await _heldRepository.list();
+      if (mounted) setState(() => _held = holds);
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    } finally {
+      if (mounted) setState(() => _working = false);
+    }
+  }
+
+  Future<void> _showHeld() async {
+    final chosen = await showDialog<HeldSale>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: Text(
+          _posText(context, 'Held sales', 'فروش‌های معلق', 'ځنډول شوي پلورونه'),
+        ),
+        children: [
+          if (_cart.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                _posText(
+                  context,
+                  'Hold or finish the current cart before resuming.',
+                  'ابتدا سبد فعلی را معلق یا تکمیل کنید.',
+                  'لومړی اوسنی پلور بشپړ یا وځنډوئ.',
+                ),
+              ),
+            ),
+          for (final sale in _held)
+            ListTile(
+              title: Text(
+                '${sale.lines.length} ${AppStrings.of(context).posCart}',
+              ),
+              subtitle: Text(
+                '${sale.location} · ${DateTime.fromMillisecondsSinceEpoch(sale.createdAt * 1000).toLocal()}',
+              ),
+              enabled: _cart.isEmpty,
+              onTap: _cart.isEmpty ? () => Navigator.pop(context, sale) : null,
+              trailing: IconButton(
+                tooltip: AppStrings.of(context).posRemove,
+                onPressed: () async {
+                  final confirm = await showDialog<bool>(
+                    context: context,
+                    builder: (context) => AlertDialog(
+                      title: Text(
+                        _posText(
+                          context,
+                          'Discard held sale?',
+                          'فروش معلق حذف شود؟',
+                          'ځنډول شوی پلور ړنګ شي؟',
+                        ),
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(context, false),
+                          child: Text(
+                            MaterialLocalizations.of(context).cancelButtonLabel,
+                          ),
+                        ),
+                        FilledButton(
+                          onPressed: () => Navigator.pop(context, true),
+                          child: Text(
+                            MaterialLocalizations.of(context).okButtonLabel,
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (confirm == true && context.mounted) {
+                    Navigator.pop(context);
+                    try {
+                      await _heldRepository.remove(sale.key);
+                      final holds = await _heldRepository.list();
+                      if (mounted) setState(() => _held = holds);
+                    } catch (error) {
+                      if (mounted) setState(() => _error = error.toString());
+                    }
+                  }
+                },
+                icon: const Icon(Icons.delete_outline),
+              ),
+            ),
+        ],
+      ),
+    );
+    if (!mounted || chosen == null || _cart.isNotEmpty) return;
+    setState(() => _working = true);
+    try {
+      if (!_locations.contains(chosen.location)) {
+        throw const FormatException('Stock location is no longer available.');
+      }
+      final restored = <_CartEntry>[];
+      for (final line in chosen.lines) {
+        final items = await _catalog.search(
+          stockLocationId: chosen.location,
+          medicineId: line.medicineId,
+          limit: 1,
+        );
+        if (items.isEmpty ||
+            FixedDecimal.parse(line.quantity)
+                    .compareTo(items.single.availableQuantity) >
+                0) {
+          throw const FormatException(
+            'A held item is no longer available in the requested quantity.',
+          );
+        }
+        restored.add(
+          _CartEntry(
+            item: items.single,
+            quantity: line.quantity,
+            unitPrice:
+                widget.registration.permissions.contains('pos.price_override')
+                ? line.unitPrice
+                : items.single.salePrice.toString(),
+            discount: widget.registration.permissions.contains('pos.discount')
+                ? line.discountAmount
+                : '0',
+          ),
+        );
+      }
+      CustomerSnapshot? customer;
+      if (chosen.customerId != null) {
+        final record =
+            await (widget.database.select(widget.database.localCustomers)
+                  ..where(
+                    (t) =>
+                        t.id.equals(chosen.customerId!) &
+                        t.isDeleted.equals(false),
+                  ))
+                .getSingleOrNull();
+        if (record == null) {
+          throw const FormatException('Held customer is no longer available.');
+        }
+        customer = CustomerSnapshot(
+          id: record.id,
+          name: record.name,
+          phone: record.phone ?? '',
+          balance: record.balance,
+        );
+      }
+      if (!mounted) return;
+      if (!await _heldRepository.remove(chosen.key)) {
+        throw const FormatException(
+          'This held sale was already resumed or removed.',
+        );
+      }
+      if (!mounted) return;
+      setState(() {
+        _locationId = chosen.location;
+        _cart.addAll(restored);
+        _customer = customer;
+        _held = _held.where((sale) => sale.key != chosen.key).toList();
+        _results = [];
+        _error = null;
+      });
+      await _search();
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    } finally {
+      if (mounted) setState(() => _working = false);
+    }
+  }
+
+  Future<void> _openCheckout() async {
+    if (_working || _checkingOut || _cart.isEmpty || _locationId == null) {
       return;
     }
+    setState(() {
+      _working = true;
+      _error = null;
+    });
+    try {
+      final fresh = <_CartEntry>[];
+      for (final entry in _cart) {
+        final items = await _catalog.search(
+          stockLocationId: _locationId!,
+          medicineId: entry.item.medicineId,
+          limit: 1,
+        );
+        if (items.isEmpty ||
+            FixedDecimal.parse(entry.quantity)
+                    .compareTo(items.single.availableQuantity) >
+                0) {
+          throw const FormatException(
+            'Stock changed. Review the cart before checkout.',
+          );
+        }
+        final item = items.single;
+        fresh.add(
+          _CartEntry(
+            item: item,
+            quantity: entry.quantity,
+            unitPrice:
+                widget.registration.permissions.contains('pos.price_override')
+                ? entry.unitPrice
+                : item.salePrice.toString(),
+            discount: entry.discount,
+          ),
+        );
+      }
+      if (!mounted) return;
+      setState(() {
+        _cart
+          ..clear()
+          ..addAll(fresh);
+        _working = false;
+      });
+      final choice = await Navigator.of(context).push<_CheckoutChoice>(
+        MaterialPageRoute(
+          builder: (_) => _CheckoutPage(
+            cart: _cart,
+            customer: _customer,
+            database: widget.database,
+          ),
+        ),
+      );
+      if (!mounted) return;
+      setState(() {});
+      if (choice == null) return;
+      setState(() => _customer = choice.customer);
+      if (choice.hold) {
+        await _hold();
+      } else {
+        await _complete(choice);
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    } finally {
+      if (mounted) setState(() => _working = false);
+    }
+  }
 
+  Future<void> _complete(_CheckoutChoice choice) async {
+    final location = _locationId;
+    if (_checkingOut ||
+        location == null ||
+        _cart.isEmpty ||
+        choice.plan == null) {
+      return;
+    }
+    final strings = AppStrings.of(context);
     setState(() {
       _checkingOut = true;
       _error = null;
     });
-
+    OfflinePosCheckoutResult result;
     try {
-      final FixedDecimal total = _total;
-      final OfflinePosCheckoutResult result = await _checkout.checkout(
+      result = await _checkout.checkout(
         OfflinePosCheckoutRequest(
-          stockLocationId: locationId,
+          stockLocationId: location,
           cashierUserId: widget.registration.userId,
           permissions: widget.registration.permissions.toSet(),
-          lines: _cart
-              .map(
-                (_CartEntry entry) => OfflinePosLineInput(
-                  medicineId: entry.item.medicineId,
-                  quantity: entry.quantity,
-                  unitPrice: entry.unitPrice,
-                  discountAmount: entry.discount,
-                ),
-              )
-              .toList(growable: false),
-          payments: <OfflinePosPaymentInput>[
-            OfflinePosPaymentInput(
-              method: _paymentMethod,
-              amount: total.toString(),
-            ),
-          ],
+          customerId: _customer?.id,
+          lines: _lines,
+          payments: choice.plan!.payments,
         ),
       );
-      final OfflineReceipt? receipt = await _receipts.find(result.saleLocalId);
-      final List<OfflineReceipt> recent = await _receipts.recentCompleted();
-
-      if (!mounted) {
-        return;
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _checkingOut = false;
+          _error = error.toString();
+        });
       }
-
-      setState(() {
-        _checkingOut = false;
-        _cart.clear();
-        _recentReceipts = recent;
-      });
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            '${strings.posSaleSaved} ${result.saleLocalId.substring(0, 8)} • '
-            '${strings.posSyncPending}',
-          ),
-        ),
-      );
-
-      if (receipt != null && mounted) {
-        await _showReceipt(receipt);
-      }
-    } on OfflinePosException catch (error) {
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        _checkingOut = false;
-        _error = error.message;
-      });
-    } on FormatException {
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        _checkingOut = false;
-        _error = strings.posInvalidValue;
-      });
-    } on Object catch (error) {
-      // Checkout is atomic. Keep the cart if persistence fails.
+      return;
+    }
+    // The sale has committed. Clear it BEFORE receipt lookup/printing/sharing,
+    // so a post-commit failure cannot cause an accidental second sale.
+    if (!mounted) return;
+    setState(() {
+      _cart.clear();
+      _customer = null;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('${strings.posSaleSaved} · ${strings.posSyncPending}'),
+      ),
+    );
+    try {
+      final receipt = await _receipts.find(result.saleLocalId);
+      final recent = await _receipts.recentCompleted();
       if (!mounted) return;
-      setState(() {
-        _checkingOut = false;
-        _error = 'Unable to complete the offline sale: $error';
-      });
+      setState(() => _recentReceipts = recent);
+      await _search();
+      if (receipt == null) throw StateError('Receipt unavailable.');
+      if (mounted && choice.share) await _shareReceipt(receipt);
+      if (mounted && choice.print) await _showReceipt(receipt);
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _error = _posText(
+            context,
+            'Sale saved. Receipt action failed; reopen Recent receipts.',
+            'فروش ثبت شد. عملیات رسید ناکام بود؛ رسیدهای اخیر را باز کنید.',
+            'پلور ثبت شو. د رسید کار ناکام شو؛ وروستي رسیدونه خلاص کړئ.',
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _checkingOut = false);
     }
   }
 
-  Future<void> _showReceipt(OfflineReceipt receipt) {
-    return showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (BuildContext context) => ReceiptPrintSheet(
-        receipt: receipt,
-        registration: widget.registration,
-      ),
-    );
+  Future<void> _shareReceipt(OfflineReceipt receipt) async {
+    final s = AppStrings.of(context);
+    final text = [
+      widget.registration.tenantName,
+      '${s.receiptNumber}: ${receipt.displayNumber}',
+      '${s.receiptBusinessDate}: ${receipt.businessDate}',
+      for (final line in receipt.lines)
+        '${line.medicineName} × ${line.quantity.compact} · AFN ${line.lineTotal.compact}',
+      '${s.receiptTotal}: AFN ${receipt.total.compact}',
+      '${s.receiptPaid}: AFN ${receipt.tenderedAmount.compact}',
+      '${s.receiptChange}: AFN ${receipt.changeAmount.compact}',
+    ].join('\n');
+    final url = Uri.https('wa.me', '/', {'text': text});
+    var opened = false;
+    try {
+      opened = await launchUrl(url, mode: LaunchMode.externalApplication);
+    } catch (_) {}
+    if (!opened) {
+      await Clipboard.setData(ClipboardData(text: text));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              _posText(
+                context,
+                'Receipt copied; share it manually.',
+                'رسید کاپی شد؛ آن را دستی ارسال کنید.',
+                'رسید کاپي شو؛ په لاس یې ولېږئ.',
+              ),
+            ),
+          ),
+        );
+      }
+    }
   }
+
+  Future<void> _showReceipt(OfflineReceipt receipt) =>
+      showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        showDragHandle: true,
+        builder: (_) => ReceiptPrintSheet(
+          receipt: receipt,
+          registration: widget.registration,
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
-    final AppStrings strings = AppStrings.of(context);
-    final ModuleStrings s = ModuleStrings.of(context);
-    final ScannerStrings sc = ScannerStrings.of(context);
-
-    if (_loading) {
-      return const Center(child: CircularProgressIndicator());
-    }
-
+    final strings = AppStrings.of(context);
+    final s = ModuleStrings.of(context);
+    final sc = ScannerStrings.of(context);
+    final busy = _working || _checkingOut;
+    if (_loading) return const Center(child: CircularProgressIndicator());
     if (_locations.isEmpty) {
-      return Card(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Text(strings.posNoLocalStock),
-        ),
-      );
+      return DarmaltoonCard(child: Text(_error ?? strings.posNoLocalStock));
     }
-
+    final threshold = FixedDecimal.parse(
+      widget.registration.lowStockThreshold.toString(),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              children: <Widget>[
-                TextField(
-                  controller: _searchController,
-                  decoration: InputDecoration(
-                    labelText: strings.posSearch,
-                    hintText: strings.posSearchHint,
-                    prefixIcon: const Icon(Icons.search_rounded),
-                    suffixIcon: IconButton(
-                      tooltip: sc.scanBarcodeTooltip,
-                      onPressed: _scanBarcode,
-                      icon: const Icon(Icons.qr_code_scanner_rounded),
+      children: [
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.only(bottom: 12),
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        TextButton.icon(
+                          onPressed: busy ? null : _chooseCustomer,
+                          icon: const Icon(Icons.person_outline, size: 18),
+                          label: Text(_customer?.name ?? strings.receiptWalkIn),
+                        ),
+                        Text(
+                          _posText(
+                            context,
+                            'New sale',
+                            'فروش جدید',
+                            'نوی پلور',
+                          ),
+                          style: Theme.of(context).textTheme.headlineSmall
+                              ?.copyWith(fontWeight: FontWeight.w800),
+                        ),
+                      ],
                     ),
                   ),
-                  textInputAction: TextInputAction.search,
-                  onSubmitted: (_) => _search(),
+                  OutlinedButton.icon(
+                    onPressed: busy || _held.isEmpty ? null : _showHeld,
+                    icon: const Icon(Icons.pause_circle_outline),
+                    label: Text('${s.hold} ${_held.length}'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _searchController,
+                      enabled: !busy,
+                      decoration: InputDecoration(
+                        hintText: strings.posSearchHint,
+                        prefixIcon: const Icon(Icons.search),
+                        isDense: true,
+                      ),
+                      textInputAction: TextInputAction.search,
+                      onChanged: (_) {
+                        _searchDebounce?.cancel();
+                        _searchGate.invalidate();
+                        setState(() {
+                          _searching = true;
+                          _results = [];
+                        });
+                        _searchDebounce = Timer(
+                          const Duration(milliseconds: 250),
+                          _search,
+                        );
+                      },
+                      onSubmitted: (_) {
+                        _searchDebounce?.cancel();
+                        _search();
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  IconButton.filled(
+                    tooltip: sc.scanBarcodeTooltip,
+                    onPressed: busy ? null : _scanBarcode,
+                    icon: const Icon(Icons.qr_code_scanner),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String>(
+                key: ValueKey(_locationId),
+                initialValue: _locationId,
+                isExpanded: true,
+                decoration: InputDecoration(
+                  labelText: strings.posLocation,
+                  isDense: true,
                 ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: _locationId,
-                  decoration: InputDecoration(labelText: strings.posLocation),
-                  items: _locations
-                      .map(
-                        (String id) => DropdownMenuItem<String>(
-                          value: id,
-                          child: Text(id),
+                items: [
+                  for (final id in _locations)
+                    DropdownMenuItem(
+                      value: id,
+                      child: Text(id, overflow: TextOverflow.ellipsis),
+                    ),
+                ],
+                onChanged: busy || _cart.isNotEmpty
+                    ? null
+                    : (value) {
+                        if (value == null || value == _locationId) return;
+                        _searchGate.invalidate();
+                        setState(() {
+                          _locationId = value;
+                          _results = [];
+                        });
+                        _search();
+                      },
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final option in [
+                    ('all', _posText(context, 'All', 'همه', 'ټول')),
+                    (
+                      'frequent',
+                      _posText(context, 'Frequent', 'پرفروش', 'ډېر پلورل شوي'),
+                    ),
+                    ('low', s.lowStock),
+                  ])
+                    ChoiceChip(
+                      label: Text(option.$2),
+                      selected: _filter == option.$1,
+                      onSelected: busy
+                          ? null
+                          : (_) {
+                              setState(() {
+                                _filter = option.$1;
+                                _results = [];
+                              });
+                              _search();
+                            },
+                    ),
+                ],
+              ),
+              if (_searching) const LinearProgressIndicator(),
+              if (!_searching && _results.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Text(s.noMedicinesMatch),
+                ),
+              for (final item in _results)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: DarmaltoonCard(
+                    padding: const EdgeInsets.all(12),
+                    child: Row(
+                      children: [
+                        const CircleAvatar(
+                          backgroundColor: AppColors.primaryContainer,
+                          foregroundColor: AppColors.primary,
+                          child: Icon(Icons.medication_outlined),
                         ),
-                      )
-                      .toList(growable: false),
-                  onChanged: _checkingOut
-                      ? null
-                      : (String? value) {
-                          if (value == _locationId) return;
-                          _searchGate.invalidate();
-                          setState(() {
-                            _locationId = value;
-                            // Cart lines must never be checked out against another
-                            // location's batch inventory.
-                            _cart.clear();
-                            _results = <OfflinePosCatalogItem>[];
-                            _error = null;
-                          });
-                          _search();
-                        },
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        ..._results.map(
-          (OfflinePosCatalogItem item) => Card(
-            margin: const EdgeInsets.only(bottom: 8),
-            child: ListTile(
-              title: Text(
-                item.brandName,
-                style: const TextStyle(fontWeight: FontWeight.w700),
-              ),
-              subtitle: Text(
-                '${item.genericName ?? ''} • '
-                '${strings.posAvailable}: ${item.availableQuantity.compact} '
-                '${item.saleUnit}',
-              ),
-              trailing: FilledButton(
-                onPressed: () => _add(item),
-                child: Text(
-                  '${strings.posAdd} • ${item.salePrice.compact} AFN',
-                ),
-              ),
-            ),
-          ),
-        ),
-        if (_recentReceipts.isNotEmpty) ...<Widget>[
-          const SizedBox(height: 16),
-          Text(
-            strings.receiptRecent,
-            style: Theme.of(context).textTheme.titleMedium
-                ?.copyWith(fontWeight: FontWeight.w800),
-          ),
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton.icon(
-              onPressed: () async {
-                try {
-                  final recent = await _receipts.recentCompleted();
-                  if (mounted) setState(() => _recentReceipts = recent);
-                } on Object catch (error) {
-                  if (mounted) setState(() => _error = error.toString());
-                }
-              },
-              icon: const Icon(Icons.refresh),
-              label: Text(sc.refreshReceipts),
-            ),
-          ),
-          ..._recentReceipts.map(
-            (OfflineReceipt receipt) => Card(
-              child: ListTile(
-                leading: const Icon(Icons.receipt_long_rounded),
-                title: Text(receipt.displayNumber),
-                subtitle: Text(
-                  '${receipt.total.compact} AFN • ${receipt.businessDate} • ${receipt.syncState}',
-                ),
-                trailing: IconButton(
-                  tooltip: strings.receiptPrint,
-                  onPressed: () => _showReceipt(receipt),
-                  icon: const Icon(Icons.print_rounded),
-                ),
-              ),
-            ),
-          ),
-        ],
-        const SizedBox(height: 16),
-        Text(
-          strings.posCart,
-          style: Theme.of(context).textTheme.titleMedium
-              ?.copyWith(fontWeight: FontWeight.w800),
-        ),
-        if (_cart.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 16),
-            child: Text(strings.posEmptyCart),
-          ),
-        ..._cart.map(
-          (_CartEntry entry) => Card(
-            margin: const EdgeInsets.only(bottom: 8),
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: InkWell(
-                          onTap: () => _edit(entry),
-                          child: Text(
-                            entry.item.brandName,
-                            style: const TextStyle(fontWeight: FontWeight.w700),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                item.brandName,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              if (item.genericName?.isNotEmpty == true)
+                                Text(item.genericName!),
+                              Text(
+                                '${item.availableQuantity.compact} ${item.saleUnit} · ${item.availableQuantity.compareTo(threshold) <= 0 ? s.lowStock : strings.posAvailable}',
+                                style: TextStyle(
+                                  color:
+                                      item.availableQuantity.compareTo(
+                                            threshold,
+                                          ) <=
+                                          0
+                                      ? AppColors.warning
+                                      : AppColors.navy,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                      ),
-                      IconButton(
-                        tooltip: strings.posRemove,
-                        onPressed: () {
-                          setState(() {
-                            _cart.remove(entry);
-                          });
-                        },
-                        icon: const Icon(Icons.delete_outline_rounded),
-                      ),
-                    ],
+                        const SizedBox(width: 6),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(
+                              'AFN ${item.salePrice.compact}',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            IconButton.filled(
+                              key: ValueKey('pos-add-${item.medicineId}'),
+                              tooltip: strings.posAdd,
+                              onPressed: busy || _searching
+                                  ? null
+                                  : () => _add(item),
+                              icon: const Icon(Icons.add),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
-                  Row(
-                    children: <Widget>[
-                      IconButton.outlined(
-                        tooltip: s.decreaseQuantity,
-                        onPressed: _checkingOut
-                            ? null
-                            : () => _changeQuantity(entry, false),
-                        icon: const Icon(Icons.remove),
+                ),
+              if (_cart.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  strings.posCart,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                for (final entry in _cart)
+                  Card(
+                    child: ListTile(
+                      title: Text(entry.item.brandName),
+                      subtitle: Text(
+                        '${FixedDecimal.parse(entry.quantity).compact} × AFN ${FixedDecimal.parse(entry.unitPrice).compact}',
                       ),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        child: Text(
-                          FixedDecimal.parse(entry.quantity).compact,
-                          style: const TextStyle(fontWeight: FontWeight.w800),
+                      onTap: busy ? null : () => _edit(entry),
+                      trailing: IconButton(
+                        tooltip: strings.posRemove,
+                        onPressed: busy
+                            ? null
+                            : () => setState(() => _cart.remove(entry)),
+                        icon: const Icon(Icons.close),
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 8),
+                Text(
+                  _posText(
+                    context,
+                    'Drug interaction checking is not available. Pharmacist review is required.',
+                    'بررسی تداخل دوا در دسترس نیست؛ بررسی داروساز ضروری است.',
+                    'د درملو تداخل نه کتل کېږي؛ د درملپوه کتنه اړینه ده.',
+                  ),
+                ),
+              ],
+              if (_recentReceipts.isNotEmpty)
+                ExpansionTile(
+                  title: Text(strings.receiptRecent),
+                  children: [
+                    for (final receipt in _recentReceipts)
+                      ListTile(
+                        title: Text(receipt.displayNumber),
+                        subtitle: Text(
+                          'AFN ${receipt.total.compact} · ${receipt.businessDate}',
+                        ),
+                        trailing: Wrap(
+                          children: [
+                            IconButton(
+                              tooltip: strings.receiptPrint,
+                              onPressed: busy
+                                  ? null
+                                  : () => _showReceipt(receipt),
+                              icon: const Icon(Icons.print_outlined),
+                            ),
+                            IconButton(
+                              tooltip: _posText(
+                                context,
+                                'Share on WhatsApp',
+                                'ارسال در واتساپ',
+                                'په واټس‌اپ شریکول',
+                              ),
+                              onPressed: busy
+                                  ? null
+                                  : () => _shareReceipt(receipt),
+                              icon: const Icon(Icons.share_outlined),
+                            ),
+                          ],
                         ),
                       ),
-                      IconButton.outlined(
-                        tooltip: s.increaseQuantity,
-                        onPressed: _checkingOut
-                            ? null
-                            : () => _changeQuantity(entry, true),
-                        icon: const Icon(Icons.add),
-                      ),
-                      const Spacer(),
-                      Text(
-                        '${FixedDecimal.parse(entry.unitPrice).compact} AFN ${s.eachSuffix}',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
+                  ],
+                ),
+              if (_error != null)
+                Text(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+            ],
           ),
         ),
-        if (_error != null) ...<Widget>[
-          const SizedBox(height: 8),
-          Text(
-            _error!,
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
-          ),
-        ],
-        if (_cart.isNotEmpty) ...<Widget>[
-          const SizedBox(height: 12),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                children: <Widget>[
-                  _TotalRow(
-                    label: s.subtotal,
-                    value: '${_subtotal.compact} AFN',
+        DarmaltoonCard(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                '${_cart.length} ${strings.posCart} · ${_cart.fold(FixedDecimal.zero, (sum, entry) => sum + FixedDecimal.parse(entry.quantity)).compact} ${strings.posQuantity}',
+              ),
+              Text(
+                'AFN ${_total.compact}',
+                style: Theme.of(context).textTheme.titleLarge
+                    ?.copyWith(fontWeight: FontWeight.w900),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: busy || _cart.isEmpty ? null : _hold,
+                      child: Text(s.hold),
+                    ),
                   ),
-                  _TotalRow(
-                    label: s.discount,
-                    value: '− ${_discountTotal.compact} AFN',
-                    valueColor: const Color(0xFFD93A3A),
-                  ),
-                  const Divider(),
-                  _TotalRow(
-                    label: strings.posTotal,
-                    value: '${_total.compact} AFN',
-                    bold: true,
+                  const SizedBox(width: 8),
+                  Expanded(
+                    flex: 2,
+                    child: FilledButton(
+                      onPressed: busy || _cart.isEmpty ? null : _openCheckout,
+                      child: Text(
+                        busy
+                            ? strings.saving
+                            : _posText(context, 'Charge', 'پرداخت', 'تادیه'),
+                      ),
+                    ),
                   ),
                 ],
               ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<String>(
-            initialValue: _paymentMethod,
-            decoration: InputDecoration(labelText: strings.posPaymentMethod),
-            items: <DropdownMenuItem<String>>[
-              DropdownMenuItem<String>(
-                value: 'cash',
-                child: Text(strings.posCash),
-              ),
-              DropdownMenuItem<String>(
-                value: 'bank',
-                child: Text(strings.posBank),
-              ),
-              DropdownMenuItem<String>(
-                value: 'mobile',
-                child: Text(strings.posMobile),
-              ),
-            ],
-            onChanged: (String? value) {
-              if (value != null) {
-                setState(() {
-                  _paymentMethod = value;
-                });
-              }
-            },
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: Tooltip(
-                  message: s.holdNotAvailable,
-                  child: OutlinedButton.icon(
-                    onPressed: null,
-                    icon: const Icon(Icons.pause_circle_outline_rounded),
-                    label: Text(s.hold),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                flex: 2,
-                child: FilledButton.icon(
-                  onPressed: _checkingOut ? null : _complete,
-                  icon: const Icon(Icons.payments_outlined),
-                  label: Text(
-                    _checkingOut ? strings.saving : strings.posCompleteSale,
-                  ),
-                ),
-              ),
             ],
           ),
-        ],
+        ),
       ],
     );
   }
 }
 
-class _TotalRow extends StatelessWidget {
-  const _TotalRow({
-    required this.label,
-    required this.value,
-    this.valueColor,
-    this.bold = false,
-  });
-
-  final String label;
-  final String value;
-  final Color? valueColor;
-  final bool bold;
-
-  @override
-  Widget build(BuildContext context) {
-    final TextStyle style = TextStyle(
-      fontWeight: bold ? FontWeight.w900 : FontWeight.w500,
-      fontSize: bold ? 18 : 14,
-      color: valueColor,
-    );
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        children: <Widget>[
-          Expanded(child: Text(label, style: style)),
-          Text(value, style: style),
-        ],
-      ),
-    );
-  }
-}
+String _posText(BuildContext context, String en, String fa, String ps) =>
+    switch (Localizations.localeOf(context).languageCode) {
+      'fa' => fa,
+      'ps' => ps,
+      _ => en,
+    };
 
 class _CartEntry {
   _CartEntry({
@@ -839,11 +1156,536 @@ class _CartEntry {
     required this.unitPrice,
     required this.discount,
   });
-
   final OfflinePosCatalogItem item;
   String quantity;
   String unitPrice;
   String discount;
+  FixedDecimal get subtotal =>
+      FixedDecimal.parse(quantity).multiply(FixedDecimal.parse(unitPrice));
+  FixedDecimal get lineTotal => subtotal - FixedDecimal.parse(discount);
+}
+
+class _CheckoutChoice {
+  const _CheckoutChoice({
+    this.plan,
+    this.hold = false,
+    this.print = false,
+    this.share = false,
+    this.customer,
+  });
+  final PosPaymentPlan? plan;
+  final bool hold;
+  final bool print;
+  final bool share;
+  final CustomerSnapshot? customer;
+}
+
+class _CheckoutPage extends StatefulWidget {
+  const _CheckoutPage({
+    required this.cart,
+    required this.customer,
+    required this.database,
+  });
+  final List<_CartEntry> cart;
+  final CustomerSnapshot? customer;
+  final PharmacyDatabase database;
+  @override
+  State<_CheckoutPage> createState() => _CheckoutPageState();
+}
+
+class _CheckoutPageState extends State<_CheckoutPage> {
+  final cash = TextEditingController();
+  final bank = TextEditingController();
+  final mobile = TextEditingController();
+  PosTender tender = PosTender.cash;
+  CustomerSnapshot? selectedCustomer;
+  bool print = true;
+  bool share = false;
+  String? error;
+  FixedDecimal get subtotal =>
+      widget.cart.fold(FixedDecimal.zero, (sum, entry) => sum + entry.subtotal);
+  FixedDecimal get discount => widget.cart.fold(
+    FixedDecimal.zero,
+    (sum, entry) => sum + FixedDecimal.parse(entry.discount),
+  );
+  FixedDecimal get total => subtotal - discount;
+  bool get validCart =>
+      widget.cart.isNotEmpty &&
+      widget.cart.every((line) => !line.lineTotal.isNegative);
+  @override
+  void initState() {
+    super.initState();
+    cash.text = total.compact;
+    selectedCustomer = widget.customer;
+  }
+
+  @override
+  void dispose() {
+    cash.dispose();
+    bank.dispose();
+    mobile.dispose();
+    super.dispose();
+  }
+
+  PosPaymentPlan? get plan {
+    try {
+      if (!validCart) return null;
+      return PosPaymentPlan.calculate(
+        tender: tender,
+        total: total,
+        cash: cash.text,
+        bank: bank.text,
+        mobile: mobile.text,
+      );
+    } on FormatException {
+      return null;
+    }
+  }
+
+  void _select(PosTender value) {
+    setState(() {
+      tender = value;
+      cash.text = value == PosTender.cash ? total.compact : '';
+      bank.text = value == PosTender.bank ? total.compact : '';
+      mobile.text = value == PosTender.mobile ? total.compact : '';
+      error = null;
+    });
+  }
+
+  void _quantity(_CartEntry line, int delta) {
+    final next =
+        FixedDecimal.parse(line.quantity) +
+        FixedDecimal.parse(delta.toString());
+    if (!next.isPositive ||
+        next.compareTo(line.item.availableQuantity) > 0 ||
+        next
+                .multiply(FixedDecimal.parse(line.unitPrice))
+                .compareTo(FixedDecimal.parse(line.discount)) <
+            0) {
+      return;
+    }
+    setState(() {
+      line.quantity = next.toString();
+      error = null;
+    });
+  }
+
+  Widget _amountField(TextEditingController controller, String label) =>
+      Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: TextField(
+          controller: controller,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: InputDecoration(labelText: label, prefixText: 'AFN '),
+          onChanged: (_) => setState(() => error = null),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final a = AppStrings.of(context);
+    final s = ModuleStrings.of(context);
+    final currentPlan = plan;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+          _posText(context, 'Checkout', 'پرداخت فروش', 'د پلور تادیه'),
+        ),
+      ),
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: ListView(
+                  children: [
+                    DarmaltoonCard(
+                      child: Row(
+                        children: [
+                          const CircleAvatar(child: Icon(Icons.person)),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              selectedCustomer?.name ?? a.receiptWalkIn,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    DarmaltoonCard(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (final line in widget.cart) ...[
+                            Text(
+                              line.item.brandName,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            Builder(
+                              builder: (context) {
+                                var remaining = FixedDecimal.parse(
+                                  line.quantity,
+                                );
+                                final details = <String>[];
+                                for (final batch in line.item.batches) {
+                                  if (!remaining.isPositive) break;
+                                  final take =
+                                      batch.available.compareTo(remaining) < 0
+                                      ? batch.available
+                                      : remaining;
+                                  details.add(
+                                    'FEFO ${batch.number} × ${take.compact} · ${batch.expiresAt == null ? '—' : MaterialLocalizations.of(context).formatShortDate(batch.expiresAt!)}',
+                                  );
+                                  remaining -= take;
+                                }
+                                return Text(
+                                  details.join('\n'),
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                );
+                              },
+                            ),
+                            Wrap(
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 8,
+                              children: [
+                                IconButton.outlined(
+                                  tooltip: s.decreaseQuantity,
+                                  onPressed: () => _quantity(line, -1),
+                                  icon: const Icon(Icons.remove),
+                                ),
+                                Text(FixedDecimal.parse(line.quantity).compact),
+                                IconButton.outlined(
+                                  tooltip: s.increaseQuantity,
+                                  onPressed: () => _quantity(line, 1),
+                                  icon: const Icon(Icons.add),
+                                ),
+                                Text(
+                                  'AFN ${line.lineTotal.compact}',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                TextButton(
+                                  onPressed: () async {
+                                    final choice = await Navigator.of(context)
+                                        .push<_CustomerChoice>(
+                                          MaterialPageRoute(
+                                            builder: (_) => _PosCustomerPicker(
+                                              database: widget.database,
+                                            ),
+                                          ),
+                                        );
+                                    if (mounted && choice != null) {
+                                      setState(
+                                        () =>
+                                            selectedCustomer = choice.customer,
+                                      );
+                                    }
+                                  },
+                                  child: Text(
+                                    _posText(
+                                      context,
+                                      'Change',
+                                      'تغییر',
+                                      'بدلول',
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const Divider(),
+                          ],
+                          Text('${s.subtotal}: AFN ${subtotal.compact}'),
+                          Text('${s.discount}: − AFN ${discount.compact}'),
+                          Text(
+                            '${a.posTotal}: AFN ${total.compact}',
+                            style: Theme.of(context).textTheme.titleLarge
+                                ?.copyWith(fontWeight: FontWeight.w900),
+                          ),
+                          Text(
+                            _posText(
+                              context,
+                              'Batch allocation is a preview; final stock is checked when saving.',
+                              'تخصیص بچ پیش‌نمایش است؛ موجودی هنگام ثبت دوباره بررسی می‌شود.',
+                              'د بستې وېش مخکتنه ده؛ د ثبت پر وخت زېرمه بیا کتل کېږي.',
+                            ),
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      a.posPaymentMethod,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final item in [
+                          (PosTender.cash, a.posCash),
+                          (
+                            PosTender.bank,
+                            _posText(
+                              context,
+                              'Bank / card',
+                              'بانک / کارت',
+                              'بانک / کارت',
+                            ),
+                          ),
+                          (PosTender.mobile, a.posMobile),
+                          (
+                            PosTender.split,
+                            _posText(context, 'Split', 'ترکیبی', 'ګډه تادیه'),
+                          ),
+                        ])
+                          ChoiceChip(
+                            label: Text(item.$2),
+                            selected: tender == item.$1,
+                            onSelected: (_) => _select(item.$1),
+                          ),
+                        ChoiceChip(
+                          label: Text(
+                            _posText(context, 'Credit', 'قرض', 'پور'),
+                          ),
+                          selected: false,
+                          onSelected: null,
+                        ),
+                      ],
+                    ),
+                    Text(
+                      _posText(
+                        context,
+                        'Credit needs synced customer limits and pharmacy policy. Bank/card and mobile amounts must already be received.',
+                        'قرض نیاز به همگام‌سازی سقف اعتبار و تنظیمات دارد. پرداخت بانکی/کارت و موبایل باید قبلاً دریافت شده باشد.',
+                        'پور د اعتبار حد او پالیسۍ همغږي غواړي. بانکي/کارت او موبایل پیسې باید ترلاسه شوې وي.',
+                      ),
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 12),
+                    if (tender == PosTender.cash || tender == PosTender.split)
+                      _amountField(
+                        cash,
+                        _posText(
+                          context,
+                          'Cash received',
+                          'نقد دریافت‌شده',
+                          'ترلاسه شوې نغدې',
+                        ),
+                      ),
+                    if (tender == PosTender.bank || tender == PosTender.split)
+                      _amountField(bank, a.posBank),
+                    if (tender == PosTender.mobile || tender == PosTender.split)
+                      _amountField(mobile, a.posMobile),
+                    Text(
+                      '${a.receiptChange}: ${currentPlan == null ? '—' : 'AFN ${currentPlan.change.compact}'}',
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(a.receiptPrint),
+                      value: print,
+                      onChanged: (value) =>
+                          setState(() => print = value ?? false),
+                    ),
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        _posText(
+                          context,
+                          'Share receipt on WhatsApp',
+                          'ارسال رسید در واتساپ',
+                          'رسید په واټس‌اپ شریکول',
+                        ),
+                      ),
+                      value: share,
+                      onChanged: (value) =>
+                          setState(() => share = value ?? false),
+                    ),
+                    if (error != null)
+                      Text(
+                        error!,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(
+                        context,
+                        _CheckoutChoice(hold: true, customer: selectedCustomer),
+                      ),
+                      child: Text(s.hold),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    flex: 2,
+                    child: FilledButton(
+                      onPressed: () {
+                        final payment = plan;
+                        if (payment == null) {
+                          setState(
+                            () => error = _posText(
+                              context,
+                              'Enter valid payments covering the total; change must be covered by cash.',
+                              'مبالغ معتبر وارد کنید؛ باقی پول باید از نقد پرداخت شود.',
+                              'سمې پیسې ولیکئ؛ پاتې پیسې باید له نغدو ورکړل شي.',
+                            ),
+                          );
+                          return;
+                        }
+                        Navigator.pop(
+                          context,
+                          _CheckoutChoice(
+                            plan: payment,
+                            print: print,
+                            share: share,
+                            customer: selectedCustomer,
+                          ),
+                        );
+                      },
+                      child: Text(a.posCompleteSale),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CustomerChoice {
+  const _CustomerChoice(this.customer);
+  final CustomerSnapshot? customer;
+}
+
+class _PosCustomerPicker extends StatefulWidget {
+  const _PosCustomerPicker({required this.database});
+  final PharmacyDatabase database;
+  @override
+  State<_PosCustomerPicker> createState() => _PosCustomerPickerState();
+}
+
+class _PosCustomerPickerState extends State<_PosCustomerPicker> {
+  final search = TextEditingController();
+  int page = 0;
+  late Future<List<CustomerSnapshot>> results;
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  void _load() {
+    results = OfflineCatalogBrowser(widget.database)
+        .customers(search: search.text, page: page);
+  }
+
+  @override
+  void dispose() {
+    search.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final a = AppStrings.of(context);
+    final s = ModuleStrings.of(context);
+    return Scaffold(
+      appBar: AppBar(title: Text(a.customers)),
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            children: [
+              TextField(
+                controller: search,
+                decoration: InputDecoration(
+                  hintText: a.catalogSearchCustomers,
+                  prefixIcon: const Icon(Icons.search),
+                ),
+                onChanged: (_) => setState(() {
+                  page = 0;
+                  _load();
+                }),
+              ),
+              ListTile(
+                title: Text(a.receiptWalkIn),
+                onTap: () =>
+                    Navigator.pop(context, const _CustomerChoice(null)),
+              ),
+              Expanded(
+                child: FutureBuilder<List<CustomerSnapshot>>(
+                  future: results,
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState != ConnectionState.done) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+                    if (snapshot.hasError) return Text(s.unableToReadCustomers);
+                    final customers = snapshot.data ?? [];
+                    return ListView(
+                      children: [
+                        if (customers.isEmpty) Text(s.noCustomersOnDevice),
+                        for (final customer in customers)
+                          ListTile(
+                            title: Text(customer.name),
+                            subtitle: Text(customer.phone),
+                            onTap: () => Navigator.pop(
+                              context,
+                              _CustomerChoice(customer),
+                            ),
+                          ),
+                        Row(
+                          children: [
+                            TextButton(
+                              onPressed: page == 0
+                                  ? null
+                                  : () => setState(() {
+                                      page--;
+                                      _load();
+                                    }),
+                              child: Text(s.previousPage),
+                            ),
+                            TextButton(
+                              onPressed: customers.length < 100
+                                  ? null
+                                  : () => setState(() {
+                                      page++;
+                                      _load();
+                                    }),
+                              child: Text(s.nextPage),
+                            ),
+                          ],
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _PosBarcodeScanner extends StatefulWidget {

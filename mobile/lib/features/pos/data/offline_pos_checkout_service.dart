@@ -72,6 +72,20 @@ class OfflinePosCheckoutService {
     final String idempotencyKey = 'sale:$saleId:completed';
 
     return _database.transaction(() async {
+      if (customerId != null) {
+        final customer =
+            await (_database.select(_database.localCustomers)..where(
+                  (table) =>
+                      table.id.equals(customerId) &
+                      table.isDeleted.equals(false),
+                ))
+                .getSingleOrNull();
+        if (customer == null) {
+          throw const OfflinePosException(
+            'The selected customer is not available locally.',
+          );
+        }
+      }
       FixedDecimal subtotal = FixedDecimal.zero;
       FixedDecimal discountTotal = FixedDecimal.zero;
       final List<Map<String, Object?>> linePayload = <Map<String, Object?>>[];

@@ -1,8 +1,8 @@
 import 'package:businessos_pharmacy/app/router.dart';
 import 'package:businessos_pharmacy/core/localization/app_locale.dart';
+import 'package:businessos_pharmacy/core/localization/app_localization_delegates.dart';
 import 'package:businessos_pharmacy/core/theme/app_theme.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 
 class BusinessOsPharmacyApp extends StatefulWidget {
   const BusinessOsPharmacyApp({super.key});
@@ -42,7 +42,7 @@ class _BusinessOsPharmacyAppState extends State<BusinessOsPharmacyApp> {
           supportedLocales: AppLocale.values
               .map((AppLocale locale) => locale.locale)
               .toList(growable: false),
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          localizationsDelegates: darmaltoonLocalizationDelegates,
           builder: (context, child) => Directionality(
             textDirection: appLocale.isRtl
                 ? TextDirection.rtl

@@ -458,11 +458,12 @@ class MobileSyncRepository {
     return _database.customStatement(
       '''
       INSERT INTO local_medicines (
-        id, medicine_code, brand_name, generic_name, sale_unit,
+        id, medicine_code, barcode, brand_name, generic_name, sale_unit,
         is_active, is_deleted, server_updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         medicine_code = excluded.medicine_code,
+        barcode = CASE WHEN ? = 1 THEN excluded.barcode ELSE local_medicines.barcode END,
         brand_name = excluded.brand_name,
         generic_name = excluded.generic_name,
         sale_unit = excluded.sale_unit,
@@ -474,6 +475,7 @@ class MobileSyncRepository {
       <Object?>[
         _requiredSnapshotId(item, 'id'),
         item['medicine_code']?.toString(),
+        item['barcode']?.toString(),
         _requiredSnapshotId(item, 'brand_name'),
         item['generic_name']?.toString(),
         item['sale_unit'] == null
@@ -482,6 +484,7 @@ class MobileSyncRepository {
         _snapshotBool(item, 'is_active') ? 1 : 0,
         _snapshotBool(item, 'is_deleted') ? 1 : 0,
         _serverSeconds(item),
+        item.containsKey('barcode') ? 1 : 0,
       ],
     );
   }

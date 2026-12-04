@@ -9,6 +9,7 @@ class OfflinePosCatalogItem {
     required this.salePrice,
     required this.availableQuantity,
     this.genericName,
+    this.batches = const [],
   });
 
   final String medicineId;
@@ -18,6 +19,18 @@ class OfflinePosCatalogItem {
   final String stockLocationId;
   final FixedDecimal salePrice;
   final FixedDecimal availableQuantity;
+  final List<PosBatchPreview> batches;
+}
+
+class PosBatchPreview {
+  const PosBatchPreview({
+    required this.number,
+    required this.available,
+    required this.expiresAt,
+  });
+  final String number;
+  final FixedDecimal available;
+  final DateTime? expiresAt;
 }
 
 class OfflinePosLineInput {

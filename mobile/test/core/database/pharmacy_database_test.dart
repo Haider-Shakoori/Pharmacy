@@ -42,9 +42,12 @@ void main() {
     );
   });
 
-  test('Batch 3 schema includes supplier and purchase order storage', () async {
-    expect(database.schemaVersion, 3);
-  });
+  test(
+    'schema includes supplier, purchase order and barcode storage',
+    () async {
+      expect(database.schemaVersion, 4);
+    },
+  );
 
   test('financial and quantity values round-trip as exact text', () async {
     final int now = DateTime.now().millisecondsSinceEpoch;
