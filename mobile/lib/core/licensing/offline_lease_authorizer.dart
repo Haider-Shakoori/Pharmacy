@@ -36,6 +36,13 @@ class OfflineLeaseAuthorizer {
       );
     }
 
+    if (registration.standalone &&
+        (await secureStore.read('installation_id')) != registration.deviceId) {
+      throw const OfflineLeaseException(
+        OfflineLeaseFailure.invalid,
+        'Standalone license does not belong to this installation.',
+      );
+    }
     final OfflineLeaseClaims claims = await verifier.verify(registration);
     final DateTime now = clock().toUtc();
     final int nowEpoch = now.millisecondsSinceEpoch ~/ 1000;

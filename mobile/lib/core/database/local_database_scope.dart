@@ -1,5 +1,5 @@
 class LocalDatabaseScope {
-  const LocalDatabaseScope._(this.storageKey);
+  const LocalDatabaseScope._(this.storageKey, {this.standalone = false});
 
   factory LocalDatabaseScope.forTenant(String tenantId) {
     final String normalized = tenantId
@@ -18,9 +18,33 @@ class LocalDatabaseScope {
     return LocalDatabaseScope._(normalized);
   }
 
+  factory LocalDatabaseScope.forStandalone(
+    String tenantId,
+    String deviceId,
+    String userId,
+  ) {
+    final key = [
+      tenantId,
+      deviceId,
+      userId,
+    ].map((s) => Uri.encodeComponent(s)).join('~');
+    if (key.length > 200 ||
+        [
+          tenantId,
+          deviceId,
+          userId,
+        ].any((s) => !RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(s))) {
+      throw const FormatException('Invalid standalone identity.');
+    }
+    return LocalDatabaseScope._(key, standalone: true);
+  }
+
   static const LocalDatabaseScope unbound = LocalDatabaseScope._('unbound');
 
   final String storageKey;
+  final bool standalone;
 
-  String get databaseName => 'businessos_pharmacy_$storageKey';
+  String get databaseName => standalone
+      ? 'businessos_pharmacy_standalone~$storageKey'
+      : 'businessos_pharmacy_$storageKey';
 }

@@ -36,6 +36,7 @@ class MobileDeviceRegistrationService
         ?string $osVersion,
         ?string $buildNumber,
         string $platform = 'android',
+        bool $requireOwner = false,
     ): array {
         $license = $this->keys->findByPlainText($licenseKey);
 
@@ -60,6 +61,10 @@ class MobileDeviceRegistrationService
             throw ValidationException::withMessages([
                 'email' => 'The provided pharmacy credentials are invalid.',
             ]);
+        }
+
+        if ($requireOwner && (! in_array('owner', $user['roles'] ?? [], true))) {
+            throw ValidationException::withMessages(['user' => 'Standalone enrollment requires the AFN pharmacy owner.']);
         }
 
         return $this->completeRegistration(
@@ -232,6 +237,7 @@ class MobileDeviceRegistrationService
 
         return [
             'access_token' => $this->signer->sign($accessPayload),
+            'lan_access_token' => app(MobileLanAuthority::class)->issue($accessPayload, $expiresAt),
             'access_expires_at' => $expiresAt->toIso8601String(),
             'activation_id' => $activated['activation_id'],
             'device_id' => $deviceId,

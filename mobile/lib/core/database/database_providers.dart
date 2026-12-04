@@ -5,17 +5,30 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 final FutureProvider<LocalDatabaseScope> localDatabaseScopeProvider =
     FutureProvider<LocalDatabaseScope>((Ref ref) async {
-      final tenantId = await ref.watch(
+      final identity = await ref.watch(
         mobileRegistrationProvider.selectAsync(
-          (registration) => registration?.tenantId,
+          (registration) => registration == null
+              ? null
+              : (
+                  registration.tenantId,
+                  registration.standalone,
+                  registration.standalone ? registration.deviceId : null,
+                  registration.standalone ? registration.userId : null,
+                ),
         ),
       );
 
-      if (tenantId == null) {
+      if (identity == null) {
         return LocalDatabaseScope.unbound;
       }
 
-      return LocalDatabaseScope.forTenant(tenantId);
+      return identity.$2
+          ? LocalDatabaseScope.forStandalone(
+              identity.$1,
+              identity.$3!,
+              identity.$4!,
+            )
+          : LocalDatabaseScope.forTenant(identity.$1);
     });
 
 final FutureProvider<PharmacyDatabase> pharmacyDatabaseProvider =

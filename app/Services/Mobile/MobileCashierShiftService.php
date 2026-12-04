@@ -22,9 +22,9 @@ final class MobileCashierShiftService
         $data = Validator::make($payload, [
             'idempotency_key' => ['required', 'uuid', Rule::in([$key])],
             'actor_id' => ['required', 'string', Rule::in([(string) $context->userId])],
-            'operation' => ['required', Rule::in(['open', 'close'])],
+            'operation' => ['required', Rule::in(['open', 'close', 'finalize'])],
             'business_date' => ['required', 'date_format:Y-m-d'],
-            'stock_location_id' => ['required_if:operation,open', 'nullable', 'string', 'max:64'],
+            'stock_location_id' => ['required_if:operation,open,finalize', 'nullable', 'string', 'max:64'],
             'shift_id' => ['required_if:operation,close', 'nullable', 'string', 'max:64'],
             'cash' => ['required', 'numeric', 'decimal:0,4', 'min:0', 'max:999999999999'],
             'notes' => ['nullable', 'string', 'max:1000'],
@@ -48,6 +48,9 @@ final class MobileCashierShiftService
             if ($data['operation'] === 'open') {
                 $location = StockLocation::query()->where('is_active', true)->findOrFail($data['stock_location_id']);
                 $shift = $this->closing->openShift($user, $location, (string) $data['cash']);
+            } elseif ($data['operation'] === 'finalize') {
+                $location = StockLocation::query()->where('is_active', true)->findOrFail($data['stock_location_id']);
+                $shift = $this->closing->finalize($location, $user, (string) $data['cash'], $data['notes'] ?? null);
             } else {
                 $shift = CashierShift::query()->where('user_id', $context->userId)->lockForUpdate()->findOrFail($data['shift_id']);
                 if ($shift->business_date->toDateString() !== $data['business_date']) {

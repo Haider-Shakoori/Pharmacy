@@ -97,7 +97,11 @@ class _ForegroundSyncState extends ConsumerState<ForegroundSync>
       return;
     }
     final enrolled = ref.read(mobileRegistrationProvider).asData?.value;
-    if (enrolled == null || enrolled.cloudBaseUrl == null) return;
+    if (enrolled == null ||
+        enrolled.standalone ||
+        enrolled.cloudBaseUrl == null) {
+      return;
+    }
     _busy = true;
     _lastAttempt = now;
     final client = http.Client();

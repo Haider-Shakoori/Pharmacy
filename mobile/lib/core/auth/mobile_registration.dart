@@ -16,6 +16,8 @@ class MobileRegistration {
     this.deviceId,
     this.leasePublicKey,
     this.cloudBaseUrl,
+    this.lanAccessToken,
+    this.standalone = false,
     this.subscriptionExpiresAt,
     this.subscriptionStatus,
     this.serverBusinessDate,
@@ -26,6 +28,8 @@ class MobileRegistration {
     this.allowCreditSales = false,
     this.supportsPaymentReversal = false,
     this.supportsNativeShifts = false,
+    this.supportsDailyClosing = false,
+    this.supportsSupplierCredit = false,
     this.supportsStockTransfers = false,
   });
 
@@ -63,6 +67,7 @@ class MobileRegistration {
           int.tryParse(inventoryPolicy['near_expiry_days']?.toString() ?? '') ??
           90,
       cloudBaseUrl: tenant['cloud_base_url']?.toString(),
+      lanAccessToken: data['lan_access_token']?.toString(),
       subscriptionExpiresAt: DateTime.tryParse(
         data['subscription_expires_at']?.toString() ?? '',
       ),
@@ -74,6 +79,16 @@ class MobileRegistration {
             'mobile_credit_sale_v1',
           ),
       allowCreditSales: data['allow_credit_sales'] == true,
+      supportsSupplierCredit:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'mobile_supplier_credit_v1',
+          ),
+      supportsDailyClosing:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'mobile_daily_closing_v1',
+          ),
       supportsStockTransfers:
           data['mobile_capabilities'] is List &&
           (data['mobile_capabilities'] as List).contains(
@@ -113,7 +128,9 @@ class MobileRegistration {
       tenantName: _requiredString(json['tenant_name'], 'tenant_name'),
       activationId: _requiredString(json['activation_id'], 'activation_id'),
       deviceId: json['device_id']?.toString(),
-      accessToken: _requiredString(json['access_token'], 'access_token'),
+      accessToken: json['standalone'] == true && json['access_token'] == ''
+          ? ''
+          : _requiredString(json['access_token'], 'access_token'),
       accessExpiresAt: DateTime.parse(json['access_expires_at'].toString()),
       leaseToken: _requiredString(json['lease_token'], 'lease_token'),
       leaseExpiresAt: DateTime.parse(json['lease_expires_at'].toString()),
@@ -127,6 +144,8 @@ class MobileRegistration {
       nearExpiryDays:
           int.tryParse(json['near_expiry_days']?.toString() ?? '') ?? 90,
       cloudBaseUrl: json['cloud_base_url']?.toString(),
+      lanAccessToken: json['lan_access_token']?.toString(),
+      standalone: json['standalone'] == true,
       subscriptionExpiresAt: DateTime.tryParse(
         json['subscription_expires_at']?.toString() ?? '',
       ),
@@ -139,6 +158,8 @@ class MobileRegistration {
       allowCreditSales: json['allow_credit_sales'] == true,
       supportsPaymentReversal: json['supports_payment_reversal'] == true,
       supportsNativeShifts: json['supports_native_shifts'] == true,
+      supportsDailyClosing: json['supports_daily_closing'] == true,
+      supportsSupplierCredit: json['supports_supplier_credit'] == true,
       supportsStockTransfers: json['supports_stock_transfers'] == true,
     );
   }
@@ -251,6 +272,7 @@ class MobileRegistration {
           int.tryParse(inventoryPolicy['near_expiry_days']?.toString() ?? '') ??
           nearExpiryDays,
       cloudBaseUrl: cloudBaseUrl,
+      lanAccessToken: data['lan_access_token']?.toString(),
       subscriptionExpiresAt: data.containsKey('subscription_expires_at')
           ? DateTime.tryParse(data['subscription_expires_at']?.toString() ?? '')
           : subscriptionExpiresAt,
@@ -263,6 +285,16 @@ class MobileRegistration {
             'mobile_credit_sale_v1',
           ),
       allowCreditSales: data['allow_credit_sales'] == true,
+      supportsSupplierCredit:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'mobile_supplier_credit_v1',
+          ),
+      supportsDailyClosing:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'mobile_daily_closing_v1',
+          ),
       supportsStockTransfers:
           data['mobile_capabilities'] is List &&
           (data['mobile_capabilities'] as List).contains(
@@ -311,14 +343,18 @@ class MobileRegistration {
   final List<String> permissions;
   final int lowStockThreshold;
   final int nearExpiryDays;
-  final String? cloudBaseUrl;
+  final String? cloudBaseUrl, lanAccessToken;
+  final bool standalone;
   final DateTime? subscriptionExpiresAt;
   final String? subscriptionStatus, serverBusinessDate;
   final bool supportsInvoicePayments,
       supportsCatalogRequests,
       supportsInventoryWriteOff;
   final bool supportsCreditSales, allowCreditSales, supportsPaymentReversal;
-  final bool supportsNativeShifts, supportsStockTransfers;
+  final bool supportsNativeShifts,
+      supportsStockTransfers,
+      supportsDailyClosing,
+      supportsSupplierCredit;
 
   bool get accessExpired => !DateTime.now().isBefore(accessExpiresAt);
 
@@ -342,6 +378,8 @@ class MobileRegistration {
       'low_stock_threshold': lowStockThreshold,
       'near_expiry_days': nearExpiryDays,
       'cloud_base_url': cloudBaseUrl,
+      'lan_access_token': lanAccessToken,
+      'standalone': standalone,
       'subscription_expires_at': subscriptionExpiresAt
           ?.toUtc()
           .toIso8601String(),
@@ -354,6 +392,8 @@ class MobileRegistration {
       'allow_credit_sales': allowCreditSales,
       'supports_payment_reversal': supportsPaymentReversal,
       'supports_native_shifts': supportsNativeShifts,
+      'supports_daily_closing': supportsDailyClosing,
+      'supports_supplier_credit': supportsSupplierCredit,
       'supports_stock_transfers': supportsStockTransfers,
     };
   }

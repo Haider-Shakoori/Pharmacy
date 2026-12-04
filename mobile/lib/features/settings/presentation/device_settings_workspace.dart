@@ -191,7 +191,7 @@ class _ShiftDetailsState extends ConsumerState<_ShiftDetails> {
     _future = widget.repository.forUser(widget.user.userId);
   }
 
-  Future<void> _postShift(OpenShift? shift) async {
+  Future<void> _postShift(OpenShift? shift, {bool finalize = false}) async {
     if (_posting || _needsSync || MobileSyncEngine.isRunning) return;
     setState(() => _posting = true);
     final client = http.Client();
@@ -215,7 +215,14 @@ class _ShiftDetailsState extends ConsumerState<_ShiftDetails> {
         builder: (dialog) => StatefulBuilder(
           builder: (dialog, update) => AlertDialog(
             title: Text(
-              shift == null
+              finalize
+                  ? _t(
+                      context,
+                      "Finalize business day",
+                      "نهایی کردن روز کاری",
+                      "کاري ورځ وروستۍ کړئ",
+                    )
+                  : shift == null
                   ? _t(
                       context,
                       'Open shift online',
@@ -274,7 +281,7 @@ class _ShiftDetailsState extends ConsumerState<_ShiftDetails> {
                     ),
                     onChanged: (v) => cash = v,
                     decoration: InputDecoration(
-                      labelText: shift == null
+                      labelText: shift == null && !finalize
                           ? _t(
                               context,
                               'Opening cash (AFN)',
@@ -289,7 +296,7 @@ class _ShiftDetailsState extends ConsumerState<_ShiftDetails> {
                             ),
                     ),
                   ),
-                  if (shift != null)
+                  if (shift != null || finalize)
                     TextFormField(
                       maxLength: 1000,
                       onChanged: (v) => notes = v,
@@ -338,6 +345,7 @@ class _ShiftDetailsState extends ConsumerState<_ShiftDetails> {
         location: location,
         shiftId: shift?.id,
         notes: notes,
+        finalize: finalize,
       );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -483,6 +491,20 @@ class _ShiftDetailsState extends ConsumerState<_ShiftDetails> {
                 ),
               ),
           ],
+          if (canClose && widget.user.supportsDailyClosing && data.complete)
+            FilledButton(
+              onPressed: _posting || syncRequired || data.open.isNotEmpty
+                  ? null
+                  : () => _postShift(null, finalize: true),
+              child: Text(
+                _t(
+                  context,
+                  'Finalize location business day online',
+                  'نهایی کردن روز کاری محل آنلاین',
+                  'د ځای کاري ورځ آنلاین وروستۍ کړئ',
+                ),
+              ),
+            ),
           if (canClose)
             OutlinedButton.icon(
               onPressed: () =>
@@ -627,6 +649,7 @@ class DeviceSettingsWorkspace extends ConsumerWidget {
                     : AppEnvironment.current.apiBaseUri,
                 secureStore: ref.watch(secureStoreProvider),
                 registeredCloudUrl: user?.cloudBaseUrl,
+                registration: user,
                 registered: user != null,
               )
             else

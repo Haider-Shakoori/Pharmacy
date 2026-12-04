@@ -1,5 +1,6 @@
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/network/connection_profile.dart';
+import 'package:businessos_pharmacy/core/network/lan_access_verifier.dart';
 import 'package:businessos_pharmacy/core/network/server_endpoint.dart';
 
 /// The cloud origin is taken from the authenticated registration, never
@@ -48,6 +49,22 @@ class RegisteredServerPolicy {
               sameOrigin(local.uri, registered.uri)
           ? local
           : null,
+    );
+  }
+
+  Future<ConnectionProfile> bindVerified(
+    ConnectionProfile profile,
+    MobileRegistration registration,
+  ) async {
+    final bound = bind(profile, registration);
+    final local = profile.localEndpoint;
+    if (bound.localEndpoint != null || local == null) return bound;
+    final approved = await const LanAccessVerifier().origin(registration);
+    if (approved == null || !sameOrigin(local.uri, approved)) return bound;
+    return ConnectionProfile(
+      mode: bound.mode,
+      cloudEndpoint: bound.cloudEndpoint,
+      localEndpoint: local,
     );
   }
 

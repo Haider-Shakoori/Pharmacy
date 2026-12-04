@@ -76,5 +76,6 @@ class OfflineReceipt {
       .where((p) => p.method == 'credit')
       .fold(FixedDecimal.zero, (sum, p) => sum + p.amount);
 
+  bool get isStandalone => syncState == 'standalone';
   bool get isSynced => syncState == 'synced';
 }

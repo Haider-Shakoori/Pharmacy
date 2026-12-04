@@ -35,11 +35,19 @@ class MobileAccessService
             throw new AuthenticationException('A mobile access token is required.');
         }
 
+        $lan = MobileLanAuthority::serviceOrigin() !== null;
+        if ($lan && $allowExpired) {
+            throw new AuthenticationException('Renew mobile access on the trusted cloud server.');
+        }
         $payload = $this->tokens->verify(
             $token,
-            purpose: 'mobile_access',
+            purpose: $lan ? 'mobile_lan_access' : 'mobile_access',
             allowExpired: $allowExpired,
         );
+
+        if ($lan) {
+            MobileLanAuthority::assertRequest($request, $payload);
+        }
 
         foreach (['activation_id', 'tenant_id', 'device_id', 'user_id'] as $field) {
             if (! isset($payload[$field]) || $payload[$field] === '') {
@@ -190,8 +198,9 @@ class MobileAccessService
         $capabilities = $context->tenant->run(fn () => [
             ...(Schema::hasTable('customer_settlements') && Schema::hasColumn('supplier_payments', 'stock_location_id') ? ['invoice_payment_requests_v2'] : []),
             ...(Schema::hasTable('mobile_catalog_request_receipts') ? ['catalog_create_requests_v1'] : []),
+            ...(Schema::hasTable('supplier_credit_notes') ? ['mobile_supplier_credit_v1'] : []),
             ...(Schema::hasTable('mobile_stock_transfer_receipts') ? ['mobile_stock_transfer_v1'] : []),
-            ...(Schema::hasTable('mobile_shift_request_receipts') ? ['mobile_cashier_shift_v1'] : []),
+            ...(Schema::hasTable('mobile_shift_request_receipts') ? ['mobile_cashier_shift_v1', 'mobile_daily_closing_v1'] : []),
             'inventory_write_off_v1', 'mobile_credit_sale_v1', 'mobile_payment_reversal_v1',
         ]);
 
@@ -203,6 +212,7 @@ class MobileAccessService
             'business_date' => app(BusinessDateResolver::class)->resolve($context->tenant),
             'mobile_capabilities' => $capabilities,
             'access_token' => $this->signer->sign($accessPayload),
+            'lan_access_token' => app(MobileLanAuthority::class)->issue($accessPayload, $leaseExpiresAt),
             'device_id' => $activation->device_id,
             'access_expires_at' => $leaseExpiresAt->toIso8601String(),
             'subscription_health' => $health->value,

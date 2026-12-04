@@ -62,7 +62,12 @@ class MobileSyncEngine {
       );
     }
 
-    final profile = const RegisteredServerPolicy().bind(
+    if (current.standalone) {
+      throw const MobileSyncException(
+        "Standalone records are local and cannot be synchronized to another authority.",
+      );
+    }
+    final profile = await const RegisteredServerPolicy().bindVerified(
       await profileRepository.load(),
       current,
     );
@@ -75,10 +80,18 @@ class MobileSyncEngine {
       );
     }
 
-    final MobileRegistration registration = await transport.refreshSession(
-      endpoint: endpoint,
-      registration: current,
+    final delegated = !RegisteredServerPolicy.sameOrigin(
+      endpoint.uri,
+      const RegisteredServerPolicy().requireCloud(current),
     );
+    // A LAN authority verifies the cloud-issued lease/token; it cannot renew
+    // them without the cloud signing key. Never send the cloud bearer there.
+    final MobileRegistration registration = delegated
+        ? current
+        : await transport.refreshSession(
+            endpoint: endpoint,
+            registration: current,
+          );
     if (!_sameIdentity(current, registration)) {
       throw const MobileSyncException(
         'Session refresh returned a different pharmacy identity.',
@@ -99,7 +112,7 @@ class MobileSyncEngine {
       throw const MobileSyncException('The refreshed session is expired.');
     }
     await _assertCurrent(current);
-    await registrationRepository.save(registration);
+    if (!delegated) await registrationRepository.save(registration);
 
     if (registration.supportsInvoicePayments) {
       await repository.upgradeLegacyPaymentRequests();

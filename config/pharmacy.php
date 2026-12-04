@@ -59,6 +59,8 @@ return [
     ],
 
     'mobile' => [
+        'lan_origins' => json_decode((string) env('PHARMACY_MOBILE_LAN_ORIGINS_JSON', '{}'), true) ?: [],
+        'lan_service_origin' => env('PHARMACY_MOBILE_LAN_SERVICE_ORIGIN'),
         'android_download_url' => env('PHARMACY_ANDROID_APK_URL', '/downloads/businessos-pharmacy.apk'),
     ],
 

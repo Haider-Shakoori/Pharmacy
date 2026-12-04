@@ -363,10 +363,14 @@ class MobileSyncRepository {
       'sales',
       'customer_settlements',
       'supplier_payments',
+      'inventory',
+      'purchase_invoices',
     ].contains(stream)) {
       return;
     }
-    final key = 'mobile.v2.metadata_replay:$stream';
+    final key = ['inventory', 'purchase_invoices'].contains(stream)
+        ? 'mobile.v2.return_provenance:$stream'
+        : 'mobile.v2.metadata_replay:$stream';
     await _database.transaction(() async {
       final marker = await _database
           .customSelect(
@@ -453,6 +457,7 @@ class MobileSyncRepository {
             break;
           case 'inventory':
             await _applyInventory(item);
+            await _applyReturnProvenance('batch', item);
             break;
           case 'customers':
             await _applyCustomer(item);
@@ -472,6 +477,9 @@ class MobileSyncRepository {
           case 'supplier_payments':
           case 'customer_settlements':
             await _applyFinance(page.stream, item);
+            if (page.stream == 'purchase_invoices') {
+              await _applyReturnProvenance('invoice', item);
+            }
             break;
           case 'stock_movements':
             await _applyStockMovement(item);
@@ -916,6 +924,26 @@ class MobileSyncRepository {
         serverCreatedAt == null
             ? null
             : _seconds(DateTime.parse(serverCreatedAt).toUtc()),
+        _serverSeconds(item),
+      ],
+    );
+  }
+
+  Future<void> _applyReturnProvenance(
+    String kind,
+    Map<String, dynamic> item,
+  ) async {
+    await _database.customStatement(
+      """
+      INSERT INTO local_return_provenance(kind,id,supplier_id,receipt_id,server_updated_at) VALUES(?,?,?,?,?)
+      ON CONFLICT(kind,id) DO UPDATE SET supplier_id=excluded.supplier_id,receipt_id=excluded.receipt_id,server_updated_at=excluded.server_updated_at
+      WHERE excluded.server_updated_at>=local_return_provenance.server_updated_at
+      """,
+      [
+        kind,
+        _requiredSnapshotId(item, 'id'),
+        item['supplier_id']?.toString(),
+        item['goods_receipt_id']?.toString(),
         _serverSeconds(item),
       ],
     );

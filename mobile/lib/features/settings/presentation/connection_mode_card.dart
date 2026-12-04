@@ -1,7 +1,9 @@
+import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/localization/app_strings.dart';
 import 'package:businessos_pharmacy/core/network/connection_profile.dart';
 import 'package:businessos_pharmacy/core/network/connection_profile_repository.dart';
 import 'package:businessos_pharmacy/core/network/deployment_mode.dart';
+import 'package:businessos_pharmacy/core/network/lan_access_verifier.dart';
 import 'package:businessos_pharmacy/core/network/registered_server_policy.dart';
 import 'package:businessos_pharmacy/core/network/server_endpoint.dart';
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
@@ -12,6 +14,7 @@ class ConnectionModeCard extends StatefulWidget {
     required this.defaultCloudUri,
     this.secureStore,
     this.registeredCloudUrl,
+    this.registration,
     this.registered = false,
     super.key,
   });
@@ -20,6 +23,7 @@ class ConnectionModeCard extends StatefulWidget {
   final SecureStore? secureStore;
   final String? registeredCloudUrl;
   final bool registered;
+  final MobileRegistration? registration;
 
   @override
   State<ConnectionModeCard> createState() => _ConnectionModeCardState();
@@ -98,9 +102,16 @@ class _ConnectionModeCardState extends State<ConnectionModeCard> {
           widget.registered &&
           (cloud == null ||
               !RegisteredServerPolicy.sameOrigin(local.uri, cloud.uri))) {
-        throw const FormatException(
-          "LAN authentication requires the enrolled pharmacy HTTPS hostname (local DNS).",
-        );
+        final user = widget.registration;
+        final approved = user == null
+            ? null
+            : await const LanAccessVerifier().origin(user);
+        if (approved == null ||
+            !RegisteredServerPolicy.sameOrigin(local.uri, approved)) {
+          throw const FormatException(
+            'LAN server requires a cloud-issued authorization for its exact HTTPS origin.',
+          );
+        }
       }
       if (cloud != null &&
           (!cloud.uri.host.endsWith('.darmaltoon.com') &&

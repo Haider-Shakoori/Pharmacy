@@ -262,7 +262,7 @@ class ReportAnalyticsRepository {
       SELECT s.*,o.payload_json FROM local_sales s
       LEFT JOIN sync_outbox_entries o ON o.aggregate_id=s.local_id AND o.event_type='sale.completed'
       WHERE s.status='completed' AND s.business_date BETWEEN ? AND ?
-      ${deviceOnly ? '' : """AND NOT EXISTS(SELECT 1 FROM local_finance_sales f WHERE f.id=s.server_id)
+      ${deviceOnly ? '' : """AND NOT EXISTS(SELECT 1 FROM local_finance_sales f WHERE f.id=s.server_id OR (s.sync_state='standalone' AND f.id=s.local_id))
       AND NOT EXISTS(SELECT 1 FROM local_report_sale_details d WHERE d.idempotency_key=o.idempotency_key)"""}
       """,
           variables: [

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
+import 'package:businessos_pharmacy/features/standalone/data/standalone_license.dart';
 import 'package:cryptography/cryptography.dart';
 
 enum OfflineLeaseFailure { missing, invalid, expired, clockRollback }
@@ -29,6 +30,20 @@ class OfflineLeaseVerifier {
   final SignatureAlgorithm _algorithm;
 
   Future<OfflineLeaseClaims> verify(MobileRegistration registration) async {
+    if (registration.standalone) {
+      try {
+        final issued = await const StandaloneLicense().issuedAt(registration);
+        return OfflineLeaseClaims(
+          issuedAt: issued,
+          expiresAt: registration.leaseExpiresAt,
+        );
+      } catch (_) {
+        throw const OfflineLeaseException(
+          OfflineLeaseFailure.invalid,
+          'Standalone license signature or identity is invalid.',
+        );
+      }
+    }
     final String? publicKeyText = registration.leasePublicKey;
     final String? deviceId = registration.deviceId;
 

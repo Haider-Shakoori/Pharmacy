@@ -15,14 +15,17 @@ class NativeShiftApi {
     String? location,
     String? shiftId,
     String? notes,
+    bool finalize = false,
   }) async {
     if (!user.supportsNativeShifts ||
+        (finalize && !user.supportsDailyClosing) ||
         !user.permissions.contains('daily_closing.perform') ||
         user.accessExpired ||
         user.serverBusinessDate == null) {
       throw StateError('Synchronize to obtain current shift authorization.');
     }
-    if ((location == null) == (shiftId == null)) {
+    if ((location == null) == (shiftId == null) ||
+        (finalize && location == null)) {
       throw const FormatException('Select one shift or location.');
     }
     final amount = FixedDecimal.parse(cash);
@@ -44,7 +47,9 @@ class NativeShiftApi {
           payload: {
             'idempotency_key': key,
             'actor_id': user.userId,
-            'operation': shiftId == null ? 'open' : 'close',
+            'operation': finalize
+                ? 'finalize'
+                : (shiftId == null ? 'open' : 'close'),
             'business_date': user.serverBusinessDate,
             'cash': amount.toString(),
             'stock_location_id': ?location,

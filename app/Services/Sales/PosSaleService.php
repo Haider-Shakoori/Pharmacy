@@ -51,7 +51,7 @@ class PosSaleService
             if (! $allowInactiveReferences) {
                 $locationQuery->where('is_active', true);
             }
-            $location = $locationQuery->findOrFail($data['stock_location_id']);
+            $location = $locationQuery->lockForUpdate()->findOrFail($data['stock_location_id']);
             if ($this->dailyClosing->salesBlocked($location, $businessDate)) {
                 throw ValidationException::withMessages([
                     'closing' => 'Sales are blocked because this business day is finalized. Reopen Daily Closing before posting another sale.',

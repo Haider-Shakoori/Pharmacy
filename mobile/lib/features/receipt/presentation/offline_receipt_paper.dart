@@ -139,7 +139,14 @@ class OfflineReceiptPaper extends StatelessWidget {
                   ],
                   const Divider(color: Colors.black),
                   Text(
-                    receipt.isSynced
+                    receipt.isStandalone
+                        ? medicineText(
+                            context,
+                            "Posted locally",
+                            "ثبت محلی شد",
+                            "ځايي ثبت شو",
+                          )
+                        : receipt.isSynced
                         ? strings.receiptSynced
                         : strings.receiptPendingSync,
                     textAlign: TextAlign.center,

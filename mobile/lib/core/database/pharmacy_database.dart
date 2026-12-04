@@ -275,6 +275,34 @@ final class PharmacyDatabase extends _$PharmacyDatabase {
         )
       ''');
       await customStatement("""
+        CREATE TABLE IF NOT EXISTS local_standalone_journal (
+          entry_id TEXT NOT NULL, line_no INTEGER NOT NULL, source_type TEXT NOT NULL,
+          business_date TEXT NOT NULL, location_id TEXT NOT NULL, actor_id TEXT NOT NULL,
+          account TEXT NOT NULL, debit TEXT NOT NULL, credit TEXT NOT NULL,
+          counterparty_id TEXT, created_at INTEGER NOT NULL, reason TEXT,
+          PRIMARY KEY(entry_id,line_no)
+        )
+      """);
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS local_standalone_shift_amounts (
+          id TEXT PRIMARY KEY, opening TEXT NOT NULL, expected TEXT, counted TEXT,
+          variance TEXT, opened_epoch INTEGER NOT NULL, notes TEXT
+        )
+      """);
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS local_standalone_payment_details (
+          id TEXT PRIMARY KEY, kind TEXT NOT NULL, invoice_id TEXT NOT NULL,
+          party_id TEXT NOT NULL, location_id TEXT NOT NULL, amount TEXT NOT NULL,
+          method TEXT NOT NULL, reversed INTEGER NOT NULL DEFAULT 0
+        )
+      """);
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS local_return_provenance (
+          kind TEXT NOT NULL, id TEXT NOT NULL, supplier_id TEXT, receipt_id TEXT,
+          server_updated_at INTEGER NOT NULL, PRIMARY KEY(kind,id)
+        )
+      """);
+      await customStatement("""
         CREATE TABLE IF NOT EXISTS local_customer_finance (
           id TEXT PRIMARY KEY, credit_limit TEXT, email TEXT, created_at TEXT,
           server_updated_at INTEGER NOT NULL

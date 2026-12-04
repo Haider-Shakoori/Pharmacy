@@ -53,6 +53,22 @@ class MobileSyncPushService
             ? $event['payload']
             : [];
 
+        if ($eventType === 'mobile.supplier.credit_note') {
+            try {
+                $id=app(MobileSupplierReturnService::class)->post($context,$idempotencyKey,$payload);
+                return ['idempotency_key'=>$idempotencyKey,'status'=>'accepted','server_id'=>$id];
+            } catch (ValidationException $exception) {
+                return $this->rejected($idempotencyKey,'validation_failed',(string)collect($exception->errors())->flatten()->first());
+            } catch (ModelNotFoundException) {
+                return $this->rejected($idempotencyKey,'reference_missing','Exact invoice, batch or location unavailable.');
+            } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface) {
+                return $this->rejected($idempotencyKey,'permission_or_identity','Credit note permission or identity could not be verified.');
+            } catch (Throwable $exception) {
+                report($exception);
+                return $this->rejected($idempotencyKey,'server_error','Check the server before retrying this supplier credit note.',retryable:true);
+            }
+        }
+
         if ($eventType === 'mobile.stock.transfer') {
             try {
                 $id=app(MobileStockTransferService::class)->transfer($context,$idempotencyKey,$payload);

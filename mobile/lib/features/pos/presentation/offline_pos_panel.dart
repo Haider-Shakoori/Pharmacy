@@ -24,6 +24,7 @@ import 'package:businessos_pharmacy/features/pos/domain/pos_search_gate.dart';
 import 'package:businessos_pharmacy/features/receipt/data/offline_receipt_repository.dart';
 import 'package:businessos_pharmacy/features/receipt/domain/offline_receipt.dart';
 import 'package:businessos_pharmacy/features/receipt/presentation/receipt_print_sheet.dart';
+import 'package:businessos_pharmacy/features/standalone/data/standalone_ledger.dart';
 import 'package:drift/drift.dart' hide Column;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -142,6 +143,9 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
     );
     _checkout = OfflinePosCheckoutService(
       widget.database,
+      standaloneAuthority: widget.registration.standalone
+          ? StandaloneLedger.identity(widget.registration)
+          : null,
       authorizeTransaction: () async {
         final AppStrings strings = AppStrings.of(context);
         try {
@@ -708,6 +712,7 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
     try {
       final current = await widget.registrationRepository.load();
       if (current == null ||
+          current.standalone != widget.registration.standalone ||
           current.tenantId != widget.registration.tenantId ||
           current.userId != widget.registration.userId ||
           current.activationId != widget.registration.activationId) {
@@ -742,7 +747,16 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
     });
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('${strings.posSaleSaved} · ${strings.posSyncPending}'),
+        content: Text(
+          widget.registration.standalone
+              ? _posText(
+                  context,
+                  'Sale posted locally',
+                  'فروش محلی ثبت شد',
+                  'پلور ځايي ثبت شو',
+                )
+              : '${strings.posSaleSaved} · ${strings.posSyncPending}',
+        ),
       ),
     );
     try {

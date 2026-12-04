@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
+import 'package:businessos_pharmacy/core/network/lan_access_verifier.dart';
 import 'package:businessos_pharmacy/core/network/registered_server_policy.dart';
 import 'package:businessos_pharmacy/core/network/server_endpoint.dart';
 import 'package:businessos_pharmacy/core/sync/sync_models.dart';
@@ -150,20 +151,27 @@ class HttpMobileSyncTransport implements MobileSyncTransport {
     Map<String, Object?>? body,
   }) async {
     try {
-      final Map<String, String> headers = <String, String>{
-        'Accept': 'application/json',
-        'Authorization': 'Bearer ${registration.accessToken}',
-        if (body != null) 'Content-Type': 'application/json',
-      };
-
-      if (!RegisteredServerPolicy.sameOrigin(
+      final cloud = RegisteredServerPolicy.sameOrigin(
         uri,
         const RegisteredServerPolicy().requireCloud(registration),
-      )) {
-        throw const MobileSyncException(
-          'Authenticated synchronization requires HTTPS.',
-        );
+      );
+      var token = registration.accessToken;
+      if (!cloud) {
+        final approved = await const LanAccessVerifier().origin(registration);
+        if (approved == null ||
+            !RegisteredServerPolicy.sameOrigin(uri, approved) ||
+            !uri.path.startsWith('/api/v1/mobile/sync/')) {
+          throw const MobileSyncException(
+            'Authenticated synchronization requires the registered cloud or authorized LAN origin.',
+          );
+        }
+        token = registration.lanAccessToken!;
       }
+      final headers = <String, String>{
+        'Accept': 'application/json',
+        'Authorization': 'Bearer $token',
+        if (body != null) 'Content-Type': 'application/json',
+      };
       final request = http.Request(method, uri)..followRedirects = false;
       request.headers.addAll(headers);
       if (body != null) request.body = jsonEncode(body);

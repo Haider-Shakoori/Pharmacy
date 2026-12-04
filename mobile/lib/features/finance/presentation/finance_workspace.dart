@@ -9,18 +9,22 @@ import 'package:businessos_pharmacy/core/licensing/offline_lease_authorizer.dart
 import 'package:businessos_pharmacy/core/localization/app_strings.dart';
 import 'package:businessos_pharmacy/core/localization/module_strings.dart';
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
+import 'package:businessos_pharmacy/core/sync/mobile_sync_engine.dart';
+import 'package:businessos_pharmacy/core/sync/mobile_sync_repository.dart';
 import 'package:businessos_pharmacy/core/sync/mobile_sync_transport.dart';
 import 'package:businessos_pharmacy/core/theme/app_theme.dart';
 import 'package:businessos_pharmacy/core/theme/darmaltoon_widgets.dart';
 import 'package:businessos_pharmacy/features/finance/data/finance_repository.dart';
 import 'package:businessos_pharmacy/features/finance/data/mobile_payment_queue.dart';
 import 'package:businessos_pharmacy/features/finance/data/mobile_payment_reversal_api.dart';
+import 'package:businessos_pharmacy/features/finance/data/native_supplier_credit_api.dart';
 import 'package:businessos_pharmacy/features/finance/presentation/mobile_payment_dialog.dart';
 import 'package:businessos_pharmacy/features/medicines/presentation/medicine_ui_strings.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
+import 'package:uuid/uuid.dart';
 
 enum FinanceSection { customers, suppliers, overview }
 
@@ -299,6 +303,8 @@ class _PartyDetail extends ConsumerStatefulWidget {
 class _PartyDetailState extends ConsumerState<_PartyDetail> {
   int page = 0;
   bool reversing = false;
+  bool returning = false;
+  final submittedReturns = <String>{};
   final confirmedReversals = <String>{};
   late Future<AccountDetail> future;
   late Future<List<PaymentRequestView>> paymentRequests;
@@ -328,6 +334,199 @@ class _PartyDetailState extends ConsumerState<_PartyDetail> {
             : u.permissions.any(
                 (p) => ['customers.manage', 'pos.sell'].contains(p),
               ));
+  }
+
+  Future<void> _returnToSupplier(AccountEntry entry) async {
+    if (!authorized ||
+        returning ||
+        submittedReturns.contains(entry.id) ||
+        MobileSyncEngine.isRunning) {
+      return;
+    }
+    setState(() => returning = true);
+    final client = http.Client();
+    try {
+      final repo = MobileSyncRepository(widget.db);
+      final status = await repo.status();
+      if (status.pending > 0 || status.rejected > 0) {
+        throw StateError(
+          'Resolve pending and rejected transactions before a supplier return.',
+        );
+      }
+      final batches = await NativeSupplierCreditApi.batches(
+        widget.db,
+        widget.party.id,
+        entry.id,
+      );
+      if (batches.isEmpty) {
+        throw StateError(
+          'No matching invoice receipt batches are available. Synchronize inventory and invoices.',
+        );
+      }
+      if (!mounted) return;
+      ReturnBatch? batch;
+      var quantity = '', reason = '';
+      final approved = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => StatefulBuilder(
+          builder: (dialog, update) {
+            FixedDecimal? credit;
+            try {
+              if (batch != null) {
+                credit = FixedDecimal.parse(quantity).multiply(batch!.cost);
+              }
+            } on FormatException {
+              /* Incomplete quantity input has no preview. */
+            }
+            return AlertDialog(
+              title: Text(
+                _t(
+                  context,
+                  'Supplier return / credit note',
+                  'برگشت به تامین‌کننده / سند اعتباری',
+                  'عرضه کوونکي ته بېرته لېږل / اعتباري سند',
+                ),
+              ),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('${entry.number} · AFN ${entry.due.compact}'),
+                    Text(
+                      _t(
+                        context,
+                        'Return only after the supplier confirms the goods and credit. No automatic refund is made.',
+                        'فقط پس از تایید کالا و اعتبار توسط تامین‌کننده برگشت دهید. بازپرداخت خودکار انجام نمی‌شود.',
+                        'یوازې د عرضه کوونکي له تایید وروسته توکي بېرته ورکړئ. اتومات بېرته تادیه نه کېږي.',
+                      ),
+                    ),
+                    DropdownButtonFormField<ReturnBatch>(
+                      initialValue: batch,
+                      isExpanded: true,
+                      items: [
+                        for (final b in batches)
+                          DropdownMenuItem(
+                            value: b,
+                            child: Text(
+                              '${b.name} · ${b.number} · ${b.location} (${b.available.compact})',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: (v) => update(() => batch = v),
+                      decoration: InputDecoration(
+                        labelText: _t(
+                          context,
+                          'Exact batch',
+                          'بچ مشخص',
+                          'کره بسته',
+                        ),
+                      ),
+                    ),
+                    TextFormField(
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      onChanged: (v) => update(() => quantity = v),
+                      decoration: InputDecoration(
+                        labelText: _t(
+                          context,
+                          'Return quantity',
+                          'مقدار برگشت',
+                          'بېرته ورکړل شوې اندازه',
+                        ),
+                      ),
+                    ),
+                    Text(
+                      '${_t(context, "Credit note", "سند اعتباری", "اعتباري سند")}: AFN ${credit?.compact ?? "—"}',
+                    ),
+                    TextFormField(
+                      maxLength: 200,
+                      onChanged: (v) => reason = v,
+                      decoration: InputDecoration(
+                        labelText: _t(context, 'Reason', 'دلیل', 'دلیل'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialog, false),
+                  child: Text(
+                    MaterialLocalizations.of(dialog).cancelButtonLabel,
+                  ),
+                ),
+                FilledButton(
+                  onPressed:
+                      batch == null ||
+                          credit == null ||
+                          !credit.isPositive ||
+                          credit.compareTo(entry.due) > 0
+                      ? null
+                      : () => Navigator.pop(dialog, true),
+                  child: Text(
+                    _t(
+                      context,
+                      'Post credit note',
+                      'ثبت سند اعتباری',
+                      'اعتباري سند ثبت کړئ',
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      );
+      if (approved != true || !mounted || batch == null) return;
+      final current = await ref
+          .read(mobileRegistrationRepositoryProvider)
+          .load();
+      final fresh = await repo.status();
+      if (current == null ||
+          current.tenantId != widget.user.tenantId ||
+          current.userId != widget.user.userId ||
+          current.activationId != widget.user.activationId ||
+          fresh.pending > 0 ||
+          fresh.rejected > 0 ||
+          MobileSyncEngine.isRunning) {
+        throw StateError('Registration or synchronization state changed.');
+      }
+      setState(() => submittedReturns.add(entry.id));
+      await NativeSupplierCreditApi(HttpMobileSyncTransport(client)).post(
+        user: current,
+        key: const Uuid().v4(),
+        supplier: widget.party.id,
+        invoice: entry.id,
+        due: entry.due,
+        batch: batch!,
+        quantity: quantity,
+        reason: reason,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              _t(
+                context,
+                'Credit note accepted. Synchronize before another payment or return.',
+                'سند اعتباری تایید شد. پیش از پرداخت یا برگشت دیگر همگام کنید.',
+                'اعتباري سند تایید شو. له بلې تادیې یا بېرته ورکولو مخکې همغږي وکړئ.',
+              ),
+            ),
+          ),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.toString())));
+      }
+    } finally {
+      client.close();
+      if (mounted) setState(() => returning = false);
+    }
   }
 
   Future<void> _reversePayment(AccountEntry entry) async {
@@ -883,13 +1082,37 @@ class _PartyDetailState extends ConsumerState<_PartyDetail> {
                               ),
                       ),
                     ),
+                  if (widget.supplier &&
+                      NativeSupplierCreditApi.permitted(u) &&
+                      data.complete &&
+                      entry.kind != 'payment' &&
+                      entry.currency == 'AFN' &&
+                      entry.due.isPositive)
+                    OutlinedButton.icon(
+                      onPressed:
+                          returning || submittedReturns.contains(entry.id)
+                          ? null
+                          : () => _returnToSupplier(entry),
+                      icon: const Icon(Icons.assignment_return_outlined),
+                      label: Text(
+                        _t(
+                          context,
+                          'Return batch / credit note online',
+                          'برگشت بچ / سند اعتباری آنلاین',
+                          'بسته بېرته ورکړئ / آنلاین اعتباري سند',
+                        ),
+                      ),
+                    ),
                   if (canPay &&
                       u.supportsInvoicePayments &&
                       data.complete &&
                       entry.kind != 'payment' &&
                       entry.due.isPositive)
                     OutlinedButton.icon(
-                      onPressed: () => _queuePayment(entry),
+                      onPressed:
+                          returning || submittedReturns.contains(entry.id)
+                          ? null
+                          : () => _queuePayment(entry),
                       icon: const Icon(Icons.payments_outlined),
                       label: Text(
                         _t(

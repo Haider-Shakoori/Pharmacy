@@ -43,7 +43,7 @@ class OfflineSalesSummaryRepository {
     UNION ALL
     SELECT s.business_date,s.total,s.sync_state FROM local_sales s
     WHERE s.status='completed' AND s.currency='AFN' AND s.sync_state<>'rejected'
-      AND NOT EXISTS(SELECT 1 FROM local_finance_sales f WHERE f.id=s.server_id)
+      AND NOT EXISTS(SELECT 1 FROM local_finance_sales f WHERE f.id=s.server_id OR (s.sync_state='standalone' AND f.id=s.local_id))
       AND NOT EXISTS(SELECT 1 FROM local_report_sale_details d JOIN sync_outbox_entries o ON o.idempotency_key=d.idempotency_key
         WHERE o.aggregate_id=s.local_id AND o.event_type='sale.completed')
   """
@@ -87,7 +87,7 @@ class OfflineSalesSummaryRepository {
     int pendingSync = 0;
     for (final QueryRow row in rows) {
       total += FixedDecimal.parse(row.read<String>('total'));
-      if (row.read<String>('sync_state') != 'synced') {
+      if (!['synced', 'standalone'].contains(row.read<String>('sync_state'))) {
         pendingSync++;
       }
     }

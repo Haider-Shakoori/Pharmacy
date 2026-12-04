@@ -134,6 +134,7 @@ class DailyClosingService
     {
         return DB::transaction(function () use ($user, $location, $openingCash): CashierShift {
             User::query()->lockForUpdate()->findOrFail($user->id);
+            StockLocation::query()->lockForUpdate()->findOrFail($location->id);
             $date = $this->businessDate();
 
             if (CashierShift::query()->where('user_id', $user->id)->where('status', 'open')->exists()) {
@@ -227,6 +228,7 @@ class DailyClosingService
     public function finalize(StockLocation $location, User $user, ?string $countedCash, ?string $notes): DailyClosing
     {
         return DB::transaction(function () use ($location, $user, $countedCash, $notes): DailyClosing {
+            StockLocation::query()->lockForUpdate()->findOrFail($location->id);
             $date = $this->businessDate();
             $existing = DailyClosing::query()
                 ->where('stock_location_id', $location->id)

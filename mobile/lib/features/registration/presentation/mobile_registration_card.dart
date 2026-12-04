@@ -15,6 +15,7 @@ import 'package:businessos_pharmacy/core/storage/secure_store.dart';
 import 'package:businessos_pharmacy/core/sync/mobile_sync_engine.dart';
 import 'package:businessos_pharmacy/core/sync/mobile_sync_repository.dart';
 import 'package:businessos_pharmacy/features/medicines/presentation/medicine_ui_strings.dart';
+import 'package:businessos_pharmacy/features/standalone/presentation/standalone_activation_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -445,6 +446,24 @@ class _MobileRegistrationCardState
                       ?.copyWith(fontWeight: FontWeight.w800),
                 ),
                 const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: _registering
+                      ? null
+                      : () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const StandaloneActivationPage(),
+                          ),
+                        ),
+                  icon: const Icon(Icons.phonelink_lock),
+                  label: Text(
+                    medicineText(
+                      context,
+                      'Activate standalone offline pharmacy',
+                      'فعال‌سازی دواخانه مستقل آفلاین',
+                      'خپلواک افلاین درملتون فعال کړئ',
+                    ),
+                  ),
+                ),
                 Text(strings.registrationBody),
                 const SizedBox(height: 8),
                 Text(
