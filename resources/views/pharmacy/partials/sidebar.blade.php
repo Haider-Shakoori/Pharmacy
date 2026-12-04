@@ -36,6 +36,7 @@
         <p class="dt-nav-label">Operations</p>
         @if (auth()->user()->hasPermission('medicines.manage'))
             <a href="{{ route('pharmacy.medicines.index') }}" aria-current="{{ request()->routeIs('pharmacy.medicines.*') ? 'page' : 'false' }}" class="block rounded-lg px-3 py-2.5 text-sm font-medium {{ request()->routeIs('pharmacy.medicines.*') || request()->routeIs('pharmacy.medicine-references.*') ? 'bg-blue-50 text-blue-800' : 'text-slate-600 hover:bg-slate-50' }}">{{ __('pharmacy.nav.medicines') }}</a>
+            <a href="{{ route('pharmacy.labels.index') }}" aria-current="{{ request()->routeIs('pharmacy.labels.*') ? 'page' : 'false' }}" class="block rounded-lg px-3 py-2.5 text-sm font-medium {{ request()->routeIs('pharmacy.labels.*') ? 'bg-blue-50 text-blue-800' : 'text-slate-600 hover:bg-slate-50' }}">{{ __('pharmacy.nav.medicine_labels') }}</a>
         @endif
         @if (auth()->user()->hasAnyPermission(['purchases.manage', 'purchases.approve', 'purchases.pay']))
             <a href="{{ route('pharmacy.purchase-orders.index') }}" aria-current="{{ request()->routeIs('pharmacy.purchase-*') ? 'page' : 'false' }}" class="block rounded-lg px-3 py-2.5 text-sm font-medium {{ request()->routeIs('pharmacy.purchase-*') || request()->routeIs('pharmacy.supplier-payments.*') ? 'bg-blue-50 text-blue-800' : 'text-slate-600 hover:bg-slate-50' }}">Purchasing</a>
