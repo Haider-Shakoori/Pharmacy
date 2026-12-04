@@ -3,7 +3,7 @@ name: Flutter Mobile CI
 on:
   workflow_dispatch:
   push:
-    branches: [main, 'feat/**']
+    branches: [main, 'feat/**', 'codex/**']
     paths:
       - 'mobile/**'
       - '.github/workflows/flutter-mobile.yml'
