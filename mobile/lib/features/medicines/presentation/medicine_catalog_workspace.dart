@@ -5,8 +5,10 @@ import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart
 import 'package:businessos_pharmacy/core/config/app_environment.dart';
 import 'package:businessos_pharmacy/core/database/database_providers.dart';
 import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
+import 'package:businessos_pharmacy/core/licensing/offline_lease_authorizer.dart';
 import 'package:businessos_pharmacy/core/localization/app_strings.dart';
 import 'package:businessos_pharmacy/core/localization/module_strings.dart';
+import 'package:businessos_pharmacy/core/storage/secure_store.dart';
 import 'package:businessos_pharmacy/core/theme/app_theme.dart';
 import 'package:businessos_pharmacy/core/theme/darmaltoon_widgets.dart';
 import 'package:businessos_pharmacy/core/widgets/medicine_barcode_scanner.dart';
@@ -14,6 +16,7 @@ import 'package:businessos_pharmacy/features/catalog/data/offline_catalog_browse
 import 'package:businessos_pharmacy/features/medicines/data/medicine_catalog_repository.dart';
 import 'package:businessos_pharmacy/features/medicines/data/medicine_duplicate_preflight.dart';
 import 'package:businessos_pharmacy/features/medicines/data/medicine_registration_catalog_refresh.dart';
+import 'package:businessos_pharmacy/features/medicines/data/offline_catalog_request_queue.dart';
 import 'package:businessos_pharmacy/features/medicines/domain/medicine_image_acquisition.dart';
 import 'package:businessos_pharmacy/features/medicines/domain/medicine_registration_handoff.dart';
 import 'package:businessos_pharmacy/features/medicines/domain/medicine_scan_coordinator.dart';
@@ -85,6 +88,7 @@ class _CatalogBodyState extends ConsumerState<_CatalogBody> {
   MedicineFilter _filter = MedicineFilter.all;
   int _page = 0;
   late Future<MedicineCatalogPage> _future;
+  late Future<List<CatalogRequestView>> _requests;
 
   @override
   void initState() {
@@ -93,6 +97,7 @@ class _CatalogBodyState extends ConsumerState<_CatalogBody> {
   }
 
   void _load() {
+    _requests = OfflineCatalogRequestQueue(widget.db).requests();
     _future = MedicineCatalogRepository(widget.db).load(
       search: _search.text,
       filter: _filter,
@@ -152,6 +157,47 @@ class _CatalogBodyState extends ConsumerState<_CatalogBody> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (canAdd)
+              FutureBuilder<List<CatalogRequestView>>(
+                future: _requests,
+                builder: (context, snapshot) {
+                  if (!snapshot.hasData) return const SizedBox.shrink();
+                  return Column(
+                    children: [
+                      for (final request in snapshot.data!)
+                        DarmaltoonCard(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('${request.brand} · ${request.code}'),
+                              Text(switch (request.state) {
+                                'accepted' => medicineText(
+                                  context,
+                                  'Accepted — waiting for catalog sync',
+                                  'تأیید شد — در انتظار همگام‌سازی',
+                                  'تایید شو — د همغږۍ په تمه',
+                                ),
+                                'rejected' => medicineText(
+                                  context,
+                                  'Rejected — resolve request',
+                                  'رد شد — درخواست را بررسی کنید',
+                                  'رد شو — غوښتنه حل کړئ',
+                                ),
+                                _ => medicineText(
+                                  context,
+                                  'Queued — not yet registered',
+                                  'در صف — هنوز ثبت نشده',
+                                  'په کتار کې — لا نه دی ثبت شوی',
+                                ),
+                              }),
+                              if (request.error != null) Text(request.error!),
+                            ],
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
             Row(
               children: [
                 Expanded(
@@ -627,13 +673,45 @@ class _MedicineAddPageState extends ConsumerState<_MedicineAddPage> {
         }
         return;
       }
+      final registrationRepository = ref.read(
+        mobileRegistrationRepositoryProvider,
+      );
+      final secure = ref.read(secureStoreProvider);
       final id = await showDialog<String>(
         context: context,
         barrierDismissible: false,
-        builder: (_) =>
-            MedicineRegistrationDialog(handoff: handoff, registration: current),
+        builder: (_) => MedicineRegistrationDialog(
+          handoff: handoff,
+          registration: current,
+          queueOffline: current.supportsCatalogRequests
+              ? (form) => OfflineCatalogRequestQueue(widget.db).enqueue(
+                  user: current,
+                  form: form,
+                  authorize: () async {
+                    final latest = await registrationRepository.load();
+                    if (latest == null ||
+                        latest.tenantId != current.tenantId ||
+                        latest.userId != current.userId ||
+                        latest.activationId != current.activationId ||
+                        !latest.supportsCatalogRequests ||
+                        !latest.permissions.contains('medicines.manage')) {
+                      throw StateError('Registration or permissions changed.');
+                    }
+                    await OfflineLeaseAuthorizer(
+                      database: widget.db,
+                      registrationRepository: registrationRepository,
+                      secureStore: secure,
+                    ).assertCanTransact();
+                  },
+                )
+              : null,
+        ),
       );
       if (!mounted || id == null) return;
+      if (id.startsWith('queued:')) {
+        Navigator.pop(context, true);
+        return;
+      }
       // Server already committed: do not offer a retry of registration.
       setState(() {
         _created = true;
@@ -687,9 +765,9 @@ class _MedicineAddPageState extends ConsumerState<_MedicineAddPage> {
               Text(
                 medicineText(
                   context,
-                  'OCR and review work offline. Registration requires an authorized server connection.',
-                  'اسکن و بررسی آفلاین است؛ ثبت دوا به اتصال مجاز سرور نیاز دارد.',
-                  'سکن او کتنه آفلاین ده؛ ثبت د سرور مجاز اتصال غواړي.',
+                  'OCR and review work offline. Registration can be queued if supported; the medicine is usable only after server confirmation.',
+                  'اسکن و بررسی آفلاین است؛ درخواست ثبت در صورت پشتیبانی در صف قرار می‌گیرد و پس از تأیید سرور قابل استفاده است.',
+                  'سکن او کتنه افلاین ده؛ که ملاتړ وي غوښتنه کتار ته ځي او له تایید وروسته کارېږي.',
                 ),
               ),
               Wrap(

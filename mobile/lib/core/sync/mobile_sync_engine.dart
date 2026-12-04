@@ -1,7 +1,9 @@
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_repository.dart';
+import 'package:businessos_pharmacy/core/licensing/offline_lease_verifier.dart';
 import 'package:businessos_pharmacy/core/network/connection_profile_repository.dart';
 import 'package:businessos_pharmacy/core/network/connection_route_resolver.dart';
+import 'package:businessos_pharmacy/core/network/registered_server_policy.dart';
 import 'package:businessos_pharmacy/core/network/server_endpoint.dart';
 import 'package:businessos_pharmacy/core/sync/mobile_sync_repository.dart';
 import 'package:businessos_pharmacy/core/sync/mobile_sync_transport.dart';
@@ -22,7 +24,37 @@ class MobileSyncEngine {
   final MobileSyncTransport transport;
   final MobileSyncRepository repository;
 
+  static bool _running = false;
+  static bool get isRunning => _running;
+
   Future<SyncRunResult> syncNow() async {
+    if (_running) {
+      throw const MobileSyncException('Synchronization is already running.');
+    }
+    _running = true;
+    try {
+      return await _run();
+    } finally {
+      _running = false;
+    }
+  }
+
+  bool _sameIdentity(MobileRegistration a, MobileRegistration b) =>
+      a.tenantId == b.tenantId &&
+      a.userId == b.userId &&
+      a.activationId == b.activationId &&
+      (a.deviceId == null || a.deviceId == b.deviceId);
+
+  Future<void> _assertCurrent(MobileRegistration expected) async {
+    final latest = await registrationRepository.load();
+    if (latest == null || !_sameIdentity(expected, latest)) {
+      throw const MobileSyncException(
+        'Device registration changed during synchronization.',
+      );
+    }
+  }
+
+  Future<SyncRunResult> _run() async {
     final MobileRegistration? current = await registrationRepository.load();
     if (current == null) {
       throw const MobileSyncException(
@@ -30,7 +62,10 @@ class MobileSyncEngine {
       );
     }
 
-    final profile = await profileRepository.load();
+    final profile = const RegisteredServerPolicy().bind(
+      await profileRepository.load(),
+      current,
+    );
     final route = await routeResolver.resolve(profile);
     final ServerEndpoint? endpoint = route.endpoint;
 
@@ -44,14 +79,36 @@ class MobileSyncEngine {
       endpoint: endpoint,
       registration: current,
     );
+    if (!_sameIdentity(current, registration)) {
+      throw const MobileSyncException(
+        'Session refresh returned a different pharmacy identity.',
+      );
+    }
+    if (current.leasePublicKey != null &&
+        current.leasePublicKey != registration.leasePublicKey) {
+      throw const MobileSyncException(
+        'License signing key changed. Re-register through the trusted pharmacy server.',
+      );
+    }
+    await OfflineLeaseVerifier().verify(registration);
+    if (registration.leaseExpired || registration.accessExpired) {
+      throw const MobileSyncException('The refreshed session is expired.');
+    }
+    await _assertCurrent(current);
     await registrationRepository.save(registration);
 
     int pushed = 0;
     int rejected = 0;
     int pulled = 0;
 
-    final List<SyncOutboxEvent> events = await repository.pendingOutbox();
-    if (events.isNotEmpty) {
+    for (var batch = 0; batch < 20; batch++) {
+      await _assertCurrent(registration);
+      final List<SyncOutboxEvent> events = await repository.pendingOutbox(
+        allowMobilePayments: registration.supportsInvoicePayments,
+        allowCatalogRequests: registration.supportsCatalogRequests,
+        allowWriteOffs: registration.supportsInventoryWriteOff,
+      );
+      if (events.isEmpty) break;
       final Set<String> eventKeys = events
           .map((event) => event.idempotencyKey)
           .toSet();
@@ -90,7 +147,11 @@ class MobileSyncEngine {
           if (result != null &&
               result.accepted &&
               (event.eventType == 'sale.completed' ||
-                  event.eventType == 'goods_receipt.create') &&
+                  event.eventType == 'goods_receipt.create' ||
+                  event.eventType == 'mobile.medicine.create' ||
+                  event.eventType == 'mobile.inventory.write_off' ||
+                  event.eventType.startsWith('mobile.') &&
+                      event.eventType.endsWith('.payment')) &&
               (result.serverId == null || result.serverId!.trim().isEmpty)) {
             throw const MobileSyncException(
               'An accepted transaction acknowledgement is missing its server ID. '
@@ -141,6 +202,15 @@ class MobileSyncEngine {
       'suppliers',
       'purchase_orders',
       'stock_locations',
+      if (registration.supportsInventoryWriteOff &&
+          registration.permissions.any(
+            (p) => [
+              'inventory.manage',
+              'inventory.adjust',
+              'reports.view',
+            ].contains(p),
+          ))
+        'stock_movements',
       if (registration.permissions.any(
         (p) => [
           'pos.sell',
@@ -166,6 +236,16 @@ class MobileSyncEngine {
         ].contains(p),
       ))
         'sales',
+      if (registration.supportsInvoicePayments &&
+          registration.permissions.any(
+            (p) => [
+              'customers.manage',
+              'pos.sell',
+              'accounting.manage',
+              'reports.view',
+            ].contains(p),
+          ))
+        'customer_settlements',
       if (registration.permissions.any(
         (p) => [
           'purchases.manage',
@@ -178,6 +258,8 @@ class MobileSyncEngine {
         'supplier_payments',
       ],
     ]) {
+      await _assertCurrent(registration);
+      await repository.prepareMetadataBackfill(stream);
       String? cursor = await repository.checkpoint(stream);
       int pageCount = 0;
       final Set<String> seenCursors = <String>{?cursor};
@@ -207,6 +289,7 @@ class MobileSyncEngine {
           );
         }
 
+        await _assertCurrent(registration);
         await repository.applyPullPage(page);
         pulled += page.data.length;
         cursor = page.nextCursor;

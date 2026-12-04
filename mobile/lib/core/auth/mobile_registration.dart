@@ -16,6 +16,12 @@ class MobileRegistration {
     this.deviceId,
     this.leasePublicKey,
     this.cloudBaseUrl,
+    this.subscriptionExpiresAt,
+    this.subscriptionStatus,
+    this.serverBusinessDate,
+    this.supportsInvoicePayments = false,
+    this.supportsCatalogRequests = false,
+    this.supportsInventoryWriteOff = false,
   });
 
   factory MobileRegistration.fromApi(Map<String, dynamic> data) {
@@ -52,6 +58,26 @@ class MobileRegistration {
           int.tryParse(inventoryPolicy['near_expiry_days']?.toString() ?? '') ??
           90,
       cloudBaseUrl: tenant['cloud_base_url']?.toString(),
+      subscriptionExpiresAt: DateTime.tryParse(
+        data['subscription_expires_at']?.toString() ?? '',
+      ),
+      subscriptionStatus: data['subscription_status']?.toString(),
+      serverBusinessDate: data['business_date']?.toString(),
+      supportsInventoryWriteOff:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'inventory_write_off_v1',
+          ),
+      supportsCatalogRequests:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'catalog_create_requests_v1',
+          ),
+      supportsInvoicePayments:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'invoice_payment_requests_v1',
+          ),
     );
   }
 
@@ -75,6 +101,14 @@ class MobileRegistration {
       nearExpiryDays:
           int.tryParse(json['near_expiry_days']?.toString() ?? '') ?? 90,
       cloudBaseUrl: json['cloud_base_url']?.toString(),
+      subscriptionExpiresAt: DateTime.tryParse(
+        json['subscription_expires_at']?.toString() ?? '',
+      ),
+      subscriptionStatus: json['subscription_status']?.toString(),
+      serverBusinessDate: json['server_business_date']?.toString(),
+      supportsInvoicePayments: json['supports_invoice_payments'] == true,
+      supportsCatalogRequests: json['supports_catalog_requests'] == true,
+      supportsInventoryWriteOff: json['supports_inventory_write_off'] == true,
     );
   }
 
@@ -186,6 +220,27 @@ class MobileRegistration {
           int.tryParse(inventoryPolicy['near_expiry_days']?.toString() ?? '') ??
           nearExpiryDays,
       cloudBaseUrl: cloudBaseUrl,
+      subscriptionExpiresAt: data.containsKey('subscription_expires_at')
+          ? DateTime.tryParse(data['subscription_expires_at']?.toString() ?? '')
+          : subscriptionExpiresAt,
+      subscriptionStatus:
+          data['subscription_status']?.toString() ?? subscriptionStatus,
+      serverBusinessDate: data['business_date']?.toString(),
+      supportsInventoryWriteOff:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'inventory_write_off_v1',
+          ),
+      supportsCatalogRequests:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'catalog_create_requests_v1',
+          ),
+      supportsInvoicePayments:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'invoice_payment_requests_v1',
+          ),
     );
   }
 
@@ -205,6 +260,11 @@ class MobileRegistration {
   final int lowStockThreshold;
   final int nearExpiryDays;
   final String? cloudBaseUrl;
+  final DateTime? subscriptionExpiresAt;
+  final String? subscriptionStatus, serverBusinessDate;
+  final bool supportsInvoicePayments,
+      supportsCatalogRequests,
+      supportsInventoryWriteOff;
 
   bool get accessExpired => !DateTime.now().isBefore(accessExpiresAt);
 
@@ -228,6 +288,14 @@ class MobileRegistration {
       'low_stock_threshold': lowStockThreshold,
       'near_expiry_days': nearExpiryDays,
       'cloud_base_url': cloudBaseUrl,
+      'subscription_expires_at': subscriptionExpiresAt
+          ?.toUtc()
+          .toIso8601String(),
+      'subscription_status': subscriptionStatus,
+      'server_business_date': serverBusinessDate,
+      'supports_invoice_payments': supportsInvoicePayments,
+      'supports_catalog_requests': supportsCatalogRequests,
+      'supports_inventory_write_off': supportsInventoryWriteOff,
     };
   }
 }

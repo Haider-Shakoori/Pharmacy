@@ -13,11 +13,14 @@ class MedicineRegistrationDialog extends StatefulWidget {
   const MedicineRegistrationDialog({
     required this.handoff,
     required this.registration,
+    this.queueOffline,
     super.key,
   });
 
   final MedicineRegistrationHandoff handoff;
   final MobileRegistration registration;
+  final Future<String> Function(MedicineRegistrationFormState form)?
+  queueOffline;
 
   @override
   State<MedicineRegistrationDialog> createState() =>
@@ -81,7 +84,7 @@ class _MedicineRegistrationDialogState
     );
   }
 
-  Future<void> _submit() async {
+  Future<void> _submit({bool offline = false}) async {
     if (_submitting || !_key.currentState!.validate() || !_approved) return;
     final client = http.Client();
     setState(() => _submitting = true);
@@ -101,6 +104,11 @@ class _MedicineRegistrationDialogState
         fields: fields,
         pharmacistApproved: _approved,
       );
+      if (offline) {
+        final key = await widget.queueOffline!(form);
+        if (mounted) Navigator.of(context).pop("queued:$key");
+        return;
+      }
       final id = await MedicineRegistrationSubmission(
         MedicineRegistrationApi(
           environment: AppEnvironment.current,
@@ -259,8 +267,22 @@ class _MedicineRegistrationDialogState
             onPressed: _submitting ? null : () => Navigator.of(context).pop(),
             child: Text(medicineText(context, 'Cancel', 'لغو', 'لغوه')),
           ),
+          if (widget.queueOffline != null)
+            OutlinedButton(
+              onPressed: _submitting || !_approved
+                  ? null
+                  : () => _submit(offline: true),
+              child: Text(
+                medicineText(
+                  context,
+                  'Queue offline request',
+                  'درخواست آفلاین',
+                  'افلاین غوښتنه',
+                ),
+              ),
+            ),
           FilledButton(
-            onPressed: _submitting || !_approved ? null : _submit,
+            onPressed: _submitting || !_approved ? null : () => _submit(),
             child: Text(
               _submitting
                   ? medicineText(

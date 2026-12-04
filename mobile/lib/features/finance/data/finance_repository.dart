@@ -152,9 +152,9 @@ class FinanceRepository {
     if (page < 0) throw ArgumentError('Invalid page');
     final clock = now ?? DateTime.now();
     final coverage = await _coverage(supplier ? 'purchase_invoices' : 'sales');
-    final paymentCoverage = supplier
-        ? await _coverage('supplier_payments')
-        : (false, null);
+    final paymentCoverage = await _coverage(
+      supplier ? 'supplier_payments' : 'customer_settlements',
+    );
     final sql = supplier
         ? """
       SELECT id,number,COALESCE(invoice_date,'') AS date,currency,total,paid,due,status,'' AS detail
@@ -219,6 +219,31 @@ class FinanceRepository {
           AccountEntry(
             id: row.read<String>('id'),
             number: row.read<String>('number'),
+            date: row.read<String>('paid_at'),
+            currency: row.read<String>('currency'),
+            total: FixedDecimal.parse(row.read<String>('amount')),
+            due: FixedDecimal.zero,
+            kind: 'payment',
+            detail: row.read<String>('method'),
+          ),
+        );
+      }
+    }
+    if (!supplier) {
+      final payments = await db
+          .customSelect(
+            """
+        SELECT id,paid_at,currency,amount,method FROM local_finance_customer_payments
+        WHERE is_deleted=0 ${partyId == null ? '' : 'AND customer_id=?'}
+        """,
+            variables: [if (partyId != null) Variable<String>(partyId)],
+          )
+          .get();
+      for (final row in payments) {
+        entries.add(
+          AccountEntry(
+            id: row.read<String>('id'),
+            number: row.read<String>('id'),
             date: row.read<String>('paid_at'),
             currency: row.read<String>('currency'),
             total: FixedDecimal.parse(row.read<String>('amount')),

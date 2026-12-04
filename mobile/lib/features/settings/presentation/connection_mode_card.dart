@@ -93,6 +93,11 @@ class _ConnectionModeCardState extends State<ConnectionModeCard> {
           ? null
           : ServerEndpoint.fromInput(cloudValue, ServerEndpointKind.cloud);
 
+      if (local != null && !local.isSecure && widget.registered) {
+        throw const FormatException(
+          "Authenticated LAN synchronization requires HTTPS.",
+        );
+      }
       if (cloud != null &&
           (!cloud.uri.host.endsWith('.darmaltoon.com') &&
               cloud.uri.host != 'darmaltoon.com')) {

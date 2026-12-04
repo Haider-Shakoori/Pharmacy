@@ -15,6 +15,7 @@ void main() {
   );
   final registration = MobileRegistration(
     tenantId: 'tenant',
+    cloudBaseUrl: 'https://tenant.darmaltoon.com',
     tenantName: 'Test',
     activationId: 'activation',
     accessToken: 'token',

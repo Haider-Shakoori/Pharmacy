@@ -9,8 +9,10 @@ import 'package:businessos_pharmacy/core/localization/app_strings.dart';
 import 'package:businessos_pharmacy/core/network/connection_profile.dart';
 import 'package:businessos_pharmacy/core/network/connection_profile_repository.dart';
 import 'package:businessos_pharmacy/core/network/deployment_mode.dart';
+import 'package:businessos_pharmacy/core/network/registered_server_policy.dart';
 import 'package:businessos_pharmacy/core/network/server_endpoint.dart';
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
+import 'package:businessos_pharmacy/core/sync/mobile_sync_engine.dart';
 import 'package:businessos_pharmacy/core/sync/mobile_sync_repository.dart';
 import 'package:businessos_pharmacy/features/medicines/presentation/medicine_ui_strings.dart';
 import 'package:flutter/material.dart';
@@ -238,10 +240,9 @@ class _MobileRegistrationCardState
     // malformed server response cannot leave a partially activated device.
     final String? cloudBaseUrl = registration.cloudBaseUrl;
     if (cloudBaseUrl != null && cloudBaseUrl.isNotEmpty) {
-      final ServerEndpoint cloud = ServerEndpoint.fromInput(
-        cloudBaseUrl,
-        ServerEndpointKind.cloud,
-      );
+      final ServerEndpoint cloud = const RegisteredServerPolicy().cloud(
+        registration,
+      )!;
       await profileRepository.save(
         ConnectionProfile(
           mode: profile.mode,
@@ -260,6 +261,14 @@ class _MobileRegistrationCardState
 
   Future<void> _unregister() async {
     if (_registering) return;
+    if (MobileSyncEngine.isRunning) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Finish synchronization before unregistering.'),
+        ),
+      );
+      return;
+    }
     setState(() => _registering = true);
     try {
       final current = await ref
@@ -317,6 +326,7 @@ class _MobileRegistrationCardState
           latest == null ||
           latest.tenantId != current.tenantId ||
           latest.userId != current.userId ||
+          MobileSyncEngine.isRunning ||
           finalStatus.pending > 0 ||
           finalStatus.rejected > 0) {
         throw StateError(

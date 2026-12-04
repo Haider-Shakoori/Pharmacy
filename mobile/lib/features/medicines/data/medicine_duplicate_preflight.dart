@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/config/app_environment.dart';
+import 'package:businessos_pharmacy/core/network/registered_server_policy.dart';
 import 'package:businessos_pharmacy/features/medicines/domain/medicine_registration_handoff.dart';
 import 'package:http/http.dart' as http;
 
@@ -20,30 +21,29 @@ class MedicineDuplicatePreflight {
     required MobileRegistration registration,
     required MedicineRegistrationHandoff handoff,
   }) async {
-    final base = environment.apiBaseUri;
-    if (base == null || registration.accessExpired) {
+    final base = const RegisteredServerPolicy().requireCloud(registration);
+    if (registration.accessExpired) {
       throw StateError('A valid online mobile session is required');
     }
     if (!registration.permissions.contains('medicines.manage')) {
       throw StateError('Medicine management permission is required');
     }
-    final uri = base.resolve('api/v1/mobile/medicines/duplicate-check');
+    final uri = base.resolve('/api/v1/mobile/medicines/duplicate-check');
     final http.Response response;
     try {
-      response = await client
-          .post(
-            uri,
-            headers: <String, String>{
-              'Authorization': 'Bearer ${registration.accessToken}',
-              'Accept': 'application/json',
-              'Content-Type': 'application/json',
-            },
-            body: jsonEncode(<String, String>{
-              'brand_name': handoff.brandName,
-              if (handoff.barcode != null) 'barcode': handoff.barcode!,
-            }),
-          )
-          .timeout(const Duration(seconds: 15));
+      final request = http.Request('POST', uri)..followRedirects = false;
+      request.headers.addAll({
+        'Authorization': 'Bearer ${registration.accessToken}',
+        'Accept': 'application/json',
+        'Content-Type': 'application/json',
+      });
+      request.body = jsonEncode(<String, String>{
+        'brand_name': handoff.brandName,
+        if (handoff.barcode != null) 'barcode': handoff.barcode!,
+      });
+      response = await (() async => http.Response.fromStream(
+        await client.send(request),
+      ))().timeout(const Duration(seconds: 15));
     } on TimeoutException {
       throw StateError(
         'Duplicate verification timed out. Registration was not submitted; retry when connected.',

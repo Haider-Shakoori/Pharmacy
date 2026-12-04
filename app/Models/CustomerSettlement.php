@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Concerns\HasUlids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class CustomerSettlement extends Model
 {
@@ -15,6 +16,11 @@ class CustomerSettlement extends Model
     protected function casts(): array
     {
         return ['amount' => 'decimal:4', 'paid_at' => 'datetime', 'business_date' => 'date'];
+    }
+
+    public function sale(): BelongsTo
+    {
+        return $this->belongsTo(Sale::class);
     }
 
     public function paymentJournal(): HasOne

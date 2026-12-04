@@ -5,6 +5,7 @@ namespace App\Services\Mobile;
 use App\Models\Branch;
 use App\Models\CashierShift;
 use App\Models\Customer;
+use App\Models\CustomerSettlement;
 use App\Models\DailyClosing;
 use App\Models\Expense;
 use App\Models\InventoryAdjustment;
@@ -16,6 +17,7 @@ use App\Models\PurchaseOrder;
 use App\Models\Role;
 use App\Models\Sale;
 use App\Models\StockLocation;
+use App\Models\StockMovement;
 use App\Models\Supplier;
 use App\Models\SupplierPayment;
 use App\Models\User;
@@ -90,6 +92,10 @@ class MobileSyncPullService
                     'created_at',
                     'updated_at',
                 ]),
+                'stock_movements' => StockMovement::query()->select([
+                    'id','product_batch_id','medicine_id','stock_location_id','movement_type','quantity_delta',
+                    'balance_after','source_type','source_id','occurred_at','created_at','updated_at',
+                ]),
                 'inventory_adjustments' => InventoryAdjustment::query()
                     ->with('lines')
                     ->select([
@@ -150,6 +156,9 @@ class MobileSyncPullService
                         'payment_status', 'idempotency_key', 'notes', 'created_by',
                         'held_at', 'completed_at', 'created_at', 'updated_at',
                     ]),
+                'customer_settlements' => CustomerSettlement::query()
+                    ->with('sale:id,customer_id')
+                    ->select(['id','sale_id','method','amount','currency','business_date','paid_at','created_at','updated_at']),
                 'supplier_payments' => SupplierPayment::query()
                     ->select([
                         'id', 'purchase_invoice_id', 'supplier_id', 'payment_number', 'amount',
@@ -338,6 +347,19 @@ class MobileSyncPullService
                     'server_created_at' => $row->created_at->toISOString(),
                     'server_updated_at' => $row->updated_at->toISOString(),
                 ],
+                'stock_movements' => [
+                    'id' => (string) $row->id,
+                    'batch_id' => (string) $row->product_batch_id,
+                    'medicine_id' => (string) $row->medicine_id,
+                    'stock_location_id' => (string) $row->stock_location_id,
+                    'movement_type' => $row->movement_type,
+                    'quantity_delta' => (string) $row->quantity_delta,
+                    'balance_after' => (string) $row->balance_after,
+                    'source_id' => (string) $row->source_id,
+                    'occurred_at' => $row->occurred_at->toISOString(),
+                    'is_deleted' => false,
+                    'server_updated_at' => $row->updated_at->toISOString(),
+                ],
                 'inventory_adjustments' => [
                     'id' => $row->id,
                     'number' => $row->number,
@@ -500,6 +522,17 @@ class MobileSyncPullService
                     ])->all(),
                     'is_deleted' => false,
                     'server_created_at' => $row->created_at->toISOString(),
+                    'server_updated_at' => $row->updated_at->toISOString(),
+                ],
+                'customer_settlements' => [
+                    'id' => (string) $row->id,
+                    'sale_id' => (string) $row->sale_id,
+                    'customer_id' => (string) $row->sale->customer_id,
+                    'amount' => (string) $row->amount,
+                    'currency' => $row->currency,
+                    'method' => $row->method,
+                    'paid_at' => $row->paid_at->toISOString(),
+                    'is_deleted' => false,
                     'server_updated_at' => $row->updated_at->toISOString(),
                 ],
                 'supplier_payments' => [

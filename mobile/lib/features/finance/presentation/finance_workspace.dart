@@ -5,11 +5,15 @@ import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart
 import 'package:businessos_pharmacy/core/database/database_providers.dart';
 import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
 import 'package:businessos_pharmacy/core/decimal/fixed_decimal.dart';
+import 'package:businessos_pharmacy/core/licensing/offline_lease_authorizer.dart';
 import 'package:businessos_pharmacy/core/localization/app_strings.dart';
 import 'package:businessos_pharmacy/core/localization/module_strings.dart';
+import 'package:businessos_pharmacy/core/storage/secure_store.dart';
 import 'package:businessos_pharmacy/core/theme/app_theme.dart';
 import 'package:businessos_pharmacy/core/theme/darmaltoon_widgets.dart';
 import 'package:businessos_pharmacy/features/finance/data/finance_repository.dart';
+import 'package:businessos_pharmacy/features/finance/data/mobile_payment_queue.dart';
+import 'package:businessos_pharmacy/features/finance/presentation/mobile_payment_dialog.dart';
 import 'package:businessos_pharmacy/features/medicines/presentation/medicine_ui_strings.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -292,6 +296,7 @@ class _PartyDetail extends ConsumerStatefulWidget {
 class _PartyDetailState extends ConsumerState<_PartyDetail> {
   int page = 0;
   late Future<AccountDetail> future;
+  late Future<List<PaymentRequestView>> paymentRequests;
   @override
   void initState() {
     super.initState();
@@ -299,6 +304,8 @@ class _PartyDetailState extends ConsumerState<_PartyDetail> {
   }
 
   void load() {
+    paymentRequests = MobilePaymentQueue(widget.db)
+        .requests(supplier: widget.supplier, partyId: widget.party.id);
     future = FinanceRepository(
       widget.db,
     ).detail(supplier: widget.supplier, partyId: widget.party.id, page: page);
@@ -316,6 +323,69 @@ class _PartyDetailState extends ConsumerState<_PartyDetail> {
             : u.permissions.any(
                 (p) => ['customers.manage', 'pos.sell'].contains(p),
               ));
+  }
+
+  Future<void> _queuePayment(AccountEntry entry) async {
+    if (!authorized) return;
+    final repo = ref.read(mobileRegistrationRepositoryProvider);
+    final secure = ref.read(secureStoreProvider);
+    final queue = MobilePaymentQueue(widget.db);
+    final current = await repo.load();
+    if (!mounted ||
+        current == null ||
+        current.tenantId != widget.user.tenantId ||
+        current.userId != widget.user.userId ||
+        !MobilePaymentQueue.permitted(current, widget.supplier) ||
+        current.serverBusinessDate == null) {
+      return;
+    }
+    final locations = widget.supplier
+        ? await queue.locations()
+        : <String, String>{};
+    if (!mounted) return;
+    final result = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => MobilePaymentDialog(
+        supplier: widget.supplier,
+        invoice: entry.number,
+        currency: entry.currency,
+        due: entry.due,
+        businessDate: current.serverBusinessDate!,
+        locations: locations,
+        enqueue: (amount, method, location, reference) async {
+          await queue.enqueue(
+            user: current,
+            supplier: widget.supplier,
+            partyId: widget.party.id,
+            invoiceId: entry.id,
+            expectedBalance: entry.due,
+            currency: entry.currency,
+            amount: amount,
+            method: method,
+            locationId: location,
+            reference: reference,
+            authorize: () async {
+              final fresh = await repo.load();
+              if (fresh == null ||
+                  fresh.tenantId != current.tenantId ||
+                  fresh.userId != current.userId ||
+                  fresh.activationId != current.activationId ||
+                  fresh.serverBusinessDate != current.serverBusinessDate ||
+                  !MobilePaymentQueue.permitted(fresh, widget.supplier)) {
+                throw StateError('Registration or permissions changed.');
+              }
+              await OfflineLeaseAuthorizer(
+                database: widget.db,
+                registrationRepository: repo,
+                secureStore: secure,
+              ).assertCanTransact();
+            },
+          );
+        },
+      ),
+    );
+    if (mounted && result == true) setState(load);
   }
 
   Future<void> _web(List<String> path) async {
@@ -597,16 +667,16 @@ class _PartyDetailState extends ConsumerState<_PartyDetail> {
                         )
                       : _t(
                           context,
-                          'Synced sales and current unpaid amounts. Individual customer settlement entries require the web statement.',
-                          'فروش‌های همگام‌شده و باقی‌مانده فعلی؛ جزئیات تصفیه در صورت حساب وب است.',
-                          'همغږي شوي پلورونه او پاتې پیسې؛ د تصفیې جزیات په وېب حساب کې دي.',
+                          'Synced sales and recorded customer settlements. Use the web statement for reversals.',
+                          'فروش‌ها و تصفیه‌های ثبت‌شده؛ برای برگشت پرداخت از صورت حساب وب استفاده کنید.',
+                          'همغږي شوي پلورونه او ثبت شوې تصفیې؛ د بېرته ګرځولو لپاره وېب حساب وګورئ.',
                         ),
                 ),
-                if (widget.supplier && !data.paymentHistoryComplete)
+                if (!data.paymentHistoryComplete)
                   Text(
                     _t(
                       context,
-                      'Supplier payment history is not fully synchronized.',
+                      'Payment history is not fully synchronized.',
                       'تاریخچه پرداخت کامل همگام نشده است.',
                       'د تادیو تاریخچه بشپړه همغږي نه ده.',
                     ),
@@ -620,7 +690,81 @@ class _PartyDetailState extends ConsumerState<_PartyDetail> {
                       'ځايي راکړه ورکړه نشته',
                     ),
                   ),
-                for (final entry in data.entries) _EntryCard(entry: entry),
+                FutureBuilder<List<PaymentRequestView>>(
+                  future: paymentRequests,
+                  builder: (context, snapshot) {
+                    if (snapshot.hasError) {
+                      return Text(
+                        _t(
+                          context,
+                          'Unable to read payment requests',
+                          'درخواست‌های پرداخت قابل خواندن نیست',
+                          'د تادیې غوښتنې نه لوستل کېږي',
+                        ),
+                      );
+                    }
+                    if (!snapshot.hasData) {
+                      return const LinearProgressIndicator();
+                    }
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final request in snapshot.data!)
+                          DarmaltoonCard(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${request.invoice} · ${request.currency} ${request.amount}',
+                                ),
+                                Text(switch (request.state) {
+                                  'accepted' => _t(
+                                    context,
+                                    'Accepted — waiting for updated balance',
+                                    'تأیید شد — در انتظار مانده جدید',
+                                    'تایید شو — د نوي حساب په تمه',
+                                  ),
+                                  'rejected' => _t(
+                                    context,
+                                    'Rejected — reconcile on web',
+                                    'رد شد — در وب بررسی کنید',
+                                    'رد شو — په وېب کې یې حل کړئ',
+                                  ),
+                                  _ => _t(
+                                    context,
+                                    'Pending payment request — not posted',
+                                    'درخواست معلق — ثبت نشده',
+                                    'پاتې غوښتنه — نه ده ثبت شوې',
+                                  ),
+                                }),
+                                if (request.error != null) Text(request.error!),
+                              ],
+                            ),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+                for (final entry in data.entries) ...[
+                  _EntryCard(entry: entry),
+                  if (canPay &&
+                      u.supportsInvoicePayments &&
+                      data.complete &&
+                      entry.kind != 'payment' &&
+                      entry.due.isPositive)
+                    OutlinedButton.icon(
+                      onPressed: () => _queuePayment(entry),
+                      icon: const Icon(Icons.payments_outlined),
+                      label: Text(
+                        _t(
+                          context,
+                          'Queue payment for this invoice',
+                          'درخواست پرداخت این بل',
+                          'د دې بل تادیه کتار ته واچوئ',
+                        ),
+                      ),
+                    ),
+                ],
                 Wrap(
                   alignment: WrapAlignment.center,
                   crossAxisAlignment: WrapCrossAlignment.center,

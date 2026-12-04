@@ -4,10 +4,13 @@ import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
 import 'package:businessos_pharmacy/core/database/database_providers.dart';
 import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
+import 'package:businessos_pharmacy/core/licensing/offline_lease_authorizer.dart';
 import 'package:businessos_pharmacy/core/localization/module_strings.dart';
+import 'package:businessos_pharmacy/core/storage/secure_store.dart';
 import 'package:businessos_pharmacy/core/theme/app_theme.dart';
 import 'package:businessos_pharmacy/core/theme/darmaltoon_widgets.dart';
 import 'package:businessos_pharmacy/features/catalog/data/inventory_workspace_repository.dart';
+import 'package:businessos_pharmacy/features/catalog/data/mobile_writeoff_queue.dart';
 import 'package:businessos_pharmacy/features/catalog/data/offline_catalog_browser.dart';
 import 'package:businessos_pharmacy/features/medicines/data/medicine_catalog_repository.dart';
 import 'package:businessos_pharmacy/features/medicines/presentation/medicine_ui_strings.dart';
@@ -67,15 +70,15 @@ class _StockData {
   final List<StockSaleMovement>? movements;
 }
 
-class _StockBody extends StatefulWidget {
+class _StockBody extends ConsumerStatefulWidget {
   const _StockBody({required this.db, required this.user, super.key});
   final PharmacyDatabase db;
   final MobileRegistration user;
   @override
-  State<_StockBody> createState() => _StockBodyState();
+  ConsumerState<_StockBody> createState() => _StockBodyState();
 }
 
-class _StockBodyState extends State<_StockBody> {
+class _StockBodyState extends ConsumerState<_StockBody> {
   final _search = TextEditingController();
   Timer? _debounce;
   int _tab = 0;
@@ -84,6 +87,7 @@ class _StockBodyState extends State<_StockBody> {
   InventoryExpiryBand? _band;
   MedicineFilter _stockFilter = MedicineFilter.all;
   late Future<_StockData> _future;
+  bool _queuingWriteoff = false;
 
   bool get _canSeeCost =>
       widget.user.permissions.contains('inventory.manage') ||
@@ -415,6 +419,102 @@ class _StockBodyState extends State<_StockBody> {
     );
   }
 
+  Future<void> _queueWriteoff(InventoryBatchView batch) async {
+    if (_queuingWriteoff) return;
+    String reason = '';
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(
+          medicineText(
+            context,
+            'Request expired stock write-off',
+            'درخواست حذف موجودی منقضی',
+            'د منقضي زېرمې د حذف غوښتنه',
+          ),
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '${batch.medicine} · ${batch.number} · ${batch.quantity.compact} ${batch.unit}',
+              ),
+              Text(
+                medicineText(
+                  context,
+                  'The entire batch quantity will be submitted. Stock changes only after server approval and synchronization.',
+                  'تمام مقدار بچ ارسال می‌شود. تغییر موجودی پس از تایید سرور و همگام‌سازی است.',
+                  'د ټولې بستې اندازه لېږل کېږي. زېرمه د سرور له تایید او همغږۍ وروسته بدلېږي.',
+                ),
+              ),
+              TextFormField(
+                maxLength: 500,
+                onChanged: (value) => reason = value,
+                decoration: InputDecoration(
+                  labelText: medicineText(context, 'Reason', 'دلیل', 'دلیل'),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(MaterialLocalizations.of(context).cancelButtonLabel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(
+              medicineText(
+                context,
+                'Queue request',
+                'ثبت درخواست',
+                'غوښتنه ثبت کړئ',
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (approved != true || !mounted) return;
+    setState(() => _queuingWriteoff = true);
+    try {
+      final repo = ref.read(mobileRegistrationRepositoryProvider);
+      final secure = ref.read(secureStoreProvider);
+      await MobileWriteOffQueue(widget.db).enqueue(
+        user: widget.user,
+        batchId: batch.id,
+        location: batch.location,
+        expectedQuantity: batch.quantity,
+        reason: reason,
+        authorize: () async {
+          final fresh = await repo.load();
+          if (fresh == null ||
+              fresh.tenantId != widget.user.tenantId ||
+              fresh.userId != widget.user.userId ||
+              fresh.activationId != widget.user.activationId ||
+              !MobileWriteOffQueue.permitted(fresh)) {
+            throw StateError('Registration or permissions changed.');
+          }
+          await OfflineLeaseAuthorizer(
+            database: widget.db,
+            registrationRepository: repo,
+            secureStore: secure,
+          ).assertCanTransact();
+        },
+      );
+      if (mounted) setState(_reload);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.toString())));
+      }
+    } finally {
+      if (mounted) setState(() => _queuingWriteoff = false);
+    }
+  }
+
   Widget _batchList(
     BuildContext context,
     InventoryBatchPage data,
@@ -502,6 +602,21 @@ class _StockBodyState extends State<_StockBody> {
             style: Theme.of(context).textTheme.bodySmall,
           ),
         ],
+        if (expiry && MobileWriteOffQueue.permitted(widget.user))
+          FutureBuilder<List<WriteOffRequestView>>(
+            future: MobileWriteOffQueue(widget.db).requests(),
+            builder: (context, snapshot) => Column(
+              children: [
+                for (final row in snapshot.data ?? <WriteOffRequestView>[])
+                  ListTile(
+                    title: Text('${row.batch} · ${row.quantity}'),
+                    subtitle: Text(
+                      '${row.state}${row.error == null ? "" : " · ${row.error}"}',
+                    ),
+                  ),
+              ],
+            ),
+          ),
         if (data.rows.isEmpty)
           Text(expiry ? s.noExpiryMatches : s.noBatchMatches),
         for (final b in data.rows)
@@ -530,6 +645,23 @@ class _StockBodyState extends State<_StockBody> {
                 ),
                 Text('${b.quantity.compact} ${b.unit} · ${b.status}'),
                 if (_canSeeCost) Text('AFN ${b.acquisitionValue.compact}'),
+                if (MobileWriteOffQueue.permitted(widget.user) &&
+                    b.band == InventoryExpiryBand.expired &&
+                    b.quantity.isPositive &&
+                    b.status != 'recalled')
+                  TextButton(
+                    onPressed: _queuingWriteoff
+                        ? null
+                        : () => _queueWriteoff(b),
+                    child: Text(
+                      medicineText(
+                        context,
+                        'Request write-off',
+                        'درخواست حذف',
+                        'د حذف غوښتنه',
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -623,6 +755,31 @@ class _StockBodyState extends State<_StockBody> {
             'د سرور رسیدونه، لېږد او تعدیلات په دې ځايي لید کې نشته.',
           ),
         ),
+        if (_canSeeCost && widget.user.supportsInventoryWriteOff)
+          FutureBuilder<List<ServerStockMovement>>(
+            future: MobileWriteOffQueue(widget.db).history(_location),
+            builder: (context, snapshot) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  medicineText(
+                    context,
+                    "Server stock movements (cached; may overlap device sales)",
+                    "حرکات ذخیره سرور (محلی؛ احتمال تکرار فروش دستگاه)",
+                    "د سرور زېرمې حرکتونه (ځايي؛ پلور ښايي تکرار وي)",
+                  ),
+                ),
+                for (final row in snapshot.data ?? <ServerStockMovement>[])
+                  ListTile(
+                    title: Text("${row.medicine} · ${row.batch}"),
+                    subtitle: Text(
+                      "${row.type} · ${row.delta} · ${row.occurredAt}",
+                    ),
+                    trailing: Text(row.balance),
+                  ),
+              ],
+            ),
+          ),
         if (rows.isEmpty)
           Text(
             medicineText(

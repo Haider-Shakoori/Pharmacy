@@ -306,6 +306,25 @@ class DeviceSettingsWorkspace extends ConsumerWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    if (user.subscriptionExpiresAt != null) ...[
+                      Text(
+                        _t(
+                          context,
+                          'Subscription expiration',
+                          'انقضای اشتراک',
+                          'د ګډون پای نېټه',
+                        ),
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      Text(
+                        MaterialLocalizations.of(
+                          context,
+                        ).formatFullDate(user.subscriptionExpiresAt!.toLocal()),
+                      ),
+                      if (user.subscriptionStatus != null)
+                        Text(user.subscriptionStatus!),
+                      const Divider(),
+                    ],
                     Text(
                       _t(
                         context,

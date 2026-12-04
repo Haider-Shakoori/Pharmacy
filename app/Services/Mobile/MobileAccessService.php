@@ -186,6 +186,12 @@ class MobileAccessService
         ];
 
         return [
+            'tenant_id' => (string) $context->tenant->id,
+            'activation_id' => (string) $activation->id,
+            'subscription_expires_at' => $effectiveEnd?->toIso8601String(),
+            'subscription_status' => $subscription->status->value,
+            'business_date' => app(\App\Services\DailyClosing\BusinessDateResolver::class)->resolve($context->tenant),
+            'mobile_capabilities' => ['invoice_payment_requests_v1', ...($context->tenant->run(fn () => \Illuminate\Support\Facades\Schema::hasTable('mobile_catalog_request_receipts')) ? ['catalog_create_requests_v1'] : []), 'inventory_write_off_v1'],
             'access_token' => $this->signer->sign($accessPayload),
             'device_id' => $activation->device_id,
             'access_expires_at' => $leaseExpiresAt->toIso8601String(),

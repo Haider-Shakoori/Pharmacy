@@ -104,11 +104,13 @@ class HttpMobileSyncTransport implements MobileSyncTransport {
       'suppliers',
       'purchase_orders',
       'stock_locations',
+      'stock_movements',
       'daily_closings',
       'cashier_shifts',
       'sales',
       'purchase_invoices',
       'supplier_payments',
+      'customer_settlements',
     };
     if (!allowedStreams.contains(stream)) {
       throw const MobileSyncException('Unsupported synchronization stream.');
@@ -150,20 +152,23 @@ class HttpMobileSyncTransport implements MobileSyncTransport {
         if (body != null) 'Content-Type': 'application/json',
       };
 
-      final http.Response response = switch (method) {
-        'POST' =>
-          await _client
-              .post(
-                uri,
-                headers: headers,
-                body: body == null ? null : jsonEncode(body),
-              )
-              .timeout(timeout),
-        'GET' => await _client.get(uri, headers: headers).timeout(timeout),
-        _ => throw const MobileSyncException(
-          'Unsupported synchronization request.',
-        ),
-      };
+      if (uri.scheme != 'https') {
+        throw const MobileSyncException(
+          'Authenticated synchronization requires HTTPS.',
+        );
+      }
+      final request = http.Request(method, uri)..followRedirects = false;
+      request.headers.addAll(headers);
+      if (body != null) request.body = jsonEncode(body);
+      final response = await (() async {
+        final streamed = await _client.send(request);
+        return http.Response.fromStream(streamed);
+      })().timeout(timeout);
+      if (response.statusCode >= 300 && response.statusCode < 400) {
+        throw const MobileSyncException(
+          'The pharmacy server redirected an authenticated request.',
+        );
+      }
 
       final Object? decoded = response.body.isEmpty
           ? <String, dynamic>{}

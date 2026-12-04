@@ -10,7 +10,12 @@ class MobileSyncRepository {
 
   final PharmacyDatabase _database;
 
-  Future<List<SyncOutboxEvent>> pendingOutbox({int limit = 25}) async {
+  Future<List<SyncOutboxEvent>> pendingOutbox({
+    int limit = 25,
+    bool allowMobilePayments = true,
+    bool allowCatalogRequests = true,
+    bool allowWriteOffs = true,
+  }) async {
     if (limit < 1 || limit > 25) {
       // Laravel's mobile sync push endpoint accepts at most 25 events.
       throw RangeError.range(limit, 1, 25, 'limit');
@@ -34,11 +39,17 @@ class MobileSyncRepository {
       FROM sync_outbox_entries
       WHERE status IN ('pending', 'retry')
         AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
+        AND (? = 1 OR event_type NOT IN ('mobile.customer.payment','mobile.supplier.payment'))
+        AND (? = 1 OR event_type <> 'mobile.medicine.create')
+        AND (? = 1 OR event_type <> 'mobile.inventory.write_off')
       ORDER BY created_at, idempotency_key
       LIMIT ?
       ''',
             variables: <Variable<Object>>[
               Variable<int>(now),
+              Variable<int>(allowMobilePayments ? 1 : 0),
+              Variable<int>(allowCatalogRequests ? 1 : 0),
+              Variable<int>(allowWriteOffs ? 1 : 0),
               Variable<int>(limit),
             ],
           )
@@ -100,7 +111,10 @@ class MobileSyncRepository {
     // A sale cannot be considered synchronized without a durable server
     // reference. Keep its outbox event so the original idempotency key retries.
     if ((event.eventType == 'sale.completed' ||
-            event.eventType == 'goods_receipt.create') &&
+            event.eventType == 'goods_receipt.create' ||
+            event.eventType == 'mobile.medicine.create' ||
+            event.eventType == 'mobile.inventory.write_off' ||
+            _isMobilePayment(event.eventType)) &&
         (result.serverId == null || result.serverId!.trim().isEmpty)) {
       throw const FormatException(
         'Accepted transaction acknowledgement is missing its server ID.',
@@ -134,6 +148,42 @@ class MobileSyncRepository {
         }
       }
 
+      if (_isMobilePayment(event.eventType)) {
+        await _database.customStatement(
+          "UPDATE local_mobile_payment_requests SET state='accepted', server_id=?,error=NULL WHERE id=? AND state='pending'",
+          [result.serverId, event.idempotencyKey],
+        );
+        final changed = await _database
+            .customSelect('SELECT changes() AS affected')
+            .getSingle();
+        if (changed.read<int>('affected') != 1) {
+          throw StateError('Payment request missing on acknowledgement.');
+        }
+      }
+      if (event.eventType == 'mobile.medicine.create') {
+        await _database.customStatement(
+          "UPDATE local_mobile_catalog_requests SET state='accepted',server_id=?,error=NULL WHERE id=? AND state='pending'",
+          [result.serverId, event.idempotencyKey],
+        );
+        final changed = await _database
+            .customSelect('SELECT changes() AS affected')
+            .getSingle();
+        if (changed.read<int>('affected') != 1) {
+          throw StateError('Catalog request missing on acknowledgement.');
+        }
+      }
+      if (event.eventType == 'mobile.inventory.write_off') {
+        await _database.customStatement(
+          "UPDATE local_mobile_writeoffs SET state='accepted',server_id=?,error=NULL WHERE id=? AND state='pending'",
+          [result.serverId, event.idempotencyKey],
+        );
+        final changed = await _database
+            .customSelect('SELECT changes() AS affected')
+            .getSingle();
+        if (changed.read<int>('affected') != 1) {
+          throw StateError('Write-off request missing on acknowledgement.');
+        }
+      }
       await _database.customStatement(
         "DELETE FROM sync_outbox_entries WHERE idempotency_key = ? AND aggregate_id = ? AND event_type = ? AND status = 'sending'",
         <Object?>[event.idempotencyKey, event.aggregateId, event.eventType],
@@ -187,6 +237,37 @@ class MobileSyncRepository {
       if (changed.read<int>('affected') != 1) {
         throw StateError(
           'Outbox rejection requires one matching sending event.',
+        );
+      }
+
+      if (event.eventType == 'mobile.inventory.write_off') {
+        await _database.customStatement(
+          'UPDATE local_mobile_writeoffs SET state=?,error=? WHERE id=?',
+          [
+            result.retryable ? 'pending' : 'rejected',
+            result.message ?? result.code,
+            event.idempotencyKey,
+          ],
+        );
+      }
+      if (event.eventType == 'mobile.medicine.create') {
+        await _database.customStatement(
+          "UPDATE local_mobile_catalog_requests SET state=?,error=? WHERE id=?",
+          [
+            result.retryable ? 'pending' : 'rejected',
+            result.message ?? result.code,
+            event.idempotencyKey,
+          ],
+        );
+      }
+      if (_isMobilePayment(event.eventType)) {
+        await _database.customStatement(
+          "UPDATE local_mobile_payment_requests SET state=?,error=? WHERE id=?",
+          [
+            result.retryable ? 'pending' : 'rejected',
+            result.message ?? result.code,
+            event.idempotencyKey,
+          ],
         );
       }
 
@@ -247,6 +328,39 @@ class MobileSyncRepository {
     }
   }
 
+  /// One-time, resumable local replay of affected streams. No rows deleted.
+  Future<void> prepareMetadataBackfill(String stream) async {
+    if (!['medicines', 'customers', 'sales'].contains(stream)) return;
+    final key = 'mobile.v2.metadata_replay:$stream';
+    await _database.transaction(() async {
+      final marker = await _database
+          .customSelect(
+            'SELECT value FROM app_metadata WHERE key=?',
+            variables: [Variable<String>(key)],
+          )
+          .getSingleOrNull();
+      if (marker != null) return;
+      final now = _seconds(DateTime.now());
+      await _database.customStatement(
+        'DELETE FROM sync_checkpoints WHERE stream=?',
+        [stream],
+      );
+      await _database.customStatement(
+        'INSERT INTO app_metadata(key,value,updated_at) VALUES (?,?,?)',
+        [key, 'started', now],
+      );
+      if (stream == 'sales') {
+        await _database.customStatement(
+          """
+          INSERT INTO app_metadata(key,value,updated_at) VALUES (?,?,?)
+          ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at
+          """,
+          ['finance.complete.v1:sales', '0', now],
+        );
+      }
+    });
+  }
+
   Future<String?> checkpoint(String stream) async {
     final QueryRow? row = await _database
         .customSelect(
@@ -266,11 +380,13 @@ class MobileSyncRepository {
       'suppliers',
       'purchase_orders',
       'stock_locations',
+      'stock_movements',
       'daily_closings',
       'cashier_shifts',
       'sales',
       'purchase_invoices',
       'supplier_payments',
+      'customer_settlements',
     };
     if (!supportedStreams.contains(page.stream)) {
       throw const FormatException('Unsupported local synchronization stream.');
@@ -309,7 +425,11 @@ class MobileSyncRepository {
           case 'sales':
           case 'purchase_invoices':
           case 'supplier_payments':
+          case 'customer_settlements':
             await _applyFinance(page.stream, item);
+            break;
+          case 'stock_movements':
+            await _applyStockMovement(item);
             break;
           case 'stock_locations':
             await _applyStockLocation(item);
@@ -324,10 +444,35 @@ class MobileSyncRepository {
         }
       }
 
+      if (page.stream == 'inventory' || page.stream == 'stock_movements') {
+        await _database.customStatement("""
+          UPDATE local_mobile_writeoffs SET state='reflected'
+          WHERE state='accepted' AND EXISTS(
+            SELECT 1 FROM local_stock_movement_history h WHERE h.source_id=local_mobile_writeoffs.server_id
+            AND h.batch_id=local_mobile_writeoffs.batch_id AND h.is_deleted=0
+          ) AND EXISTS(SELECT 1 FROM local_inventory_batches b WHERE b.id=local_mobile_writeoffs.batch_id AND b.available_quantity IN ('0','0.0000'))
+          """);
+      }
+      if (page.stream == 'medicines') {
+        await _database.customStatement("""
+          UPDATE local_mobile_catalog_requests SET state='reflected'
+          WHERE state='accepted' AND EXISTS(SELECT 1 FROM local_medicines m
+            WHERE m.id=local_mobile_catalog_requests.server_id AND m.is_deleted=0)
+          """);
+      }
+      if ([
+        'sales',
+        'purchase_invoices',
+        'customer_settlements',
+        'supplier_payments',
+      ].contains(page.stream)) {
+        await _reconcilePaymentRequests();
+      }
       if ([
         'sales',
         'purchase_invoices',
         'supplier_payments',
+        'customer_settlements',
         'daily_closings',
         'cashier_shifts',
       ].contains(page.stream)) {
@@ -345,6 +490,12 @@ class MobileSyncRepository {
       }
 
       final int now = _seconds(DateTime.now());
+      if (!page.hasMore) {
+        await _database.customStatement(
+          "UPDATE app_metadata SET value='complete',updated_at=? WHERE key=?",
+          [now, 'mobile.v2.metadata_replay:${page.stream}'],
+        );
+      }
       await _database.customStatement(
         '''
         INSERT INTO sync_checkpoints (stream, cursor, last_synced_at)
@@ -834,6 +985,28 @@ class MobileSyncRepository {
           stamp,
         ],
       );
+    } else if (stream == 'customer_settlements') {
+      await _database.customStatement(
+        """
+        INSERT INTO local_finance_customer_payments (id,customer_id,invoice_id,amount,currency,method,paid_at,is_deleted,server_updated_at)
+        VALUES (?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET customer_id=excluded.customer_id,invoice_id=excluded.invoice_id,
+          amount=excluded.amount,currency=excluded.currency,method=excluded.method,paid_at=excluded.paid_at,
+          is_deleted=excluded.is_deleted,server_updated_at=excluded.server_updated_at
+        WHERE excluded.server_updated_at >= local_finance_customer_payments.server_updated_at
+        """,
+        [
+          id,
+          _requiredSnapshotId(item, 'customer_id'),
+          _requiredSnapshotId(item, 'sale_id'),
+          _financeAmount(item, 'amount'),
+          currency,
+          _requiredSnapshotId(item, 'method'),
+          _optionalSnapshotTimestamp(item, 'paid_at') ?? '',
+          deleted,
+          stamp,
+        ],
+      );
     } else {
       await _database.customStatement(
         """
@@ -858,6 +1031,77 @@ class MobileSyncRepository {
         ],
       );
     }
+  }
+
+  Future<void> _reconcilePaymentRequests() async {
+    final pending = await _database
+        .customSelect(
+          "SELECT id,kind,invoice_id,server_id,expected_due FROM local_mobile_payment_requests WHERE state='accepted' AND server_id IS NOT NULL",
+        )
+        .get();
+    for (final request in pending) {
+      final supplier = request.read<String>('kind') == 'supplier';
+      final invoiceTable = supplier
+          ? 'local_finance_invoices'
+          : 'local_finance_sales';
+      final paymentTable = supplier
+          ? 'local_finance_supplier_payments'
+          : 'local_finance_customer_payments';
+      final row = await _database
+          .customSelect(
+            "SELECT i.due FROM $invoiceTable i JOIN $paymentTable p ON p.invoice_id=i.id WHERE i.id=? AND p.id=? AND i.is_deleted=0 AND p.is_deleted=0",
+            variables: [
+              Variable<String>(request.read<String>('invoice_id')),
+              Variable<String>(request.read<String>('server_id')),
+            ],
+          )
+          .getSingleOrNull();
+      if (row != null &&
+          FixedDecimal.parse(row.read<String>('due')).compareTo(
+                FixedDecimal.parse(request.read<String>('expected_due')),
+              ) <=
+              0) {
+        await _database.customStatement(
+          "UPDATE local_mobile_payment_requests SET state='reflected' WHERE id=? AND state='accepted'",
+          [request.read<String>('id')],
+        );
+      }
+    }
+  }
+
+  Future<void> _applyStockMovement(Map<String, dynamic> item) async {
+    final delta = FixedDecimal.parse(
+      _requiredSnapshotId(item, 'quantity_delta'),
+    );
+    final balance = FixedDecimal.parse(
+      _requiredSnapshotId(item, 'balance_after'),
+    );
+    if (balance.isNegative) {
+      throw const FormatException('Stock movement balance is negative.');
+    }
+    await _database.customStatement(
+      """
+      INSERT INTO local_stock_movement_history(id,batch_id,medicine_id,location_id,type,delta,balance,source_id,occurred_at,is_deleted,server_updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET batch_id=excluded.batch_id,medicine_id=excluded.medicine_id,location_id=excluded.location_id,
+      type=excluded.type,delta=excluded.delta,balance=excluded.balance,source_id=excluded.source_id,occurred_at=excluded.occurred_at,
+      is_deleted=excluded.is_deleted,server_updated_at=excluded.server_updated_at
+      WHERE excluded.server_updated_at>=local_stock_movement_history.server_updated_at
+      """,
+      [
+        _requiredSnapshotId(item, 'id'),
+        _requiredSnapshotId(item, 'batch_id'),
+        _requiredSnapshotId(item, 'medicine_id'),
+        _requiredSnapshotId(item, 'stock_location_id'),
+        _requiredSnapshotId(item, 'movement_type'),
+        delta.toString(),
+        balance.toString(),
+        _requiredSnapshotId(item, 'source_id'),
+        _optionalSnapshotTimestamp(item, 'occurred_at') ?? '',
+        _snapshotBool(item, 'is_deleted') ? 1 : 0,
+        _serverSeconds(item),
+      ],
+    );
   }
 
   Future<void> _applyCashierShift(Map<String, dynamic> item) async {
@@ -961,3 +1205,6 @@ class MobileSyncRepository {
 
   int _seconds(DateTime value) => value.millisecondsSinceEpoch ~/ 1000;
 }
+
+bool _isMobilePayment(String type) =>
+    type == 'mobile.customer.payment' || type == 'mobile.supplier.payment';

@@ -53,6 +53,40 @@ class MobileSyncPushService
             ? $event['payload']
             : [];
 
+        if ($eventType === 'mobile.inventory.write_off') {
+            try {
+                $adjustment=app(MobileExpiredStockService::class)->writeOff($context,$idempotencyKey,$payload);
+                return ['idempotency_key'=>$idempotencyKey,'status'=>'accepted','server_id'=>(string)$adjustment->id];
+            } catch (ValidationException $exception) {
+                return $this->rejected($idempotencyKey,'validation_failed',(string)collect($exception->errors())->flatten()->first());
+            } catch (ModelNotFoundException) {
+                return $this->rejected($idempotencyKey,'reference_missing','The exact inventory batch does not exist.');
+            } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface) {
+                return $this->rejected($idempotencyKey,'request_conflict','Write-off permission or request identity could not be verified.');
+            } catch (Throwable $exception) {
+                report($exception);
+                return $this->rejected($idempotencyKey,'server_error','The server could not post this write-off.',retryable:true);
+            }
+        }
+
+        if ($eventType === 'mobile.medicine.create') {
+            try {
+                $medicine = app(MobileMedicineCatalogService::class)->createFromRequest($context,$idempotencyKey,$payload);
+                return ['idempotency_key'=>$idempotencyKey,'status'=>'accepted','server_id'=>(string)$medicine->id];
+            } catch (ValidationException $exception) {
+                return $this->rejected($idempotencyKey,'validation_failed',(string)collect($exception->errors())->flatten()->first());
+            } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $exception) {
+                return $this->rejected($idempotencyKey,'request_conflict','Medicine request identity or permission could not be verified.');
+            } catch (Throwable $exception) {
+                report($exception);
+                return $this->rejected($idempotencyKey,'server_error','The server could not process this catalog request.',retryable:true);
+            }
+        }
+
+        if (in_array($eventType, ['mobile.customer.payment', 'mobile.supplier.payment'], true)) {
+            return $this->pushMobileInvoicePayment($context, $eventType === 'mobile.supplier.payment', $payload, $idempotencyKey);
+        }
+
         if ($eventType === 'medicine.upsert') {
             return $this->pushMedicineUpsert(
                 $context,
@@ -448,6 +482,23 @@ class MobileSyncPushService
 
             return $this->rejected($idempotencyKey, 'server_error',
                 'The server could not process this goods receipt.', retryable: true);
+        }
+    }
+
+    private function pushMobileInvoicePayment(SyncAccessContext $context, bool $supplier, array $payload, string $key): array
+    {
+        try {
+            $payment = app(MobileInvoicePaymentService::class)->record($context, $supplier, $key, $payload);
+            return ['idempotency_key' => $key, 'status' => 'accepted', 'server_id' => (string) $payment->id];
+        } catch (ValidationException $exception) {
+            return $this->rejected($key, 'validation_failed', (string) collect($exception->errors())->flatten()->first());
+        } catch (ModelNotFoundException) {
+            return $this->rejected($key, 'reference_missing', 'The payment invoice, party or stock location no longer exists.');
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $exception) {
+            return $this->rejected($key, $exception->getStatusCode() === 403 ? 'permission_denied' : 'payment_conflict', 'Payment permission or request identity could not be verified.');
+        } catch (Throwable $exception) {
+            report($exception);
+            return $this->rejected($key, 'server_error', 'The server could not process this payment request.', retryable: true);
         }
     }
 
