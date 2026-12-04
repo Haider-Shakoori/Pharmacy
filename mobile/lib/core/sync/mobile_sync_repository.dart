@@ -266,6 +266,7 @@ class MobileSyncRepository {
       'suppliers',
       'purchase_orders',
       'stock_locations',
+      'daily_closings',
       'sales',
       'purchase_invoices',
       'supplier_payments',
@@ -298,6 +299,9 @@ class MobileSyncRepository {
           case 'suppliers':
             await _applySupplier(item);
             break;
+          case 'daily_closings':
+            await _applyReportClosing(item);
+            break;
           case 'sales':
           case 'purchase_invoices':
           case 'supplier_payments':
@@ -320,6 +324,7 @@ class MobileSyncRepository {
         'sales',
         'purchase_invoices',
         'supplier_payments',
+        'daily_closings',
       ].contains(page.stream)) {
         await _database.customStatement(
           """
@@ -765,6 +770,40 @@ class MobileSyncRepository {
           stamp,
         ],
       );
+      final reportLines = <Map<String, String?>>[];
+      for (final line in lines.cast<Map<String, dynamic>>()) {
+        reportLines.add({
+          'medicine_id': line['medicine_id']?.toString(),
+          'quantity': line['quantity'] == null
+              ? null
+              : _financeAmount(line, 'quantity'),
+          'cost': line['cost_total'] == null
+              ? null
+              : _financeAmount(line, 'cost_total'),
+        });
+      }
+      await _database.customStatement(
+        """
+        INSERT INTO local_report_sale_details (id,location_id,cashier_id,idempotency_key,tax,change_amount,lines_json,server_updated_at)
+        VALUES (?,?,?,?,?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET location_id=excluded.location_id,cashier_id=excluded.cashier_id,
+          idempotency_key=excluded.idempotency_key,tax=excluded.tax,change_amount=excluded.change_amount,lines_json=excluded.lines_json,server_updated_at=excluded.server_updated_at
+        WHERE excluded.server_updated_at >= local_report_sale_details.server_updated_at
+        AND excluded.server_updated_at = (SELECT server_updated_at FROM local_finance_sales WHERE id=excluded.id)
+        """,
+        [
+          id,
+          item['stock_location_id']?.toString(),
+          item['created_by']?.toString(),
+          item['idempotency_key']?.toString(),
+          item['tax_total'] == null ? null : _financeAmount(item, 'tax_total'),
+          item['change_total'] == null
+              ? null
+              : _financeAmount(item, 'change_total'),
+          jsonEncode(reportLines),
+          stamp,
+        ],
+      );
     } else if (stream == 'purchase_invoices') {
       await _database.customStatement(
         """
@@ -814,6 +853,33 @@ class MobileSyncRepository {
         ],
       );
     }
+  }
+
+  Future<void> _applyReportClosing(Map<String, dynamic> item) async {
+    String? signed(String field) => item[field] == null
+        ? null
+        : FixedDecimal.parse(item[field].toString()).toString();
+    await _database.customStatement(
+      """
+      INSERT INTO local_report_closings(id,location_id,business_date,status,expected,counted,variance,is_deleted,server_updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET location_id=excluded.location_id,business_date=excluded.business_date,status=excluded.status,
+      expected=excluded.expected,counted=excluded.counted,variance=excluded.variance,is_deleted=excluded.is_deleted,server_updated_at=excluded.server_updated_at
+      WHERE excluded.server_updated_at >= local_report_closings.server_updated_at
+      """,
+      [
+        _requiredSnapshotId(item, 'id'),
+        _requiredSnapshotId(item, 'stock_location_id'),
+        _requiredSnapshotId(item, 'business_date'),
+        _requiredSnapshotId(item, 'status'),
+        signed('expected_cash') ??
+            (throw const FormatException('Missing expected cash')),
+        signed('counted_cash'),
+        signed('variance'),
+        _snapshotBool(item, 'is_deleted') ? 1 : 0,
+        _serverSeconds(item),
+      ],
+    );
   }
 
   Future<void> _applyCustomer(Map<String, dynamic> item) {

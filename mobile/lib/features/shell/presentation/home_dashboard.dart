@@ -192,13 +192,20 @@ class _HomeDashboardState extends ConsumerState<HomeDashboard> {
       ),
       _Metric(
         label: _local(context, 'Owed to you', 'طلب شما', 'ستاسو طلب'),
-        value: '—',
-        detail: _local(
-          context,
-          'Needs balance sync',
-          'نیاز به همگام‌سازی حساب',
-          'د حساب همغږي اړینه ده',
-        ),
+        value: data.owed == null ? '—' : 'AFN ${data.owed!.compact}',
+        detail: data.owed == null
+            ? _local(
+                context,
+                'Needs balance sync',
+                'نیاز به همگام‌سازی حساب',
+                'د حساب همغږي اړینه ده',
+              )
+            : _local(
+                context,
+                'Cached customer debt',
+                'قرض محلی مشتریان',
+                'ځايي د پېرېدونکو پور',
+              ),
         onTap:
             user.permissions.contains('customers.manage') ||
                 user.permissions.contains('pos.sell')
@@ -258,9 +265,15 @@ class _HomeDashboardState extends ConsumerState<HomeDashboard> {
               Text(
                 _local(
                   context,
-                  'Device sales only',
-                  'فروش همین دستگاه',
-                  'یوازې د دې وسیلې پلور',
+                  data.serverSales
+                      ? 'Synced and device sales (AFN)'
+                      : 'Device sales only',
+                  data.serverSales
+                      ? 'فروش همگام‌شده و دستگاه (AFN)'
+                      : 'فروش همین دستگاه',
+                  data.serverSales
+                      ? 'همغږي شوی او ځايي پلور (AFN)'
+                      : 'یوازې د دې وسیلې پلور',
                 ),
                 style: const TextStyle(color: Colors.white),
               ),

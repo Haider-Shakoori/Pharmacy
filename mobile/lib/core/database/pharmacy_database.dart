@@ -203,7 +203,7 @@ final class PharmacyDatabase extends _$PharmacyDatabase {
       );
 
   @override
-  int get schemaVersion => 7;
+  int get schemaVersion => 8;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -314,6 +314,22 @@ final class PharmacyDatabase extends _$PharmacyDatabase {
       await customStatement(
         'CREATE INDEX IF NOT EXISTS finance_payments_supplier ON local_finance_supplier_payments(supplier_id, paid_at)',
       );
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS local_report_sale_details (
+          id TEXT PRIMARY KEY, location_id TEXT, cashier_id TEXT, idempotency_key TEXT,
+          tax TEXT, change_amount TEXT, lines_json TEXT NOT NULL, server_updated_at INTEGER NOT NULL
+        )
+      """);
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS report_sale_idempotency ON local_report_sale_details(idempotency_key)',
+      );
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS local_report_closings (
+          id TEXT PRIMARY KEY, location_id TEXT NOT NULL, business_date TEXT NOT NULL,
+          status TEXT NOT NULL, expected TEXT NOT NULL, counted TEXT, variance TEXT,
+          is_deleted INTEGER NOT NULL, server_updated_at INTEGER NOT NULL
+        )
+      """);
       await customStatement('PRAGMA foreign_keys = ON');
       await customStatement('PRAGMA journal_mode = WAL');
     },

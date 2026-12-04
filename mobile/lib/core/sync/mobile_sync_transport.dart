@@ -104,6 +104,7 @@ class HttpMobileSyncTransport implements MobileSyncTransport {
       'suppliers',
       'purchase_orders',
       'stock_locations',
+      'daily_closings',
       'sales',
       'purchase_invoices',
       'supplier_payments',

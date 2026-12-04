@@ -86,4 +86,26 @@ void main() {
     expect(snapshot.comparisonPercent, isNull);
     expect(snapshot.alerts, isNull);
   });
+  test('authorized dashboard uses synced sales and AFN debt without mixing currencies', () async {
+    await db.customStatement("""
+      INSERT INTO local_finance_sales (id,customer_id,number,business_date,status,currency,total,paid,due,line_count,payments_json,is_deleted,server_updated_at)
+      VALUES ('s','c','S','2026-12-04','completed','AFN','200','100','100',1,'[]',0,1),
+      ('usd','c','U','2026-12-04','completed','USD','20','0','20',1,'[]',0,1)
+      """);
+    await db.customStatement(
+      "UPDATE local_sales SET server_id='s',sync_state='synced' WHERE local_id='c'",
+    );
+    await db.customStatement(
+      "INSERT INTO app_metadata(key,value,updated_at) VALUES ('finance.complete.v1:sales','1',1)",
+    );
+    final snapshot = await DashboardRepository(db)
+        .load(user(['reports.view']), now);
+    expect(snapshot.serverSales, isTrue);
+    expect(snapshot.today!.total.compact, '200');
+    expect(snapshot.owed!.compact, '100');
+    final restricted = await DashboardRepository(db)
+        .load(user(['pos.sell']), now);
+    expect(restricted.serverSales, isFalse);
+    expect(restricted.owed, isNull);
+  });
 }
