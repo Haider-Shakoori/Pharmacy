@@ -14,6 +14,16 @@ void main() {
     expect(DarmaltoonLayout.horizontalPadding(1200), 50);
   });
 
+  testWidgets('renders the original bundled brand mark', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: Scaffold(body: DarmaltoonBrandMark())),
+    );
+    await tester.pumpAndSettle();
+    final Image mark = tester.widget<Image>(find.byType(Image));
+    expect((mark.image as AssetImage).assetName, DarmaltoonBrandMark.assetPath);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final TextDirection direction in TextDirection.values) {
     testWidgets('shared card and status wrap at 320px in $direction', (
       WidgetTester tester,

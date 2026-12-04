@@ -92,7 +92,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       appBar: AppBar(
         title: const Row(
           children: <Widget>[
-            Icon(Icons.medication_rounded, color: AppColors.primary),
+            DarmaltoonBrandMark(),
             SizedBox(width: 9),
             Flexible(
               child: Text(

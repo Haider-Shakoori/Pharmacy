@@ -25,8 +25,9 @@ class DarmaltoonCard extends StatelessWidget {
   final EdgeInsetsGeometry padding;
 
   @override
-  Widget build(BuildContext context) =>
-      Card(child: Padding(padding: padding, child: child));
+  Widget build(BuildContext context) => Card(
+    child: Padding(padding: padding, child: child),
+  );
 }
 
 enum DarmaltoonStatusTone { neutral, success, warning, danger }
@@ -82,4 +83,22 @@ class DarmaltoonStatus extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Uses the existing branded Android launcher asset, not a substitute icon.
+class DarmaltoonBrandMark extends StatelessWidget {
+  const DarmaltoonBrandMark({this.size = 32, super.key});
+
+  static const String assetPath =
+      'android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png';
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Image.asset(
+    assetPath,
+    width: size,
+    height: size,
+    fit: BoxFit.contain,
+    excludeFromSemantics: true,
+  );
 }
