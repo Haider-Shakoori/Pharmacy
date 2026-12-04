@@ -265,6 +265,7 @@ class MobileSyncRepository {
       'customers',
       'suppliers',
       'purchase_orders',
+      'stock_locations',
     };
     if (!supportedStreams.contains(page.stream)) {
       throw const FormatException('Unsupported local synchronization stream.');
@@ -292,6 +293,9 @@ class MobileSyncRepository {
             break;
           case 'suppliers':
             await _applySupplier(item);
+            break;
+          case 'stock_locations':
+            await _applyStockLocation(item);
             break;
           case 'purchase_orders':
             await _applyPurchaseOrder(item);
@@ -381,6 +385,31 @@ class MobileSyncRepository {
       throw FormatException('Synchronization snapshot has invalid $field.');
     }
     return value.trim();
+  }
+
+  Future<void> _applyStockLocation(Map<String, dynamic> item) {
+    return _database.customStatement(
+      """
+      INSERT INTO local_stock_locations
+        (id, branch_id, code, name, kind, is_active, is_deleted, server_updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        branch_id = excluded.branch_id, code = excluded.code,
+        name = excluded.name, kind = excluded.kind, is_active = excluded.is_active,
+        is_deleted = excluded.is_deleted, server_updated_at = excluded.server_updated_at
+      WHERE excluded.server_updated_at >= local_stock_locations.server_updated_at
+      """,
+      [
+        _requiredSnapshotId(item, 'id'),
+        _requiredSnapshotId(item, 'branch_id'),
+        _requiredSnapshotId(item, 'code'),
+        _requiredSnapshotId(item, 'name'),
+        item['kind']?.toString(),
+        _snapshotBool(item, 'is_active') ? 1 : 0,
+        _snapshotBool(item, 'is_deleted') ? 1 : 0,
+        _serverSeconds(item),
+      ],
+    );
   }
 
   Future<void> _applySupplier(Map<String, dynamic> item) {

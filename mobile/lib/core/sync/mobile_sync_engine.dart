@@ -140,6 +140,7 @@ class MobileSyncEngine {
       'customers',
       'suppliers',
       'purchase_orders',
+      'stock_locations',
     ]) {
       String? cursor = await repository.checkpoint(stream);
       int pageCount = 0;

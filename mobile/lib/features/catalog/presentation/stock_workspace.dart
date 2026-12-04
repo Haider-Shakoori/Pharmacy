@@ -1,525 +1,656 @@
+import 'dart:async';
+
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
 import 'package:businessos_pharmacy/core/database/database_providers.dart';
 import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
 import 'package:businessos_pharmacy/core/localization/module_strings.dart';
+import 'package:businessos_pharmacy/core/theme/app_theme.dart';
+import 'package:businessos_pharmacy/core/theme/darmaltoon_widgets.dart';
+import 'package:businessos_pharmacy/features/catalog/data/inventory_workspace_repository.dart';
 import 'package:businessos_pharmacy/features/catalog/data/offline_catalog_browser.dart';
+import 'package:businessos_pharmacy/features/medicines/data/medicine_catalog_repository.dart';
+import 'package:businessos_pharmacy/features/medicines/presentation/medicine_ui_strings.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// Compact, read-only stock workspace: Stock, Batches, Expiry and Storage.
-///
-/// Uses the same tenant-scoped database and permission rules as the previous
-/// stock panel. Nothing here writes stock.
 class StockWorkspace extends ConsumerWidget {
   const StockWorkspace({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final ModuleStrings s = ModuleStrings.of(context);
-    final AsyncValue<MobileRegistration?> registration = ref.watch(
-      mobileRegistrationProvider,
-    );
-    return registration.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
-      error: (Object error, StackTrace trace) => Text(error.toString()),
-      data: (MobileRegistration? user) {
-        if (user == null) {
-          return _Notice(message: s.registerToViewStock);
-        }
-        final bool permitted =
-            user.permissions.contains('pos.sell') ||
-            user.permissions.contains('inventory.manage');
-        if (!permitted) {
-          return _Notice(message: s.stockNotPermitted);
-        }
-        return ref
-            .watch(pharmacyDatabaseProvider)
-            .when(
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (Object error, StackTrace trace) => Text(error.toString()),
-              data: (PharmacyDatabase db) => _StockBody(database: db),
-            );
-      },
-    );
+    final s = ModuleStrings.of(context);
+    return ref
+        .watch(mobileRegistrationProvider)
+        .when(
+          loading: () => const LinearProgressIndicator(),
+          error: (_, _) => Text(s.registerToViewStock),
+          data: (user) {
+            if (user == null) return Text(s.registerToViewStock);
+            if (!user.permissions.any(
+              (p) => [
+                'pos.sell',
+                'inventory.manage',
+                'inventory.adjust',
+              ].contains(p),
+            )) {
+              return Text(s.stockNotPermitted);
+            }
+            return ref
+                .watch(pharmacyDatabaseProvider)
+                .when(
+                  loading: () => const LinearProgressIndicator(),
+                  error: (_, _) => Text(s.stockNotPermitted),
+                  data: (db) => _StockBody(
+                    key: ValueKey((db, user.userId)),
+                    db: db,
+                    user: user,
+                  ),
+                );
+          },
+        );
   }
 }
 
+class _StockData {
+  const _StockData({
+    required this.locations,
+    this.stock,
+    this.batches,
+    this.storage,
+    this.movements,
+  });
+  final Map<String, String> locations;
+  final MedicineCatalogPage? stock;
+  final InventoryBatchPage? batches;
+  final List<StorageSummary>? storage;
+  final List<StockSaleMovement>? movements;
+}
+
 class _StockBody extends StatefulWidget {
-  const _StockBody({required this.database});
-
-  final PharmacyDatabase database;
-
+  const _StockBody({required this.db, required this.user, super.key});
+  final PharmacyDatabase db;
+  final MobileRegistration user;
   @override
   State<_StockBody> createState() => _StockBodyState();
 }
 
 class _StockBodyState extends State<_StockBody> {
-  final TextEditingController _search = TextEditingController();
-  List<String> _locations = <String>[];
-  List<StockMedicineSnapshot> _medicines = <StockMedicineSnapshot>[];
-  List<StockMedicineSnapshot> _expiring = <StockMedicineSnapshot>[];
-  InventoryOverview? _overview;
-  String? _location;
-  String? _error;
-  bool _loading = true;
+  final _search = TextEditingController();
+  Timer? _debounce;
+  int _tab = 0;
   int _page = 0;
-  int _tab = 0; // 0 = Stock, 1 = Batches, 2 = Expiry, 3 = Storage
-  int _generation = 0;
+  String? _location;
+  InventoryExpiryBand? _band;
+  MedicineFilter _stockFilter = MedicineFilter.all;
+  late Future<_StockData> _future;
+
+  bool get _canSeeCost =>
+      widget.user.permissions.contains('inventory.manage') ||
+      widget.user.permissions.contains('inventory.adjust');
 
   @override
   void initState() {
     super.initState();
-    _load();
+    _reload();
   }
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _search.dispose();
     super.dispose();
   }
 
-  Future<void> _load() async {
-    final int generation = ++_generation;
-    final String? location = _location;
-    final String search = _search.text;
-    final int page = _page;
+  void _reload() {
+    _future = _load(_tab, _page, _location, _search.text, _band, _stockFilter);
+  }
+
+  Future<_StockData> _load(
+    int tab,
+    int page,
+    String? location,
+    String search,
+    InventoryExpiryBand? band,
+    MedicineFilter stockFilter,
+  ) async {
+    final browser = OfflineCatalogBrowser(widget.db);
+    final repo = InventoryWorkspaceRepository(widget.db);
+    final locations = await repo.locationNames();
+    final selected = locations.containsKey(location) ? location : null;
+    return _StockData(
+      locations: locations,
+      stock: tab == 0
+          ? await MedicineCatalogRepository(widget.db).load(
+              location: selected,
+              search: search,
+              filter: stockFilter,
+              page: page,
+              lowThreshold: widget.user.lowStockThreshold,
+              nearExpiryDays: widget.user.nearExpiryDays,
+            )
+          : null,
+      batches: tab == 1 || tab == 2
+          ? await repo.load(
+              location: selected,
+              search: search,
+              expiryOnly: tab == 2,
+              band: tab == 2 ? band : null,
+              page: page,
+            )
+          : null,
+      storage: tab == 3 ? await repo.storage() : null,
+      movements: tab == 4
+          ? await browser.recentSaleMovements(locationId: selected, limit: 100)
+          : null,
+    );
+  }
+
+  void _change(VoidCallback action) {
+    _debounce?.cancel();
     setState(() {
-      _loading = true;
-      _error = null;
+      action();
+      _page = 0;
+      _reload();
     });
-    try {
-      final OfflineCatalogBrowser browser = OfflineCatalogBrowser(
-        widget.database,
-      );
-      final List<String> locations = await browser.stockLocations();
-      final InventoryOverview overview = await browser.inventoryOverview(
-        locationId: location,
-      );
-      final List<StockMedicineSnapshot> medicines = await browser.medicines(
-        search: search,
-        locationId: location,
-        page: page,
-        expiringOnly: false,
-      );
-      final List<StockMedicineSnapshot> expiring = await browser.medicines(
-        search: search,
-        locationId: location,
-        page: 0,
-        expiringOnly: true,
-      );
-      if (!mounted || generation != _generation) return;
-      setState(() {
-        _locations = locations;
-        _overview = overview;
-        _medicines = medicines;
-        _expiring = expiring;
-        _loading = false;
-      });
-    } on Object catch (error) {
-      if (!mounted || generation != _generation) return;
-      setState(() {
-        _error = error.toString();
-        _loading = false;
-      });
-    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final ModuleStrings s = ModuleStrings.of(context);
-    final TextTheme text = Theme.of(context).textTheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Text(
-          s.stock,
-          style: text.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
-        ),
-        const SizedBox(height: 4),
-        Text(s.stockReadOnly, style: text.bodySmall),
-        const SizedBox(height: 12),
-        if (!_loading && _error == null && _overview != null)
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: <Widget>[
-              _Metric(
-                icon: Icons.medication_outlined,
-                label: s.metricMedicines,
-                value: '${_overview!.medicines}',
-                color: const Color(0xFFDDEAFF),
-              ),
-              _Metric(
-                icon: Icons.inventory_2_outlined,
-                label: s.metricOutOfStock,
-                value: '${_overview!.outOfStock}',
-                color: const Color(0xFFFFEED4),
-              ),
-              _Metric(
-                icon: Icons.schedule_outlined,
-                label: s.metricExpiring30,
-                value: '${_overview!.expiringBatches}',
-                color: const Color(0xFFFFF3D9),
-              ),
-              _Metric(
-                icon: Icons.event_busy_outlined,
-                label: s.expiredBatches,
-                value: '${_overview!.expiredBatches}',
-                color: const Color(0xFFFFE6DF),
-              ),
-            ],
-          ),
-        const SizedBox(height: 12),
-        SegmentedButton<int>(
-          segments: <ButtonSegment<int>>[
-            ButtonSegment<int>(value: 0, label: Text(s.tabStock)),
-            ButtonSegment<int>(value: 1, label: Text(s.tabBatches)),
-            ButtonSegment<int>(value: 2, label: Text(s.tabExpiry)),
-            ButtonSegment<int>(value: 3, label: Text(s.tabStorage)),
-          ],
-          selected: <int>{_tab},
-          onSelectionChanged: (Set<int> selection) =>
-              setState(() => _tab = selection.first),
-        ),
-        const SizedBox(height: 12),
-        if (_tab == 3)
-          _buildStorage(context)
-        else ...<Widget>[
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: TextField(
-                  decoration: InputDecoration(
-                    labelText: s.searchMedicine,
-                    prefixIcon: const Icon(Icons.search),
-                    suffixIcon: IconButton(
-                      tooltip: s.refresh,
-                      icon: const Icon(Icons.refresh),
-                      onPressed: _load,
-                    ),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
+    final s = ModuleStrings.of(context);
+    return FutureBuilder<_StockData>(
+      future: _future,
+      builder: (context, snapshot) {
+        final data = snapshot.connectionState == ConnectionState.done
+            ? snapshot.data
+            : null;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(widget.user.tenantName),
+                      Text(
+                        s.moduleInventory,
+                        style: Theme.of(context).textTheme.headlineSmall
+                            ?.copyWith(fontWeight: FontWeight.w800),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: s.refresh,
+                  onPressed: () => setState(_reload),
+                  icon: const Icon(Icons.refresh),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                for (final (i, label) in [
+                  (0, s.tabStock),
+                  (1, s.tabBatches),
+                  (2, s.tabExpiry),
+                  (3, s.tabStorage),
+                  (
+                    4,
+                    medicineText(
+                      context,
+                      'Movements',
+                      'حرکات موجودی',
+                      'د زېرمې خوځښتونه',
                     ),
                   ),
-                  controller: _search,
-                  textInputAction: TextInputAction.search,
-                  onSubmitted: (String value) {
-                    _page = 0;
-                    _load();
-                  },
+                ])
+                  ChoiceChip(
+                    label: Text(label),
+                    selected: _tab == i,
+                    onSelected: (_) => _change(() {
+                      _tab = i;
+                      _band = null;
+                    }),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (_tab != 3 && data != null)
+              DropdownButtonFormField<String>(
+                key: ValueKey(_location),
+                initialValue: data.locations.containsKey(_location)
+                    ? _location!
+                    : '',
+                isExpanded: true,
+                decoration: InputDecoration(labelText: s.location),
+                items: [
+                  DropdownMenuItem(value: '', child: Text(s.allLocations)),
+                  for (final id in data.locations.keys)
+                    DropdownMenuItem(
+                      value: id,
+                      child: Text(
+                        data.locations[id]!,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: (value) => _change(
+                  () =>
+                      _location = value == null || value.isEmpty ? null : value,
                 ),
               ),
-              const SizedBox(width: 8),
-              // Filters are not built yet; shown disabled to match the design.
-              const IconButton.outlined(
-                onPressed: null,
-                icon: Icon(Icons.tune_rounded),
+            if (_tab < 3) ...[
+              const SizedBox(height: 8),
+              TextField(
+                controller: _search,
+                decoration: InputDecoration(
+                  prefixIcon: const Icon(Icons.search),
+                  hintText: s.searchMedicine,
+                ),
+                onSubmitted: (_) => _change(() {}),
+                onChanged: (_) {
+                  _debounce?.cancel();
+                  _debounce = Timer(const Duration(milliseconds: 250), () {
+                    if (mounted) _change(() {});
+                  });
+                },
               ),
             ],
-          ),
-          const SizedBox(height: 10),
-          DropdownButtonFormField<String>(
-            key: ValueKey('stock-location-${_location ?? 'all'}'),
-            initialValue: _location ?? '',
-            decoration: InputDecoration(labelText: s.location),
-            items: <DropdownMenuItem<String>>[
-              DropdownMenuItem<String>(value: '', child: Text(s.allLocations)),
-              ..._locations.map(
-                (String id) =>
-                    DropdownMenuItem<String>(value: id, child: Text(id)),
-              ),
+            const SizedBox(height: 10),
+            if (snapshot.connectionState != ConnectionState.done)
+              const LinearProgressIndicator()
+            else if (snapshot.hasError)
+              Text(
+                medicineText(
+                  context,
+                  'Unable to load inventory. Refresh to retry.',
+                  'بارگیری موجودی ناکام شد؛ دوباره تلاش کنید.',
+                  'زېرمه پورته نه شوه؛ بیا هڅه وکړئ.',
+                ),
+              )
+            else if (data != null) ...[
+              if (_tab == 0)
+                _stock(context, data.stock!)
+              else if (_tab == 1 || _tab == 2)
+                _batchList(context, data.batches!, data.locations)
+              else if (_tab == 3)
+                _storage(context, data.storage!, data.locations)
+              else
+                _movements(context, data.movements!, data.locations),
             ],
-            onChanged: (String? value) {
-              final String? selected = value == null || value.isEmpty
-                  ? null
-                  : value;
-              if (selected == _location) return;
-              _location = selected;
-              _page = 0;
-              _load();
-            },
-          ),
-          const SizedBox(height: 12),
-          if (_loading)
-            const Padding(
-              padding: EdgeInsets.all(28),
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else if (_error != null)
-            _Notice(message: _error!)
-          else
-            _buildTab(context),
-        ],
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _pager(BuildContext context, int total, bool hasNext) {
+    final s = ModuleStrings.of(context);
+    return Wrap(
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        IconButton(
+          tooltip: s.previousPage,
+          onPressed: _page == 0
+              ? null
+              : () => setState(() {
+                  _page--;
+                  _reload();
+                }),
+          icon: const Icon(Icons.chevron_left),
+        ),
+        Text('${s.pageNumber(_page + 1)} · $total'),
+        IconButton(
+          tooltip: s.nextPage,
+          onPressed: !hasNext
+              ? null
+              : () => setState(() {
+                  _page++;
+                  _reload();
+                }),
+          icon: const Icon(Icons.chevron_right),
+        ),
       ],
     );
   }
 
-  Widget _buildTab(BuildContext context) {
-    if (_tab == 0) {
-      return _buildStockList(context);
-    }
-    final List<StockMedicineSnapshot> source = _tab == 1
-        ? _medicines
-        : _expiring;
-    return _buildBatchList(context, source, expiringView: _tab == 2);
-  }
-
-  Widget _buildStorage(BuildContext context) {
-    final ModuleStrings s = ModuleStrings.of(context);
+  Widget _stock(BuildContext context, MedicineCatalogPage data) {
+    final s = ModuleStrings.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
+      children: [
+        Wrap(
+          spacing: 8,
+          children: [
+            ChoiceChip(
+              label: Text('${s.metricMedicines} ${data.total}'),
+              selected: _stockFilter == MedicineFilter.all,
+              onSelected: (_) =>
+                  _change(() => _stockFilter = MedicineFilter.all),
+            ),
+            ChoiceChip(
+              label: Text('${s.lowStock} ${data.low}'),
+              selected: _stockFilter == MedicineFilter.lowStock,
+              onSelected: (_) =>
+                  _change(() => _stockFilter = MedicineFilter.lowStock),
+            ),
+          ],
+        ),
+        if (data.items.isEmpty) Text(s.noMedicinesMatch),
+        for (final m in data.items)
+          DarmaltoonCard(
+            padding: const EdgeInsets.all(12),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Row(
-                  children: <Widget>[
-                    const Icon(
-                      Icons.warehouse_outlined,
-                      color: Color(0xFF1557C0),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        s.storageTitle,
-                        style: const TextStyle(fontWeight: FontWeight.w800),
-                      ),
-                    ),
-                  ],
+              children: [
+                Text(
+                  m.brand,
+                  style: const TextStyle(fontWeight: FontWeight.w800),
                 ),
-                const SizedBox(height: 10),
-                Text(s.storageBody),
+                Text(
+                  [
+                    m.generic,
+                    m.strength,
+                    m.form,
+                  ].where((v) => v.isNotEmpty).join(' · '),
+                ),
+                Text(
+                  '${m.available.compact} ${m.unit} · ${!m.available.isPositive
+                      ? s.metricOutOfStock
+                      : m.low
+                      ? s.lowStock
+                      : s.stock}',
+                  style: TextStyle(
+                    color: !m.available.isPositive
+                        ? AppColors.danger
+                        : m.low
+                        ? AppColors.warning
+                        : AppColors.success,
+                  ),
+                ),
               ],
             ),
           ),
-        ),
-        const SizedBox(height: 12),
-        FilledButton.icon(
-          onPressed: null,
-          icon: const Icon(Icons.add_location_alt_outlined),
-          label: Text(s.addStorageLocation),
-        ),
-        const SizedBox(height: 8),
-        Text(s.storageComingSoon),
+        _pager(context, data.matching, data.hasNext),
       ],
     );
   }
 
-  Widget _buildStockList(BuildContext context) {
-    final ModuleStrings s = ModuleStrings.of(context);
-    if (_medicines.isEmpty) {
-      return _Notice(message: s.noMedicinesMatch);
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        ..._medicines.map(
-          (StockMedicineSnapshot item) => Card(
-            margin: const EdgeInsets.only(bottom: 10),
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Row(
-                children: <Widget>[
-                  Container(
-                    width: 52,
-                    height: 52,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFEAF2FF),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: const Icon(
-                      Icons.medication_rounded,
-                      color: Color(0xFF1557C0),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text(
-                          item.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                        if (item.genericName.isNotEmpty)
-                          Text(
-                            item.genericName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                        const SizedBox(height: 4),
-                        Text(
-                          '${s.stock}: ${item.available.compact} ${item.saleUnit}',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFF1E9E5A),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const Icon(
-                    Icons.chevron_right_rounded,
-                    color: Colors.blueGrey,
-                  ),
-                ],
-              ),
-            ),
-          ),
+  Widget _metric(
+    BuildContext context,
+    String label,
+    ExpiryMetric value,
+    Color color,
+    InventoryExpiryBand band,
+  ) {
+    return InkWell(
+      onTap: () => _change(() => _band = _band == band ? null : band),
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(14),
+          border: _band == band ? Border.all(color: color, width: 2) : null,
         ),
-        Row(
-          children: <Widget>[
-            IconButton(
-              tooltip: s.previousPage,
-              onPressed: _page == 0
-                  ? null
-                  : () {
-                      _page--;
-                      _load();
-                    },
-              icon: const Icon(Icons.chevron_left),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
+            Text(
+              '${value.count}',
+              style: Theme.of(context).textTheme.titleLarge
+                  ?.copyWith(fontWeight: FontWeight.w900),
             ),
-            Text(s.pageNumber(_page + 1)),
-            IconButton(
-              tooltip: s.nextPage,
-              onPressed: _medicines.length < 100
-                  ? null
-                  : () {
-                      _page++;
-                      _load();
-                    },
-              icon: const Icon(Icons.chevron_right),
-            ),
+            if (_canSeeCost) Text('AFN ${value.value.compact}'),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _batchList(
+    BuildContext context,
+    InventoryBatchPage data,
+    Map<String, String> names,
+  ) {
+    final s = ModuleStrings.of(context);
+    final expiry = _tab == 2;
+    final expiredLabel = medicineText(
+      context,
+      'Expired — remove from sale',
+      'منقضی — از فروش خارج کنید',
+      'منقضي — له پلور څخه وباسئ',
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (expiry) ...[
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final columns =
+                  constraints.maxWidth < 300 ||
+                      MediaQuery.textScalerOf(context).scale(14) > 19
+                  ? 1
+                  : 3;
+              return Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final (label, metric, color, band) in [
+                    (
+                      s.expired,
+                      data.expired,
+                      AppColors.danger,
+                      InventoryExpiryBand.expired,
+                    ),
+                    (
+                      medicineText(
+                        context,
+                        '≤ 30 days',
+                        'تا ۳۰ روز',
+                        'تر ۳۰ ورځو',
+                      ),
+                      data.within30,
+                      AppColors.warning,
+                      InventoryExpiryBand.within30,
+                    ),
+                    (
+                      medicineText(
+                        context,
+                        '≤ 90 days',
+                        'تا ۹۰ روز',
+                        'تر ۹۰ ورځو',
+                      ),
+                      data.within90,
+                      AppColors.teal,
+                      InventoryExpiryBand.within90,
+                    ),
+                  ])
+                    SizedBox(
+                      width:
+                          (constraints.maxWidth - 6 * (columns - 1)) / columns,
+                      child: _metric(context, label, metric, color, band),
+                    ),
+                ],
+              );
+            },
+          ),
+          if (_canSeeCost)
+            Text(
+              medicineText(
+                context,
+                'Acquisition value, not posted losses. The 90-day total includes the 30-day total.',
+                'ارزش خرید، نه زیان ثبت‌شده. جمع ۹۰ روز شامل ۳۰ روز است.',
+                'د پېر ارزښت، نه ثبت شوی زیان. د ۹۰ ورځو مجموعه ۳۰ ورځې هم لري.',
+              ),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          Text(
+            medicineText(
+              context,
+              'Expired stock is not sellable. Keep it separate and process returns or write-offs in the authorized web workflow.',
+              'دواهای منقضی قابل فروش نیستند؛ جدا نگهداری و برگشت یا حذف را از مسیر مجاز وب انجام دهید.',
+              'منقضي درمل مه پلورئ؛ جلا یې وساتئ او بېرته سپارل یا حذف په مجاز وېب کې ترسره کړئ.',
+            ),
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ],
+        if (data.rows.isEmpty)
+          Text(expiry ? s.noExpiryMatches : s.noBatchMatches),
+        for (final b in data.rows)
+          DarmaltoonCard(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (b.band == InventoryExpiryBand.expired)
+                  Text(
+                    expiredLabel,
+                    style: const TextStyle(
+                      color: AppColors.danger,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                Text(
+                  b.medicine,
+                  style: const TextStyle(fontWeight: FontWeight.w800),
+                ),
+                Text(
+                  '${s.batch}: ${b.number.isEmpty ? '—' : b.number} · ${s.location}: ${names[b.location] ?? b.location}',
+                ),
+                Text(
+                  '${s.expires}: ${b.expiry == null ? '—' : MaterialLocalizations.of(context).formatShortDate(b.expiry!)}',
+                ),
+                Text('${b.quantity.compact} ${b.unit} · ${b.status}'),
+                if (_canSeeCost) Text('AFN ${b.acquisitionValue.compact}'),
+              ],
+            ),
+          ),
+        _pager(context, data.total, data.hasNext),
       ],
     );
   }
 
-  Widget _buildBatchList(
+  Widget _storage(
     BuildContext context,
-    List<StockMedicineSnapshot> medicines, {
-    required bool expiringView,
-  }) {
-    final ModuleStrings s = ModuleStrings.of(context);
-    final List<_BatchRow> rows = <_BatchRow>[
-      for (final StockMedicineSnapshot item in medicines)
-        for (final StockBatchSnapshot batch in item.batches)
-          _BatchRow(medicine: item, batch: batch),
-    ];
-    if (rows.isEmpty) {
-      return _Notice(
-        message: expiringView ? s.noExpiryMatches : s.noBatchMatches,
-      );
-    }
+    List<StorageSummary> locations,
+    Map<String, String> names,
+  ) {
+    final s = ModuleStrings.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: rows
-          .map(
-            (_BatchRow row) => Card(
-              margin: const EdgeInsets.only(bottom: 8),
-              child: ListTile(
-                title: Text(
-                  row.medicine.name,
-                  style: const TextStyle(fontWeight: FontWeight.w700),
+      children: [
+        Text(
+          medicineText(
+            context,
+            'Cached stock locations',
+            'محلات ذخیره موجود',
+            'ځايي زېرمتونونه',
+          ),
+        ),
+        Text(
+          medicineText(
+            context,
+            'Synced location names are shown when available; rack and shelf mapping remains pending.',
+            'نام محل همگام‌شده نمایش داده می‌شود؛ رَک و الماری باقی مانده است.',
+            'همغږي شوی د ځای نوم ښکاري؛ د المارۍ نقشه پاتې ده.',
+          ),
+        ),
+        if (locations.isEmpty) Text(s.noBatchMatches),
+        for (final loc in locations)
+          DarmaltoonCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  names[loc.id] ?? loc.id,
+                  style: const TextStyle(fontWeight: FontWeight.w800),
                 ),
-                subtitle: Text(
-                  '${s.batch} ${row.batch.batchNumber.isEmpty ? '—' : row.batch.batchNumber}'
-                  ' · ${row.batch.locationId}'
-                  ' · ${s.expires} ${_formatDate(row.batch.expiresAt)}'
-                  '${row.batch.expired ? ' · ${s.expired}' : ''}',
+                Text(
+                  '${s.tabBatches}: ${loc.batches} · ${s.expired}: ${loc.expired}',
                 ),
-                trailing: Text(
-                  row.batch.quantity.compact,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w800,
-                    color: row.batch.expired
-                        ? const Color(0xFFD93A3A)
-                        : const Color(0xFF1B2A41),
+                Text(
+                  medicineText(
+                    context,
+                    'Non-active batches: ${loc.blocked}',
+                    'بچ غیرفعال: ${loc.blocked}',
+                    'غیرفعالې بستې: ${loc.blocked}',
                   ),
                 ),
-              ),
-            ),
-          )
-          .toList(growable: false),
-    );
-  }
-}
-
-class _BatchRow {
-  const _BatchRow({required this.medicine, required this.batch});
-  final StockMedicineSnapshot medicine;
-  final StockBatchSnapshot batch;
-}
-
-String _formatDate(DateTime? value) {
-  if (value == null) return '—';
-  return '${value.year}-'
-      '${value.month.toString().padLeft(2, '0')}-'
-      '${value.day.toString().padLeft(2, '0')}';
-}
-
-class _Metric extends StatelessWidget {
-  const _Metric({
-    required this.icon,
-    required this.label,
-    required this.value,
-    required this.color,
-  });
-
-  final IconData icon;
-  final String label;
-  final String value;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: color,
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Icon(icon, size: 19, color: const Color(0xFF1557C0)),
-          const SizedBox(width: 8),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text(
-                value,
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
+                TextButton(
+                  onPressed: () => _change(() {
+                    _tab = 1;
+                    _location = loc.id;
+                  }),
+                  child: Text(s.tabBatches),
                 ),
-              ),
-              Text(label, style: const TextStyle(fontSize: 11)),
-            ],
+              ],
+            ),
           ),
-        ],
-      ),
+      ],
     );
   }
-}
 
-class _Notice extends StatelessWidget {
-  const _Notice({required this.message});
-
-  final String message;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      child: Padding(padding: const EdgeInsets.all(20), child: Text(message)),
+  Widget _movements(
+    BuildContext context,
+    List<StockSaleMovement> rows,
+    Map<String, String> names,
+  ) {
+    final s = ModuleStrings.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          medicineText(
+            context,
+            'Latest 100 device-local POS deductions',
+            'آخرین ۱۰۰ برداشت فروش همین دستگاه',
+            'د دې وسیلې وروستي ۱۰۰ پلوري کمښتونه',
+          ),
+        ),
+        Text(
+          medicineText(
+            context,
+            'Server receipts, transfers and adjustments are not included in this local view.',
+            'رسیدها، انتقالات و تعدیلات سرور در این نمایش محلی شامل نیستند.',
+            'د سرور رسیدونه، لېږد او تعدیلات په دې ځايي لید کې نشته.',
+          ),
+        ),
+        if (rows.isEmpty)
+          Text(
+            medicineText(
+              context,
+              'No local sale movements',
+              'حرکت فروش محلی موجود نیست',
+              'ځايي پلوري خوځښت نشته',
+            ),
+          ),
+        for (final row in rows)
+          DarmaltoonCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  row.medicineName,
+                  style: const TextStyle(fontWeight: FontWeight.w800),
+                ),
+                Text(
+                  '${s.batch}: ${row.batchNumber} · ${names[row.locationId] ?? row.locationId}',
+                ),
+                Text(
+                  '−${row.quantity} · ${MaterialLocalizations.of(context).formatShortDate(row.createdAt)}',
+                ),
+              ],
+            ),
+          ),
+      ],
     );
   }
 }

@@ -34,6 +34,19 @@ class LocalMedicines extends Table {
   Set<Column<Object>> get primaryKey => <Column<Object>>{id};
 }
 
+class LocalStockLocations extends Table {
+  TextColumn get id => text()();
+  TextColumn get branchId => text()();
+  TextColumn get code => text()();
+  TextColumn get name => text()();
+  TextColumn get kind => text().nullable()();
+  BoolColumn get isActive => boolean()();
+  BoolColumn get isDeleted => boolean()();
+  DateTimeColumn get serverUpdatedAt => dateTime()();
+  @override
+  Set<Column<Object>> get primaryKey => <Column<Object>>{id};
+}
+
 class LocalInventoryBatches extends Table {
   TextColumn get id => text()();
   TextColumn get medicineId => text()();
@@ -167,6 +180,7 @@ class SyncCheckpoints extends Table {
     AppMetadata,
     LocalMedicines,
     LocalInventoryBatches,
+    LocalStockLocations,
     LocalCustomers,
     LocalSales,
     LocalSaleLines,
@@ -188,11 +202,14 @@ final class PharmacyDatabase extends _$PharmacyDatabase {
       );
 
   @override
-  int get schemaVersion => 5;
+  int get schemaVersion => 6;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onUpgrade: (Migrator m, int from, int to) async {
+      if (from < 6) {
+        await m.createTable(localStockLocations);
+      }
       if (from < 5) {
         await m.addColumn(localMedicines, localMedicines.strength);
         await m.addColumn(localMedicines, localMedicines.dosageForm);
