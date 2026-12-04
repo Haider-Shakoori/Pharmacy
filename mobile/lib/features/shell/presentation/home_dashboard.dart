@@ -1,5 +1,6 @@
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
 import 'package:businessos_pharmacy/core/database/database_providers.dart';
+import 'package:businessos_pharmacy/core/localization/app_strings.dart';
 import 'package:businessos_pharmacy/core/localization/module_strings.dart';
 import 'package:businessos_pharmacy/core/theme/app_theme.dart';
 import 'package:businessos_pharmacy/features/catalog/data/offline_catalog_browser.dart';
@@ -23,6 +24,14 @@ class HomeDashboard extends ConsumerStatefulWidget {
 
 class _HomeDashboardState extends ConsumerState<HomeDashboard> {
   int _refreshVersion = 0;
+  final TextEditingController _searchController = TextEditingController();
+  String _search = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
 
   static String _formatDate(DateTime value) =>
       '${value.year.toString().padLeft(4, '0')}-'
@@ -32,6 +41,7 @@ class _HomeDashboardState extends ConsumerState<HomeDashboard> {
   @override
   Widget build(BuildContext context) {
     final ModuleStrings s = ModuleStrings.of(context);
+    final AppStrings appStrings = AppStrings.of(context);
     final registration = ref.watch(mobileRegistrationProvider);
     final database = registration.asData?.value == null
         ? null
@@ -43,26 +53,79 @@ class _HomeDashboardState extends ConsumerState<HomeDashboard> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Row(
-          children: <Widget>[
-            Expanded(
-              child: Text(
-                s.dashboard,
-                style: text.headlineSmall?.copyWith(
-                  fontWeight: FontWeight.w800,
+        Card(
+          color: AppColors.primary,
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    const Icon(Icons.local_pharmacy_rounded,
+                        color: Colors.white, size: 28),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        appStrings.dashboardWorkspace,
+                        style: text.titleLarge?.copyWith(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      key: const ValueKey('dashboard-refresh'),
+                      tooltip: s.refreshLocalOverview,
+                      color: Colors.white,
+                      onPressed: () => setState(() => _refreshVersion++),
+                      icon: const Icon(Icons.refresh_rounded),
+                    ),
+                  ],
                 ),
-              ),
+                const SizedBox(height: 6),
+                Text(
+                  appStrings.dashboardWorkspaceSubtitle,
+                  style: text.bodyMedium?.copyWith(color: Colors.white70),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  appStrings.dashboardTitle,
+                  style: text.headlineSmall?.copyWith(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  today,
+                  style: text.bodySmall?.copyWith(color: Colors.white70),
+                ),
+              ],
             ),
-            Text(today, style: text.bodySmall),
-            IconButton(
-              key: const ValueKey('dashboard-refresh'),
-              tooltip: s.refreshLocalOverview,
-              onPressed: () => setState(() => _refreshVersion++),
-              icon: const Icon(Icons.refresh_rounded),
-            ),
-          ],
+          ),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _searchController,
+          onChanged: (value) => setState(() => _search = value.trim()),
+          decoration: InputDecoration(
+            hintText: appStrings.dashboardSearchHint,
+            prefixIcon: const Icon(Icons.search_rounded),
+            suffixIcon: _search.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: MaterialLocalizations.of(context)
+                        .deleteButtonTooltip,
+                    onPressed: () {
+                      _searchController.clear();
+                      setState(() => _search = '');
+                    },
+                    icon: const Icon(Icons.clear_rounded),
+                  ),
+          ),
+        ),
+        const SizedBox(height: 16),
         if (database == null)
           const LinearProgressIndicator()
         else
@@ -112,11 +175,26 @@ class _HomeDashboardState extends ConsumerState<HomeDashboard> {
 
   Widget _buildKpis(BuildContext context, _DashboardData data, DateTime now) {
     final ModuleStrings s = ModuleStrings.of(context);
+    final AppStrings appStrings = AppStrings.of(context);
     final summary = data.summary;
     final overview = data.overview;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
+        Card(
+          child: ListTile(
+            leading: CircleAvatar(
+              backgroundColor: AppColors.primaryContainer,
+              foregroundColor: AppColors.primary,
+              child: const Icon(Icons.medication_rounded),
+            ),
+            title: Text(appStrings.dashboardMedicineCount(overview.medicines)),
+            subtitle: Text(appStrings.dashboardWorkspaceSubtitle),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () => widget.onNavigate(2, null),
+          ),
+        ),
+        const SizedBox(height: 12),
         GridView.count(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
@@ -281,6 +359,10 @@ class _HomeDashboardState extends ConsumerState<HomeDashboard> {
       (icon: Icons.sync_rounded, label: s.moduleSync, tab: 4, section: 'Sync'),
     ];
 
+    final filtered = links.where((link) {
+      if (_search.isEmpty) return true;
+      return link.label.toLowerCase().contains(_search.toLowerCase());
+    }).toList(growable: false);
     return GridView.count(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
@@ -288,7 +370,7 @@ class _HomeDashboardState extends ConsumerState<HomeDashboard> {
       mainAxisSpacing: 10,
       crossAxisSpacing: 10,
       childAspectRatio: 0.9,
-      children: links
+      children: filtered
           .map(
             (link) => Material(
               color: Colors.white,
