@@ -30,16 +30,16 @@ class DashboardSnapshot {
   final OperationalAlertSnapshot? alerts;
   final SyncStatusSnapshot sync;
 
-  FixedDecimal get weeklyTotal => week.fold(
-    FixedDecimal.zero,
-    (total, day) => total + day.total,
-  );
+  FixedDecimal get weeklyTotal =>
+      week.fold(FixedDecimal.zero, (total, day) => total + day.total);
 
   double? get comparisonPercent {
     final before = previousWeekDay?.total;
     final current = today?.total;
     if (before == null || current == null || !before.isPositive) return null;
-    final result = (double.parse(current.compact) / double.parse(before.compact) - 1) * 100;
+    final result =
+        (double.parse(current.compact) / double.parse(before.compact) - 1) *
+        100;
     return result.isFinite ? result : null;
   }
 }
@@ -51,16 +51,20 @@ class DashboardRepository {
 
   Future<DashboardSnapshot> load(MobileRegistration user, DateTime now) async {
     final permissions = user.permissions;
-    final canSeeSales = permissions.contains('pos.sell') ||
+    final canSeeSales =
+        permissions.contains('pos.sell') ||
         permissions.contains('reports.view');
-    final canSeeStock = permissions.contains('pos.sell') ||
+    final canSeeStock =
+        permissions.contains('pos.sell') ||
         permissions.contains('inventory.manage');
     final sales = OfflineSalesSummaryRepository(database);
     final date = dashboardDate(now);
     return DashboardSnapshot(
       today: canSeeSales ? await sales.forBusinessDate(date) : null,
       previousWeekDay: canSeeSales
-          ? await sales.forBusinessDate(dashboardDate(DateTime(now.year, now.month, now.day - 7)))
+          ? await sales.forBusinessDate(
+              dashboardDate(DateTime(now.year, now.month, now.day - 7)),
+            )
           : null,
       week: canSeeSales
           ? await sales.dailyTrend(dashboardDate(dashboardWeekStart(now)), date)

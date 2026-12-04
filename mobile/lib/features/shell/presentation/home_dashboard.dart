@@ -10,7 +10,6 @@ import 'package:businessos_pharmacy/features/alerts/domain/operational_alert.dar
 import 'package:businessos_pharmacy/features/shell/data/dashboard_repository.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
 
 String _local(BuildContext context, String en, String fa, String ps) =>
     switch (Localizations.localeOf(context).languageCode) {
@@ -39,8 +38,14 @@ class _HomeDashboardState extends ConsumerState<HomeDashboard> {
     _selectedDay = null;
   });
 
-  Future<DashboardSnapshot> _load(PharmacyDatabase db, MobileRegistration user, DateTime now) {
-    if (_future == null || !identical(_db, db) || !identical(_user, user) ||
+  Future<DashboardSnapshot> _load(
+    PharmacyDatabase db,
+    MobileRegistration user,
+    DateTime now,
+  ) {
+    if (_future == null ||
+        !identical(_db, db) ||
+        !identical(_user, user) ||
         _date != dashboardDate(now)) {
       _db = db;
       _user = user;
@@ -65,46 +70,97 @@ class _HomeDashboardState extends ConsumerState<HomeDashboard> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(user?.tenantName ?? 'Darmaltoon', style: Theme.of(context).textTheme.bodyMedium),
                   Text(
-                    user == null ? s.dashboard : '${_local(context, 'Salaam', 'سلام', 'سلام')}، ${user.userName}',
-                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800, color: AppColors.navy),
+                    user?.tenantName ?? 'Darmaltoon',
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                  Text(
+                    user == null
+                        ? s.dashboard
+                        : '${_local(context, 'Salaam,', 'سلام،', 'سلام،')} ${user.userName}',
+                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.navy,
+                    ),
                   ),
                 ],
               ),
             ),
-            IconButton(key: const ValueKey('dashboard-refresh'), tooltip: s.refreshLocalOverview, onPressed: _refresh, icon: const Icon(Icons.refresh_rounded)),
+            IconButton(
+              key: const ValueKey('dashboard-refresh'),
+              tooltip: s.refreshLocalOverview,
+              onPressed: _refresh,
+              icon: const Icon(Icons.refresh_rounded),
+            ),
           ],
         ),
         const SizedBox(height: 12),
         if (user == null) ...[
-          if (registration.isLoading) const LinearProgressIndicator()
-          else Text(registration.hasError ? s.dashboardUnavailable : AppStrings.of(context).registrationRequired),
+          if (registration.isLoading)
+            const LinearProgressIndicator()
+          else
+            Text(
+              registration.hasError
+                  ? s.dashboardUnavailable
+                  : AppStrings.of(context).registrationRequired,
+            ),
           const SizedBox(height: 12),
         ] else
-          ref.watch(pharmacyDatabaseProvider).when(
-            loading: () => const LinearProgressIndicator(),
-            error: (error, trace) => Text(s.dashboardUnavailable),
-            data: (db) => FutureBuilder<DashboardSnapshot>(
-              future: _load(db, user, now),
-              builder: (context, snapshot) {
-                if (snapshot.connectionState != ConnectionState.done) return const LinearProgressIndicator();
-                if (snapshot.hasError || !snapshot.hasData) return Text(s.dashboardLoadError);
-                return _metrics(context, user, snapshot.data!, now);
-              },
-            ),
-          ),
-        const SizedBox(height: 16),
-        Text(s.quickAccess, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
-        const SizedBox(height: 8),
-        _quickActions(context, user),
+          ref
+              .watch(pharmacyDatabaseProvider)
+              .when(
+                loading: () => Column(
+                  children: [
+                    const LinearProgressIndicator(),
+                    _quickSection(context, user),
+                  ],
+                ),
+                error: (error, trace) => Column(
+                  children: [
+                    Text(s.dashboardUnavailable),
+                    _quickSection(context, user),
+                  ],
+                ),
+                data: (db) => FutureBuilder<DashboardSnapshot>(
+                  future: _load(db, user, now),
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState != ConnectionState.done) {
+                      return Column(
+                        children: [
+                          const LinearProgressIndicator(),
+                          _quickSection(context, user),
+                        ],
+                      );
+                    }
+                    if (snapshot.hasError || !snapshot.hasData) {
+                      return Column(
+                        children: [
+                          Text(s.dashboardLoadError),
+                          _quickSection(context, user),
+                        ],
+                      );
+                    }
+                    return _metrics(context, user, snapshot.data!, now);
+                  },
+                ),
+              ),
+        if (user == null) _quickSection(context, user),
         const SizedBox(height: 12),
-        OutlinedButton.icon(onPressed: () => widget.onNavigate(3, null), icon: const Icon(Icons.bar_chart), label: Text(s.moduleReports)),
+        OutlinedButton.icon(
+          onPressed: () => widget.onNavigate(3, null),
+          icon: const Icon(Icons.bar_chart),
+          label: Text(s.moduleReports),
+        ),
       ],
     );
   }
 
-  Widget _metrics(BuildContext context, MobileRegistration user, DashboardSnapshot data, DateTime now) {
+  Widget _metrics(
+    BuildContext context,
+    MobileRegistration user,
+    DashboardSnapshot data,
+    DateTime now,
+  ) {
     final s = ModuleStrings.of(context);
     final a = AppStrings.of(context);
     final today = data.today;
@@ -112,144 +168,395 @@ class _HomeDashboardState extends ConsumerState<HomeDashboard> {
     final last = data.sync.lastSyncedAt;
     final compare = data.comparisonPercent;
     final expiryWindow = user.nearExpiryDays;
-    final unavailable = _local(context, 'Not available', 'در دسترس نیست', 'شتون نه لري');
-    final locale = Localizations.localeOf(context).languageCode;
-    final time = last == null ? a.syncNever : '${a.syncLast}: ${DateFormat.yMd(locale).add_jm().format(last)}';
+    final unavailable = _local(
+      context,
+      'Not available',
+      'در دسترس نیست',
+      'شتون نه لري',
+    );
+    final material = MaterialLocalizations.of(context);
+    final time = last == null
+        ? a.syncNever
+        : '${a.syncLast}: ${material.formatShortDate(last)} ${material.formatTimeOfDay(TimeOfDay.fromDateTime(last))}';
     final items = <Widget>[
-      _Metric(label: s.lowStock, value: alerts == null ? '—' : '${alerts.lowStockCount}', detail: _local(context, 'Threshold: ${user.lowStockThreshold}', 'حد: ${user.lowStockThreshold}', 'حد: ${user.lowStockThreshold}'), onTap: () => widget.onNavigate(4, 'Alerts')),
-      _Metric(label: _local(context, 'Owed to you', 'طلب شما', 'ستاسو طلب'), value: '—', detail: _local(context, 'Needs balance sync', 'نیاز به همگام‌سازی حساب', 'د حساب همغږي اړینه ده'), onTap: () => widget.onNavigate(4, 'Customers')),
-      _Metric(label: s.expiringSoon, value: alerts == null ? '—' : '${alerts.nearExpiryCount}', detail: _local(context, 'Next $expiryWindow days', '$expiryWindow روز آینده', 'راتلونکې $expiryWindow ورځې'), onTap: () => widget.onNavigate(4, 'Alerts')),
+      _Metric(
+        label: s.lowStock,
+        value: alerts == null ? '—' : '${alerts.lowStockCount}',
+        detail: _local(
+          context,
+          'Threshold: ${user.lowStockThreshold}',
+          'حد: ${user.lowStockThreshold}',
+          'حد: ${user.lowStockThreshold}',
+        ),
+        onTap: alerts == null ? null : () => widget.onNavigate(4, 'Alerts'),
+      ),
+      _Metric(
+        label: _local(context, 'Owed to you', 'طلب شما', 'ستاسو طلب'),
+        value: '—',
+        detail: _local(
+          context,
+          'Needs balance sync',
+          'نیاز به همگام‌سازی حساب',
+          'د حساب همغږي اړینه ده',
+        ),
+        onTap:
+            user.permissions.contains('customers.manage') ||
+                user.permissions.contains('pos.sell')
+            ? () => widget.onNavigate(4, 'Customers')
+            : null,
+      ),
+      _Metric(
+        label: s.expiringSoon,
+        value: alerts == null ? '—' : '${alerts.nearExpiryCount}',
+        detail: _local(
+          context,
+          'Next $expiryWindow days',
+          '$expiryWindow روز آینده',
+          'راتلونکې $expiryWindow ورځې',
+        ),
+        onTap: alerts == null ? null : () => widget.onNavigate(4, 'Alerts'),
+      ),
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Container(
           padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(color: AppColors.primary, borderRadius: BorderRadius.circular(20)),
+          decoration: BoxDecoration(
+            color: AppColors.primary,
+            borderRadius: BorderRadius.circular(20),
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(s.salesToday, style: const TextStyle(color: Colors.white)),
               const SizedBox(height: 8),
-              Text(today == null ? unavailable : 'AFN ${today.total.compact}', style: const TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w800)),
-              if (today != null) Text('${today.salesCount} ${s.invoices}', style: const TextStyle(color: Colors.white)),
-              if (compare != null) Text(_local(context, '${compare >= 0 ? '+' : ''}${compare.toStringAsFixed(1)}% vs same weekday last week (full day)', '${compare.toStringAsFixed(1)}٪ نسبت به روز مشابه هفته قبل (روز کامل)', '${compare.toStringAsFixed(1)}٪ د تېرې اوونۍ هماغه ورځې په پرتله (بشپړه ورځ)'), style: const TextStyle(color: Colors.white)),
+              Text(
+                today == null ? unavailable : 'AFN ${today.total.compact}',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 30,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              if (today != null)
+                Text(
+                  '${today.salesCount} ${s.invoices}',
+                  style: const TextStyle(color: Colors.white),
+                ),
+              if (compare != null)
+                Text(
+                  _local(
+                    context,
+                    '${compare >= 0 ? '+' : ''}${compare.toStringAsFixed(1)}% vs same weekday last week (full day)',
+                    '${compare.toStringAsFixed(1)}٪ نسبت به روز مشابه هفته قبل (روز کامل)',
+                    '${compare.toStringAsFixed(1)}٪ د تېرې اوونۍ هماغه ورځې په پرتله (بشپړه ورځ)',
+                  ),
+                  style: const TextStyle(color: Colors.white),
+                ),
               const SizedBox(height: 8),
-              Text(_local(context, 'Device sales only', 'فروش همین دستگاه', 'یوازې د دې وسیلې پلور'), style: const TextStyle(color: Colors.white)),
+              Text(
+                _local(
+                  context,
+                  'Device sales only',
+                  'فروش همین دستگاه',
+                  'یوازې د دې وسیلې پلور',
+                ),
+                style: const TextStyle(color: Colors.white),
+              ),
               TextButton.icon(
-                style: TextButton.styleFrom(foregroundColor: Colors.white, padding: EdgeInsets.zero),
+                style: TextButton.styleFrom(
+                  foregroundColor: Colors.white,
+                  padding: EdgeInsets.zero,
+                ),
                 onPressed: () => widget.onNavigate(4, 'Sync'),
                 icon: const Icon(Icons.sync, size: 18),
-                label: Text('$time · ${a.syncPending}: ${data.sync.pending} · ${a.syncRejected}: ${data.sync.rejected}'),
+                label: Text(
+                  '$time · ${a.syncPending}: ${data.sync.pending} · ${a.syncRejected}: ${data.sync.rejected}',
+                ),
               ),
             ],
           ),
         ),
         const SizedBox(height: 12),
-        LayoutBuilder(builder: (context, constraints) {
-          final columns = constraints.maxWidth < 350 || MediaQuery.textScalerOf(context).scale(14) > 20 ? 1 : 3;
-          return Wrap(spacing: 8, runSpacing: 8, children: [
-            for (final item in items) SizedBox(width: (constraints.maxWidth - 8 * (columns - 1)) / columns, child: item),
-          ]);
-        }),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final columns = MediaQuery.textScalerOf(context).scale(14) > 20
+                ? 1
+                : 3;
+            return Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final item in items)
+                  SizedBox(
+                    width: (constraints.maxWidth - 8 * (columns - 1)) / columns,
+                    child: item,
+                  ),
+              ],
+            );
+          },
+        ),
         const SizedBox(height: 12),
         if (today != null) DarmaltoonCard(child: _chart(context, data, now)),
+        _quickSection(context, user),
         const SizedBox(height: 12),
-        if (alerts != null) DarmaltoonCard(child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(_local(context, 'Needs attention', 'نیاز به توجه', 'پاملرنې ته اړتیا'), style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
-            if (alerts.alerts.isEmpty) Text(a.alertsNone),
-            for (final alert in alerts.alerts.take(4))
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: Icon(alert.severity == OperationalAlertSeverity.critical ? Icons.error_outline : Icons.warning_amber_rounded, color: alert.severity == OperationalAlertSeverity.critical ? AppColors.danger : AppColors.warning),
-                title: Text(alert.title),
-                subtitle: Text(alert.detail),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => widget.onNavigate(4, 'Alerts'),
-              ),
-            TextButton(onPressed: () => widget.onNavigate(4, 'Alerts'), child: Text(s.moduleAlerts)),
-          ],
-        )),
+        if (alerts != null)
+          DarmaltoonCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _local(
+                    context,
+                    'Needs attention',
+                    'نیاز به توجه',
+                    'پاملرنې ته اړتیا',
+                  ),
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w800),
+                ),
+                if (alerts.alerts.isEmpty) Text(a.alertsNone),
+                for (final alert in alerts.alerts.take(4))
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(
+                      alert.severity == OperationalAlertSeverity.critical
+                          ? Icons.error_outline
+                          : Icons.warning_amber_rounded,
+                      color: alert.severity == OperationalAlertSeverity.critical
+                          ? AppColors.danger
+                          : AppColors.warning,
+                    ),
+                    title: Text(alert.title),
+                    subtitle: Text(alert.detail),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => widget.onNavigate(4, 'Alerts'),
+                  ),
+                TextButton(
+                  onPressed: () => widget.onNavigate(4, 'Alerts'),
+                  child: Text(s.moduleAlerts),
+                ),
+              ],
+            ),
+          ),
       ],
     );
   }
 
   Widget _chart(BuildContext context, DashboardSnapshot data, DateTime now) {
-    final locale = Localizations.localeOf(context).languageCode;
+    final material = MaterialLocalizations.of(context);
     final start = dashboardWeekStart(now);
-    final amounts = List<double>.generate(7, (i) => i < data.week.length ? double.parse(data.week[i].total.compact) : 0);
-    final peak = amounts.fold<double>(0, (max, amount) => amount.isFinite && amount > max ? amount : max);
+    final amounts = List<double>.generate(
+      7,
+      (i) =>
+          i < data.week.length ? double.parse(data.week[i].total.compact) : 0,
+    );
+    final peak = amounts.fold<double>(
+      0,
+      (max, amount) => amount.isFinite && amount > max ? amount : max,
+    );
     final selected = _selectedDay;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(_local(context, 'Sales this week', 'فروش این هفته', 'د دې اوونۍ پلور'), style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
+        Text(
+          _local(
+            context,
+            'Sales this week',
+            'فروش این هفته',
+            'د دې اوونۍ پلور',
+          ),
+          style: Theme.of(context).textTheme.titleMedium
+              ?.copyWith(fontWeight: FontWeight.w800),
+        ),
         Text('AFN ${data.weeklyTotal.compact}'),
         const SizedBox(height: 12),
-        Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          for (var i = 0; i < 7; i++) Expanded(child: InkWell(
-            onTap: i < data.week.length ? () => setState(() => _selectedDay = i) : null,
-            child: Column(children: [
-              Container(
-                height: peak <= 0 || !amounts[i].isFinite ? 4 : 4 + 76 * (amounts[i] / peak).clamp(0.0, 1.0),
-                margin: const EdgeInsets.symmetric(horizontal: 3),
-                decoration: BoxDecoration(color: i >= data.week.length ? Colors.grey.shade200 : (i == selected || i == data.week.length - 1 ? AppColors.primary : AppColors.primaryContainer), borderRadius: BorderRadius.circular(5)),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            for (var i = 0; i < 7; i++)
+              Expanded(
+                child: InkWell(
+                  onTap: i < data.week.length
+                      ? () => setState(() => _selectedDay = i)
+                      : null,
+                  child: Column(
+                    children: [
+                      Container(
+                        height: peak <= 0 || !amounts[i].isFinite
+                            ? 4
+                            : 4 + 76 * (amounts[i] / peak).clamp(0.0, 1.0),
+                        margin: const EdgeInsets.symmetric(horizontal: 3),
+                        decoration: BoxDecoration(
+                          color: i >= data.week.length
+                              ? Colors.grey.shade200
+                              : (i == selected || i == data.week.length - 1
+                                    ? AppColors.primary
+                                    : AppColors.primaryContainer),
+                          borderRadius: BorderRadius.circular(5),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        material.narrowWeekdays[DateTime(
+                              start.year,
+                              start.month,
+                              start.day + i,
+                            ).weekday %
+                            7],
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                    ],
+                  ),
+                ),
               ),
-              const SizedBox(height: 4),
-              Text(DateFormat.E(locale).format(DateTime(start.year, start.month, start.day + i)), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11)),
-            ]),
-          )),
-        ]),
-        if (selected != null && selected < data.week.length) Text('${data.week[selected].businessDate}: AFN ${data.week[selected].total.compact}'),
+          ],
+        ),
+        if (selected != null && selected < data.week.length)
+          Text(
+            '${data.week[selected].businessDate}: AFN ${data.week[selected].total.compact}',
+          ),
       ],
     );
   }
 
+  Widget _quickSection(BuildContext context, MobileRegistration? user) =>
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const SizedBox(height: 16),
+          Text(
+            ModuleStrings.of(context).quickAccess,
+            style: Theme.of(context).textTheme.titleMedium
+                ?.copyWith(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 8),
+          _quickActions(context, user),
+        ],
+      );
+
   Widget _quickActions(BuildContext context, MobileRegistration? user) {
     final p = user?.permissions ?? const <String>[];
     final links = [
-      (Icons.point_of_sale_rounded, _local(context, 'New sale', 'فروش جدید', 'نوی پلور'), 1, null, p.contains('pos.sell')),
-      (Icons.qr_code_scanner_rounded, _local(context, 'Scan', 'اسکن', 'سکن'), 1, 'Scan', p.contains('pos.sell')),
-      (Icons.local_shipping_outlined, _local(context, 'Receive', 'دریافت', 'ترلاسه کول'), 4, 'Purchases', p.contains('purchases.manage')),
-      (Icons.account_balance_wallet_outlined, _local(context, 'Accounts', 'حساب‌ها', 'حسابونه'), 4, 'Customers', p.contains('customers.manage') || p.contains('pos.sell')),
+      (
+        Icons.point_of_sale_rounded,
+        _local(context, 'New sale', 'فروش جدید', 'نوی پلور'),
+        1,
+        null,
+        p.contains('pos.sell'),
+      ),
+      (
+        Icons.qr_code_scanner_rounded,
+        _local(context, 'Scan', 'اسکن', 'سکن'),
+        1,
+        'Scan',
+        p.contains('pos.sell'),
+      ),
+      (
+        Icons.local_shipping_outlined,
+        _local(context, 'Receive', 'دریافت', 'ترلاسه کول'),
+        4,
+        'Purchases',
+        p.contains('purchases.manage'),
+      ),
+      (
+        Icons.account_balance_wallet_outlined,
+        _local(context, 'Accounts', 'حساب‌ها', 'حسابونه'),
+        4,
+        'Customers',
+        p.contains('customers.manage') || p.contains('pos.sell'),
+      ),
     ];
-    return LayoutBuilder(builder: (context, constraints) {
-      final columns = constraints.maxWidth < 350 || MediaQuery.textScalerOf(context).scale(14) > 20 ? 2 : 4;
-      return GridView.count(
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        crossAxisCount: columns,
-        mainAxisSpacing: 8,
-        crossAxisSpacing: 8,
-        mainAxisExtent: 108,
-        children: [
-          for (final link in links) Card(child: InkWell(
-            onTap: link.$5 ? () => widget.onNavigate(link.$3, link.$4) : null,
-            child: Padding(padding: const EdgeInsets.all(6), child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-              Icon(link.$1, color: link.$5 ? AppColors.primary : Colors.blueGrey, size: 26),
-              const SizedBox(height: 6),
-              Text(link.$2, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis),
-            ])),
-          )),
-        ],
-      );
-    });
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final columns =
+            constraints.maxWidth < 350 ||
+                MediaQuery.textScalerOf(context).scale(14) > 20
+            ? 2
+            : 4;
+        return GridView.count(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          crossAxisCount: columns,
+          mainAxisSpacing: 8,
+          crossAxisSpacing: 8,
+          mainAxisExtent:
+              108 +
+              (MediaQuery.textScalerOf(context).scale(14) - 14).clamp(
+                    0.0,
+                    50.0,
+                  ) *
+                  3,
+          children: [
+            for (final link in links)
+              Card(
+                child: InkWell(
+                  onTap: link.$5
+                      ? () => widget.onNavigate(link.$3, link.$4)
+                      : null,
+                  child: Padding(
+                    padding: const EdgeInsets.all(6),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          link.$1,
+                          color: link.$5 ? AppColors.primary : Colors.blueGrey,
+                          size: 26,
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          link.$2,
+                          textAlign: TextAlign.center,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
   }
 }
 
 class _Metric extends StatelessWidget {
-  const _Metric({required this.label, required this.value, required this.detail, required this.onTap});
+  const _Metric({
+    required this.label,
+    required this.value,
+    required this.detail,
+    required this.onTap,
+  });
   final String label;
   final String value;
   final String detail;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   @override
-  Widget build(BuildContext context) => Card(child: InkWell(onTap: onTap, child: Padding(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-    Text(label),
-    const SizedBox(height: 6),
-    Text(value, style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
-    Text(detail, style: Theme.of(context).textTheme.bodySmall),
-  ]))));
+  Widget build(BuildContext context) => Card(
+    child: InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(label),
+            const SizedBox(height: 6),
+            Text(
+              value,
+              style: Theme.of(context).textTheme.titleLarge
+                  ?.copyWith(fontWeight: FontWeight.w800),
+            ),
+            Text(detail, style: Theme.of(context).textTheme.bodySmall),
+          ],
+        ),
+      ),
+    ),
+  );
 }
