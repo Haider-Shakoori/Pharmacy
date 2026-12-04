@@ -17,6 +17,7 @@ use App\Http\Controllers\Pharmacy\GoodsReceiptInventoryController;
 use App\Http\Controllers\Pharmacy\InventoryAdjustmentController;
 use App\Http\Controllers\Pharmacy\InventoryController;
 use App\Http\Controllers\Pharmacy\InventoryLocationController;
+use App\Http\Controllers\Pharmacy\LabelPrintingController;
 use App\Http\Controllers\Pharmacy\MedicineController as PharmacyMedicineController;
 use App\Http\Controllers\Pharmacy\MedicineReferenceController as PharmacyMedicineReferenceController;
 use App\Http\Controllers\Pharmacy\PosController;
@@ -81,6 +82,11 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
             Route::resource('medicines', PharmacyMedicineController::class)
                 ->except(['show', 'destroy'])
                 ->middleware('permission:medicines.manage');
+
+            Route::get('/labels', [LabelPrintingController::class, 'index'])->middleware('permission:medicines.manage')->name('labels.index');
+            Route::post('/labels/designs', [LabelPrintingController::class, 'save'])->middleware('permission:medicines.manage')->name('labels.save');
+            Route::get('/labels/designer', [LabelPrintingController::class, 'designer'])->middleware('permission:medicines.manage')->name('labels.designer');
+            Route::get('/labels/print', [LabelPrintingController::class, 'print'])->middleware('permission:medicines.manage')->name('labels.print');
 
             Route::get('/medicine-setup', [PharmacyMedicineReferenceController::class, 'index'])
                 ->middleware('permission:medicines.manage')
