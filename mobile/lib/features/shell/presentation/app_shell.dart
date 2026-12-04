@@ -4,6 +4,8 @@ import 'package:businessos_pharmacy/core/database/database_providers.dart';
 import 'package:businessos_pharmacy/core/localization/app_locale.dart';
 import 'package:businessos_pharmacy/core/localization/app_strings.dart';
 import 'package:businessos_pharmacy/core/localization/module_strings.dart';
+import 'package:businessos_pharmacy/core/theme/app_theme.dart';
+import 'package:businessos_pharmacy/core/theme/darmaltoon_widgets.dart';
 import 'package:businessos_pharmacy/features/alerts/presentation/operational_alerts_card.dart';
 import 'package:businessos_pharmacy/features/catalog/data/offline_catalog_browser.dart';
 import 'package:businessos_pharmacy/features/catalog/presentation/offline_catalog_panels.dart';
@@ -90,7 +92,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       appBar: AppBar(
         title: const Row(
           children: <Widget>[
-            Icon(Icons.medication_rounded, color: Color(0xFF1557C0)),
+            Icon(Icons.medication_rounded, color: AppColors.primary),
             SizedBox(width: 9),
             Flexible(
               child: Text(
@@ -132,7 +134,12 @@ class _AppShellState extends ConsumerState<AppShell> {
       ),
       body: SafeArea(
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: EdgeInsets.symmetric(
+            horizontal: DarmaltoonLayout.horizontalPadding(
+              MediaQuery.sizeOf(context).width,
+            ),
+            vertical: AppSpacing.lg,
+          ),
           children: <Widget>[
             const ConnectivityBanner(),
             const SizedBox(height: 16),
@@ -471,7 +478,9 @@ class _AppShellState extends ConsumerState<AppShell> {
               GridView.count(
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
-                crossAxisCount: 3,
+                crossAxisCount: DarmaltoonLayout.moduleColumns(
+                  MediaQuery.sizeOf(context).width,
+                ),
                 mainAxisSpacing: 10,
                 crossAxisSpacing: 10,
                 childAspectRatio: 1.05,
@@ -613,7 +622,7 @@ class _ModuleTile extends StatelessWidget {
         ? const Color(0xFF1557C0)
         : Colors.blueGrey;
     return Material(
-      color: selected ? const Color(0xFFDDEAFF) : Colors.white,
+      color: selected ? AppColors.primaryContainer : AppColors.surface,
       borderRadius: BorderRadius.circular(16),
       child: InkWell(
         borderRadius: BorderRadius.circular(16),

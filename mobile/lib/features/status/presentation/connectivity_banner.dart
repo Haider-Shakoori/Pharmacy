@@ -1,5 +1,6 @@
 import 'package:businessos_pharmacy/core/localization/app_strings.dart';
 import 'package:businessos_pharmacy/core/network/connectivity_monitor.dart';
+import 'package:businessos_pharmacy/core/theme/darmaltoon_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -31,29 +32,14 @@ class ConnectivityBanner extends ConsumerWidget {
               NetworkLinkState.unknown => strings.networkUnknown,
             };
 
-            return Material(
-              color: Theme.of(context).colorScheme.surfaceContainerHighest,
-              borderRadius: BorderRadius.circular(12),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-                child: Row(
-                  children: <Widget>[
-                    Icon(icon, size: 16),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+            return DarmaltoonStatus(
+              label: label,
+              icon: icon,
+              tone: switch (state) {
+                NetworkLinkState.connected => DarmaltoonStatusTone.success,
+                NetworkLinkState.offline => DarmaltoonStatusTone.warning,
+                NetworkLinkState.unknown => DarmaltoonStatusTone.neutral,
+              },
             );
           },
     );

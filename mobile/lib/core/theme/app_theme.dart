@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-/// Darmaltoon design tokens, aligned with the approved five-phone reference.
+/// Existing Darmaltoon mobile brand colors and shared design tokens.
 abstract final class AppColors {
   static const Color primary = Color(0xFF1557C0);
   static const Color primaryContainer = Color(0xFFDDEAFF);
@@ -36,8 +36,20 @@ abstract final class AppTheme {
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: AppColors.navy,
         indicatorColor: AppColors.primaryContainer,
-        iconTheme: WidgetStateProperty.resolveWith<IconThemeData>((states) => IconThemeData(color: states.contains(WidgetState.selected) ? AppColors.primary : Colors.white70)),
-        labelTextStyle: WidgetStatePropertyAll(TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600)),
+        iconTheme: WidgetStateProperty.resolveWith<IconThemeData>(
+          (states) => IconThemeData(
+            color: states.contains(WidgetState.selected)
+                ? AppColors.primary
+                : Colors.white70,
+          ),
+        ),
+        labelTextStyle: const WidgetStatePropertyAll(
+          TextStyle(
+            color: Colors.white,
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
         height: 72,
       ),
       appBarTheme: const AppBarTheme(

@@ -43,6 +43,10 @@ class _BusinessOsPharmacyAppState extends State<BusinessOsPharmacyApp> {
               .map((AppLocale locale) => locale.locale)
               .toList(growable: false),
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          builder: (context, child) => Directionality(
+            textDirection: appLocale.isRtl ? TextDirection.rtl : TextDirection.ltr,
+            child: child ?? const SizedBox.shrink(),
+          ),
         );
       },
     );
