@@ -11,6 +11,8 @@ import 'package:businessos_pharmacy/core/network/connection_profile_repository.d
 import 'package:businessos_pharmacy/core/network/deployment_mode.dart';
 import 'package:businessos_pharmacy/core/network/server_endpoint.dart';
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
+import 'package:businessos_pharmacy/core/sync/mobile_sync_repository.dart';
+import 'package:businessos_pharmacy/features/medicines/presentation/medicine_ui_strings.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -257,18 +259,83 @@ class _MobileRegistrationCardState
   }
 
   Future<void> _unregister() async {
-    await ref.read(mobileRegistrationRepositoryProvider).clear();
-    ref.invalidate(mobileRegistrationProvider);
-    ref.invalidate(localDatabaseScopeProvider);
-    ref.invalidate(pharmacyDatabaseProvider);
-
-    if (!mounted) {
-      return;
+    if (_registering) return;
+    setState(() => _registering = true);
+    try {
+      final current = await ref
+          .read(mobileRegistrationRepositoryProvider)
+          .load();
+      final db = await ref.read(pharmacyDatabaseProvider.future);
+      final status = await MobileSyncRepository(db).status();
+      if (!mounted) return;
+      if (status.pending > 0 || status.rejected > 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              medicineText(
+                context,
+                'Resolve pending and rejected transactions before unregistering.',
+                'قبل از لغو ثبت، معاملات معلق و ردشده را حل کنید.',
+                'له ثبت لغوه کولو مخکې پاتې او رد شوې راکړې ورکړې حل کړئ.',
+              ),
+            ),
+          ),
+        );
+        return;
+      }
+      final approved = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: Text(AppStrings.of(dialog).unregisterDevice),
+          content: Text(
+            medicineText(
+              dialog,
+              'Unregister this device? You will need valid credentials to reconnect. Local records are not deleted.',
+              'ثبت دستگاه لغو شود؟ برای اتصال دوباره به معلومات معتبر نیاز دارید. سوابق محلی حذف نمی‌شوند.',
+              'د وسیلې ثبت لغوه شي؟ د بیا نښلولو لپاره معتبر معلومات اړین دي. ځايي سوابق نه حذف کېږي.',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: Text(MaterialLocalizations.of(dialog).cancelButtonLabel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: Text(AppStrings.of(dialog).unregisterDevice),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || approved != true) return;
+      final latest = await ref
+          .read(mobileRegistrationRepositoryProvider)
+          .load();
+      final finalStatus = await MobileSyncRepository(db).status();
+      if (!mounted) return;
+      if (current == null ||
+          latest == null ||
+          latest.tenantId != current.tenantId ||
+          latest.userId != current.userId ||
+          finalStatus.pending > 0 ||
+          finalStatus.rejected > 0) {
+        throw StateError(
+          'Registration or pending transactions changed. Refresh and retry.',
+        );
+      }
+      await ref.read(mobileRegistrationRepositoryProvider).clear();
+      ref.invalidate(mobileRegistrationProvider);
+      ref.invalidate(localDatabaseScopeProvider);
+      ref.invalidate(pharmacyDatabaseProvider);
+      if (mounted) setState(() => _error = null);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.toString())));
+      }
+    } finally {
+      if (mounted) setState(() => _registering = false);
     }
-
-    setState(() {
-      _error = null;
-    });
   }
 
   List<ServerEndpoint> _candidates(ConnectionProfile profile) {
@@ -336,7 +403,7 @@ class _MobileRegistrationCardState
                   ],
                   const SizedBox(height: 16),
                   OutlinedButton.icon(
-                    onPressed: _unregister,
+                    onPressed: _registering ? null : _unregister,
                     icon: const Icon(Icons.swap_horiz_rounded),
                     label: Text(strings.unregisterDevice),
                   ),
@@ -361,7 +428,7 @@ class _MobileRegistrationCardState
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  'First time here? Start a one-time 7-day trial for an already provisioned BusinessOS pharmacy.',
+                  'First time here? Start a one-time 7-day trial for an already provisioned Darmaltoon pharmacy.',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
                 const SizedBox(height: 12),

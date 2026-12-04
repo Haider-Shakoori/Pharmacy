@@ -267,6 +267,7 @@ class MobileSyncRepository {
       'purchase_orders',
       'stock_locations',
       'daily_closings',
+      'cashier_shifts',
       'sales',
       'purchase_invoices',
       'supplier_payments',
@@ -299,6 +300,9 @@ class MobileSyncRepository {
           case 'suppliers':
             await _applySupplier(item);
             break;
+          case 'cashier_shifts':
+            await _applyCashierShift(item);
+            break;
           case 'daily_closings':
             await _applyReportClosing(item);
             break;
@@ -325,6 +329,7 @@ class MobileSyncRepository {
         'purchase_invoices',
         'supplier_payments',
         'daily_closings',
+        'cashier_shifts',
       ].contains(page.stream)) {
         await _database.customStatement(
           """
@@ -853,6 +858,30 @@ class MobileSyncRepository {
         ],
       );
     }
+  }
+
+  Future<void> _applyCashierShift(Map<String, dynamic> item) async {
+    await _database.customStatement(
+      """
+      INSERT INTO local_cashier_shift_cache(id,user_id,location_id,business_date,status,opened_at,closed_at,is_deleted,server_updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET user_id=excluded.user_id,location_id=excluded.location_id,
+      business_date=excluded.business_date,status=excluded.status,opened_at=excluded.opened_at,
+      closed_at=excluded.closed_at,is_deleted=excluded.is_deleted,server_updated_at=excluded.server_updated_at
+      WHERE excluded.server_updated_at >= local_cashier_shift_cache.server_updated_at
+      """,
+      [
+        _requiredSnapshotId(item, 'id'),
+        _requiredSnapshotId(item, 'user_id'),
+        _requiredSnapshotId(item, 'stock_location_id'),
+        _requiredSnapshotId(item, 'business_date'),
+        _requiredSnapshotId(item, 'status'),
+        _optionalSnapshotTimestamp(item, 'opened_at'),
+        _optionalSnapshotTimestamp(item, 'closed_at'),
+        _snapshotBool(item, 'is_deleted') ? 1 : 0,
+        _serverSeconds(item),
+      ],
+    );
   }
 
   Future<void> _applyReportClosing(Map<String, dynamic> item) async {

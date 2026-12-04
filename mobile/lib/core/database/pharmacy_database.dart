@@ -203,7 +203,7 @@ final class PharmacyDatabase extends _$PharmacyDatabase {
       );
 
   @override
-  int get schemaVersion => 8;
+  int get schemaVersion => 9;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -330,6 +330,16 @@ final class PharmacyDatabase extends _$PharmacyDatabase {
           is_deleted INTEGER NOT NULL, server_updated_at INTEGER NOT NULL
         )
       """);
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS local_cashier_shift_cache (
+          id TEXT PRIMARY KEY, user_id TEXT NOT NULL, location_id TEXT NOT NULL,
+          business_date TEXT NOT NULL, status TEXT NOT NULL, opened_at TEXT,
+          closed_at TEXT, is_deleted INTEGER NOT NULL, server_updated_at INTEGER NOT NULL
+        )
+      """);
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS shift_cache_user ON local_cashier_shift_cache(user_id,status)',
+      );
       await customStatement('PRAGMA foreign_keys = ON');
       await customStatement('PRAGMA journal_mode = WAL');
     },

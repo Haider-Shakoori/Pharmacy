@@ -1,4 +1,5 @@
-import 'package:businessos_pharmacy/core/config/app_environment.dart';
+import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
+import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
 import 'package:businessos_pharmacy/core/localization/app_locale.dart';
 import 'package:businessos_pharmacy/core/localization/app_strings.dart';
 import 'package:businessos_pharmacy/core/localization/module_strings.dart';
@@ -8,11 +9,11 @@ import 'package:businessos_pharmacy/features/alerts/presentation/operational_ale
 import 'package:businessos_pharmacy/features/catalog/presentation/stock_workspace.dart';
 import 'package:businessos_pharmacy/features/finance/presentation/finance_workspace.dart';
 import 'package:businessos_pharmacy/features/medicines/presentation/medicine_catalog_workspace.dart';
+import 'package:businessos_pharmacy/features/medicines/presentation/medicine_ui_strings.dart';
 import 'package:businessos_pharmacy/features/pos/presentation/offline_pos_panel.dart';
 import 'package:businessos_pharmacy/features/purchasing/presentation/offline_purchasing_panel.dart';
-import 'package:businessos_pharmacy/features/registration/presentation/mobile_registration_card.dart';
 import 'package:businessos_pharmacy/features/reports/presentation/reports_workspace.dart';
-import 'package:businessos_pharmacy/features/settings/presentation/connection_mode_card.dart';
+import 'package:businessos_pharmacy/features/settings/presentation/device_settings_workspace.dart';
 import 'package:businessos_pharmacy/features/shell/presentation/home_dashboard.dart';
 import 'package:businessos_pharmacy/features/status/presentation/connectivity_banner.dart';
 import 'package:businessos_pharmacy/features/sync/presentation/sync_status_card.dart';
@@ -43,6 +44,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   Widget build(BuildContext context) {
     final AppStrings strings = AppStrings.of(context);
     final ModuleStrings s = ModuleStrings.of(context);
+    final user = ref.watch(mobileRegistrationProvider).asData?.value;
     final List<_ShellDestination> destinations = <_ShellDestination>[
       _ShellDestination(icon: Icons.dashboard_outlined, label: strings.home),
       _ShellDestination(icon: Icons.point_of_sale_rounded, label: strings.pos),
@@ -73,7 +75,18 @@ class _AppShellState extends ConsumerState<AppShell> {
         actions: <Widget>[
           IconButton(
             tooltip: s.moduleAlerts,
-            onPressed: _openAlerts,
+            onPressed:
+                user != null &&
+                    user.permissions.any(
+                      (p) => [
+                        'pos.sell',
+                        'inventory.manage',
+                        'inventory.adjust',
+                        'sync.manage',
+                      ].contains(p),
+                    )
+                ? _openAlerts
+                : null,
             icon: const Icon(Icons.notifications_none_rounded),
           ),
           PopupMenuButton<AppLocale>(
@@ -140,61 +153,110 @@ class _AppShellState extends ConsumerState<AppShell> {
                   else if (_selectedIndex == 3)
                     const ReportsWorkspace(),
                   if (_selectedIndex == 4) ...<Widget>[
-                    Text(
-                      strings.more,
-                      style: Theme.of(context).textTheme.headlineMedium,
-                    ),
-                    const SizedBox(height: 12),
-                    GridView.count(
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      crossAxisCount: DarmaltoonLayout.moduleColumns(
-                        MediaQuery.sizeOf(context).width,
+                    if (_moreSection == null) ...[
+                      Text(
+                        medicineText(
+                          context,
+                          'All modules',
+                          'تمام بخش‌ها',
+                          'ټولې برخې',
+                        ),
                       ),
-                      mainAxisSpacing: 10,
-                      crossAxisSpacing: 10,
-                      childAspectRatio: 1.05,
-                      children: _moreModules(s)
-                          .map(
-                            (_MoreModule module) => _ModuleTile(
-                              module: module,
-                              selected:
-                                  module.section != null &&
-                                  _moreSection == module.section,
-                              onTap: !module.available
-                                  ? null
-                                  : () {
-                                      final int? tab = module.tab;
-                                      setState(() {
-                                        if (tab != null) {
-                                          _selectedIndex = tab;
-                                        } else {
-                                          _moreSection = module.section;
-                                        }
-                                      });
-                                    },
-                            ),
-                          )
-                          .toList(growable: false),
-                    ),
-                    const SizedBox(height: 16),
-                    if (_moreSection == 'Inventory') const StockWorkspace(),
-                    if (_moreSection == 'Customers')
-                      const FinanceWorkspace(section: FinanceSection.customers),
-                    if (_moreSection == 'Suppliers')
-                      const FinanceWorkspace(section: FinanceSection.suppliers),
-                    if (_moreSection == 'Finance')
-                      const FinanceWorkspace(section: FinanceSection.overview),
-                    if (_moreSection == 'Purchases')
-                      const OfflinePurchasingPanel(),
-                    if (_moreSection == 'Alerts') const OperationalAlertsCard(),
-                    if (_moreSection == 'Sync') const SyncStatusCard(),
-                    if (_moreSection == 'Settings') ...<Widget>[
-                      const MobileRegistrationCard(),
+                      Text(
+                        strings.more,
+                        style: Theme.of(context).textTheme.headlineMedium,
+                      ),
+                      const SizedBox(height: 12),
+                      if (user != null)
+                        UserShiftCard(key: ValueKey(user.userId), user: user),
+                      const SizedBox(height: 12),
+                      LayoutBuilder(
+                        builder: (context, c) {
+                          final columns =
+                              MediaQuery.textScalerOf(context).scale(14) > 19
+                              ? 2
+                              : DarmaltoonLayout.moduleColumns(c.maxWidth + 32);
+                          return Wrap(
+                            spacing: 10,
+                            runSpacing: 10,
+                            children: [
+                              for (final module in _moreModules(s))
+                                SizedBox(
+                                  width:
+                                      (c.maxWidth - (columns - 1) * 10) /
+                                      columns,
+                                  child: _ModuleTile(
+                                    module: module,
+                                    selected: false,
+                                    permitted: module.permitted(user),
+                                    onTap: module.permitted(user)
+                                        ? () => setState(() {
+                                            if (module.tab != null) {
+                                              _selectedIndex = module.tab!;
+                                              _scanFromHome = false;
+                                            } else {
+                                              _moreSection = module.section;
+                                            }
+                                          })
+                                        : null,
+                                  ),
+                                ),
+                            ],
+                          );
+                        },
+                      ),
                       const SizedBox(height: 16),
-                      ConnectionModeCard(
-                        defaultCloudUri: AppEnvironment.current.apiBaseUri,
+                      DeviceLanguageCard(notifier: widget.localeNotifier),
+                    ] else ...[
+                      Row(
+                        children: [
+                          IconButton(
+                            tooltip: s.back,
+                            onPressed: () =>
+                                setState(() => _moreSection = null),
+                            icon: const Icon(Icons.arrow_back),
+                          ),
+                          Expanded(
+                            child: Text(
+                              _moreModules(s)
+                                  .firstWhere((m) => m.section == _moreSection)
+                                  .label,
+                              style: Theme.of(context).textTheme.titleLarge,
+                            ),
+                          ),
+                        ],
                       ),
+                      const SizedBox(height: 8),
+                      if (!_moreModules(s)
+                          .firstWhere((m) => m.section == _moreSection)
+                          .permitted(user))
+                        Text(strings.catalogPermissionDenied)
+                      else ...[
+                        if (_moreSection == 'Inventory') const StockWorkspace(),
+                        if (_moreSection == 'Customers')
+                          const FinanceWorkspace(
+                            section: FinanceSection.customers,
+                          ),
+                        if (_moreSection == 'Suppliers')
+                          const FinanceWorkspace(
+                            section: FinanceSection.suppliers,
+                          ),
+                        if (_moreSection == 'Finance')
+                          const FinanceWorkspace(
+                            section: FinanceSection.overview,
+                          ),
+                        if (_moreSection == 'Purchases')
+                          const OfflinePurchasingPanel(),
+                        if (_moreSection == 'Alerts')
+                          const OperationalAlertsCard(),
+                        if (_moreSection == 'Sync') const SyncStatusCard(),
+                        if (_moreSection == 'Transfers')
+                          TransfersWorkspace(user: user),
+                        if (_moreSection == 'Settings')
+                          DeviceSettingsWorkspace(
+                            notifier: widget.localeNotifier,
+                          ),
+                      ],
                     ],
                   ],
                 ],
@@ -206,6 +268,7 @@ class _AppShellState extends ConsumerState<AppShell> {
           setState(() {
             _selectedIndex = index;
             _scanFromHome = false;
+            if (index == 4) _moreSection = null;
           });
         },
         destinations: destinations
@@ -228,8 +291,7 @@ class _ShellDestination {
   final String label;
 }
 
-/// The 12 modules from the approved design. Modules without a screen yet are
-/// shown as "Soon" and cannot be tapped.
+/// The 12 modules from the approved design, gated by current permissions.
 List<_MoreModule> _moreModules(ModuleStrings s) => <_MoreModule>[
   _MoreModule(label: s.moduleSales, icon: Icons.point_of_sale_rounded, tab: 1),
   _MoreModule(label: s.moduleMedicines, icon: Icons.medication_rounded, tab: 2),
@@ -259,7 +321,11 @@ List<_MoreModule> _moreModules(ModuleStrings s) => <_MoreModule>[
     icon: Icons.account_balance_outlined,
     section: 'Finance',
   ),
-  _MoreModule(label: s.moduleTransfers, icon: Icons.swap_horiz_rounded),
+  _MoreModule(
+    label: s.moduleTransfers,
+    icon: Icons.swap_horiz_rounded,
+    section: 'Transfers',
+  ),
   _MoreModule(
     label: s.moduleAlerts,
     icon: Icons.notifications_active_outlined,
@@ -286,7 +352,32 @@ class _MoreModule {
   final int? tab;
   final String? section;
 
-  bool get available => tab != null || section != null;
+  bool permitted(MobileRegistration? user) {
+    if (section == 'Settings' || section == 'Sync' || section == 'Transfers') {
+      return true;
+    }
+    if (user == null) return false;
+    final codes = switch (section) {
+      'Inventory' => ['pos.sell', 'inventory.manage', 'inventory.adjust'],
+      'Purchases' => ['purchases.manage', 'inventory.manage'],
+      'Customers' => ['customers.manage', 'pos.sell'],
+      'Suppliers' => ['purchases.manage', 'purchases.pay'],
+      'Finance' => ['accounting.manage'],
+      'Alerts' => [
+        'pos.sell',
+        'inventory.manage',
+        'inventory.adjust',
+        'sync.manage',
+      ],
+      _ => switch (tab) {
+        1 => ['pos.sell'],
+        2 => ['pos.sell', 'inventory.manage', 'medicines.manage'],
+        3 => ['reports.view'],
+        _ => <String>[],
+      },
+    };
+    return user.permissions.any(codes.contains);
+  }
 }
 
 class _ModuleTile extends StatelessWidget {
@@ -294,17 +385,18 @@ class _ModuleTile extends StatelessWidget {
     required this.module,
     required this.selected,
     required this.onTap,
+    required this.permitted,
   });
 
   final _MoreModule module;
   final bool selected;
+  final bool permitted;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    final ModuleStrings s = ModuleStrings.of(context);
     final ColorScheme colors = Theme.of(context).colorScheme;
-    final Color foreground = module.available
+    final Color foreground = permitted
         ? const Color(0xFF1557C0)
         : Colors.blueGrey;
     return Material(
@@ -314,25 +406,30 @@ class _ModuleTile extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.all(8),
+          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: <Widget>[
-              Icon(module.icon, color: foreground, size: 26),
+              CircleAvatar(
+                backgroundColor: permitted
+                    ? AppColors.primaryContainer
+                    : Colors.grey.shade100,
+                foregroundColor: foreground,
+                child: Icon(module.icon, size: 24),
+              ),
               const SizedBox(height: 6),
               Text(
                 module.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
-                  color: module.available ? colors.onSurface : Colors.blueGrey,
+                  color: permitted ? colors.onSurface : Colors.blueGrey,
                 ),
               ),
-              if (!module.available)
+              if (!permitted)
                 Text(
-                  s.soon,
+                  medicineText(context, 'Restricted', 'محدود', 'محدود'),
                   style: const TextStyle(fontSize: 10, color: Colors.blueGrey),
                 ),
             ],

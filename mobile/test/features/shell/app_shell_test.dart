@@ -67,7 +67,7 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('Soon'), findsWidgets);
+    expect(find.text('Restricted'), findsWidgets);
 
     await tester.ensureVisible(find.text('Sync'));
     await tester.pump();

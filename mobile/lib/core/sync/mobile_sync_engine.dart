@@ -143,6 +143,14 @@ class MobileSyncEngine {
       'stock_locations',
       if (registration.permissions.any(
         (p) => [
+          'pos.sell',
+          'daily_closing.perform',
+          'daily_closing.approve',
+        ].contains(p),
+      ))
+        'cashier_shifts',
+      if (registration.permissions.any(
+        (p) => [
           'daily_closing.perform',
           'daily_closing.approve',
           'accounting.manage',

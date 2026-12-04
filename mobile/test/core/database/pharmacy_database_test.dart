@@ -45,7 +45,7 @@ void main() {
   test(
     'schema includes supplier, purchase order and barcode storage',
     () async {
-      expect(database.schemaVersion, 8);
+      expect(database.schemaVersion, 9);
     },
   );
 
