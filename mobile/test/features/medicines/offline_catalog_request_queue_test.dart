@@ -3,11 +3,11 @@ import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
 import 'package:businessos_pharmacy/core/sync/mobile_sync_repository.dart';
 import 'package:businessos_pharmacy/core/sync/sync_models.dart';
 import 'package:businessos_pharmacy/features/medicines/data/offline_catalog_request_queue.dart';
-import 'package:drift/native.dart';
 import 'package:businessos_pharmacy/features/medicines/domain/medicine_registration_fields.dart';
 import 'package:businessos_pharmacy/features/medicines/domain/medicine_registration_form_state.dart';
 import 'package:businessos_pharmacy/features/medicines/domain/medicine_registration_handoff.dart';
 import 'package:businessos_pharmacy/features/medicines/domain/medicine_scan_review.dart';
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

@@ -7,12 +7,23 @@ import 'package:businessos_pharmacy/core/network/server_endpoint.dart';
 class RegisteredServerPolicy {
   const RegisteredServerPolicy();
 
+  static bool trustedOrigin(Uri uri) =>
+      uri.scheme == 'https' &&
+      uri.port == 443 &&
+      uri.userInfo.isEmpty &&
+      !uri.hasQuery &&
+      !uri.hasFragment &&
+      (uri.host == 'darmaltoon.com' || uri.host.endsWith('.darmaltoon.com'));
+
+  static bool sameOrigin(Uri a, Uri b) =>
+      a.scheme == b.scheme && a.host == b.host && a.port == b.port;
+
   ServerEndpoint? cloud(MobileRegistration registration) {
     final raw = registration.cloudBaseUrl;
     if (raw == null || raw.trim().isEmpty) return null;
     final endpoint = ServerEndpoint.fromInput(raw, ServerEndpointKind.cloud);
     final uri = endpoint.uri;
-    if (!uri.host.endsWith('.darmaltoon.com') || uri.port != 443) {
+    if (!trustedOrigin(uri) || uri.host == 'darmaltoon.com') {
       throw const FormatException(
         'Registered cloud server must use a Darmaltoon tenant HTTPS origin.',
       );
@@ -24,17 +35,17 @@ class RegisteredServerPolicy {
     ConnectionProfile profile,
     MobileRegistration registration,
   ) {
-    // HTTP LAN may be used for legacy unauthenticated probes, but never
-    // transmit mobile bearer credentials over plaintext transport.
+    // The enrolled tenant origin is the only credential destination.
+    // A local server can use split-horizon DNS and the same trusted TLS name.
+    final registered = cloud(registration);
     final local = profile.localEndpoint;
     return ConnectionProfile(
       mode: profile.mode,
-      cloudEndpoint: cloud(registration),
+      cloudEndpoint: registered,
       localEndpoint:
           local != null &&
-              local.isSecure &&
-              registration.leasePublicKey != null &&
-              registration.leasePublicKey!.isNotEmpty
+              registered != null &&
+              sameOrigin(local.uri, registered.uri)
           ? local
           : null,
     );

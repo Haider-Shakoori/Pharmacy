@@ -2,6 +2,7 @@ import 'package:businessos_pharmacy/core/localization/app_strings.dart';
 import 'package:businessos_pharmacy/core/network/connection_profile.dart';
 import 'package:businessos_pharmacy/core/network/connection_profile_repository.dart';
 import 'package:businessos_pharmacy/core/network/deployment_mode.dart';
+import 'package:businessos_pharmacy/core/network/registered_server_policy.dart';
 import 'package:businessos_pharmacy/core/network/server_endpoint.dart';
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
 import 'package:flutter/material.dart';
@@ -93,9 +94,12 @@ class _ConnectionModeCardState extends State<ConnectionModeCard> {
           ? null
           : ServerEndpoint.fromInput(cloudValue, ServerEndpointKind.cloud);
 
-      if (local != null && !local.isSecure && widget.registered) {
+      if (local != null &&
+          widget.registered &&
+          (cloud == null ||
+              !RegisteredServerPolicy.sameOrigin(local.uri, cloud.uri))) {
         throw const FormatException(
-          "Authenticated LAN synchronization requires HTTPS.",
+          "LAN authentication requires the enrolled pharmacy HTTPS hostname (local DNS).",
         );
       }
       if (cloud != null &&

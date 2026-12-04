@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
+import 'package:businessos_pharmacy/core/network/registered_server_policy.dart';
 import 'package:businessos_pharmacy/core/network/server_endpoint.dart';
 import 'package:businessos_pharmacy/core/sync/sync_models.dart';
 import 'package:http/http.dart' as http;
@@ -24,6 +25,7 @@ abstract interface class MobileSyncTransport {
     required String stream,
     required String? cursor,
     int limit = 100,
+    bool replayBoundary = false,
   });
 }
 
@@ -96,6 +98,7 @@ class HttpMobileSyncTransport implements MobileSyncTransport {
     required String stream,
     required String? cursor,
     int limit = 100,
+    bool replayBoundary = false,
   }) async {
     const allowedStreams = <String>{
       'medicines',
@@ -126,6 +129,7 @@ class HttpMobileSyncTransport implements MobileSyncTransport {
         .replace(
           queryParameters: <String, String>{
             'limit': limit.toString(),
+            if (replayBoundary && cursor != null) 'replay_boundary': '1',
             if (cursor != null && cursor.isNotEmpty) 'cursor': cursor,
           },
         );
@@ -152,7 +156,10 @@ class HttpMobileSyncTransport implements MobileSyncTransport {
         if (body != null) 'Content-Type': 'application/json',
       };
 
-      if (uri.scheme != 'https') {
+      if (!RegisteredServerPolicy.sameOrigin(
+        uri,
+        const RegisteredServerPolicy().requireCloud(registration),
+      )) {
         throw const MobileSyncException(
           'Authenticated synchronization requires HTTPS.',
         );

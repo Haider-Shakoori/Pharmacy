@@ -55,7 +55,7 @@ class MobilePaymentQueue {
       SELECT r.id,COALESCE(i.number,r.invoice_id) AS invoice,r.amount,r.currency,r.state,r.error
       FROM local_mobile_payment_requests r
       LEFT JOIN ${supplier ? 'local_finance_invoices' : 'local_finance_sales'} i ON i.id=r.invoice_id
-      WHERE r.kind=? AND r.party_id=? AND r.state<>'reflected'
+      WHERE r.kind=? AND r.party_id=? AND r.state NOT IN ('reflected','archived')
       ORDER BY r.created_at DESC,r.id
       """,
           variables: [
@@ -129,6 +129,7 @@ class MobilePaymentQueue {
       'party_id': partyId,
       'actor_id': user.userId,
       'amount': value.toString(),
+      'expected_balance': expectedBalance.toString(),
       'currency': currency,
       'method': method,
       'business_date': businessDate,
@@ -172,7 +173,7 @@ class MobilePaymentQueue {
       final outstanding = await db
           .customSelect(
             """
-        SELECT id FROM local_mobile_payment_requests WHERE kind=? AND invoice_id=? AND state<>'reflected' LIMIT 1
+        SELECT id FROM local_mobile_payment_requests WHERE kind=? AND invoice_id=? AND state NOT IN ('reflected','archived') LIMIT 1
         """,
             variables: [Variable<String>(kind), Variable<String>(invoiceId)],
           )

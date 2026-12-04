@@ -22,6 +22,7 @@ class MobileSyncPullController extends Controller
         $validated = $request->validate([
             'cursor' => ['nullable', 'string', 'max:1000'],
             'limit' => ['nullable', 'integer', 'min:1', 'max:'.$maxPageSize],
+            'replay_boundary' => ['nullable', 'boolean'],
         ]);
 
         $context = $access->authenticate($request);
@@ -41,6 +42,7 @@ class MobileSyncPullController extends Controller
             $stream,
             $validated['cursor'] ?? null,
             (int) ($validated['limit'] ?? $defaultPageSize),
+            (bool) ($validated['replay_boundary'] ?? false),
         );
 
         return response()->json([

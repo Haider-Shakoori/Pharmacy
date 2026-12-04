@@ -44,6 +44,7 @@ final class MobileInvoicePaymentService
             'party_id' => ['required', 'string', 'max:64'],
             'actor_id' => ['required', 'string', Rule::in([(string) $context->userId])],
             'amount' => ['required', 'numeric', 'decimal:0,4', 'gt:0', 'max:999999999999'],
+            'expected_balance' => ['required', 'numeric', 'decimal:0,4', 'gt:0', 'max:999999999999'],
             'currency' => ['required', 'regex:/^[A-Z]{3}$/'],
             'method' => ['required', Rule::in($supplier ? ['cash', 'bank', 'hawala', 'other'] : ['cash', 'bank', 'mobile'])],
             'stock_location_id' => [$supplier ? 'required' : 'nullable', 'string', 'max:64'],
@@ -76,6 +77,10 @@ final class MobileInvoicePaymentService
             }
             if ($data['currency'] !== $invoice->currency || $data['business_date'] !== $this->closing->businessDate()) {
                 throw ValidationException::withMessages(['business_date' => 'Payment currency or business day has changed; reconcile this request before retrying.']);
+            }
+            $due = $supplier ? $invoice->balance_due : $invoice->due_total;
+            if (! BigDecimal::of($due)->isEqualTo(BigDecimal::of($data['expected_balance']))) {
+                throw ValidationException::withMessages(['expected_balance' => 'Outstanding balance changed; synchronize and review before submitting a new request.']);
             }
             $common = [
                 'amount' => $data['amount'],

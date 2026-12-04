@@ -18,9 +18,11 @@ use App\Models\Supplier;
 use App\Models\SupplierPayment;
 use App\Models\User;
 use App\Services\Access\RbacProvisioner;
+use App\Services\Accounting\ReverseAccountPayment;
 use App\Services\DailyClosing\BusinessDateResolver;
 use App\Services\Inventory\StockMovementService;
 use App\Services\Mobile\MobileGoodsReceiptService;
+use App\Services\Mobile\MobileSyncCursor;
 use App\Services\Subscriptions\TrialProvisioner;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
@@ -696,7 +698,7 @@ class MobileSyncApiTest extends TestCase
             ->assertJsonPath('data.user.email', 'mobile@sync.test')
             ->assertJsonPath('data.device_id', $this->deviceId)
             ->assertJsonPath('data.tenant_id', (string) $this->tenant->id)
-            ->assertJsonPath('data.mobile_capabilities.0', 'invoice_payment_requests_v1')
+            ->assertJsonPath('data.mobile_capabilities.0', 'invoice_payment_requests_v2')
             ->assertJsonPath('data.offline_lease.public_key', config('pharmacy.license.signing_public_key'));
 
         $this->assertStringStartsWith(
@@ -730,10 +732,13 @@ class MobileSyncApiTest extends TestCase
             'payload' => [
                 'idempotency_key' => $key, 'invoice_id' => $references['sale'], 'party_id' => $references['customer'],
                 'actor_id' => $references['actor'], 'business_date' => $references['day'],
-                'currency' => 'AFN', 'amount' => '30.0000', 'method' => 'cash',
+                'currency' => 'AFN', 'amount' => '30.0000', 'expected_balance' => '100.0000', 'method' => 'cash',
             ],
         ];
         $post = fn ($event) => $this->withToken($this->accessToken)->postJson('/api/v1/mobile/sync/push', ['events' => [$event]])->assertOk();
+        $stale = $event;
+        $stale['payload']['expected_balance'] = '90';
+        $post($stale)->assertJsonPath('data.results.0.status', 'rejected')->assertJsonPath('data.results.0.code', 'validation_failed');
         $id = $post($event)->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
         $post($event)->assertJsonPath('data.results.0.server_id', $id);
         $changed = $event;
@@ -749,6 +754,13 @@ class MobileSyncApiTest extends TestCase
         });
         $this->withToken($this->accessToken)->getJson('/api/v1/mobile/sync/pull/customer_settlements')
             ->assertOk()->assertJsonPath('data.data.0.id', $id)->assertJsonPath('data.data.0.customer_id', (string) $references['customer']);
+        $this->tenant->run(function () use ($id, $references): void {
+            app(ReverseAccountPayment::class)->reverse(CustomerSettlement::findOrFail($id), 'Test reversal', (int) $references['actor']);
+            $this->assertSame('100.0000', Sale::findOrFail($references['sale'])->due_total);
+        });
+        $this->withToken($this->accessToken)->getJson('/api/v1/mobile/sync/pull/customer_settlements')
+            ->assertOk()->assertJsonPath('data.data.0.is_reversed', true);
+
     }
 
     public function test_native_supplier_payment_requires_permission_and_records_once_with_exact_invoice_and_location(): void
@@ -772,7 +784,7 @@ class MobileSyncApiTest extends TestCase
             'payload' => [
                 'idempotency_key' => $key, 'invoice_id' => $references['invoice'], 'party_id' => $references['supplier'],
                 'actor_id' => $references['actor'], 'business_date' => $references['day'], 'stock_location_id' => $references['location'],
-                'currency' => 'AFN', 'amount' => '25.0000', 'method' => 'bank',
+                'currency' => 'AFN', 'amount' => '25.0000', 'expected_balance' => '100.0000', 'method' => 'bank',
             ],
         ];
         $post = fn ($event) => $this->withToken($this->accessToken)->postJson('/api/v1/mobile/sync/push', ['events' => [$event]])->assertOk();
@@ -841,5 +853,22 @@ class MobileSyncApiTest extends TestCase
             $this->assertSame(1, StockMovement::where('idempotency_key', $key)->count());
         });
         $this->withToken($this->accessToken)->getJson('/api/v1/mobile/sync/pull/stock_movements')->assertOk()->assertJsonFragment(['source_id' => $id]);
+    }
+
+    public function test_mobile_cursor_replays_boundary_rows_with_lower_ids(): void
+    {
+        $refs = $this->tenant->run(function (): array {
+            $stamp = now()->startOfSecond();
+            $first = Medicine::query()->create(['medicine_code' => 'CURSOR-A', 'brand_name' => 'Boundary A']);
+            $last = Medicine::query()->create(['medicine_code' => 'CURSOR-B', 'brand_name' => 'Boundary B']);
+            $ids = collect([$first->id, $last->id])->sort()->values();
+            Medicine::query()->whereIn('id', $ids)->update(['updated_at' => $stamp]);
+            $model = Medicine::findOrFail($ids[1]);
+            $cursor = app(MobileSyncCursor::class)->encode($model);
+
+            return ['cursor' => $cursor, 'first' => $ids[0]];
+        });
+        $this->withToken($this->accessToken)->getJson('/api/v1/mobile/sync/pull/medicines?'.http_build_query(['cursor' => $refs['cursor'], 'replay_boundary' => 1]))
+            ->assertOk()->assertJsonFragment(['id' => $refs['first']]);
     }
 }

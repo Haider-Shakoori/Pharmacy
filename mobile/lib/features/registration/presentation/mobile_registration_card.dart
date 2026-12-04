@@ -349,16 +349,31 @@ class _MobileRegistrationCardState
   }
 
   List<ServerEndpoint> _candidates(ConnectionProfile profile) {
+    final cloud = profile.cloudEndpoint;
+    final local = profile.localEndpoint;
+    final trustedCloud =
+        cloud != null && RegisteredServerPolicy.trustedOrigin(cloud.uri)
+        ? cloud
+        : null;
+    final trustedLocal =
+        local != null &&
+            RegisteredServerPolicy.trustedOrigin(local.uri) &&
+            (trustedCloud == null ||
+                RegisteredServerPolicy.sameOrigin(local.uri, trustedCloud.uri))
+        ? local
+        : null;
     return switch (profile.mode) {
-      DeploymentMode.local => <ServerEndpoint>[
-        if (profile.localEndpoint != null) profile.localEndpoint!,
-      ],
-      DeploymentMode.cloud => <ServerEndpoint>[
-        if (profile.cloudEndpoint != null) profile.cloudEndpoint!,
-      ],
-      DeploymentMode.automatic => <ServerEndpoint>[
-        if (profile.localEndpoint != null) profile.localEndpoint!,
-        if (profile.cloudEndpoint != null) profile.cloudEndpoint!,
+      DeploymentMode.local => [?trustedLocal],
+      DeploymentMode.cloud => [?trustedCloud],
+      DeploymentMode.automatic => [
+        ?trustedLocal,
+        if (trustedCloud != null &&
+            (trustedLocal == null ||
+                !RegisteredServerPolicy.sameOrigin(
+                  trustedLocal.uri,
+                  trustedCloud.uri,
+                )))
+          trustedCloud,
       ],
     };
   }

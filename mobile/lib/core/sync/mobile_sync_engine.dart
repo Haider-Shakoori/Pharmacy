@@ -90,13 +90,20 @@ class MobileSyncEngine {
         'License signing key changed. Re-register through the trusted pharmacy server.',
       );
     }
-    await OfflineLeaseVerifier().verify(registration);
-    if (registration.leaseExpired || registration.accessExpired) {
+    final claims = await OfflineLeaseVerifier().verify(registration);
+    final now = DateTime.now().toUtc();
+    if (!now.isBefore(claims.expiresAt) ||
+        now.add(const Duration(minutes: 5)).isBefore(claims.issuedAt) ||
+        registration.leaseExpired ||
+        registration.accessExpired) {
       throw const MobileSyncException('The refreshed session is expired.');
     }
     await _assertCurrent(current);
     await registrationRepository.save(registration);
 
+    if (registration.supportsInvoicePayments) {
+      await repository.upgradeLegacyPaymentRequests();
+    }
     int pushed = 0;
     int rejected = 0;
     int pulled = 0;
@@ -124,6 +131,7 @@ class MobileSyncEngine {
           registration: registration,
           events: events,
         );
+        await _assertCurrent(registration);
         final Map<String, SyncPushResult> byKey = <String, SyncPushResult>{};
         final Set<String> requestedKeys = events
             .map((event) => event.idempotencyKey)
@@ -195,6 +203,7 @@ class MobileSyncEngine {
       }
     }
 
+    final incompleteStreams = <String>[];
     for (final String stream in <String>[
       'medicines',
       'inventory',
@@ -262,7 +271,11 @@ class MobileSyncEngine {
       await repository.prepareMetadataBackfill(stream);
       String? cursor = await repository.checkpoint(stream);
       int pageCount = 0;
-      final Set<String> seenCursors = <String>{?cursor};
+      final replayBoundary =
+          cursor != null && !await repository.hasIncompletePage(stream);
+      final Set<String> seenCursors = <String>{
+        if (!replayBoundary && cursor != null) cursor,
+      };
       const int maxPagesPerStream = 50;
 
       while (pageCount < maxPagesPerStream) {
@@ -271,6 +284,7 @@ class MobileSyncEngine {
           registration: registration,
           stream: stream,
           cursor: cursor,
+          replayBoundary: pageCount == 0 && replayBoundary,
         );
 
         if (page.stream != stream) {
@@ -281,7 +295,6 @@ class MobileSyncEngine {
         if (page.hasMore &&
             (page.nextCursor == null ||
                 page.nextCursor!.trim().isEmpty ||
-                page.nextCursor == cursor ||
                 seenCursors.contains(page.nextCursor))) {
           throw MobileSyncException(
             'Synchronization returned an invalid continuation cursor for '
@@ -300,14 +313,16 @@ class MobileSyncEngine {
           break;
         }
         if (pageCount == maxPagesPerStream) {
-          throw MobileSyncException(
-            'Synchronization is incomplete for $stream after '
-            '$maxPagesPerStream pages. Run Sync Now again to continue.',
-          );
+          incompleteStreams.add(stream);
         }
       }
     }
 
+    if (incompleteStreams.isNotEmpty) {
+      throw MobileSyncException(
+        "Synchronization incomplete for: ${incompleteStreams.join(", ")}. Run Sync Now again to continue.",
+      );
+    }
     return SyncRunResult(
       pushed: pushed,
       rejected: rejected,

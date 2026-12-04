@@ -76,7 +76,7 @@ class MobileRegistration {
       supportsInvoicePayments:
           data['mobile_capabilities'] is List &&
           (data['mobile_capabilities'] as List).contains(
-            'invoice_payment_requests_v1',
+            'invoice_payment_requests_v2',
           ),
     );
   }
@@ -239,7 +239,7 @@ class MobileRegistration {
       supportsInvoicePayments:
           data['mobile_capabilities'] is List &&
           (data['mobile_capabilities'] as List).contains(
-            'invoice_payment_requests_v1',
+            'invoice_payment_requests_v2',
           ),
     );
   }

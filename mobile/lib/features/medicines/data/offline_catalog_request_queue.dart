@@ -19,7 +19,7 @@ class OfflineCatalogRequestQueue {
   Future<List<CatalogRequestView>> requests() async {
     final rows = await db
         .customSelect(
-          "SELECT brand,code,state,error FROM local_mobile_catalog_requests WHERE state<>'reflected' ORDER BY created_at DESC LIMIT 50",
+          "SELECT brand,code,state,error FROM local_mobile_catalog_requests WHERE state NOT IN ('reflected','archived') ORDER BY created_at DESC LIMIT 50",
         )
         .get();
     return rows
@@ -77,7 +77,7 @@ class OfflineCatalogRequestQueue {
       final pending = await db
           .customSelect(
             """
-        SELECT id FROM local_mobile_catalog_requests WHERE state<>'reflected' AND
+        SELECT id FROM local_mobile_catalog_requests WHERE state NOT IN ('reflected','archived') AND
         (LOWER(TRIM(brand))=LOWER(?) OR code=? OR (? IS NOT NULL AND barcode=?)) LIMIT 1
         """,
             variables: [

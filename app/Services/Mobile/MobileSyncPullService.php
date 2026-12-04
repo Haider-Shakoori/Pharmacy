@@ -36,8 +36,13 @@ class MobileSyncPullService
         string $stream,
         ?string $cursor,
         int $limit,
+        bool $replayBoundary = false,
     ): array {
         $decoded = $this->cursors->decode($cursor);
+        if ($replayBoundary && $cursor !== null) {
+            $decoded['updated_at'] = $decoded['updated_at']->subSeconds(2);
+            $decoded['id'] = '';
+        }
         $maxPageSize = (int) config('pharmacy.performance.sync_max_page_size', 250);
         $limit = max(1, min($limit, $maxPageSize));
 
@@ -157,9 +162,10 @@ class MobileSyncPullService
                         'held_at', 'completed_at', 'created_at', 'updated_at',
                     ]),
                 'customer_settlements' => CustomerSettlement::query()
-                    ->with('sale:id,customer_id')
+                    ->with(['sale:id,customer_id','paymentJournal:id,source_id,source_type,source_event,status'])
                     ->select(['id','sale_id','method','amount','currency','business_date','paid_at','created_at','updated_at']),
                 'supplier_payments' => SupplierPayment::query()
+                    ->with('paymentJournal:id,source_id,source_type,source_event,status')
                     ->select([
                         'id', 'purchase_invoice_id', 'supplier_id', 'payment_number', 'amount',
                         'currency', 'stock_location_id', 'method', 'reference', 'paid_at',
@@ -533,6 +539,7 @@ class MobileSyncPullService
                     'method' => $row->method,
                     'paid_at' => $row->paid_at->toISOString(),
                     'is_deleted' => false,
+                    'is_reversed' => $row->paymentJournal?->status === 'reversed',
                     'server_updated_at' => $row->updated_at->toISOString(),
                 ],
                 'supplier_payments' => [
@@ -550,6 +557,7 @@ class MobileSyncPullService
                     'created_by' => $row->created_by,
                     'notes' => $row->notes,
                     'is_deleted' => false,
+                    'is_reversed' => $row->paymentJournal?->status === 'reversed',
                     'server_created_at' => $row->created_at->toISOString(),
                     'server_updated_at' => $row->updated_at->toISOString(),
                 ],

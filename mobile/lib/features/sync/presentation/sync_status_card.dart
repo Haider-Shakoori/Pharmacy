@@ -12,6 +12,7 @@ import 'package:businessos_pharmacy/core/sync/mobile_sync_engine.dart';
 import 'package:businessos_pharmacy/core/sync/mobile_sync_repository.dart';
 import 'package:businessos_pharmacy/core/sync/mobile_sync_transport.dart';
 import 'package:businessos_pharmacy/core/sync/sync_models.dart';
+import 'package:businessos_pharmacy/features/medicines/presentation/medicine_ui_strings.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
@@ -25,6 +26,7 @@ class SyncStatusCard extends ConsumerStatefulWidget {
 
 class _SyncStatusCardState extends ConsumerState<SyncStatusCard> {
   SyncStatusSnapshot? _status;
+  List<RejectedMobileRequest> _rejected = [];
   bool _loading = true;
   bool _syncing = false;
   String? _message;
@@ -41,8 +43,12 @@ class _SyncStatusCardState extends ConsumerState<SyncStatusCard> {
       final PharmacyDatabase database = await ref.read(
         pharmacyDatabaseProvider.future,
       );
-      final SyncStatusSnapshot status = await MobileSyncRepository(database)
-          .status();
+      final repo = MobileSyncRepository(database);
+      final status = await repo.status();
+      final user = await ref.read(mobileRegistrationRepositoryProvider).load();
+      final rejected = user == null
+          ? <RejectedMobileRequest>[]
+          : await repo.rejectedRequests(user.userId);
 
       if (!mounted) {
         return;
@@ -50,6 +56,7 @@ class _SyncStatusCardState extends ConsumerState<SyncStatusCard> {
 
       setState(() {
         _status = status;
+        _rejected = rejected;
         _loading = false;
       });
     } on Object catch (error) {
@@ -136,6 +143,73 @@ class _SyncStatusCardState extends ConsumerState<SyncStatusCard> {
       });
     } finally {
       client.close();
+      if (mounted) {
+        ref.invalidate(mobileRegistrationProvider);
+        await _load();
+      }
+    }
+  }
+
+  Future<void> _archive(
+    RejectedMobileRequest request,
+    MobileRegistration user,
+  ) async {
+    if (_syncing || MobileSyncEngine.isRunning) return;
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          medicineText(
+            ctx,
+            'Archive rejected request',
+            'بایگانی درخواست ردشده',
+            'رد شوې غوښتنه زېرمه کړئ',
+          ),
+        ),
+        content: Text(
+          medicineText(
+            ctx,
+            'Confirm only after checking on the pharmacy server that this request was not posted. The original request is retained for audit. No money or stock will be changed.',
+            'فقط پس از بررسی در سرور که درخواست ثبت نشده، تایید کنید. درخواست اصلی محفوظ می‌ماند. پول و موجودی تغییر نمی‌کند.',
+            'یوازې له سرور کتنې وروسته تایید کړئ چې غوښتنه نه ده ثبت شوې. اصلي غوښتنه ساتل کېږي. پیسې او زېرمه نه بدلېږي.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(MaterialLocalizations.of(ctx).cancelButtonLabel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(
+              medicineText(
+                ctx,
+                'Verified — archive',
+                'بررسی شد — بایگانی',
+                'تایید شو — زېرمه',
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (approved != true || !mounted || MobileSyncEngine.isRunning) return;
+    try {
+      final current = await ref
+          .read(mobileRegistrationRepositoryProvider)
+          .load();
+      if (current == null ||
+          current.tenantId != user.tenantId ||
+          current.userId != user.userId ||
+          current.activationId != user.activationId) {
+        throw StateError('Registration changed.');
+      }
+      final db = await ref.read(pharmacyDatabaseProvider.future);
+      await MobileSyncRepository(db)
+          .archiveRejectedRequest(request.key, user.userId);
+      if (mounted) await _load();
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
     }
   }
 
@@ -203,6 +277,24 @@ class _SyncStatusCardState extends ConsumerState<SyncStatusCard> {
                     ),
                   ),
                 ],
+                for (final request in _rejected)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(request.eventType),
+                    subtitle: Text(request.error ?? request.key),
+                    trailing: IconButton(
+                      tooltip: medicineText(
+                        context,
+                        "Archive rejected request",
+                        "بایگانی درخواست ردشده",
+                        "رد شوې غوښتنه زېرمه کړئ",
+                      ),
+                      onPressed: _syncing
+                          ? null
+                          : () => _archive(request, value),
+                      icon: const Icon(Icons.archive_outlined),
+                    ),
+                  ),
                 const SizedBox(height: 16),
                 FilledButton.icon(
                   onPressed: _syncing ? null : _syncNow,

@@ -10,6 +10,30 @@ class MobileSyncRepository {
 
   final PharmacyDatabase _database;
 
+  Future<void> upgradeLegacyPaymentRequests() async {
+    await _database.transaction(() async {
+      final rows = await _database.customSelect("""
+        SELECT o.idempotency_key,o.payload_json,r.amount,r.expected_due
+        FROM sync_outbox_entries o JOIN local_mobile_payment_requests r ON r.id=o.idempotency_key
+        WHERE o.event_type IN ('mobile.customer.payment','mobile.supplier.payment') AND o.status IN ('pending','retry','sending')
+        """).get();
+      for (final row in rows) {
+        final payload = jsonDecode(
+          row.read<String>('payload_json'),
+        ) as Map<String, dynamic>;
+        if (payload.containsKey('expected_balance')) continue;
+        payload['expected_balance'] =
+            (FixedDecimal.parse(row.read<String>('amount')) +
+                    FixedDecimal.parse(row.read<String>('expected_due')))
+                .toString();
+        await _database.customStatement(
+          'UPDATE sync_outbox_entries SET payload_json=? WHERE idempotency_key=?',
+          [jsonEncode(payload), row.read<String>('idempotency_key')],
+        );
+      }
+    });
+  }
+
   Future<List<SyncOutboxEvent>> pendingOutbox({
     int limit = 25,
     bool allowMobilePayments = true,
@@ -330,7 +354,15 @@ class MobileSyncRepository {
 
   /// One-time, resumable local replay of affected streams. No rows deleted.
   Future<void> prepareMetadataBackfill(String stream) async {
-    if (!['medicines', 'customers', 'sales'].contains(stream)) return;
+    if (![
+      'medicines',
+      'customers',
+      'sales',
+      'customer_settlements',
+      'supplier_payments',
+    ].contains(stream)) {
+      return;
+    }
     final key = 'mobile.v2.metadata_replay:$stream';
     await _database.transaction(() async {
       final marker = await _database
@@ -359,6 +391,16 @@ class MobileSyncRepository {
         );
       }
     });
+  }
+
+  Future<bool> hasIncompletePage(String stream) async {
+    final row = await _database
+        .customSelect(
+          'SELECT value FROM app_metadata WHERE key=?',
+          variables: [Variable<String>('sync.incomplete:$stream')],
+        )
+        .getSingleOrNull();
+    return row?.read<String>('value') == '1';
   }
 
   Future<String?> checkpoint(String stream) async {
@@ -489,6 +531,14 @@ class MobileSyncRepository {
         );
       }
 
+      await _database.customStatement(
+        "INSERT INTO app_metadata(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
+        [
+          'sync.incomplete:${page.stream}',
+          page.hasMore ? '1' : '0',
+          _seconds(DateTime.now()),
+        ],
+      );
       final int now = _seconds(DateTime.now());
       if (!page.hasMore) {
         await _database.customStatement(
@@ -505,6 +555,68 @@ class MobileSyncRepository {
           last_synced_at = excluded.last_synced_at
         ''',
         <Object?>[page.stream, page.nextCursor, now],
+      );
+    });
+  }
+
+  /// Only definitively rejected new mobile requests may be archived.
+  /// Retain the original payload and error for audit, never re-key or post it.
+  Future<List<RejectedMobileRequest>> rejectedRequests(String actorId) async {
+    final rows = await _database
+        .customSelect(
+          """
+      SELECT o.idempotency_key,o.event_type,o.last_error
+      FROM sync_outbox_entries o
+      JOIN (
+        SELECT id,actor_id,state FROM local_mobile_payment_requests
+        UNION ALL SELECT id,actor_id,state FROM local_mobile_catalog_requests
+        UNION ALL SELECT id,actor_id,state FROM local_mobile_writeoffs
+      ) r ON r.id=o.idempotency_key
+      WHERE o.status='rejected' AND r.state='rejected' AND r.actor_id=?
+      ORDER BY o.created_at,o.idempotency_key
+      """,
+          variables: [Variable<String>(actorId)],
+        )
+        .get();
+    return rows
+        .map(
+          (r) => RejectedMobileRequest(
+            r.read<String>('idempotency_key'),
+            r.read<String>('event_type'),
+            r.readNullable<String>('last_error'),
+          ),
+        )
+        .toList();
+  }
+
+  Future<void> archiveRejectedRequest(String key, String actorId) async {
+    await _database.transaction(() async {
+      final row = await _database
+          .customSelect(
+            "SELECT event_type FROM sync_outbox_entries WHERE idempotency_key=? AND status='rejected'",
+            variables: [Variable<String>(key)],
+          )
+          .getSingleOrNull();
+      final table = switch (row?.read<String>('event_type')) {
+        'mobile.customer.payment' ||
+        'mobile.supplier.payment' => 'local_mobile_payment_requests',
+        'mobile.medicine.create' => 'local_mobile_catalog_requests',
+        'mobile.inventory.write_off' => 'local_mobile_writeoffs',
+        _ => throw StateError('Only rejected mobile requests may be archived.'),
+      };
+      await _database.customStatement(
+        "UPDATE $table SET state='archived' WHERE id=? AND actor_id=? AND state='rejected'",
+        [key, actorId],
+      );
+      final changed = await _database
+          .customSelect('SELECT changes() AS affected')
+          .getSingle();
+      if (changed.read<int>('affected') != 1) {
+        throw StateError('Request ownership or state changed.');
+      }
+      await _database.customStatement(
+        "UPDATE sync_outbox_entries SET status='archived',updated_at=? WHERE idempotency_key=? AND status='rejected'",
+        [_seconds(DateTime.now()), key],
       );
     });
   }
@@ -1003,7 +1115,7 @@ class MobileSyncRepository {
           currency,
           _requiredSnapshotId(item, 'method'),
           _optionalSnapshotTimestamp(item, 'paid_at') ?? '',
-          deleted,
+          (_snapshotBool(item, 'is_reversed') ? 1 : deleted),
           stamp,
         ],
       );
@@ -1026,7 +1138,7 @@ class MobileSyncRepository {
           currency,
           _requiredSnapshotId(item, 'method'),
           _optionalSnapshotTimestamp(item, 'paid_at') ?? '',
-          deleted,
+          (_snapshotBool(item, 'is_reversed') ? 1 : deleted),
           stamp,
         ],
       );
@@ -1049,7 +1161,7 @@ class MobileSyncRepository {
           : 'local_finance_customer_payments';
       final row = await _database
           .customSelect(
-            "SELECT i.due FROM $invoiceTable i JOIN $paymentTable p ON p.invoice_id=i.id WHERE i.id=? AND p.id=? AND i.is_deleted=0 AND p.is_deleted=0",
+            "SELECT i.due,p.is_deleted AS payment_reversed FROM $invoiceTable i JOIN $paymentTable p ON p.invoice_id=i.id WHERE i.id=? AND p.id=? AND i.is_deleted=0",
             variables: [
               Variable<String>(request.read<String>('invoice_id')),
               Variable<String>(request.read<String>('server_id')),
@@ -1057,10 +1169,11 @@ class MobileSyncRepository {
           )
           .getSingleOrNull();
       if (row != null &&
-          FixedDecimal.parse(row.read<String>('due')).compareTo(
-                FixedDecimal.parse(request.read<String>('expected_due')),
-              ) <=
-              0) {
+          (row.read<int>('payment_reversed') == 1 ||
+              FixedDecimal.parse(row.read<String>('due')).compareTo(
+                    FixedDecimal.parse(request.read<String>('expected_due')),
+                  ) <=
+                  0)) {
         await _database.customStatement(
           "UPDATE local_mobile_payment_requests SET state='reflected' WHERE id=? AND state='accepted'",
           [request.read<String>('id')],
@@ -1208,3 +1321,9 @@ class MobileSyncRepository {
 
 bool _isMobilePayment(String type) =>
     type == 'mobile.customer.payment' || type == 'mobile.supplier.payment';
+
+class RejectedMobileRequest {
+  const RejectedMobileRequest(this.key, this.eventType, this.error);
+  final String key, eventType;
+  final String? error;
+}

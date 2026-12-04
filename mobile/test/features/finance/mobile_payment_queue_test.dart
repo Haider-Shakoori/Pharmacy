@@ -197,4 +197,53 @@ void main() {
       isTrue,
     );
   });
+  test('rejected requests can be archived by owner without deleting audit history', () async {
+    final key = await enqueue();
+    final events = await sync.pendingOutbox();
+    expect(events.single.payload['expected_balance'], '100.0000');
+    await sync.markSending(events);
+    await sync.reject(
+      events.single,
+      SyncPushResult(
+        idempotencyKey: key,
+        status: 'rejected',
+        message: 'Changed balance',
+      ),
+    );
+    expect(await sync.rejectedRequests('other'), isEmpty);
+    await expectLater(
+      sync.archiveRejectedRequest(key, 'other'),
+      throwsStateError,
+    );
+    expect((await sync.rejectedRequests('1')).single.key, key);
+    await sync.archiveRejectedRequest(key, '1');
+    expect(await queue.requests(supplier: false, partyId: 'customer'), isEmpty);
+    expect((await sync.status()).rejected, 0);
+    expect(
+      (await db
+              .customSelect(
+                "SELECT status FROM sync_outbox_entries WHERE idempotency_key='$key'",
+              )
+              .getSingle())
+          .read<String>('status'),
+      'archived',
+    );
+    await enqueue();
+    expect(await sync.pendingOutbox(), hasLength(1));
+  });
+
+  test(
+    'legacy pending payment reconstructs the reviewed balance without rekeying',
+    () async {
+      final key = await enqueue();
+      await db.customStatement(
+        r"UPDATE sync_outbox_entries SET payload_json=json_remove(payload_json,'$.expected_balance') WHERE idempotency_key=?",
+        [key],
+      );
+      await sync.upgradeLegacyPaymentRequests();
+      final event = (await sync.pendingOutbox()).single;
+      expect(event.idempotencyKey, key);
+      expect(event.payload['expected_balance'], '100.0000');
+    },
+  );
 }

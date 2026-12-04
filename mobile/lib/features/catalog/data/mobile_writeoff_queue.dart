@@ -24,7 +24,7 @@ class MobileWriteOffQueue {
     final rows = await db.customSelect("""
       SELECT COALESCE(b.batch_number,r.batch_id) AS batch,r.quantity,r.state,r.error
       FROM local_mobile_writeoffs r LEFT JOIN local_inventory_batches b ON b.id=r.batch_id
-      WHERE r.state<>'reflected' ORDER BY r.created_at DESC LIMIT 100
+      WHERE r.state NOT IN ('reflected','archived') ORDER BY r.created_at DESC LIMIT 100
       """).get();
     return rows
         .map(
@@ -111,7 +111,7 @@ class MobileWriteOffQueue {
       }
       final existing = await db
           .customSelect(
-            "SELECT id FROM local_mobile_writeoffs WHERE batch_id=? AND state<>'reflected' LIMIT 1",
+            "SELECT id FROM local_mobile_writeoffs WHERE batch_id=? AND state NOT IN ('reflected','archived') LIMIT 1",
             variables: [Variable<String>(batchId)],
           )
           .getSingleOrNull();
