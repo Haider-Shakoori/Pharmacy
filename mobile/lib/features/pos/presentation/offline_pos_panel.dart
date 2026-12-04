@@ -21,7 +21,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 class OfflinePosPanel extends ConsumerWidget {
-  const OfflinePosPanel({super.key});
+  const OfflinePosPanel({this.openScannerOnEntry = false, super.key});
+
+  final bool openScannerOnEntry;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -61,6 +63,7 @@ class OfflinePosPanel extends ConsumerWidget {
               Text(error.toString()),
           data: (PharmacyDatabase pharmacyDatabase) => _OfflinePosBody(
             database: pharmacyDatabase,
+            openScannerOnEntry: openScannerOnEntry,
             registration: mobileRegistration,
             registrationRepository: ref.read(
               mobileRegistrationRepositoryProvider,
@@ -75,11 +78,13 @@ class OfflinePosPanel extends ConsumerWidget {
 class _OfflinePosBody extends StatefulWidget {
   const _OfflinePosBody({
     required this.database,
+    required this.openScannerOnEntry,
     required this.registration,
     required this.registrationRepository,
   });
 
   final PharmacyDatabase database;
+  final bool openScannerOnEntry;
   final MobileRegistration registration;
   final MobileRegistrationRepository registrationRepository;
 
@@ -101,6 +106,7 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
   String? _locationId;
   String _paymentMethod = 'cash';
   bool _loading = true;
+  bool _entryScannerOpened = false;
   bool _checkingOut = false;
   String? _error;
 
@@ -161,6 +167,12 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
 
       if (selected != null) {
         await _search();
+        if (mounted && widget.openScannerOnEntry && !_entryScannerOpened) {
+          _entryScannerOpened = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _scanBarcode();
+          });
+        }
       }
     } on Object catch (error) {
       if (!mounted) {

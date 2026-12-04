@@ -44,6 +44,7 @@ class AppShell extends ConsumerStatefulWidget {
 
 class _AppShellState extends ConsumerState<AppShell> {
   int _selectedIndex = 0;
+  bool _scanFromHome = false;
   String? _moreSection;
   ReviewedMedicineScan? _reviewedScan;
   Future<List<String>>? _duplicateLookup;
@@ -147,11 +148,12 @@ class _AppShellState extends ConsumerState<AppShell> {
               HomeDashboard(
                 onNavigate: (int index, String? section) => setState(() {
                   _selectedIndex = index;
-                  if (section != null) _moreSection = section;
+                  _scanFromHome = index == 1 && section == 'Scan';
+                  if (index == 4) _moreSection = section;
                 }),
               )
             else if (_selectedIndex == 1)
-              const OfflinePosPanel()
+              OfflinePosPanel(openScannerOnEntry: _scanFromHome)
             else if (_selectedIndex == 2)
               const StockWorkspace()
             else if (_selectedIndex == 3)
@@ -528,6 +530,7 @@ class _AppShellState extends ConsumerState<AppShell> {
         onDestinationSelected: (int index) {
           setState(() {
             _selectedIndex = index;
+            _scanFromHome = false;
           });
         },
         destinations: destinations
