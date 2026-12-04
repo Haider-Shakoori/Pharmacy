@@ -114,6 +114,7 @@ class MobileSyncEngine {
         allowMobilePayments: registration.supportsInvoicePayments,
         allowCatalogRequests: registration.supportsCatalogRequests,
         allowWriteOffs: registration.supportsInventoryWriteOff,
+        allowCreditSales: registration.supportsCreditSales,
       );
       if (events.isEmpty) break;
       final Set<String> eventKeys = events

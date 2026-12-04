@@ -669,6 +669,9 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
             cart: _cart,
             customer: _customer,
             database: widget.database,
+            allowCredit:
+                widget.registration.supportsCreditSales &&
+                widget.registration.allowCreditSales,
           ),
         ),
       );
@@ -703,11 +706,19 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
     });
     OfflinePosCheckoutResult result;
     try {
+      final current = await widget.registrationRepository.load();
+      if (current == null ||
+          current.tenantId != widget.registration.tenantId ||
+          current.userId != widget.registration.userId ||
+          current.activationId != widget.registration.activationId) {
+        throw const OfflinePosException("Registration changed. Reopen POS.");
+      }
       result = await _checkout.checkout(
         OfflinePosCheckoutRequest(
           stockLocationId: location,
           cashierUserId: widget.registration.userId,
-          permissions: widget.registration.permissions.toSet(),
+          permissions: current.permissions.toSet(),
+          allowCredit: current.supportsCreditSales && current.allowCreditSales,
           customerId: _customer?.id,
           lines: _lines,
           payments: choice.plan!.payments,
@@ -769,6 +780,8 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
         '${line.medicineName} × ${line.quantity.compact} · AFN ${line.lineTotal.compact}',
       '${s.receiptTotal}: AFN ${receipt.total.compact}',
       '${s.receiptPaid}: AFN ${receipt.tenderedAmount.compact}',
+      if (receipt.creditAmount.isPositive)
+        '${_posText(context, "Credit", "قرض", "پور")}: AFN ${receipt.creditAmount.compact}',
       '${s.receiptChange}: AFN ${receipt.changeAmount.compact}',
     ].join('\n');
     final url = Uri.https('wa.me', '/', {'text': text});
@@ -1185,10 +1198,12 @@ class _CheckoutPage extends StatefulWidget {
     required this.cart,
     required this.customer,
     required this.database,
+    required this.allowCredit,
   });
   final List<_CartEntry> cart;
   final CustomerSnapshot? customer;
   final PharmacyDatabase database;
+  final bool allowCredit;
   @override
   State<_CheckoutPage> createState() => _CheckoutPageState();
 }
@@ -1229,7 +1244,11 @@ class _CheckoutPageState extends State<_CheckoutPage> {
 
   PosPaymentPlan? get plan {
     try {
-      if (!validCart) return null;
+      if (!validCart ||
+          (tender == PosTender.credit &&
+              (!widget.allowCredit || selectedCustomer == null))) {
+        return null;
+      }
       return PosPaymentPlan.calculate(
         tender: tender,
         total: total,
@@ -1457,17 +1476,20 @@ class _CheckoutPageState extends State<_CheckoutPage> {
                           label: Text(
                             _posText(context, 'Credit', 'قرض', 'پور'),
                           ),
-                          selected: false,
-                          onSelected: null,
+                          selected: tender == PosTender.credit,
+                          onSelected:
+                              widget.allowCredit && selectedCustomer != null
+                              ? (_) => _select(PosTender.credit)
+                              : null,
                         ),
                       ],
                     ),
                     Text(
                       _posText(
                         context,
-                        'Credit needs synced customer limits and pharmacy policy. Bank/card and mobile amounts must already be received.',
-                        'قرض نیاز به همگام‌سازی سقف اعتبار و تنظیمات دارد. پرداخت بانکی/کارت و موبایل باید قبلاً دریافت شده باشد.',
-                        'پور د اعتبار حد او پالیسۍ همغږي غواړي. بانکي/کارت او موبایل پیسې باید ترلاسه شوې وي.',
+                        'Credit requires a selected customer, synchronized limits and enabled pharmacy policy. Offline credit remains subject to server approval. Bank/card and mobile amounts must already be received.',
+                        'قرض نیاز به انتخاب مشتری، سقف اعتبار همگام‌شده و تنظیمات مجاز دارد. قرض آفلاین مشروط به تایید سرور است. پرداخت بانکی/کارت و موبایل باید قبلاً دریافت شده باشد.',
+                        'پور ټاکل شوي پېرودونکي، همغږي شوي اعتبار حد او فعاله پالیسۍ ته اړتیا لري. افلاین پور د سرور تایید ته اړتیا لري. بانکي او موبایلي پیسې باید ترلاسه شوې وي.',
                       ),
                       style: Theme.of(context).textTheme.bodySmall,
                     ),

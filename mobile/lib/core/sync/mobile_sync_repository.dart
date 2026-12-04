@@ -39,6 +39,7 @@ class MobileSyncRepository {
     bool allowMobilePayments = true,
     bool allowCatalogRequests = true,
     bool allowWriteOffs = true,
+    bool allowCreditSales = true,
   }) async {
     if (limit < 1 || limit > 25) {
       // Laravel's mobile sync push endpoint accepts at most 25 events.
@@ -66,6 +67,7 @@ class MobileSyncRepository {
         AND (? = 1 OR event_type NOT IN ('mobile.customer.payment','mobile.supplier.payment'))
         AND (? = 1 OR event_type <> 'mobile.medicine.create')
         AND (? = 1 OR event_type <> 'mobile.inventory.write_off')
+        AND (? = 1 OR NOT (event_type='sale.completed' AND COALESCE(json_extract(payload_json,'\$.mobile_credit_v1'),0)=1))
       ORDER BY created_at, idempotency_key
       LIMIT ?
       ''',
@@ -74,6 +76,7 @@ class MobileSyncRepository {
               Variable<int>(allowMobilePayments ? 1 : 0),
               Variable<int>(allowCatalogRequests ? 1 : 0),
               Variable<int>(allowWriteOffs ? 1 : 0),
+              Variable<int>(allowCreditSales ? 1 : 0),
               Variable<int>(limit),
             ],
           )

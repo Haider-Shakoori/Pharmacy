@@ -1,0 +1,173 @@
+import 'dart:async';
+
+import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
+import 'package:businessos_pharmacy/core/config/app_environment.dart';
+import 'package:businessos_pharmacy/core/database/database_providers.dart';
+import 'package:businessos_pharmacy/core/network/connection_profile_repository.dart';
+import 'package:businessos_pharmacy/core/network/connection_route_resolver.dart';
+import 'package:businessos_pharmacy/core/network/connectivity_monitor.dart';
+import 'package:businessos_pharmacy/core/network/deployment_mode.dart';
+import 'package:businessos_pharmacy/core/network/server_reachability.dart';
+import 'package:businessos_pharmacy/core/storage/secure_store.dart';
+import 'package:businessos_pharmacy/core/sync/mobile_sync_engine.dart';
+import 'package:businessos_pharmacy/core/sync/mobile_sync_repository.dart';
+import 'package:businessos_pharmacy/core/sync/mobile_sync_transport.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
+
+/// Foreground only. Never starts a second sync, never posts with no enrolled
+/// pharmacy, never schedules work while the app is suspended.
+class ForegroundSync extends ConsumerStatefulWidget {
+  const ForegroundSync({required this.child, super.key});
+  final Widget child;
+  @override
+  ConsumerState<ForegroundSync> createState() => _ForegroundSyncState();
+}
+
+class _ForegroundSyncState extends ConsumerState<ForegroundSync>
+    with WidgetsBindingObserver {
+  Timer? _timer;
+  StreamSubscription<NetworkLinkState>? _network;
+  bool _active = true, _busy = false;
+  NetworkLinkState _link = NetworkLinkState.unknown;
+  DateTime? _lastAttempt;
+  DateTime? _lastSuccess;
+  String? _lastActivation;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _active =
+        WidgetsBinding.instance.lifecycleState == null ||
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    _network = ref
+        .read(connectivityMonitorProvider)
+        .watch()
+        .listen(
+          (state) {
+            final changed = _link != state;
+            _link = state;
+            if (changed && state == NetworkLinkState.connected) {
+              _lastAttempt = null;
+              _lastSuccess = null;
+              unawaited(_attempt());
+            }
+          },
+          onError: (Object _) {
+            _link = NetworkLinkState.unknown;
+          },
+        );
+    _timer = Timer.periodic(
+      const Duration(minutes: 1),
+      (_) => unawaited(_attempt()),
+    );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _active = state == AppLifecycleState.resumed;
+    if (_active) {
+      _lastAttempt = null;
+      _lastSuccess = null;
+      unawaited(_attempt());
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _timer?.cancel();
+    unawaited(_network?.cancel());
+    super.dispose();
+  }
+
+  Future<void> _attempt() async {
+    if (!mounted ||
+        !_active ||
+        _busy ||
+        _link != NetworkLinkState.connected ||
+        MobileSyncEngine.isRunning) {
+      return;
+    }
+    final now = DateTime.now();
+    if (_lastAttempt != null &&
+        now.difference(_lastAttempt!) < const Duration(seconds: 30)) {
+      return;
+    }
+    final enrolled = ref.read(mobileRegistrationProvider).asData?.value;
+    if (enrolled == null || enrolled.cloudBaseUrl == null) return;
+    _busy = true;
+    _lastAttempt = now;
+    final client = http.Client();
+    var started = false;
+    try {
+      final registrationRepo = ref.read(mobileRegistrationRepositoryProvider);
+      final profileRepo = ConnectionProfileRepository(
+        ref.read(secureStoreProvider),
+        defaultCloudUri: AppEnvironment.current.apiBaseUri,
+      );
+      final profile = await profileRepo.load();
+      if (!mounted ||
+          !_active ||
+          profile.mode != DeploymentMode.automatic ||
+          MobileSyncEngine.isRunning) {
+        return;
+      }
+      final db = await ref.read(pharmacyDatabaseProvider.future);
+      if (!mounted || !_active || MobileSyncEngine.isRunning) return;
+      final local = MobileSyncRepository(db);
+      final status = await local.status();
+      if (_lastActivation == enrolled.activationId &&
+          status.pending == 0 &&
+          _lastSuccess != null &&
+          now.difference(_lastSuccess!) < const Duration(minutes: 5)) {
+        return;
+      }
+      final current = await registrationRepo.load();
+      if (current == null ||
+          current.tenantId != enrolled.tenantId ||
+          current.userId != enrolled.userId ||
+          current.activationId != enrolled.activationId) {
+        return;
+      }
+      if (!mounted || !_active || MobileSyncEngine.isRunning) return;
+      started = true;
+      await MobileSyncEngine(
+        registrationRepository: registrationRepo,
+        profileRepository: profileRepo,
+        routeResolver: ConnectionRouteResolver(
+          (endpoint) async =>
+              await ServerReachabilityProbe(client, endpoint.uri).check() ==
+              ServerReachability.reachable,
+        ),
+        transport: HttpMobileSyncTransport(client),
+        repository: local,
+      ).syncNow();
+      _lastSuccess = DateTime.now();
+      _lastActivation = enrolled.activationId;
+    } catch (_) {
+      // Network and server errors retain the outbox; manual Sync still shows
+      // details. The next foreground attempt retries with the original keys.
+    } finally {
+      client.close();
+      _busy = false;
+      if (mounted && started) ref.invalidate(mobileRegistrationProvider);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen(mobileRegistrationProvider, (previous, next) {
+      if (previous?.asData?.value?.activationId !=
+              next.asData?.value?.activationId &&
+          next.asData?.value != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) unawaited(_attempt());
+        });
+      }
+    });
+    return widget.child;
+  }
+}

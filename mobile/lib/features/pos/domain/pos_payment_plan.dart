@@ -3,7 +3,7 @@ import 'package:businessos_pharmacy/features/pos/domain/offline_pos_models.dart'
 
 /// Existing wire methods only. Bank means externally confirmed bank/card
 /// payment, not an integrated card terminal authorization.
-enum PosTender { cash, bank, mobile, split }
+enum PosTender { cash, bank, mobile, split, credit }
 
 class PosPaymentPlan {
   const PosPaymentPlan(this.payments, this.change);
@@ -19,6 +19,11 @@ class PosPaymentPlan {
   }) {
     if (!total.isPositive) {
       throw const FormatException('Positive total required.');
+    }
+    if (tender == PosTender.credit) {
+      return PosPaymentPlan([
+        OfflinePosPaymentInput(method: 'credit', amount: total.toString()),
+      ], FixedDecimal.zero);
     }
     final inputs = <(String, String)>[
       if (tender == PosTender.cash || tender == PosTender.split) ('cash', cash),

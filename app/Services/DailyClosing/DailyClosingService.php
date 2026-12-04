@@ -132,89 +132,96 @@ class DailyClosingService
 
     public function openShift(User $user, StockLocation $location, string $openingCash): CashierShift
     {
-        $date = $this->businessDate();
+        return DB::transaction(function () use ($user, $location, $openingCash): CashierShift {
+            User::query()->lockForUpdate()->findOrFail($user->id);
+            $date = $this->businessDate();
 
-        if (CashierShift::query()->where('user_id', $user->id)->where('status', 'open')->exists()) {
-            throw ValidationException::withMessages(['shift' => 'You already have an open cashier shift.']);
-        }
+            if (CashierShift::query()->where('user_id', $user->id)->where('status', 'open')->exists()) {
+                throw ValidationException::withMessages(['shift' => 'You already have an open cashier shift.']);
+            }
 
-        if ($this->salesBlocked($location, $date)) {
-            throw ValidationException::withMessages(['shift' => 'This business day is already finalized.']);
-        }
+            if ($this->salesBlocked($location, $date)) {
+                throw ValidationException::withMessages(['shift' => 'This business day is already finalized.']);
+            }
 
-        return CashierShift::query()->create([
-            'stock_location_id' => $location->id,
-            'user_id' => $user->id,
-            'business_date' => $date,
-            'status' => 'open',
-            'opening_cash' => $this->decimal(BigDecimal::of($openingCash)),
-            'opened_at' => now(),
-        ]);
+            return CashierShift::query()->create([
+                'stock_location_id' => $location->id,
+                'user_id' => $user->id,
+                'business_date' => $date,
+                'status' => 'open',
+                'opening_cash' => $this->decimal(BigDecimal::of($openingCash)),
+                'opened_at' => now(),
+            ]);
+        });
     }
 
     public function closeShift(CashierShift $shift, User $user, string $countedCash, ?string $notes = null): CashierShift
     {
-        if ($shift->status !== 'open') {
-            throw ValidationException::withMessages(['shift' => 'This shift is already closed.']);
-        }
+        return DB::transaction(function () use ($shift, $user, $countedCash, $notes): CashierShift {
+            User::query()->lockForUpdate()->findOrFail($shift->user_id);
+            $shift = CashierShift::query()->lockForUpdate()->findOrFail($shift->id);
+            if ($shift->status !== 'open') {
+                throw ValidationException::withMessages(['shift' => 'This shift is already closed.']);
+            }
 
-        if ($shift->user_id !== $user->id && ! $user->hasPermission('daily_closing.approve')) {
-            abort(403);
-        }
+            if ($shift->user_id !== $user->id && ! $user->hasPermission('daily_closing.approve')) {
+                abort(403);
+            }
 
-        $cash = SalePayment::query()
-            ->join('sales', 'sales.id', '=', 'sale_payments.sale_id')
-            ->where('sales.stock_location_id', $shift->stock_location_id)
-            ->where('sales.created_by', $shift->user_id)
-            ->where('sales.business_date', $shift->business_date->toDateString())
-            ->where('sales.status', 'completed')
-            ->where('sale_payments.method', 'cash')
-            ->where('sale_payments.paid_at', '>=', $shift->opened_at)
-            ->sum('sale_payments.amount');
+            $cash = SalePayment::query()
+                ->join('sales', 'sales.id', '=', 'sale_payments.sale_id')
+                ->where('sales.stock_location_id', $shift->stock_location_id)
+                ->where('sales.created_by', $shift->user_id)
+                ->where('sales.business_date', $shift->business_date->toDateString())
+                ->where('sales.status', 'completed')
+                ->where('sale_payments.method', 'cash')
+                ->where('sale_payments.paid_at', '>=', $shift->opened_at)
+                ->sum('sale_payments.amount');
 
-        $change = Sale::query()
-            ->where('stock_location_id', $shift->stock_location_id)
-            ->where('created_by', $shift->user_id)
-            ->where('business_date', $shift->business_date->toDateString())
-            ->where('status', 'completed')
-            ->where('completed_at', '>=', $shift->opened_at)
-            ->sum('change_total');
+            $change = Sale::query()
+                ->where('stock_location_id', $shift->stock_location_id)
+                ->where('created_by', $shift->user_id)
+                ->where('business_date', $shift->business_date->toDateString())
+                ->where('status', 'completed')
+                ->where('completed_at', '>=', $shift->opened_at)
+                ->sum('change_total');
 
-        $settledCash = CustomerSettlement::query()
-            ->join('sales', 'sales.id', '=', 'customer_settlements.sale_id')
-            ->where('sales.stock_location_id', $shift->stock_location_id)
-            ->where('customer_settlements.created_by', $shift->user_id)
-            ->whereDate('customer_settlements.business_date', $shift->business_date->toDateString())
-            ->where('customer_settlements.method', 'cash')
-            ->where('customer_settlements.paid_at', '>=', $shift->opened_at)
-            ->sum('customer_settlements.amount');
+            $settledCash = CustomerSettlement::query()
+                ->join('sales', 'sales.id', '=', 'customer_settlements.sale_id')
+                ->where('sales.stock_location_id', $shift->stock_location_id)
+                ->where('customer_settlements.created_by', $shift->user_id)
+                ->whereDate('customer_settlements.business_date', $shift->business_date->toDateString())
+                ->where('customer_settlements.method', 'cash')
+                ->where('customer_settlements.paid_at', '>=', $shift->opened_at)
+                ->sum('customer_settlements.amount');
 
-        $adjustments = JournalLine::query()
-            ->join('journal_entries', 'journal_entries.id', '=', 'journal_lines.journal_entry_id')
-            ->join('ledger_accounts', 'ledger_accounts.id', '=', 'journal_lines.ledger_account_id')
-            ->where('journal_lines.stock_location_id', $shift->stock_location_id)
-            ->where('journal_entries.posted_by', $shift->user_id)
-            ->whereDate('journal_entries.business_date', $shift->business_date->toDateString())
-            ->where('journal_entries.occurred_at', '>=', $shift->opened_at)
-            ->where('ledger_accounts.system_key', 'cash_on_hand')
-            ->where(fn ($q) => $q->where('journal_entries.source_type', SupplierPayment::class)->orWhere(fn ($q) => $q->where('journal_entries.source_type', CustomerSettlement::class)->where('journal_entries.source_event', 'reversal')))
-            ->selectRaw('COALESCE(SUM(journal_lines.debit - journal_lines.credit),0) as net')->value('net');
+            $adjustments = JournalLine::query()
+                ->join('journal_entries', 'journal_entries.id', '=', 'journal_lines.journal_entry_id')
+                ->join('ledger_accounts', 'ledger_accounts.id', '=', 'journal_lines.ledger_account_id')
+                ->where('journal_lines.stock_location_id', $shift->stock_location_id)
+                ->where('journal_entries.posted_by', $shift->user_id)
+                ->whereDate('journal_entries.business_date', $shift->business_date->toDateString())
+                ->where('journal_entries.occurred_at', '>=', $shift->opened_at)
+                ->where('ledger_accounts.system_key', 'cash_on_hand')
+                ->where(fn ($q) => $q->where('journal_entries.source_type', SupplierPayment::class)->orWhere(fn ($q) => $q->where('journal_entries.source_type', CustomerSettlement::class)->where('journal_entries.source_event', 'reversal')))
+                ->selectRaw('COALESCE(SUM(journal_lines.debit - journal_lines.credit),0) as net')->value('net');
 
-        $expected = BigDecimal::of($shift->opening_cash)
-            ->plus(BigDecimal::of((string) $cash))->plus(BigDecimal::of((string) $settledCash))->plus((string) $adjustments)
-            ->minus(BigDecimal::of((string) $change));
-        $counted = BigDecimal::of($countedCash);
+            $expected = BigDecimal::of($shift->opening_cash)
+                ->plus(BigDecimal::of((string) $cash))->plus(BigDecimal::of((string) $settledCash))->plus((string) $adjustments)
+                ->minus(BigDecimal::of((string) $change));
+            $counted = BigDecimal::of($countedCash);
 
-        $shift->update([
-            'status' => 'closed',
-            'expected_cash' => $this->decimal($expected),
-            'counted_cash' => $this->decimal($counted),
-            'variance' => $this->decimal($counted->minus($expected)),
-            'closed_at' => now(),
-            'closing_notes' => $notes,
-        ]);
+            $shift->update([
+                'status' => 'closed',
+                'expected_cash' => $this->decimal($expected),
+                'counted_cash' => $this->decimal($counted),
+                'variance' => $this->decimal($counted->minus($expected)),
+                'closed_at' => now(),
+                'closing_notes' => $notes,
+            ]);
 
-        return $shift->fresh();
+            return $shift->fresh();
+        });
     }
 
     public function finalize(StockLocation $location, User $user, ?string $countedCash, ?string $notes): DailyClosing

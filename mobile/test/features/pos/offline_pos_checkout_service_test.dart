@@ -57,6 +57,76 @@ void main() {
     await database.close();
   });
 
+  test(
+    'credit checkout checks cumulative cached and pending debt atomically',
+    () async {
+      await database.customStatement(
+        "INSERT INTO local_customers(id,name) VALUES ('c','Customer')",
+      );
+      await database.customStatement(
+        "INSERT INTO local_customer_finance(id,credit_limit,server_updated_at) VALUES ('c','100',1)",
+      );
+      await database.customStatement(
+        "INSERT INTO local_finance_sales(id,customer_id,number,business_date,status,currency,total,paid,due,line_count,payments_json,is_deleted,server_updated_at) VALUES ('s','c','S1','2026-09-27','completed','AFN','60','0','60',1,'[]',0,1)",
+      );
+      OfflinePosCheckoutRequest request({bool enabled = true}) =>
+          OfflinePosCheckoutRequest(
+            stockLocationId: 'main-location',
+            cashierUserId: '7',
+            permissions: {'pos.sell'},
+            customerId: 'c',
+            allowCredit: enabled,
+            lines: [
+              OfflinePosLineInput(
+                medicineId: 'medicine-1',
+                quantity: '2',
+                unitPrice: '12.5',
+              ),
+            ],
+            payments: [OfflinePosPaymentInput(method: 'credit', amount: '25')],
+          );
+      await expectLater(
+        service.checkout(request()),
+        throwsA(isA<OfflinePosException>()),
+      );
+      await database.customStatement(
+        "INSERT INTO app_metadata(key,value,updated_at) VALUES ('finance.complete.v1:sales','1',1)",
+      );
+      await expectLater(
+        service.checkout(request(enabled: false)),
+        throwsA(isA<OfflinePosException>()),
+      );
+      final result = await service.checkout(request());
+      expect(result.tenderedAmount.compact, '0');
+      expect(result.changeAmount.compact, '0');
+      await expectLater(
+        service.checkout(request()),
+        throwsA(isA<OfflinePosException>()),
+      );
+      expect(
+        await database.customSelect('SELECT * FROM local_sales').get(),
+        hasLength(1),
+      );
+      expect(
+        (await database
+                .customSelect(
+                  'SELECT available_quantity FROM local_inventory_batches',
+                )
+                .getSingle())
+            .read<String>('available_quantity'),
+        '18.0000',
+      );
+      final event = await database
+          .customSelect('SELECT payload_json FROM sync_outbox_entries')
+          .getSingle();
+      expect(
+        (jsonDecode(event.read<String>('payload_json'))
+            as Map)['mobile_credit_v1'],
+        isTrue,
+      );
+    },
+  );
+
   test('offline checkout commits sale payment and outbox atomically', () async {
     final OfflinePosCheckoutResult result = await service.checkout(
       const OfflinePosCheckoutRequest(

@@ -190,7 +190,9 @@ class MobileAccessService
         $capabilities = $context->tenant->run(fn () => [
             ...(Schema::hasTable('customer_settlements') && Schema::hasColumn('supplier_payments', 'stock_location_id') ? ['invoice_payment_requests_v2'] : []),
             ...(Schema::hasTable('mobile_catalog_request_receipts') ? ['catalog_create_requests_v1'] : []),
-            'inventory_write_off_v1',
+            ...(Schema::hasTable('mobile_stock_transfer_receipts') ? ['mobile_stock_transfer_v1'] : []),
+            ...(Schema::hasTable('mobile_shift_request_receipts') ? ['mobile_cashier_shift_v1'] : []),
+            'inventory_write_off_v1', 'mobile_credit_sale_v1', 'mobile_payment_reversal_v1',
         ]);
 
         return [
@@ -205,6 +207,7 @@ class MobileAccessService
             'access_expires_at' => $leaseExpiresAt->toIso8601String(),
             'subscription_health' => $health->value,
             'inventory_policy' => $this->settings->inventory($context->tenant),
+            'allow_credit_sales' => (bool) $this->settings->sales($context->tenant)['allow_credit_sales'],
             'offline_lease' => [
                 'token' => $this->signer->sign($leasePayload),
                 'expires_at' => $leaseExpiresAt->toIso8601String(),

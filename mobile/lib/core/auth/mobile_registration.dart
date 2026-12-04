@@ -22,6 +22,11 @@ class MobileRegistration {
     this.supportsInvoicePayments = false,
     this.supportsCatalogRequests = false,
     this.supportsInventoryWriteOff = false,
+    this.supportsCreditSales = false,
+    this.allowCreditSales = false,
+    this.supportsPaymentReversal = false,
+    this.supportsNativeShifts = false,
+    this.supportsStockTransfers = false,
   });
 
   factory MobileRegistration.fromApi(Map<String, dynamic> data) {
@@ -63,6 +68,27 @@ class MobileRegistration {
       ),
       subscriptionStatus: data['subscription_status']?.toString(),
       serverBusinessDate: data['business_date']?.toString(),
+      supportsCreditSales:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'mobile_credit_sale_v1',
+          ),
+      allowCreditSales: data['allow_credit_sales'] == true,
+      supportsStockTransfers:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'mobile_stock_transfer_v1',
+          ),
+      supportsNativeShifts:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'mobile_cashier_shift_v1',
+          ),
+      supportsPaymentReversal:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'mobile_payment_reversal_v1',
+          ),
       supportsInventoryWriteOff:
           data['mobile_capabilities'] is List &&
           (data['mobile_capabilities'] as List).contains(
@@ -109,6 +135,11 @@ class MobileRegistration {
       supportsInvoicePayments: json['supports_invoice_payments'] == true,
       supportsCatalogRequests: json['supports_catalog_requests'] == true,
       supportsInventoryWriteOff: json['supports_inventory_write_off'] == true,
+      supportsCreditSales: json['supports_credit_sales'] == true,
+      allowCreditSales: json['allow_credit_sales'] == true,
+      supportsPaymentReversal: json['supports_payment_reversal'] == true,
+      supportsNativeShifts: json['supports_native_shifts'] == true,
+      supportsStockTransfers: json['supports_stock_transfers'] == true,
     );
   }
 
@@ -226,6 +257,27 @@ class MobileRegistration {
       subscriptionStatus:
           data['subscription_status']?.toString() ?? subscriptionStatus,
       serverBusinessDate: data['business_date']?.toString(),
+      supportsCreditSales:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'mobile_credit_sale_v1',
+          ),
+      allowCreditSales: data['allow_credit_sales'] == true,
+      supportsStockTransfers:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'mobile_stock_transfer_v1',
+          ),
+      supportsNativeShifts:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'mobile_cashier_shift_v1',
+          ),
+      supportsPaymentReversal:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'mobile_payment_reversal_v1',
+          ),
       supportsInventoryWriteOff:
           data['mobile_capabilities'] is List &&
           (data['mobile_capabilities'] as List).contains(
@@ -265,6 +317,8 @@ class MobileRegistration {
   final bool supportsInvoicePayments,
       supportsCatalogRequests,
       supportsInventoryWriteOff;
+  final bool supportsCreditSales, allowCreditSales, supportsPaymentReversal;
+  final bool supportsNativeShifts, supportsStockTransfers;
 
   bool get accessExpired => !DateTime.now().isBefore(accessExpiresAt);
 
@@ -296,6 +350,11 @@ class MobileRegistration {
       'supports_invoice_payments': supportsInvoicePayments,
       'supports_catalog_requests': supportsCatalogRequests,
       'supports_inventory_write_off': supportsInventoryWriteOff,
+      'supports_credit_sales': supportsCreditSales,
+      'allow_credit_sales': allowCreditSales,
+      'supports_payment_reversal': supportsPaymentReversal,
+      'supports_native_shifts': supportsNativeShifts,
+      'supports_stock_transfers': supportsStockTransfers,
     };
   }
 }

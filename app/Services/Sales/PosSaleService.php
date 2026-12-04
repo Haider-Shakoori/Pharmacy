@@ -38,6 +38,7 @@ class PosSaleService
         $allowInactiveReferences = (bool) ($data['_allow_inactive_references'] ?? false);
 
         return DB::transaction(function () use ($user, $data, $allowInactiveReferences): Sale {
+            User::query()->lockForUpdate()->findOrFail($user->id);
             $existing = Sale::query()->where('idempotency_key', $data['idempotency_key'])->first();
 
             if ($existing) {
@@ -63,7 +64,7 @@ class PosSaleService
                 if (! $allowInactiveReferences) {
                     $customerQuery->where('is_active', true);
                 }
-                $customer = $customerQuery->findOrFail($data['customer_id']);
+                $customer = $customerQuery->lockForUpdate()->findOrFail($data['customer_id']);
             }
 
             $hasPrescriptionItem = Medicine::query()
@@ -297,8 +298,11 @@ class PosSaleService
                 throw ValidationException::withMessages(['payments' => 'Credit sales are disabled in Pharmacy Settings.']);
             }
 
-            if ($credit->isGreaterThan(BigDecimal::of($customer->credit_limit))) {
-                throw ValidationException::withMessages(['payments' => 'Credit amount exceeds this customer credit limit.']);
+            $outstanding = Sale::query()->where('customer_id', $customer->id)
+                ->where('currency', 'AFN')->where('status', 'completed')
+                ->lockForUpdate()->pluck('due_total')->reduce(fn (BigDecimal $sum, $due) => $sum->plus(BigDecimal::of($due)), BigDecimal::zero());
+            if ($credit->plus($outstanding)->isGreaterThan(BigDecimal::of($customer->credit_limit))) {
+                throw ValidationException::withMessages(['payments' => 'Outstanding debt plus this sale exceeds the customer credit limit.']);
             }
 
             if ($settled->isGreaterThan($grandTotal)) {

@@ -9,14 +9,17 @@ import 'package:businessos_pharmacy/core/licensing/offline_lease_authorizer.dart
 import 'package:businessos_pharmacy/core/localization/app_strings.dart';
 import 'package:businessos_pharmacy/core/localization/module_strings.dart';
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
+import 'package:businessos_pharmacy/core/sync/mobile_sync_transport.dart';
 import 'package:businessos_pharmacy/core/theme/app_theme.dart';
 import 'package:businessos_pharmacy/core/theme/darmaltoon_widgets.dart';
 import 'package:businessos_pharmacy/features/finance/data/finance_repository.dart';
 import 'package:businessos_pharmacy/features/finance/data/mobile_payment_queue.dart';
+import 'package:businessos_pharmacy/features/finance/data/mobile_payment_reversal_api.dart';
 import 'package:businessos_pharmacy/features/finance/presentation/mobile_payment_dialog.dart';
 import 'package:businessos_pharmacy/features/medicines/presentation/medicine_ui_strings.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
 enum FinanceSection { customers, suppliers, overview }
@@ -295,6 +298,8 @@ class _PartyDetail extends ConsumerStatefulWidget {
 
 class _PartyDetailState extends ConsumerState<_PartyDetail> {
   int page = 0;
+  bool reversing = false;
+  final confirmedReversals = <String>{};
   late Future<AccountDetail> future;
   late Future<List<PaymentRequestView>> paymentRequests;
   @override
@@ -323,6 +328,112 @@ class _PartyDetailState extends ConsumerState<_PartyDetail> {
             : u.permissions.any(
                 (p) => ['customers.manage', 'pos.sell'].contains(p),
               ));
+  }
+
+  Future<void> _reversePayment(AccountEntry entry) async {
+    if (!authorized || reversing || confirmedReversals.contains(entry.id)) {
+      return;
+    }
+    setState(() => reversing = true);
+    final client = http.Client();
+    try {
+      var reason = '';
+      final approved = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: Text(
+            _t(
+              context,
+              'Reverse recorded payment',
+              'برگشت پرداخت ثبت‌شده',
+              'ثبت شوې تادیه بېرته واړوئ',
+            ),
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '${entry.currency} ${entry.total.compact} · ${widget.party.name}',
+                ),
+                Text(
+                  _t(
+                    context,
+                    'This posts an accounting reversal on the pharmacy server. It does not refund money automatically.',
+                    'این تعدیل حسابداری در سرور ثبت می‌شود؛ پول خودکار برگشت داده نمی‌شود.',
+                    'دا په سرور کې حسابداري بېرته اړوي؛ پیسې په خپله نه ستنېږي.',
+                  ),
+                ),
+                TextFormField(
+                  maxLength: 500,
+                  onChanged: (v) => reason = v,
+                  decoration: InputDecoration(
+                    labelText: _t(context, 'Reason', 'دلیل', 'دلیل'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: Text(MaterialLocalizations.of(dialog).cancelButtonLabel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: Text(
+                _t(
+                  context,
+                  'Confirm reversal',
+                  'تایید برگشت',
+                  'بېرته اړول تایید کړئ',
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+      if (approved != true || !mounted) return;
+      final current = await ref
+          .read(mobileRegistrationRepositoryProvider)
+          .load();
+      if (current == null ||
+          current.tenantId != widget.user.tenantId ||
+          current.userId != widget.user.userId ||
+          current.activationId != widget.user.activationId) {
+        throw StateError('Registration changed.');
+      }
+      await MobilePaymentReversalApi(HttpMobileSyncTransport(client)).reverse(
+        user: current,
+        supplier: widget.supplier,
+        paymentId: entry.id,
+        partyId: widget.party.id,
+        reason: reason,
+      );
+      if (mounted) {
+        setState(() => confirmedReversals.add(entry.id));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              _t(
+                context,
+                'Reversal accepted. Synchronize before recording another payment.',
+                'برگشت تایید شد؛ قبل از پرداخت دیگر همگام کنید.',
+                'بېرته اړول تایید شول؛ له بلې تادیې مخکې همغږي وکړئ.',
+              ),
+            ),
+          ),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.toString())));
+      }
+    } finally {
+      client.close();
+      if (mounted) setState(() => reversing = false);
+    }
   }
 
   Future<void> _queuePayment(AccountEntry entry) async {
@@ -747,6 +858,31 @@ class _PartyDetailState extends ConsumerState<_PartyDetail> {
                 ),
                 for (final entry in data.entries) ...[
                   _EntryCard(entry: entry),
+                  if (entry.kind == 'payment' &&
+                      u.supportsPaymentReversal &&
+                      u.permissions.contains('accounting.manage') &&
+                      data.paymentHistoryComplete)
+                    OutlinedButton(
+                      onPressed:
+                          reversing || confirmedReversals.contains(entry.id)
+                          ? null
+                          : () => _reversePayment(entry),
+                      child: Text(
+                        confirmedReversals.contains(entry.id)
+                            ? _t(
+                                context,
+                                'Reversal accepted — sync required',
+                                'برگشت تایید شد — همگام کنید',
+                                'تایید شو — همغږي وکړئ',
+                              )
+                            : _t(
+                                context,
+                                'Reverse payment online',
+                                'برگشت پرداخت آنلاین',
+                                'تادیه آنلاین بېرته واړوئ',
+                              ),
+                      ),
+                    ),
                   if (canPay &&
                       u.supportsInvoicePayments &&
                       data.complete &&

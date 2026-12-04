@@ -5,16 +5,25 @@ import 'package:businessos_pharmacy/core/database/database_providers.dart';
 import 'package:businessos_pharmacy/core/localization/app_locale.dart';
 import 'package:businessos_pharmacy/core/localization/app_strings.dart';
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
+import 'package:businessos_pharmacy/core/sync/mobile_sync_engine.dart';
+import 'package:businessos_pharmacy/core/sync/mobile_sync_repository.dart';
+import 'package:businessos_pharmacy/core/sync/mobile_sync_transport.dart';
 import 'package:businessos_pharmacy/core/theme/app_theme.dart';
 import 'package:businessos_pharmacy/core/theme/darmaltoon_widgets.dart';
+import 'package:businessos_pharmacy/features/catalog/data/native_stock_transfer_api.dart';
+import 'package:businessos_pharmacy/features/catalog/presentation/native_stock_transfer_workspace.dart';
 import 'package:businessos_pharmacy/features/finance/data/finance_repository.dart';
+import 'package:businessos_pharmacy/features/finance/data/mobile_payment_queue.dart';
 import 'package:businessos_pharmacy/features/medicines/presentation/medicine_ui_strings.dart';
 import 'package:businessos_pharmacy/features/registration/presentation/mobile_registration_card.dart';
+import 'package:businessos_pharmacy/features/settings/data/native_shift_api.dart';
 import 'package:businessos_pharmacy/features/settings/data/shift_repository.dart';
 import 'package:businessos_pharmacy/features/settings/presentation/connection_mode_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
+import 'package:uuid/uuid.dart';
 
 String _t(BuildContext c, String en, String fa, String ps) =>
     medicineText(c, en, fa, ps);
@@ -155,7 +164,7 @@ class UserShiftCard extends ConsumerWidget {
   }
 }
 
-class _ShiftDetails extends StatefulWidget {
+class _ShiftDetails extends ConsumerStatefulWidget {
   const _ShiftDetails({
     required this.repository,
     required this.user,
@@ -164,11 +173,14 @@ class _ShiftDetails extends StatefulWidget {
   final ShiftRepository repository;
   final MobileRegistration user;
   @override
-  State<_ShiftDetails> createState() => _ShiftDetailsState();
+  ConsumerState<_ShiftDetails> createState() => _ShiftDetailsState();
 }
 
-class _ShiftDetailsState extends State<_ShiftDetails> {
+class _ShiftDetailsState extends ConsumerState<_ShiftDetails> {
   late Future<ShiftSummary> _future;
+  bool _posting = false;
+  bool _needsSync = false;
+  DateTime? _postedAt;
   @override
   void initState() {
     super.initState();
@@ -177,6 +189,179 @@ class _ShiftDetailsState extends State<_ShiftDetails> {
 
   void _load() {
     _future = widget.repository.forUser(widget.user.userId);
+  }
+
+  Future<void> _postShift(OpenShift? shift) async {
+    if (_posting || _needsSync || MobileSyncEngine.isRunning) return;
+    setState(() => _posting = true);
+    final client = http.Client();
+    try {
+      final repo = ref.read(mobileRegistrationRepositoryProvider);
+      final db = widget.repository.db;
+      final status = await MobileSyncRepository(db).status();
+      if (status.pending > 0 || status.rejected > 0) {
+        throw StateError(
+          'Resolve pending and rejected transactions before changing shifts.',
+        );
+      }
+      final locations = shift == null
+          ? await MobilePaymentQueue(db).locations()
+          : <String, String>{};
+      String? location;
+      var cash = '0', notes = '';
+      if (!mounted) return;
+      final approved = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => StatefulBuilder(
+          builder: (dialog, update) => AlertDialog(
+            title: Text(
+              shift == null
+                  ? _t(
+                      context,
+                      'Open shift online',
+                      'باز کردن شیفت آنلاین',
+                      'نوبت آنلاین خلاص کړئ',
+                    )
+                  : _t(
+                      context,
+                      'Close shift online',
+                      'بستن شیفت آنلاین',
+                      'نوبت آنلاین وتړئ',
+                    ),
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    _t(
+                      context,
+                      'Confirm all devices have synchronized before submitting cash counts.',
+                      'قبل از ثبت شمارش نقد، همگام‌سازی همه دستگاه‌ها را تأیید کنید.',
+                      'د نغدو شمېر له ثبت مخکې د ټولو وسیلو همغږي تایید کړئ.',
+                    ),
+                  ),
+                  if (shift == null)
+                    DropdownButtonFormField<String>(
+                      initialValue: location,
+                      isExpanded: true,
+                      items: [
+                        for (final e in locations.entries)
+                          DropdownMenuItem(
+                            value: e.key,
+                            child: Text(
+                              e.value,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: (v) => update(() => location = v),
+                      decoration: InputDecoration(
+                        labelText: _t(
+                          context,
+                          'Stock location',
+                          'محل ذخیره',
+                          'د زېرمې ځای',
+                        ),
+                      ),
+                    )
+                  else
+                    Text('${shift.location} · ${shift.businessDate}'),
+                  TextFormField(
+                    initialValue: '0',
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    onChanged: (v) => cash = v,
+                    decoration: InputDecoration(
+                      labelText: shift == null
+                          ? _t(
+                              context,
+                              'Opening cash (AFN)',
+                              'نقد آغاز (AFN)',
+                              'د پیل نغدي (AFN)',
+                            )
+                          : _t(
+                              context,
+                              'Counted cash (AFN)',
+                              'نقد شمارش‌شده (AFN)',
+                              'شمېرل شوې نغدي (AFN)',
+                            ),
+                    ),
+                  ),
+                  if (shift != null)
+                    TextFormField(
+                      maxLength: 1000,
+                      onChanged: (v) => notes = v,
+                      decoration: InputDecoration(
+                        labelText: _t(context, 'Notes', 'یادداشت', 'یادښت'),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialog, false),
+                child: Text(MaterialLocalizations.of(dialog).cancelButtonLabel),
+              ),
+              FilledButton(
+                onPressed: shift == null && location == null
+                    ? null
+                    : () => Navigator.pop(dialog, true),
+                child: Text(_t(context, 'Confirm', 'تایید', 'تایید')),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (approved != true || !mounted) return;
+      final current = await repo.load();
+      final fresh = await MobileSyncRepository(db).status();
+      if (current == null ||
+          current.tenantId != widget.user.tenantId ||
+          current.userId != widget.user.userId ||
+          current.activationId != widget.user.activationId ||
+          fresh.pending > 0 ||
+          fresh.rejected > 0 ||
+          MobileSyncEngine.isRunning) {
+        throw StateError('Registration or synchronization state changed.');
+      }
+      setState(() {
+        _needsSync = true;
+        _postedAt = DateTime.now();
+      });
+      await NativeShiftApi(HttpMobileSyncTransport(client)).post(
+        user: current,
+        key: const Uuid().v4(),
+        cash: cash,
+        location: location,
+        shiftId: shift?.id,
+        notes: notes,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              _t(
+                context,
+                'Shift operation accepted. Synchronize to refresh.',
+                'عملیات شیفت تایید شد؛ همگام کنید.',
+                'د نوبت کار تایید شو؛ همغږي وکړئ.',
+              ),
+            ),
+          ),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.toString())));
+      }
+    } finally {
+      client.close();
+      if (mounted) setState(() => _posting = false);
+    }
   }
 
   @override
@@ -197,6 +382,12 @@ class _ShiftDetailsState extends State<_ShiftDetails> {
         );
       }
       final data = s.data!;
+      final syncRequired =
+          _needsSync &&
+          (_postedAt == null ||
+              data.asOf == null ||
+              !data.asOf!.isAfter(_postedAt!));
+      if (!syncRequired) _needsSync = false;
       final canClose =
           widget.user.permissions.contains('daily_closing.perform') &&
           financeWebUrl(widget.user.cloudBaseUrl, ['daily-closing']) != null;
@@ -251,6 +442,47 @@ class _ShiftDetailsState extends State<_ShiftDetails> {
               '${_t(context, 'Cached as of', 'محلی تا', 'ځايي تر')}: ${MaterialLocalizations.of(context).formatShortDate(data.asOf!)} ${TimeOfDay.fromDateTime(data.asOf!).format(context)}',
               style: Theme.of(context).textTheme.bodySmall,
             ),
+          if (canClose &&
+              widget.user.supportsNativeShifts &&
+              data.complete) ...[
+            if (syncRequired)
+              Text(
+                _t(
+                  context,
+                  "Synchronize before another shift operation.",
+                  "قبل از عملیات شیفت دیگر همگام کنید.",
+                  "له بل نوبت کار مخکې همغږي وکړئ.",
+                ),
+              ),
+            if (data.open.isEmpty)
+              FilledButton(
+                onPressed: _posting || syncRequired
+                    ? null
+                    : () => _postShift(null),
+                child: Text(
+                  _t(
+                    context,
+                    "Open shift online",
+                    "باز کردن شیفت آنلاین",
+                    "نوبت آنلاین خلاص کړئ",
+                  ),
+                ),
+              ),
+            for (final shift in data.open)
+              FilledButton(
+                onPressed: _posting || syncRequired
+                    ? null
+                    : () => _postShift(shift),
+                child: Text(
+                  _t(
+                    context,
+                    "Close shift online",
+                    "بستن شیفت آنلاین",
+                    "نوبت آنلاین وتړئ",
+                  ),
+                ),
+              ),
+          ],
           if (canClose)
             OutlinedButton.icon(
               onPressed: () =>
@@ -427,14 +659,17 @@ class TransfersWorkspace extends StatelessWidget {
             _t(context, 'Stock transfers', 'انتقال موجودی', 'د زېرمې لېږد'),
             style: Theme.of(context).textTheme.titleMedium,
           ),
-          Text(
-            _t(
-              context,
-              'Stock transfers are not supported by the current mobile API. No stock will be moved from this screen.',
-              'انتقال موجودی در API فعلی موبایل پشتیبانی نمی‌شود. از این صفحه موجودی منتقل نمی‌شود.',
-              'د موبایل اوسنی API د زېرمې لېږد نه ملاتړ کوي. له دې پاڼې زېرمه نه لېږدول کېږي.',
+          if (u != null && NativeStockTransferApi.permitted(u))
+            NativeStockTransferWorkspace(user: u)
+          else
+            Text(
+              _t(
+                context,
+                'Stock transfer capability or permission is unavailable.',
+                'قابلیت یا اجازه انتقال موجودی در دسترس نیست.',
+                'د زېرمې لېږد وړتیا یا اجازه نشته.',
+              ),
             ),
-          ),
           if (u != null &&
               u.permissions.contains('safe.view') &&
               u.permissions.contains('safe.transfer_pos') &&

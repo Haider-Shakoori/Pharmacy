@@ -68,6 +68,7 @@ class OfflinePosCheckoutRequest {
     required this.payments,
     this.customerId,
     this.businessDate,
+    this.allowCredit = false,
   });
 
   final String stockLocationId;
@@ -77,6 +78,7 @@ class OfflinePosCheckoutRequest {
   final List<OfflinePosPaymentInput> payments;
   final String? customerId;
   final String? businessDate;
+  final bool allowCredit;
 }
 
 class OfflinePosCheckoutResult {

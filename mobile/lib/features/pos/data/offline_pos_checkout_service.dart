@@ -21,6 +21,7 @@ class OfflinePosCheckoutService {
     'cash',
     'bank',
     'mobile',
+    'credit',
   };
 
   final PharmacyDatabase _database;
@@ -204,6 +205,7 @@ class OfflinePosCheckoutService {
       final FixedDecimal total = subtotal - discountTotal;
       FixedDecimal tendered = FixedDecimal.zero;
       FixedDecimal cashTendered = FixedDecimal.zero;
+      FixedDecimal credit = FixedDecimal.zero;
       final List<Map<String, Object?>> paymentPayload =
           <Map<String, Object?>>[];
 
@@ -227,7 +229,11 @@ class OfflinePosCheckoutService {
           );
         }
 
-        tendered += amount;
+        if (paymentMethod == 'credit') {
+          credit += amount;
+        } else {
+          tendered += amount;
+        }
         if (paymentMethod == 'cash') cashTendered += amount;
         final String paymentId = _idGenerator();
 
@@ -254,13 +260,24 @@ class OfflinePosCheckoutService {
         });
       }
 
-      if (tendered.compareTo(total) < 0) {
+      if (credit.isPositive) {
+        if (!request.allowCredit ||
+            customerId == null ||
+            tendered.isPositive ||
+            credit != total) {
+          throw const OfflinePosException(
+            'Credit requires an enabled pharmacy policy, a customer and the full unpaid sale amount.',
+          );
+        }
+        await _assertCreditAvailable(customerId, credit);
+      }
+      if ((tendered + credit).compareTo(total) < 0) {
         throw const OfflinePosException(
           'Payments do not cover the offline sale total.',
         );
       }
 
-      final FixedDecimal change = tendered - total;
+      final FixedDecimal change = tendered + credit - total;
       if (change.isPositive && cashTendered.compareTo(change) < 0) {
         throw const OfflinePosException(
           'Offline overpayment can only be returned as cash change.',
@@ -295,6 +312,7 @@ class OfflinePosCheckoutService {
 
       final Map<String, Object?> payload = <String, Object?>{
         'v': 1,
+        if (credit.isPositive) 'mobile_credit_v1': true,
         'local_id': saleId,
         'idempotency_key': idempotencyKey,
         'stock_location_id': stockLocationId,
@@ -338,6 +356,55 @@ class OfflinePosCheckoutService {
         idempotencyKey: idempotencyKey,
       );
     });
+  }
+
+  Future<void> _assertCreditAvailable(
+    String customerId,
+    FixedDecimal amount,
+  ) async {
+    final coverage = await _database
+        .customSelect(
+          "SELECT value FROM app_metadata WHERE key='finance.complete.v1:sales'",
+        )
+        .getSingleOrNull();
+    final customer = await _database
+        .customSelect(
+          'SELECT credit_limit FROM local_customer_finance WHERE id=?',
+          variables: [Variable<String>(customerId)],
+        )
+        .getSingleOrNull();
+    final limit = customer?.readNullable<String>('credit_limit');
+    if (coverage?.read<String>('value') != '1' || limit == null) {
+      throw const OfflinePosException(
+        'Synchronize customer credit limits and sales before selling on credit.',
+      );
+    }
+    final rows = await _database
+        .customSelect(
+          """
+      SELECT due AS amount FROM local_finance_sales WHERE customer_id=? AND currency='AFN' AND status='completed' AND is_deleted=0
+      UNION ALL
+      SELECT p.amount FROM local_sale_payments p JOIN local_sales s ON s.local_id=p.sale_local_id
+      WHERE s.customer_id=? AND s.currency='AFN' AND s.status='completed' AND p.method='credit'
+        AND NOT EXISTS(SELECT 1 FROM local_finance_sales f WHERE f.id=s.server_id)
+        AND NOT EXISTS(SELECT 1 FROM local_report_sale_details d JOIN sync_outbox_entries o ON o.idempotency_key=d.idempotency_key
+          WHERE o.aggregate_id=s.local_id AND o.event_type='sale.completed')
+      """,
+          variables: [
+            Variable<String>(customerId),
+            Variable<String>(customerId),
+          ],
+        )
+        .get();
+    final outstanding = rows.fold(
+      FixedDecimal.zero,
+      (sum, r) => sum + FixedDecimal.parse(r.read<String>('amount')),
+    );
+    if ((outstanding + amount).compareTo(FixedDecimal.parse(limit)) > 0) {
+      throw const OfflinePosException(
+        'Outstanding debt plus this sale exceeds the cached customer credit limit.',
+      );
+    }
   }
 
   Future<List<_OfflineBatchSnapshot>> _eligibleBatches(

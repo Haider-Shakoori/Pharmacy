@@ -3,9 +3,11 @@
 namespace Tests\Feature\Mobile;
 
 use App\Models\Branch;
+use App\Models\CashierShift;
 use App\Models\Customer;
 use App\Models\CustomerSettlement;
 use App\Models\GoodsReceipt;
+use App\Models\JournalEntry;
 use App\Models\LicenseActivation;
 use App\Models\Medicine;
 use App\Models\ProductBatch;
@@ -18,11 +20,11 @@ use App\Models\Supplier;
 use App\Models\SupplierPayment;
 use App\Models\User;
 use App\Services\Access\RbacProvisioner;
-use App\Services\Accounting\ReverseAccountPayment;
 use App\Services\DailyClosing\BusinessDateResolver;
 use App\Services\Inventory\StockMovementService;
 use App\Services\Mobile\MobileGoodsReceiptService;
 use App\Services\Mobile\MobileSyncCursor;
+use App\Services\Settings\PharmacySettings;
 use App\Services\Subscriptions\TrialProvisioner;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
@@ -754,10 +756,20 @@ class MobileSyncApiTest extends TestCase
         });
         $this->withToken($this->accessToken)->getJson('/api/v1/mobile/sync/pull/customer_settlements')
             ->assertOk()->assertJsonPath('data.data.0.id', $id)->assertJsonPath('data.data.0.customer_id', (string) $references['customer']);
-        $this->tenant->run(function () use ($id, $references): void {
-            app(ReverseAccountPayment::class)->reverse(CustomerSettlement::findOrFail($id), 'Test reversal', (int) $references['actor']);
-            $this->assertSame('100.0000', Sale::findOrFail($references['sale'])->due_total);
+        $reverse = ['idempotency_key' => 'mobile-reversal:customer:'.$id, 'event_type' => 'mobile.payment.reverse', 'payload' => [
+            'kind' => 'customer', 'payment_id' => $id, 'party_id' => $references['customer'], 'actor_id' => $references['actor'], 'business_date' => $references['day'], 'reason' => 'Test reversal',
+        ]];
+        $post($reverse)->assertJsonPath('data.results.0.status', 'rejected');
+        $this->tenant->run(function (): void {
+            $roles = app(RbacProvisioner::class)->ensureForTenant($this->tenant);
+            User::where('email', 'mobile@sync.test')->firstOrFail()->roles()->sync([$roles['owner']->id]);
         });
+        $wrong = $reverse;
+        $wrong['payload']['party_id'] = 'wrong-customer';
+        $post($wrong)->assertJsonPath('data.results.0.status', 'rejected');
+        $post($reverse)->assertJsonPath('data.results.0.status', 'accepted')->assertJsonPath('data.results.0.server_id', $id);
+        $post($reverse)->assertJsonPath('data.results.0.status', 'accepted');
+        $this->tenant->run(fn () => $this->assertSame('100.0000', Sale::findOrFail($references['sale'])->due_total));
         $this->withToken($this->accessToken)->getJson('/api/v1/mobile/sync/pull/customer_settlements')
             ->assertOk()->assertJsonPath('data.data.0.is_reversed', true);
 
@@ -870,5 +882,110 @@ class MobileSyncApiTest extends TestCase
         });
         $this->withToken($this->accessToken)->getJson('/api/v1/mobile/sync/pull/medicines?'.http_build_query(['cursor' => $refs['cursor'], 'replay_boundary' => 1]))
             ->assertOk()->assertJsonFragment(['id' => $refs['first']]);
+    }
+
+    public function test_credit_sale_enforces_cumulative_customer_limit_and_is_idempotent(): void
+    {
+        $refs = $this->tenant->run(function (): array {
+            $customer = Customer::query()->firstOrFail();
+            $customer->update(['credit_limit' => '15']);
+            app(PharmacySettings::class)->record($this->tenant)->update(['sales_policy' => ['allow_credit_sales' => true]]);
+
+            return ['customer' => $customer->id, 'medicine' => Medicine::where('medicine_code', 'SYNC-001')->value('id'), 'location' => StockLocation::where('code', 'MAIN')->value('id')];
+        });
+        $make = fn ($id) => ['idempotency_key' => "sale:$id:completed", 'event_type' => 'sale.completed', 'payload' => [
+            'v' => 1, 'mobile_credit_v1' => true, 'local_id' => $id, 'idempotency_key' => "sale:$id:completed", 'stock_location_id' => $refs['location'], 'customer_id' => $refs['customer'],
+            'cashier_user_id' => '1', 'business_date' => today()->toDateString(), 'currency' => 'AFN',
+            'lines' => [['medicine_id' => $refs['medicine'], 'quantity' => '1', 'unit_price' => '10', 'discount_amount' => '0']],
+            'payments' => [['method' => 'credit', 'amount' => '10']],
+        ]];
+        $post = fn ($e) => $this->withToken($this->accessToken)->postJson('/api/v1/mobile/sync/push', ['events' => [$e]])->assertOk();
+        $first = $make('credit-one');
+        $id = $post($first)->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $post($first)->assertJsonPath('data.results.0.server_id', $id);
+        $post($make('credit-two'))->assertJsonPath('data.results.0.status', 'rejected');
+        $this->tenant->run(function () use ($refs): void {
+            $this->assertSame(1, Sale::where('customer_id', $refs['customer'])->where('status', 'completed')->count());
+            $this->assertSame('10.0000', Sale::where('customer_id', $refs['customer'])->firstOrFail()->due_total);
+        });
+    }
+
+    public function test_native_shift_requests_are_exact_and_idempotent(): void
+    {
+        $refs = $this->tenant->run(fn () => [
+            'location' => StockLocation::where('code', 'MAIN')->value('id'),
+            'actor' => (string) User::where('email', 'mobile@sync.test')->value('id'),
+            'day' => app(BusinessDateResolver::class)->resolve($this->tenant),
+        ]);
+        $key = (string) Str::uuid();
+        $event = ['idempotency_key' => $key, 'event_type' => 'mobile.cashier.shift', 'payload' => [
+            'idempotency_key' => $key, 'actor_id' => $refs['actor'], 'operation' => 'open', 'stock_location_id' => $refs['location'],
+            'business_date' => $refs['day'], 'cash' => '100.0000',
+        ]];
+        $post = fn ($e) => $this->withToken($this->accessToken)->postJson('/api/v1/mobile/sync/push', ['events' => [$e]])->assertOk();
+        $bad = $event;
+        $bad['payload']['actor_id'] = 'other';
+        $post($bad)->assertJsonPath('data.results.0.status', 'rejected');
+        $id = $post($event)->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $post($event)->assertJsonPath('data.results.0.server_id', $id);
+        $bad = $event;
+        $bad['payload']['cash'] = '200';
+        $post($bad)->assertJsonPath('data.results.0.status', 'rejected');
+        $closeKey = (string) Str::uuid();
+        $close = ['idempotency_key' => $closeKey, 'event_type' => 'mobile.cashier.shift', 'payload' => [
+            'idempotency_key' => $closeKey, 'actor_id' => $refs['actor'], 'operation' => 'close', 'shift_id' => $id,
+            'business_date' => $refs['day'], 'cash' => '95.0000', 'notes' => 'Count verified',
+        ]];
+        $post($close)->assertJsonPath('data.results.0.server_id', $id);
+        $post($close)->assertJsonPath('data.results.0.server_id', $id);
+        $this->tenant->run(function () use ($id): void {
+            $shift = CashierShift::findOrFail($id);
+            $this->assertSame('closed', $shift->status);
+            $this->assertSame('95.0000', $shift->counted_cash);
+            $this->assertSame('-5.0000', $shift->variance);
+            $this->assertSame(1, CashierShift::count());
+        });
+    }
+
+    public function test_mobile_stock_transfer_posts_paired_movements_and_balanced_journal_once(): void
+    {
+        $refs = $this->tenant->run(function (): array {
+            $source = ProductBatch::firstOrFail();
+            $dest = StockLocation::create(['branch_id' => $source->branch_id, 'code' => 'DEST', 'name' => 'Destination', 'is_active' => true]);
+
+            return ['batch' => $source->id, 'source' => $source->stock_location_id, 'destination' => $dest->id, 'actor' => (string) User::where('email', 'mobile@sync.test')->value('id'), 'day' => app(BusinessDateResolver::class)->resolve($this->tenant)];
+        });
+        $key = (string) Str::uuid();
+        $event = ['idempotency_key' => $key, 'event_type' => 'mobile.stock.transfer', 'payload' => [
+            'idempotency_key' => $key, 'actor_id' => $refs['actor'], 'batch_id' => $refs['batch'],
+            'source_location_id' => $refs['source'], 'destination_location_id' => $refs['destination'],
+            'business_date' => $refs['day'], 'quantity' => '5', 'expected_quantity' => '20', 'reason' => 'Transfer to destination',
+        ]];
+        $post = fn ($e) => $this->withToken($this->accessToken)->postJson('/api/v1/mobile/sync/push', ['events' => [$e]])->assertOk();
+        $post($event)->assertJsonPath('data.results.0.status', 'rejected');
+        $this->tenant->run(function (): void {
+            $roles = app(RbacProvisioner::class)->ensureForTenant($this->tenant);
+            User::where('email', 'mobile@sync.test')->firstOrFail()->roles()->sync([$roles['owner']->id]);
+        });
+        $stale = $event;
+        $stale['payload']['expected_quantity'] = '19';
+        $post($stale)->assertJsonPath('data.results.0.status', 'rejected');
+        $id = $post($event)->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $post($event)->assertJsonPath('data.results.0.server_id', $id);
+        $changed = $event;
+        $changed['payload']['quantity'] = '6';
+        $post($changed)->assertJsonPath('data.results.0.status', 'rejected');
+        $this->tenant->run(function () use ($refs, $key, $id): void {
+            $source = ProductBatch::findOrFail($refs['batch']);
+            $dest = ProductBatch::findOrFail($id);
+            $this->assertSame('15.0000', $source->available_quantity);
+            $this->assertSame('5.0000', $dest->available_quantity);
+            $this->assertSame($source->purchase_cost, $dest->purchase_cost);
+            $this->assertSame($source->expires_at->toDateString(), $dest->expires_at->toDateString());
+            $this->assertSame(2, StockMovement::where('source_id', $key)->count());
+            $journal = JournalEntry::where('idempotency_key', 'accounting:stock-transfer:'.$key)->firstOrFail();
+            $this->assertSame('20.0000', $journal->total_debit);
+            $this->assertSame($journal->total_debit, $journal->total_credit);
+        });
     }
 }
