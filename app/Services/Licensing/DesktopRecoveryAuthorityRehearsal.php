@@ -14,7 +14,7 @@ use Illuminate\Database\Query\Expression;
 use LogicException;
 
 /**
- * Unregistered initial authority rehearsal. Records an authorized recovery of
+ * Isolated authority rehearsal. Records an authorized recovery of
  * the same active Windows installation. No live endpoint is registered.
  */
 final readonly class DesktopRecoveryAuthorityRehearsal

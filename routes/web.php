@@ -21,7 +21,10 @@ use App\Http\Controllers\Platform\WebsiteAnalyticsController;
 use App\Http\Controllers\Platform\WebsiteLeadController;
 use App\Http\Controllers\PublicTrialRequestController;
 use App\Http\Middleware\ExcludeOwnerMarketingVisits;
+use App\Support\Licensing\DesktopRecoveryStaging;
 use Illuminate\Support\Facades\Route;
+
+DesktopRecoveryStaging::register();
 
 $platformRoutes = static function (): void {
     Route::middleware('guest:platform')->group(function (): void {

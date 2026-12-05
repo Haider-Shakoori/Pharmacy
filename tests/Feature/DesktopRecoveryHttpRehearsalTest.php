@@ -8,18 +8,12 @@ use App\Services\Licensing\DesktopRecoveryAuthorityRehearsal;
 use App\Services\Licensing\DesktopRefreshRecoveryContract;
 use App\Services\Licensing\OfflineLeaseSigner;
 use App\Services\Licensing\SignedTokenVerifier;
-use Illuminate\Auth\Access\AuthorizationException;
-use Illuminate\Auth\AuthenticationException;
-use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
-use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
+use App\Support\Licensing\DesktopRecoveryStaging;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Testing\TestResponse;
-use InvalidArgumentException;
 use LogicException;
 use Tests\Support\DesktopRecoveryFixture;
 use Tests\TestCase;
@@ -27,8 +21,6 @@ use Tests\TestCase;
 final class DesktopRecoveryHttpRehearsalTest extends TestCase
 {
     use DesktopRecoveryFixture;
-
-    private const PATH = '/__test/desktop-recovery';
 
     private const CSRF = 'recovery-http-test-session-token';
 
@@ -56,59 +48,22 @@ final class DesktopRecoveryHttpRehearsalTest extends TestCase
             $this->candidate(app('db'), $now),
         );
 
-        // No application route exists. The rehearsal is mounted only into
-        // this PHPUnit application's HTTP kernel, with disposable data.
-        self::assertNull(Route::getRoutes()->getByName('rehearsal.desktop-recovery'));
-        Gate::define(
-            DesktopRecoveryAuthorityRehearsal::ABILITY,
-            fn (PlatformAdmin $admin, array $scope, string $digest): bool => $admin->getKey() === self::ADMIN
-                && $scope === ['tenant_id' => self::TENANT, 'subscription_id' => self::SUBSCRIPTION, 'license_id' => self::LICENSE, 'activation_id' => self::ACTIVATION]
-                && hash_equals($this->command['review_digest'], $digest),
-        );
-        Route::post(self::PATH, function (Request $request, DesktopRecoveryAuthorityRehearsal $authority): JsonResponse {
-            $platform = Auth::guard('platform');
-            $actor = $platform->user();
-            $fail = static fn (int $status): JsonResponse => response()->json(['message' => 'Recovery was not issued.'], $status, [
-                'Cache-Control' => 'no-store, private',
-            ]);
-            if (! $actor instanceof PlatformAdmin) {
-                return $fail(401);
-            }
-            // A fresh password check for this Platform actor on each attempt.
-            // Tenant password confirmation (or a remembered login) cannot count.
-            $password = $request->input('password');
-            if (! $actor->is_active || $platform->viaRemember() || ! is_string($password)
-                || strlen($password) > 255 || ! Hash::check($password, $actor->getAuthPassword())) {
-                return $fail(403);
-            }
-            foreach (['old_lease' => 8192, 'denial' => 8192, 'replacement' => 8192, 'device' => 128, 'review_digest' => 64] as $field => $limit) {
-                $value = $request->input($field);
-                if (! is_string($value) || $value === '' || strlen($value) > $limit) {
-                    return $fail(422);
-                }
-            }
-            if (! preg_match('/\A[a-f0-9]{64}\z/', $request->input('review_digest'))) {
-                return $fail(422);
-            }
+        // The booted application did not register any disabled fixture.
+        self::assertNull(Route::getRoutes()->getByName(DesktopRecoveryStaging::ROUTE));
 
-            try {
-                $proof = $authority->record(
-                    $request->input('old_lease'),
-                    $request->input('denial'),
-                    $request->input('replacement'),
-                    $request->input('device'),
-                    $request->input('review_digest'),
-                );
-            } catch (AuthorizationException) {
-                return $fail(403);
-            } catch (AuthenticationException|InvalidArgumentException) {
-                return $fail(422);
-            } catch (LogicException) {
-                return $fail(409);
-            }
-
-            return response()->json(['recovery_proof' => $proof], 200, ['Cache-Control' => 'no-store, private']);
-        })->middleware(['web', RequireRecoveryFixtureCsrf::class])->name('rehearsal.desktop-recovery');
+        config([
+            'app.env' => 'staging',
+            'pharmacy.platform_domain' => DesktopRecoveryStaging::HOST,
+            'desktop_recovery_staging.enabled' => true,
+            'desktop_recovery_staging.admin_id' => self::ADMIN,
+            'desktop_recovery_staging.tenant_id' => self::TENANT,
+            'desktop_recovery_staging.activation_id' => self::ACTIVATION,
+            'desktop_recovery_staging.review_digest' => $this->command['review_digest'],
+        ]);
+        $this->app->instance('env', 'production');
+        self::assertFalse(DesktopRecoveryStaging::enabled());
+        $this->app->instance('env', 'staging');
+        Route::middleware('web')->group(DesktopRecoveryStaging::register(...));
     }
 
     public function test_guest_and_tenant_session_cannot_use_the_platform_endpoint(): void
@@ -195,17 +150,55 @@ final class DesktopRecoveryHttpRehearsalTest extends TestCase
         self::assertSame(1, $db->table(DesktopRecoveryAuthorityRehearsal::TABLE)->count());
     }
 
-    private function submit(array $overrides = [], ?string $actor = self::ADMIN, bool $csrf = true): TestResponse
+    public function test_the_registered_route_still_requires_https_and_the_exact_isolated_stage(): void
     {
+        $this->submit(url: 'http://'.DesktopRecoveryStaging::HOST.DesktopRecoveryStaging::PATH)->assertNotFound();
+        $this->submit(url: 'https://platform.darmaltoon.com'.DesktopRecoveryStaging::PATH)->assertNotFound();
+
+        $this->app->instance('env', 'production');
+        $this->submit()->assertNotFound();
+        $this->app->instance('env', 'staging');
+        config(['desktop_recovery_staging.enabled' => false]);
+        $this->submit()->assertNotFound();
+        config(['desktop_recovery_staging.enabled' => true]);
+        config(['database.connections.central.driver' => 'mysql']);
+        $this->submit()->assertNotFound();
+        $this->assertNoProofs();
+    }
+
+    public function test_credentials_and_envelopes_are_not_accepted_in_query_strings(): void
+    {
+        $url = 'https://'.DesktopRecoveryStaging::HOST.DesktopRecoveryStaging::PATH.'?unexpected=extra';
+        $this->submit(url: $url)->assertUnprocessable();
+        $this->submit(['excess' => str_repeat('x', 32769)])->assertStatus(413);
+        $this->assertNoProofs();
+    }
+
+    public function test_failed_password_attempts_are_limited_per_platform_account(): void
+    {
+        for ($attempt = 0; $attempt < 5; $attempt++) {
+            $this->submit(['password' => 'incorrect'])->assertForbidden();
+        }
+
+        $this->submit()->assertTooManyRequests()->assertHeaderContains('Cache-Control', 'no-store');
+        $this->assertNoProofs();
+    }
+
+    private function submit(
+        array $overrides = [],
+        ?string $actor = self::ADMIN,
+        bool $csrf = true,
+        ?string $url = null,
+    ): TestResponse {
         $guard = Auth::guard('platform');
         $sessionKey = $guard->getName();
         $guard->forgetUser();
         $this->withSession(['_token' => self::CSRF, $sessionKey => $actor]);
 
         return $this->postJson(
-            'https://'.config('pharmacy.platform_domain').self::PATH,
+            $url ?? 'https://'.DesktopRecoveryStaging::HOST.DesktopRecoveryStaging::PATH,
             array_replace($this->command, ['password' => self::PASSWORD], $overrides),
-            $csrf ? ['X-CSRF-TOKEN' => self::CSRF] : [],
+            $csrf ? ['X-CSRF-TOKEN' => self::CSRF] : ['Sec-Fetch-Site' => 'same-origin'],
         );
     }
 
@@ -215,16 +208,3 @@ final class DesktopRecoveryHttpRehearsalTest extends TestCase
     }
 }
 
-/** The fixture exercises the framework token check instead of its PHPUnit bypass. */
-final class RequireRecoveryFixtureCsrf extends PreventRequestForgery
-{
-    protected function runningUnitTests(): bool
-    {
-        return false;
-    }
-
-    protected function hasValidOrigin($request): bool
-    {
-        return false;
-    }
-}
