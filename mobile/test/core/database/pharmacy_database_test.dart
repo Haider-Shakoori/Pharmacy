@@ -1,5 +1,5 @@
 import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
-import 'package:drift/drift.dart';
+import 'package:drift/drift.dart' hide isNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -48,6 +48,77 @@ void main() {
       expect(database.schemaVersion, 13);
     },
   );
+
+  test('v12 upgrade preserves existing rejected sale, inventory and exact outbox payload', () async {
+    await database.close();
+    database = PharmacyDatabase(
+      NativeDatabase.memory(
+        setup: (raw) {
+          raw.execute("""
+        CREATE TABLE local_medicines (
+          id TEXT PRIMARY KEY NOT NULL, medicine_code TEXT, barcode TEXT, strength TEXT,
+          dosage_form TEXT, medicine_category_id TEXT, brand_name TEXT NOT NULL,
+          generic_name TEXT, sale_unit TEXT NOT NULL DEFAULT 'unit', is_active INTEGER NOT NULL DEFAULT 1,
+          is_deleted INTEGER NOT NULL DEFAULT 0, server_updated_at INTEGER
+        );
+        INSERT INTO local_medicines(id,brand_name,barcode) VALUES ('rx','Existing medicine','12345');
+        CREATE TABLE local_sales (
+          local_id TEXT PRIMARY KEY NOT NULL, server_id TEXT, customer_id TEXT,
+          stock_location_id TEXT NOT NULL, business_date TEXT NOT NULL,
+          currency TEXT NOT NULL DEFAULT 'AFN', status TEXT NOT NULL DEFAULT 'draft',
+          sync_state TEXT NOT NULL DEFAULT 'local', subtotal TEXT NOT NULL DEFAULT '0',
+          discount_amount TEXT NOT NULL DEFAULT '0', total TEXT NOT NULL DEFAULT '0',
+          tendered_amount TEXT NOT NULL DEFAULT '0', change_amount TEXT NOT NULL DEFAULT '0',
+          created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, completed_at INTEGER
+        );
+        INSERT INTO local_sales (local_id,stock_location_id,business_date,status,sync_state,total,created_at,updated_at)
+          VALUES ('existing-sale','main','2026-12-01','completed','rejected','25.0000',1,1);
+        CREATE TABLE sync_outbox_entries (
+          idempotency_key TEXT PRIMARY KEY NOT NULL, aggregate_type TEXT NOT NULL,
+          aggregate_id TEXT NOT NULL, event_type TEXT NOT NULL, payload_json TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'pending', attempt_count INTEGER NOT NULL DEFAULT 0,
+          next_attempt_at INTEGER,last_error TEXT,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL
+        );
+        INSERT INTO sync_outbox_entries(idempotency_key,aggregate_type,aggregate_id,event_type,payload_json,status,last_error,created_at,updated_at)
+          VALUES ('sale:existing-sale:completed','sale','existing-sale','sale.completed','{"local_id":"existing-sale"}','rejected','Missing prescription',1,1);
+        CREATE TABLE local_inventory_batches (
+          id TEXT PRIMARY KEY NOT NULL,medicine_id TEXT NOT NULL,stock_location_id TEXT NOT NULL,
+          batch_number TEXT NOT NULL,expires_at INTEGER,available_quantity TEXT NOT NULL,
+          sale_price TEXT NOT NULL,purchase_cost TEXT NOT NULL DEFAULT '0',status TEXT NOT NULL DEFAULT 'active',
+          is_deleted INTEGER NOT NULL DEFAULT 0,server_created_at INTEGER,server_updated_at INTEGER
+        );
+        INSERT INTO local_inventory_batches(id,medicine_id,stock_location_id,batch_number,available_quantity,sale_price)
+          VALUES ('batch','rx','main','LOT','18.0000','25');
+        PRAGMA user_version=12;
+      """);
+        },
+      ),
+    );
+    final medicine = await database.select(database.localMedicines).getSingle();
+    expect(medicine.id, 'rx');
+    expect(medicine.barcode, '12345');
+    expect(medicine.prescriptionRequired, isNull);
+    final sale = await database.select(database.localSales).getSingle();
+    expect(sale.localId, 'existing-sale');
+    expect(sale.status, 'completed');
+    expect(sale.syncState, 'rejected');
+    expect(sale.total, '25.0000');
+    expect(sale.prescriptionReference, isNull);
+    final event = await database.select(database.syncOutboxEntries).getSingle();
+    expect(event.idempotencyKey, 'sale:existing-sale:completed');
+    expect(event.payloadJson, '{"local_id":"existing-sale"}');
+    expect(event.status, 'rejected');
+    expect(event.lastError, 'Missing prescription');
+    expect(
+      (await database
+              .customSelect(
+                'SELECT available_quantity FROM local_inventory_batches',
+              )
+              .getSingle())
+          .read<String>('available_quantity'),
+      '18.0000',
+    );
+  });
 
   test('financial and quantity values round-trip as exact text', () async {
     final int now = DateTime.now().millisecondsSinceEpoch;

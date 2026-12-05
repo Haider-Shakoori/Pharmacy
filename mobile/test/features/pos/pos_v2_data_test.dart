@@ -151,6 +151,17 @@ void main() {
           server_updated_at INTEGER
         );
         INSERT INTO local_medicines VALUES ('old', 'CODE', 'Preserved', NULL, 'box', 1, 0, NULL);
+        CREATE TABLE local_sales (
+          local_id TEXT PRIMARY KEY NOT NULL, server_id TEXT, customer_id TEXT,
+          stock_location_id TEXT NOT NULL, business_date TEXT NOT NULL,
+          currency TEXT NOT NULL DEFAULT 'AFN', status TEXT NOT NULL DEFAULT 'draft',
+          sync_state TEXT NOT NULL DEFAULT 'local', subtotal TEXT NOT NULL DEFAULT '0',
+          discount_amount TEXT NOT NULL DEFAULT '0', total TEXT NOT NULL DEFAULT '0',
+          tendered_amount TEXT NOT NULL DEFAULT '0', change_amount TEXT NOT NULL DEFAULT '0',
+          created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, completed_at INTEGER
+        );
+        INSERT INTO local_sales (local_id,stock_location_id,business_date,status,sync_state,total,created_at,updated_at)
+          VALUES ('existing-sale','main','2026-12-01','completed','rejected','25.0000',1,1);
         PRAGMA user_version = 3;
         """);
           },
@@ -162,6 +173,15 @@ void main() {
           .getSingle();
       expect(row.read<String>('brand_name'), 'Preserved');
       expect(row.readNullable<String>('barcode'), isNull);
+      final sale = await old.select(old.localSales).getSingle();
+      expect(sale.localId, 'existing-sale');
+      expect(sale.syncState, 'rejected');
+      expect(sale.total, '25.0000');
+      expect(sale.prescriptionReference, isNull);
+      expect(
+        (await old.select(old.localMedicines).getSingle()).prescriptionRequired,
+        isNull,
+      );
     },
   );
   test(
