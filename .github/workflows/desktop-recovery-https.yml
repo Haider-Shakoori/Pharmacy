@@ -77,7 +77,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Haider-Shakoori/PharmaDesktop
-          ref: d3f6c07c85a1e9f387aad9dfe5bda9488c123634
+          ref: e9c31dc61e5310f7aec7522e8c38914ea0fe4f8e
           path: desktop
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
@@ -100,6 +100,7 @@ jobs:
           if (Test-Path -LiteralPath $work) { throw 'The disposable WPF workspace already exists.' }
           New-Item -ItemType Directory -Path $work | Out-Null
           Copy-Item -LiteralPath "$env:RUNNER_TEMP/desktop-recovery-vector/darmaltoon-https-recovery-vector.json" -Destination $work
+          Copy-Item -LiteralPath "$env:RUNNER_TEMP/desktop-recovery-vector/darmaltoon-standalone-admin-vector.json" -Destination $work
           $project = 'desktop/src/BusinessOS.Pharmacy.Desktop/BusinessOS.Pharmacy.Desktop.csproj'
           dotnet build $project -c RecoveryRehearsal --verbosity minimal
           if ($LASTEXITCODE -ne 0) { throw 'The disposable WPF build failed.' }
@@ -107,7 +108,7 @@ jobs:
           function Run-Rehearsal([string] $Argument, [string] $Report) {
             $process = Start-Process -FilePath $exe -ArgumentList $Argument -WorkingDirectory $work -PassThru
             try {
-              if (-not $process.WaitForExit(90000)) {
+              if (-not $process.WaitForExit(120000)) {
                 $process.Kill($true)
                 throw "The WPF process timed out: $Argument"
               }
@@ -128,13 +129,14 @@ jobs:
           if (-not $first.standaloneCatalogChoices) { throw 'Standalone setup did not verify both starter catalog choices.' }
           foreach ($report in @($first, $second)) {
             if (-not $report.standaloneLanguageChoices) { throw 'Standalone language persistence did not pass.' }
+            if (-not $report.standaloneAdministratorWindow) { throw 'Signed standalone administrator WPF setup and reopen did not pass.' }
             if (-not $report.standaloneProfileChoices) { throw 'Standalone pharmacy name persistence and isolation did not pass.' }
             if (-not $report.dbCreated -or $report.hostStarts -ne 1 -or $report.lanCalls -ne 3 -or -not $report.serverId) {
               throw 'The WPF report did not verify database and loopback startup.'
             }
           }
           if ($first.serverId -ne $second.serverId) { throw 'The SQLite LAN identity changed on restart.' }
-          Write-Host 'Both WPF processes verified SQLite startup and isolated loopback. Standalone first-run verified languages, local pharmacy name, and catalog choices across restart.'
+          Write-Host 'Both WPF processes verified SQLite startup and isolated loopback. Standalone first-run verified languages, local pharmacy name, catalog choices, and the signed administrator entry window across restart.'
 
       - name: Verify LAN licensing and read-only archive over HTTPS
         shell: pwsh
