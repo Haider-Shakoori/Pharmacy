@@ -10,9 +10,13 @@ use App\Services\Subscriptions\HostedCentralWriteHoldRehearsal;
 use App\Services\Subscriptions\HostedEntitlementPublication;
 use App\Services\Subscriptions\HostedRolloutApproval;
 use App\Services\Subscriptions\HostedRolloutApprovalLedger;
+use App\Services\Subscriptions\HostedRolloutHoldReadback;
+use App\Services\Subscriptions\HostedRolloutHoldReadbackState;
 use App\Services\Subscriptions\HostedRolloutPhase;
 use App\Services\Subscriptions\HostedRolloutPlanner;
 use App\Services\Subscriptions\HostedRolloutStoreObservation;
+use App\Services\Subscriptions\HostedTenantWriteHoldRehearsal;
+use App\Support\Tenancy\TenantContext;
 use DateTimeImmutable;
 use Illuminate\Container\Container;
 use Illuminate\Database\Capsule\Manager;
@@ -113,6 +117,45 @@ final class HostedCentralRolloutReservationTest extends TestCase
         $this->assertHoldRejected($gate, $manager, $pending, new HostedCentralRolloutReservationReceipt(self::PUBLICATION, str_repeat('f', 64), 1), $now);
     }
 
+    public function test_readback_distinguishes_absence_partial_match_and_incorrect_tenant_evidence(): void
+    {
+        [$adapter, $manager, $pending, $approval, $shadow, $now, $ledger] = $this->fixture();
+        $context = $this->createStub(TenantContext::class);
+        $context->method('has')->willReturn(true);
+        $context->method('id')->willReturn(self::TENANT);
+        $readback = new HostedRolloutHoldReadback($manager->getDatabaseManager(), $context);
+        $receipt = $adapter->holdInitial($pending, $approval, $shadow, $now);
+        $tenantTable = $manager->getConnection('tenant')->table(HostedTenantWriteHoldRehearsal::TABLE);
+        $record = [
+            'id' => 1, 'tenant_id' => self::TENANT, 'publication_id' => self::PUBLICATION, 'plan_digest' => $approval->planDigest,
+        ];
+
+        self::assertSame(HostedRolloutHoldReadbackState::NeitherRecorded, $readback->compare($pending));
+        $tenantTable->insert($record);
+        self::assertSame(HostedRolloutHoldReadbackState::Conflict, $readback->compare($pending));
+        $tenantTable->where('id', 1)->delete();
+        $ledger->recordInitial($pending, $approval, '01J00000000000000000000006', $now);
+        (new HostedCentralWriteHoldRehearsal($manager->getDatabaseManager(), $ledger))->hold($pending, $receipt, $now);
+        self::assertSame(HostedRolloutHoldReadbackState::CentralOnly, $readback->compare($pending));
+        $tenantTable->insert($record);
+        self::assertSame(HostedRolloutHoldReadbackState::BothRecorded, $readback->compare($pending));
+        $tenantTable->where('id', 1)->update(['plan_digest' => str_repeat('f', 64)]);
+        self::assertSame(HostedRolloutHoldReadbackState::Conflict, $readback->compare($pending));
+
+        self::assertSame(0, $manager->getConnection('central')->table('hosted_effective_publication_confirmations')->count());
+    }
+
+    public function test_readback_refuses_another_tenant_context(): void
+    {
+        [, $manager, $pending] = $this->fixture();
+        $context = $this->createStub(TenantContext::class);
+        $context->method('has')->willReturn(true);
+        $context->method('id')->willReturn('01J00000000000000000000008');
+
+        $this->expectException(LogicException::class);
+        (new HostedRolloutHoldReadback($manager->getDatabaseManager(), $context))->compare($pending);
+    }
+
     private function assertHoldRejected(
         HostedCentralWriteHoldRehearsal $gate,
         Manager $manager,
@@ -177,6 +220,8 @@ final class HostedCentralRolloutReservationTest extends TestCase
                 $migration = require __DIR__.'/../../database/migrations/'.$file.'.php';
                 $migration->up();
             }
+            $tenantMigration = require __DIR__.'/../../database/migrations/tenant/2026_12_05_182000_create_tenant_entitlement_rehearsal_holds.php';
+            $tenantMigration->up();
         } finally {
             Schema::clearResolvedInstance('db.schema');
             Schema::setFacadeApplication($prior);
