@@ -1,0 +1,123 @@
+<?php
+
+namespace App\Services\Subscriptions;
+
+use App\Support\Tenancy\TenantContext;
+use Closure;
+use DateTimeImmutable;
+use Illuminate\Database\Connection;
+use Illuminate\Database\DatabaseManager;
+use LogicException;
+
+/**
+ * Unregistered tenant-only rehearsal. A coordination reservation is not a hold.
+ * Every rehearsed mutation must go through this boundary on the same database.
+ */
+final readonly class HostedTenantWriteHoldRehearsal
+{
+    public const TABLE = 'tenant_entitlement_rehearsal_holds';
+
+    public function __construct(
+        private TenantContext $context,
+        private DatabaseManager $database,
+    ) {}
+
+    /**
+     * Test a deliberate local hold after reading the expected reservation back.
+     * This never grants rights, advances policy or releases a hold.
+     */
+    public function hold(HostedTenantFenceReceipt $expected, DateTimeImmutable $serverNow): void
+    {
+        [$db, $tenantId] = $this->freshTenant();
+
+        $db->transaction(function () use ($db, $tenantId, $expected, $serverNow): void {
+            $this->lockQuotaMutex($db);
+            $reservation = $db->table('tenant_entitlement_rollout_fences')->where('id', 1)->lockForUpdate()->first();
+            if ($reservation === null || $reservation->tenant_id !== $tenantId
+                || $reservation->publication_id !== $expected->publicationId
+                || $expected->reservedEpoch !== 1 || (string) $reservation->epoch !== '1'
+                || $expected->observedCentralEpoch < 1 || (string) $reservation->central_epoch !== (string) $expected->observedCentralEpoch
+                || $reservation->plan_digest !== $expected->planDigest) {
+                throw new LogicException('The local reservation does not match the requested rehearsal hold.');
+            }
+
+            $approved = DateTimeImmutable::createFromFormat('U.u', (string) $reservation->approved_utc);
+            $expires = DateTimeImmutable::createFromFormat('U.u', (string) $reservation->expires_utc);
+            if ($approved === false || $expires === false || $approved > $serverNow || $serverNow >= $expires) {
+                throw new LogicException('The stored rehearsal approval is not current.');
+            }
+
+            $holds = $db->table(self::TABLE);
+            $existing = (clone $holds)->lockForUpdate()->first();
+            if ($existing !== null) {
+                if ((string) $existing->id !== '1' || $existing->tenant_id !== $tenantId
+                    || $existing->publication_id !== $expected->publicationId
+                    || $existing->plan_digest !== $expected->planDigest) {
+                    throw new LogicException('A different rehearsal hold is already recorded.');
+                }
+
+                return;
+            }
+
+            $holds->insert([
+                'id' => 1,
+                'tenant_id' => $tenantId,
+                'publication_id' => $expected->publicationId,
+                'plan_digest' => $expected->planDigest,
+            ]);
+        });
+    }
+
+    /**
+     * The mutation must not commit, switch tenants or use another connection.
+     * Reads stay available. Hold expiry does not silently reopen writes.
+     *
+     * @template T
+     *
+     * @param  Closure(Connection): T  $mutation
+     * @return T
+     */
+    public function write(Closure $mutation): mixed
+    {
+        [$db, $tenantId] = $this->freshTenant();
+
+        return $db->transaction(function () use ($db, $tenantId, $mutation): mixed {
+            $this->lockQuotaMutex($db);
+            if ($db->table(self::TABLE)->lockForUpdate()->first(['id']) !== null) {
+                throw new LogicException('Protected rehearsal writes are blocked while the rollout is held.');
+            }
+
+            $result = $mutation($db);
+            if ($db->transactionLevel() !== 1 || ! $this->context->has() || $this->context->id() !== $tenantId) {
+                throw new LogicException('The mutation changed its transaction or tenant scope.');
+            }
+
+            return $result;
+        });
+    }
+
+    /** @return array{Connection, string} */
+    private function freshTenant(): array
+    {
+        if (! $this->context->has()) {
+            throw new LogicException('A selected tenant is required for the rehearsal.');
+        }
+        $tenantId = $this->context->id();
+        $db = $this->database->connection(TenantQuotaGuard::CONNECTION);
+        if ($db->getName() !== TenantQuotaGuard::CONNECTION || $db->transactionLevel() !== 0
+            || preg_match('/\A[0-9A-HJKMNP-TV-Z]{26}\z/i', $tenantId) !== 1) {
+            throw new LogicException('The rehearsal requires a fresh tenant transaction.');
+        }
+
+        return [$db, $tenantId];
+    }
+
+    private function lockQuotaMutex(Connection $db): void
+    {
+        $mutex = $db->table(TenantQuotaGuard::TABLE)->where('id', 1);
+        (clone $mutex)->update(['id' => 1]);
+        if ($mutex->lockForUpdate()->first(['id']) === null) {
+            throw new LogicException('The tenant quota mutex has not been initialized.');
+        }
+    }
+}
