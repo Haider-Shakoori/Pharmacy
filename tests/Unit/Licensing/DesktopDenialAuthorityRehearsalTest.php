@@ -292,12 +292,16 @@ final class DesktopDenialAuthorityRehearsalTest extends TestCase
 
     public function test_archive_grant_is_scoped_and_uses_only_the_independent_key(): void
     {
-        $lease = $this->expiredArchiveLease();
+        $this->expiredArchiveLease();
+        $lease = $this->lease([
+            'plan_code' => 'fixture', 'subscription_status' => 'active',
+            'expires_at' => $this->now->getTimestamp(),
+        ]);
         $until = $this->now->getTimestamp() + 900;
         $expectedScope = [
             'tenant_id' => self::TENANT, 'subscription_id' => self::SUBSCRIPTION, 'license_id' => self::LICENSE,
             'activation_id' => self::ACTIVATION, 'license_version' => 2, 'device_id' => self::DEVICE,
-            'server_id' => 'server-1', 'terminal_id' => 'terminal-1', 'user_id' => 'cashier-1', 'role' => 'cashier',
+            'server_id' => 'archive-server-php-fixture', 'terminal_id' => 'archive-report-terminal', 'user_id' => 'archive-user', 'role' => 'manager',
             'permission' => 'reports.view',
         ];
         $gate = new Gate(new Container, fn () => null);
@@ -306,7 +310,7 @@ final class DesktopDenialAuthorityRehearsalTest extends TestCase
             fn (PlatformAdmin $operator, array $scope, string $review, int $deadline): bool => $operator->getAuthIdentifier() === self::ADMIN
                 && $scope === $expectedScope && $review === $digest && $deadline === $until);
         $seed = random_bytes(SODIUM_CRYPTO_SIGN_SEEDBYTES);
-        $token = $this->archiveIssuer($gate)->issue($lease, 'server-1', 'terminal-1', 'cashier-1', 'cashier', $until, $seed);
+        $token = $this->archiveIssuer($gate)->issue($lease, 'archive-server-php-fixture', 'archive-report-terminal', 'archive-user', 'manager', $until, $seed);
         [$prefix, $payload, $signature] = explode('.', $token);
         $decode = static fn (string $value): string => base64_decode(strtr($value, '-_', '+/'), true);
         self::assertSame('v1', $prefix);
@@ -320,8 +324,33 @@ final class DesktopDenialAuthorityRehearsalTest extends TestCase
         self::assertSame(0, $this->central->table(DesktopDenialAuthorityRehearsal::TABLE)->count());
         self::assertSame(0, $this->central->table(DesktopRecoveryAuthorityRehearsal::TABLE)->count());
 
+        if (getenv('DARMALTOON_EXPORT_SYNTHETIC_ARCHIVE') === '1') {
+            $root = getenv('RUNNER_TEMP');
+            self::assertSame('true', getenv('GITHUB_ACTIONS'));
+            self::assertSame('github-hosted', getenv('RUNNER_ENVIRONMENT'));
+            self::assertIsString($root);
+            self::assertStringStartsWith('/', $root);
+            self::assertDirectoryExists($root);
+            self::assertFalse(is_link($root));
+            $file = fopen($root.'/darmaltoon-lan-archive-vector.json', 'x');
+            self::assertIsResource($file);
+            try {
+                $vector = json_encode([
+                    'public_key' => config('pharmacy.license.signing_public_key'),
+                    'archive_public_key' => base64_encode($key),
+                    'device' => self::DEVICE,
+                    'verified_at' => $this->now->getTimestamp() - 30,
+                    'lease' => $lease,
+                    'archive_grant' => $token,
+                ], JSON_THROW_ON_ERROR);
+                self::assertSame(strlen($vector), fwrite($file, $vector));
+            } finally {
+                fclose($file);
+            }
+        }
+
         $this->expectException(AuthorizationException::class);
-        $this->archiveIssuer($gate)->issue($lease, 'server-1', 'other-terminal', 'cashier-1', 'cashier', $until, $seed);
+        $this->archiveIssuer($gate)->issue($lease, 'archive-server-php-fixture', 'other-terminal', 'archive-user', 'manager', $until, $seed);
     }
 
     public function test_archive_requires_an_active_admin_explicit_approval_and_an_expired_not_denied_license(): void

@@ -12,6 +12,8 @@ on:
       - 'app/Http/Controllers/Platform/DesktopRecoveryStagingController.php'
       - 'app/Support/Licensing/DesktopRecoveryStaging.php'
       - 'app/Services/Licensing/DesktopRecoveryAuthorityRehearsal.php'
+      - 'app/Services/Licensing/ExpiredLanReadGrantAuthorityRehearsal.php'
+      - 'tests/Unit/Licensing/DesktopDenialAuthorityRehearsalTest.php'
   workflow_dispatch:
 
 permissions:
@@ -38,11 +40,17 @@ jobs:
       - run: npm install --no-audit --no-fund && npm run build
       - name: Sign in and issue a synthetic recovery over loopback TLS
         run: python3 tests/Support/run_desktop_recovery_https.py
-      - name: Pass only the signed synthetic vector to Windows
+      - name: Issue a signed archive grant from the isolated Laravel test
+        env:
+          DARMALTOON_EXPORT_SYNTHETIC_ARCHIVE: '1'
+        run: vendor/bin/phpunit --filter=test_archive_grant_is_scoped_and_uses_only_the_independent_key
+      - name: Pass only the signed synthetic vectors to Windows
         uses: actions/upload-artifact@v4
         with:
           name: desktop-recovery-disposable-vector
-          path: ${{ runner.temp }}/darmaltoon-https-recovery-vector.json
+          path: |
+            ${{ runner.temp }}/darmaltoon-https-recovery-vector.json
+            ${{ runner.temp }}/darmaltoon-lan-archive-vector.json
           if-no-files-found: error
           retention-days: 1
 
@@ -58,7 +66,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Haider-Shakoori/PharmaDesktop
-          ref: a9cdacf31f5f40fc5bff93f15f8ee2ce582810ad
+          ref: 85f88328f01122c4077f20535a3ffc0ccba001c4
           path: desktop
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
@@ -122,11 +130,12 @@ jobs:
           if (Test-Path -LiteralPath $work) { throw 'The disposable LAN workspace already exists.' }
           New-Item -ItemType Directory -Path $work | Out-Null
           Copy-Item -LiteralPath "$env:RUNNER_TEMP/desktop-recovery-vector/darmaltoon-https-recovery-vector.json" -Destination $work
+          Copy-Item -LiteralPath "$env:RUNNER_TEMP/desktop-recovery-vector/darmaltoon-lan-archive-vector.json" -Destination $work
           $project = 'desktop/src/BusinessOS.Pharmacy.LocalServer/BusinessOS.Pharmacy.LocalServer.csproj'
           dotnet build $project -c LanRehearsal --verbosity minimal
           if ($LASTEXITCODE -ne 0) { throw 'The disposable LAN build failed.' }
           $exe = Resolve-Path 'desktop/src/BusinessOS.Pharmacy.LocalServer/bin/LanRehearsal/net10.0/BusinessOS.Pharmacy.LocalServer.exe'
-          foreach ($case in @('missing','denied','invalid','upstream-error','expired-offline','offline','online','runtime-expiry','runtime-denial','runtime-uncertain','runtime-renewal','runtime-offline','runtime-read-only')) {
+          foreach ($case in @('missing','denied','invalid','upstream-error','expired-offline','offline','online','runtime-expiry','runtime-denial','runtime-uncertain','runtime-renewal','runtime-offline','runtime-read-only','runtime-php-archive')) {
             & $exe $case
             if ($LASTEXITCODE -ne 0) { throw "LAN startup failed: $case" }
           }
