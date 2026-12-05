@@ -9,6 +9,9 @@ on:
       - 'app/Services/Subscriptions/HostedTenant*Hold*.php'
       - 'database/migrations/tenant/*rehearsal_holds.php'
       - 'tests/Feature/TenantQuotaMysqlConcurrencyTest.php'
+      - 'tests/Feature/DesktopRecoveryMysqlConcurrencyTest.php'
+      - 'app/Services/Licensing/Desktop*AuthorityRehearsal.php'
+      - 'database/migrations/*desktop_*authority_events.php'
   workflow_dispatch:
 
 permissions:
@@ -46,3 +49,38 @@ jobs:
         env:
           DARMALTOON_MYSQL_QUOTA_TEST: '1'
         run: vendor/bin/phpunit --no-configuration --no-progress --do-not-cache-result --bootstrap vendor/autoload.php tests/Feature/TenantQuotaMysqlConcurrencyTest.php
+
+  mysql-desktop-recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: disposable-local-recovery-root
+          MYSQL_DATABASE: darmaltoon_recovery_test
+          MYSQL_USER: darmaltoon_recovery_runner
+          MYSQL_PASSWORD: disposable-recovery-fixture-only
+        ports:
+          - 33306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo_mysql, sodium, pcntl
+          coverage: none
+      - name: Install PHP dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Verify concurrent Desktop recovery and exact-response retry
+        env:
+          APP_ENV: testing
+          DB_CONNECTION: sqlite
+          DB_DATABASE: ':memory:'
+          DARMALTOON_MYSQL_RECOVERY_TEST: '1'
+        run: vendor/bin/phpunit --no-configuration --no-progress --do-not-cache-result --bootstrap vendor/autoload.php tests/Feature/DesktopRecoveryMysqlConcurrencyTest.php
