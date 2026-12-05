@@ -18,8 +18,11 @@ use PHPUnit\Framework\TestCase;
 final class HostedTenantShadowInstallerTest extends TestCase
 {
     private const TENANT = '01J00000000000000000000001';
+
     private const SUBSCRIPTION = '01J00000000000000000000002';
+
     private const PUBLICATION = '01J00000000000000000000003';
+
     private const APPROVAL = '01J00000000000000000000004';
 
     public function test_exact_approved_shadow_is_idempotent_and_never_effective(): void
