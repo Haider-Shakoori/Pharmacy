@@ -2,6 +2,7 @@
 
 namespace App\Services\Subscriptions;
 
+use App\Enums\EntitlementChannel;
 use App\Enums\SubscriptionEdition;
 use InvalidArgumentException;
 
@@ -103,6 +104,18 @@ final readonly class EntitlementPolicy
         sort($normalized['features'], SORT_STRING);
 
         return new self($edition, $normalized);
+    }
+
+    public function allowsChannel(EntitlementChannel $channel): bool
+    {
+        return match ($channel) {
+            EntitlementChannel::Web => $this->claims['web'],
+            EntitlementChannel::Windows => $this->claims['desktop'] && $this->claims['max_windows_devices'] > 0,
+            EntitlementChannel::Android => $this->claims['mobile'] && $this->claims['max_android_devices'] > 0,
+            EntitlementChannel::Ios => $this->claims['mobile'] && $this->claims['max_ios_devices'] > 0,
+            EntitlementChannel::DesktopCloudSync => $this->claims['desktop_cloud_sync'],
+            EntitlementChannel::LanTerminal => $this->claims['desktop'] && $this->claims['max_lan_terminals'] > 0,
+        };
     }
 
     public function toArray(): array

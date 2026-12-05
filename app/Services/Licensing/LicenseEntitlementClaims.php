@@ -2,6 +2,7 @@
 
 namespace App\Services\Licensing;
 
+use App\Enums\EntitlementChannel;
 use App\Enums\SubscriptionStatus;
 use InvalidArgumentException;
 
@@ -41,12 +42,9 @@ final readonly class LicenseEntitlementClaims
         };
 
         $policy = $published->policy->toArray();
-        $platformAllowed = match ($platform) {
-            'windows' => $policy['desktop'] && $policy['max_windows_devices'] > 0,
-            'android' => $policy['mobile'] && $policy['max_android_devices'] > 0,
-            'ios' => $policy['mobile'] && $policy['max_ios_devices'] > 0,
-            default => false,
-        };
+        $channel = EntitlementChannel::tryFrom($platform);
+        $platformAllowed = in_array($channel, [EntitlementChannel::Windows, EntitlementChannel::Android, EntitlementChannel::Ios], true)
+            && $published->policy->allowsChannel($channel);
 
         if (! $platformAllowed || $policy['offline_verification_seconds'] === 0) {
             throw new InvalidArgumentException('Offline entitlements are not allowed for the selected device channel.');
