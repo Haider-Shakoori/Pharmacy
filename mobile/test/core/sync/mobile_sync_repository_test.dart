@@ -63,6 +63,52 @@ void main() {
     await database.close();
   });
 
+  test('cashier shift accepts integer and string user IDs; malformed page is atomic', () async {
+    Map<String, dynamic> shift(String id, Object? user) => {
+      'id': id,
+      'user_id': user,
+      'stock_location_id': 'main',
+      'business_date': '2026-12-05',
+      'status': 'open',
+      'opened_at': '2026-12-05T00:00:00Z',
+      'is_deleted': false,
+      'server_updated_at': '2026-12-05T00:00:00Z',
+    };
+    Future<void> pull(List<Map<String, dynamic>> data, String cursor) =>
+        repository.applyPullPage(
+          SyncPullPage(
+            stream: 'cashier_shifts',
+            data: data,
+            nextCursor: cursor,
+            hasMore: false,
+          ),
+        );
+    await pull([shift('legacy', 42), shift('modern', '43')], 'valid');
+    final rows = await database
+        .customSelect(
+          'SELECT id,user_id FROM local_cashier_shift_cache ORDER BY id',
+        )
+        .get();
+    expect(rows.map((r) => r.read<String>('user_id')).toList(), ['42', '43']);
+    for (final invalid in [null, true, 0, -1, 1.5, '', <String, dynamic>{}]) {
+      await expectLater(
+        pull([shift('valid-next', 44), shift('invalid', invalid)], 'invalid'),
+        throwsFormatException,
+      );
+      expect(await repository.checkpoint('cashier_shifts'), 'valid');
+      expect(
+        (await database
+                .customSelect(
+                  'SELECT COUNT(*) AS n FROM local_cashier_shift_cache',
+                )
+                .getSingle())
+            .read<int>('n'),
+        2,
+      );
+    }
+    expect((await repository.status()).pending, 1);
+  });
+
   test(
     'supplier and purchase order pull pages persist for offline browsing',
     () async {

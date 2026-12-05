@@ -388,6 +388,7 @@ void main() {
       ),
     );
     var pushes = 0;
+    var malformedShift = false;
     final pulled = <String>[];
     final client = MockClient((request) async {
       expect(request.url.host, 'darmaltoon.com');
@@ -435,6 +436,21 @@ void main() {
       final stream = request.url.pathSegments.last;
       pulled.add(stream);
       if (stream == 'cashier_shifts') {
+        if (malformedShift) {
+          return http.Response(
+            jsonEncode({
+              'data': {
+                'stream': stream,
+                'data': [
+                  {'id': 'shift-invalid', 'user_id': true},
+                ],
+                'next_cursor': 'bad',
+                'has_more': false,
+              },
+            }),
+            200,
+          );
+        }
         return http.Response(
           jsonEncode({'message': 'Unsupported stream'}),
           404,
@@ -479,6 +495,8 @@ void main() {
       'synced',
     );
     expect((await MobileSyncRepository(db).status()).pending, 0);
+    malformedShift = true;
+    pulled.clear();
     await expectLater(
       engine.syncNow(),
       throwsA(
@@ -488,6 +506,8 @@ void main() {
       ),
     );
     expect(pushes, 1);
+    expect(pulled, containsAll(['cashier_shifts', 'sales']));
+    expect(await MobileSyncRepository(db).checkpoint('cashier_shifts'), isNull);
   });
 
   testWidgets(

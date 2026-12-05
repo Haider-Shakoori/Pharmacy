@@ -954,6 +954,9 @@ class MobileSyncApiTest extends TestCase
         $post($bad)->assertJsonPath('data.results.0.status', 'rejected');
         $id = $post($event)->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
         $post($event)->assertJsonPath('data.results.0.server_id', $id);
+        $this->withToken($this->accessToken)->getJson('/api/v1/mobile/sync/pull/cashier_shifts')
+            ->assertOk()->assertJsonPath('data.data.0.id', $id)
+            ->assertJsonPath('data.data.0.user_id', $refs['actor']);
         $bad = $event;
         $bad['payload']['cash'] = '200';
         $post($bad)->assertJsonPath('data.results.0.status', 'rejected');

@@ -698,6 +698,17 @@ class MobileSyncRepository {
     return value.trim();
   }
 
+  // Laravel user primary keys are integers on older servers; mobile user
+  // identities are stored as strings. Do not coerce null, bool, fractional
+  // numbers, or other invalid identifiers into a different user's ID.
+  String _snapshotUserId(Map<String, dynamic> item) {
+    final value = item['user_id'];
+    if (value is int && value > 0) {
+      return value.toString();
+    }
+    return _requiredSnapshotId(item, 'user_id');
+  }
+
   Future<void> _applyStockLocation(Map<String, dynamic> item) {
     return _database.customStatement(
       """
@@ -1260,7 +1271,7 @@ class MobileSyncRepository {
       """,
       [
         _requiredSnapshotId(item, 'id'),
-        _requiredSnapshotId(item, 'user_id'),
+        _snapshotUserId(item),
         _requiredSnapshotId(item, 'stock_location_id'),
         _requiredSnapshotId(item, 'business_date'),
         _requiredSnapshotId(item, 'status'),

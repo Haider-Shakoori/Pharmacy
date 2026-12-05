@@ -337,6 +337,10 @@ class MobileSyncEngine {
         // Do not mark a failed page complete or advance its cursor. Continue
         // independent streams, and report partial synchronization explicitly.
         failedStreams.add('$stream: ${error.message}');
+      } on FormatException catch (error) {
+        // applyPullPage is transactional. Keep its previous cursor and
+        // continue other streams instead of aborting all remaining pulls.
+        failedStreams.add('$stream: ${error.message}');
       }
     }
 
