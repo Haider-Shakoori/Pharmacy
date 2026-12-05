@@ -30,6 +30,30 @@ class EntitlementAdminAccessTest extends TestCase
         $this->put("/platform/subscriptions/{$tenant->id}/entitlements", [])->assertForbidden();
     }
 
+    public function test_allowed_plan_admin_can_save_a_staged_template_without_changing_existing_contracts(): void
+    {
+        [$plan, $admin, , $subscription] = $this->fixtures();
+        config(['entitlement_admin.enabled' => true, 'entitlement_admin.plan_admin_ids' => [$admin->id]]);
+        $update = "/platform/plans/{$plan->id}/entitlements";
+        $edit = "{$update}/edit";
+
+        $this->actingAs($admin, 'platform')
+            ->put($update, $this->webOnly() + ['confirmed' => '1', 'price' => 1])
+            ->assertRedirect($edit)
+            ->assertSessionHasNoErrors();
+
+        $this->get($edit)->assertOk()
+            ->assertSee('Saved: Web Only, revision 1.')
+            ->assertSee('These settings are staged only.');
+
+        $savedPlan = $plan->fresh();
+        $template = json_decode($savedPlan->getRawOriginal('entitlement_template'), true, flags: JSON_THROW_ON_ERROR);
+        $this->assertSame('web_only', $template['edition']);
+        $this->assertSame(1, $template['entitlement_version']);
+        $this->assertSame($plan->getRawOriginal('price'), $savedPlan->getRawOriginal('price'));
+        $this->assertNull($subscription->fresh()->getRawOriginal('entitlement_snapshot'));
+    }
+
     public function test_allowlisted_admin_access_ends_when_admin_is_deactivated(): void
     {
         [$plan, $admin] = $this->fixtures();
