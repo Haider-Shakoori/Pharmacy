@@ -1,0 +1,7 @@
+# Standalone administrator bootstrap rehearsal
+
+A separate, short-lived server signature explicitly authorizes initial administrator provisioning for Desktop Only. It binds the exact currently valid signed Windows license bytes, tenant, subscription, license version, activation and installation. It authorizes neither a LAN account nor a login session. The issuer remains unregistered and must eventually be called only from an approved active publication and onboarding authority.
+
+The unregistered Windows component accepts a valid grant and exclusively creates a new SQLite file. It never opens an existing installation for provisioning. It writes the local database identity and one CurrentUser-DPAPI protected credential in a single SQLite transaction. The salt and PBKDF2-SHA256 verifier are not placed in the normal user tables and the password is never stored. Credential checking is not session authorization. There is no release UI or fallback from a missing grant.
+
+CI uses only disposable signed proof and public key artifacts. It verifies Laravel issuance and actual Windows DPAPI/SQLite bootstrap, password and wrong-device checks, failed repeat provisioning, and zero LAN credential rows. A future released flow needs supported recovery after interrupted first setup, server-side one-time consumption across restore/reinstall, protected privilege checks, real standalone sign-in UI and staged rollout. Do not enable against existing customer data.
