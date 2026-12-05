@@ -7,6 +7,7 @@ use App\Http\Requests\Pharmacy\StoreUserRequest;
 use App\Http\Requests\Pharmacy\UpdateUserRequest;
 use App\Models\Role;
 use App\Models\User;
+use App\Services\Subscriptions\HostedUserQuotaWriter;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
@@ -30,7 +31,7 @@ class UserController extends Controller
         ]);
     }
 
-    public function store(StoreUserRequest $request): RedirectResponse
+    public function store(StoreUserRequest $request, HostedUserQuotaWriter $users): RedirectResponse
     {
         $validated = $request->validated();
         $roleIds = $validated['role_ids'];
@@ -38,9 +39,7 @@ class UserController extends Controller
 
         $validated['email'] = Str::lower($validated['email']);
 
-        $user = User::query()->create($validated);
-        $user->roles()->sync($roleIds);
-        $user->touch();
+        $user = $users->create($validated, $roleIds);
 
         return redirect()
             ->route('pharmacy.users.edit', $user)
@@ -55,7 +54,7 @@ class UserController extends Controller
         ]);
     }
 
-    public function update(UpdateUserRequest $request, User $user): RedirectResponse
+    public function update(UpdateUserRequest $request, User $user, HostedUserQuotaWriter $users): RedirectResponse
     {
         $validated = $request->validated();
         $roleIds = $validated['role_ids'];
@@ -71,9 +70,7 @@ class UserController extends Controller
 
         $validated['email'] = Str::lower($validated['email']);
 
-        $user->update($validated);
-        $user->roles()->sync($roleIds);
-        $user->touch();
+        $users->update($user, $validated, $roleIds);
 
         return back()->with('success', 'Pharmacy user updated.');
     }

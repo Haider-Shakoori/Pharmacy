@@ -6,9 +6,12 @@ use App\Models\Permission;
 use App\Models\Role;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Services\Subscriptions\TenantQuotaGuard;
+use App\Services\Subscriptions\TenantQuotaResource;
 use App\Support\Tenancy\TenantContext;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use LogicException;
 
 class RbacProvisioner
 {
@@ -64,11 +67,18 @@ class RbacProvisioner
         ],
     ];
 
-    public function __construct(private readonly TenantContext $tenantContext) {}
+    public function __construct(
+        private readonly TenantContext $tenantContext,
+        private readonly TenantQuotaGuard $tenantQuotas = new TenantQuotaGuard,
+    ) {}
 
     public function provisionOwner(Tenant $tenant, string $name, string $email, string $password): User
     {
         return $this->tenantContext->run($tenant, function () use ($name, $email, $password): User {
+            if (config('tenant_quotas.enabled', false)) {
+                return $this->provisionOwnerWithQuota($name, Str::lower($email), $password);
+            }
+
             return DB::transaction(function () use ($name, $email, $password): User {
                 $this->ensurePermissions();
                 $roles = $this->ensureStandardRoles();
@@ -87,6 +97,51 @@ class RbacProvisioner
                 return $user;
             });
         });
+    }
+
+    private function provisionOwnerWithQuota(string $name, string $email, string $password): User
+    {
+        if (! $this->tenantContext->has()) {
+            throw new LogicException('Owner quota changes require an initialized tenant.');
+        }
+
+        $connection = DB::connection(TenantQuotaGuard::CONNECTION);
+        $save = function () use ($connection, $name, $email, $password): User {
+            $model = (new User)->setConnection($connection->getName());
+            $ownerRole = null;
+            $owner = $this->tenantQuotas->findOrCreate(
+                $connection,
+                TenantQuotaResource::User,
+                true,
+                static fn (): ?User => $model->newQuery()->where('email', $email)->lockForUpdate()->first(),
+                function () use ($model, $name, $email, $password, &$ownerRole): User {
+                    $this->ensurePermissions();
+                    $ownerRole = $this->ensureStandardRoles()['owner'];
+
+                    return $model->newQuery()->create([
+                        'name' => $name,
+                        'email' => $email,
+                        'password' => $password,
+                        'is_active' => true,
+                    ]);
+                },
+            );
+
+            if ($ownerRole === null) {
+                $this->ensurePermissions();
+                $ownerRole = $this->ensureStandardRoles()['owner'];
+            }
+
+            $owner->roles()->sync([$ownerRole->id]);
+
+            return $owner;
+        };
+
+        return match ($connection->transactionLevel()) {
+            0 => $connection->transaction($save),
+            1 => $save(),
+            default => throw new LogicException('Owner quota changes cannot run in a nested transaction.'),
+        };
     }
 
     public function ensureForTenant(Tenant $tenant): array
