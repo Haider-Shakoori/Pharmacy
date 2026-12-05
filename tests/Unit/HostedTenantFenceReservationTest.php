@@ -135,6 +135,23 @@ final class HostedTenantFenceReservationTest extends TestCase
         }
     }
 
+    public function test_hold_refuses_shadow_drift_after_reservation(): void
+    {
+        [$service, $database, $publication, $central, $tenant, $approval, $now, $rehearsal] = $this->fixture();
+        $db = $database->getConnection('tenant');
+        $receipt = $service->reserveInitial($publication, $central, $tenant, $approval, $now, true);
+        $db->table('tenant_entitlement_publication_receipts')->where('publication_id', $publication->publicationId)
+            ->update(['quota_document' => 'stale-fixture-document']);
+        try {
+            $rehearsal->hold($receipt, $now);
+            self::fail('A changed local shadow must not be accepted.');
+        } catch (LogicException $exception) {
+            self::assertStringContainsString('changed after reservation', $exception->getMessage());
+            self::assertSame(0, $db->table(HostedTenantWriteHoldRehearsal::TABLE)->count());
+            self::assertSame(1, $db->table('tenant_entitlement_rollout_fences')->count());
+        }
+    }
+
     public function test_failing_mutation_rolls_back_before_the_guarded_transaction_returns(): void
     {
         [, $database, , , , , , $rehearsal] = $this->fixture();

@@ -109,10 +109,21 @@ final class TenantQuotaMysqlConcurrencyTest extends TestCase
         $now = new DateTimeImmutable('2026-12-05T12:00:00Z');
         $receipt = new HostedTenantFenceReceipt(self::PUBLICATION, 1, 1, str_repeat('a', 64));
         try {
-            $fixture->statement('CREATE TABLE tenant_entitlement_rollout_fences (id TINYINT UNSIGNED PRIMARY KEY, tenant_id CHAR(26), publication_id CHAR(26), epoch INT UNSIGNED, central_epoch INT UNSIGNED, plan_digest CHAR(64), approved_utc VARCHAR(24), expires_utc VARCHAR(24)) ENGINE=InnoDB');
+            $fixture->statement('CREATE TABLE tenant_entitlement_rollout_fences (id TINYINT UNSIGNED PRIMARY KEY, tenant_id CHAR(26), publication_id CHAR(26), epoch INT UNSIGNED, central_epoch INT UNSIGNED, subscription_id CHAR(26), revision INT UNSIGNED, review_digest CHAR(64), quota_digest CHAR(64), plan_digest CHAR(64), approved_utc VARCHAR(24), expires_utc VARCHAR(24)) ENGINE=InnoDB');
             $fixture->statement('CREATE TABLE tenant_entitlement_rehearsal_holds (id TINYINT UNSIGNED PRIMARY KEY, tenant_id CHAR(26), publication_id CHAR(26), plan_digest CHAR(64)) ENGINE=InnoDB');
-            $fixture->table('tenant_entitlement_rollout_fences')->insert([
-                'id' => 1, 'tenant_id' => self::TENANT, 'publication_id' => self::PUBLICATION,
+            $fixture->statement('CREATE TABLE tenant_entitlement_publication_receipts (publication_id CHAR(26) PRIMARY KEY, tenant_id CHAR(26), subscription_id CHAR(26), revision INT UNSIGNED, review_digest CHAR(64), observed_state VARCHAR(12), confirmation_id CHAR(26) NULL, quota_document TEXT) ENGINE=InnoDB');
+            // The preceding quota race used an active policy. This independent
+            // initial-publication scenario starts with a legacy-null fixture.
+            $fixture->table(TenantQuotaGuard::TABLE)->where('id', 1)->update(['active_quota_policy' => null]);
+            $scope = [
+                'tenant_id' => self::TENANT, 'publication_id' => self::PUBLICATION,
+                'subscription_id' => '01J00000000000000000000003', 'revision' => 1, 'review_digest' => str_repeat('b', 64),
+            ];
+            $fixture->table('tenant_entitlement_publication_receipts')->insert($scope + [
+                'observed_state' => 'shadow', 'confirmation_id' => null, 'quota_document' => '{}',
+            ]);
+            $fixture->table('tenant_entitlement_rollout_fences')->insert($scope + [
+                'id' => 1, 'quota_digest' => hash('sha256', '{}'),
                 'epoch' => 1, 'central_epoch' => 1, 'plan_digest' => $receipt->planDigest,
                 'approved_utc' => $now->format('U.u'), 'expires_utc' => $now->modify('+15 minutes')->format('U.u'),
             ]);

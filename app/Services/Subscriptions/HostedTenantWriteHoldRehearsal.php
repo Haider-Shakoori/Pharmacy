@@ -31,7 +31,7 @@ final readonly class HostedTenantWriteHoldRehearsal
         [$db, $tenantId] = $this->freshTenant();
 
         $db->transaction(function () use ($db, $tenantId, $expected, $serverNow): void {
-            $this->lockQuotaMutex($db);
+            $policy = $this->lockQuotaMutex($db);
             $reservation = $db->table('tenant_entitlement_rollout_fences')->where('id', 1)->lockForUpdate()->first();
             if ($reservation === null || $reservation->tenant_id !== $tenantId
                 || $reservation->publication_id !== $expected->publicationId
@@ -45,6 +45,19 @@ final readonly class HostedTenantWriteHoldRehearsal
             $expires = DateTimeImmutable::createFromFormat('U.u', (string) $reservation->expires_utc);
             if ($approved === false || $expires === false || $approved > $serverNow || $serverNow >= $expires) {
                 throw new LogicException('The stored rehearsal approval is not current.');
+            }
+
+            $shadow = $db->table('tenant_entitlement_publication_receipts')
+                ->where('publication_id', $expected->publicationId)->lockForUpdate()->first();
+            if ($policy !== null || $shadow === null || $shadow->publication_id !== $expected->publicationId
+                || $shadow->tenant_id !== $tenantId || $shadow->subscription_id !== $reservation->subscription_id
+                || (string) $shadow->revision !== (string) $reservation->revision || $shadow->review_digest !== $reservation->review_digest
+                || $shadow->observed_state !== 'shadow' || $shadow->confirmation_id !== null
+                || ! is_string($shadow->quota_document) || ! is_string($reservation->quota_digest)
+                || ! hash_equals($reservation->quota_digest, hash('sha256', $shadow->quota_document))
+                || $db->table('tenant_entitlement_publication_receipts')->where('publication_id', '<>', $expected->publicationId)
+                    ->lockForUpdate()->first(['publication_id']) !== null) {
+                throw new LogicException('The staged tenant policy changed after reservation.');
             }
 
             $holds = $db->table(self::TABLE);
@@ -112,12 +125,15 @@ final readonly class HostedTenantWriteHoldRehearsal
         return [$db, $tenantId];
     }
 
-    private function lockQuotaMutex(Connection $db): void
+    private function lockQuotaMutex(Connection $db): ?string
     {
         $mutex = $db->table(TenantQuotaGuard::TABLE)->where('id', 1);
         (clone $mutex)->update(['id' => 1]);
-        if ($mutex->lockForUpdate()->first(['id']) === null) {
+        $row = $mutex->lockForUpdate()->first(['active_quota_policy']);
+        if ($row === null) {
             throw new LogicException('The tenant quota mutex has not been initialized.');
         }
+
+        return $row->active_quota_policy;
     }
 }
