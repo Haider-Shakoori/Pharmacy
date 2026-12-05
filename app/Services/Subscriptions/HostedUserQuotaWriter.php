@@ -51,7 +51,7 @@ final readonly class HostedUserQuotaWriter
         $save = function (?Connection $tenant = null) use ($user, $attributes, $roleIds, $touchAfterRoles): void {
             // Re-read under the quota lock so an older Eloquent state does not
             // suppress a newly required active/inactive update.
-            $record = $tenant === null ? $user : $user->newQuery()->findOrFail($user->getKey());
+            $record = $tenant === null ? $user : $user->newQuery()->lockForUpdate()->findOrFail($user->getKey());
             $record->update($attributes);
             $this->syncRoles($record, $roleIds, $touchAfterRoles);
         };
