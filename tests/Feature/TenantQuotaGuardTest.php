@@ -104,6 +104,62 @@ class TenantQuotaGuardTest extends TestCase
         self::assertSame(2, $this->occupancy($this->tenant, TenantQuotaResource::Branch));
     }
 
+    public function test_create_checks_capacity_before_invoking_the_generated_identifier_callback(): void
+    {
+        $this->setPolicy($this->tenant, 1, 0);
+
+        $newRecord = static function (Connection $db, string $id, bool $active): string {
+            $db->table('users')->insert(['id' => $id, 'is_active' => $active]);
+
+            return $id;
+        };
+        $create = fn (bool $active, string $id) => $this->tenant->transaction(fn () => $this->guard->create(
+            $this->tenant,
+            TenantQuotaResource::User,
+            $active,
+            static fn (Connection $db): string => $newRecord($db, $id, $active),
+        ));
+
+        self::assertSame('owner', $create(true, 'owner'));
+        self::assertSame('inactive', $create(false, 'inactive'));
+
+        try {
+            $this->tenant->transaction(fn () => $this->guard->create(
+                $this->tenant,
+                TenantQuotaResource::User,
+                true,
+                static fn () => self::fail('Quota denial must come before the insert callback.'),
+            ));
+            self::fail('The active slot was already occupied.');
+        } catch (TenantQuotaCapacityExceeded $exception) {
+            self::assertSame(1, $exception->limit);
+        }
+
+        self::assertSame(2, $this->tenant->table('users')->count());
+        self::assertSame(1, $this->occupancy($this->tenant, TenantQuotaResource::User));
+    }
+
+    public function test_create_requires_a_persisted_result_in_the_declared_state(): void
+    {
+        try {
+            $this->tenant->transaction(fn () => $this->guard->create(
+                $this->tenant,
+                TenantQuotaResource::User,
+                false,
+                static function (Connection $db): string {
+                    $db->table('users')->insert(['id' => 'unexpected', 'is_active' => false]);
+
+                    return 'different-id';
+                },
+            ));
+            self::fail('A create callback must return the actual persisted key.');
+        } catch (LogicException $exception) {
+            self::assertStringContainsString('declared resource state', $exception->getMessage());
+        }
+
+        self::assertSame(0, $this->tenant->table('users')->count());
+    }
+
     public function test_outer_transaction_rolls_back_implemented_write_and_restores_capacity(): void
     {
         $this->setPolicy($this->tenant, 1, 0);

@@ -15,6 +15,10 @@ class InventoryProvisioner
     public function ensureDefaults(Tenant $tenant): StockLocation
     {
         return $this->tenantContext->run($tenant, function (): StockLocation {
+            if (config('tenant_quotas.enabled', false)) {
+                return app(HostedBranchProvisioner::class)->ensureMainStock();
+            }
+
             return DB::transaction(function (): StockLocation {
                 $branch = Branch::query()->firstOrCreate(
                     ['code' => 'MAIN'],
