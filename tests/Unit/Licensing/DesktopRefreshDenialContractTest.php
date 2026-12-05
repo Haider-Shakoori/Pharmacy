@@ -66,6 +66,22 @@ final class DesktopRefreshDenialContractTest extends TestCase
         }
     }
 
+    public function test_shared_vector_matches_php_signer_bytes(): void
+    {
+        $raw = file_get_contents(__DIR__.'/../../Fixtures/licensing/desktop-refresh-denial.v1.json');
+        self::assertIsString($raw);
+        $vector = json_decode($raw, true, flags: JSON_THROW_ON_ERROR);
+        $now = new DateTimeImmutable('@'.$vector['now']);
+        $this->travelTo($now);
+        self::assertSame($vector['public_key'], config('pharmacy.license.signing_public_key'));
+        $signer = app(OfflineLeaseSigner::class);
+        self::assertSame($vector['lease'], $signer->sign($vector['lease_claims']));
+        $payload = app(DesktopRefreshDenialContract::class)->payload(
+            $vector['lease'], $vector['lease_claims']['device_id'], 'activation_revoked', 3, $now,
+        );
+        self::assertSame($vector['denial'], $signer->sign($payload));
+    }
+
     private function lease(DateTimeImmutable $now, array $overrides = []): string
     {
         return app(OfflineLeaseSigner::class)->sign(array_replace([
