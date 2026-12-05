@@ -1,0 +1,7 @@
+# Batch 7 runtime license decision core
+
+This is a dormant, dependency-light decision component. Do not construct evidence from request data, an editable cache, a staged entitlement, or an unchecked clock. Trusted adapters must verify signature, key, tenant, device, version and current policy, distinguish a missing verification result from tamper detection, and supply independently trusted UTC time or null. Verified explicit rejection, including revocation, takes precedence over offline availability. Missing verification and tamper do not fall back to legacy. Legacy delegation must be explicitly selected by an authoritative adapter and run the existing policy.
+
+Protected operations cease at the first of the exact trusted subscription or offline lease boundaries. An authenticated explicit expired status, or objectively known expiry of authentic evidence, selects role-scoped read-only use. Existing history access, printing, exports and local backups retain tenant and action constraints in future adapters and must not mutate business state. A near-expiry warning is informational. This code does not add a time source or warning scheduler.
+
+Before wiring, have adapters re-evaluate the licensing state immediately before protected commits or irreversible effects, under the relevant transaction; roll back changes if enforcement changes before commit. Expiry of an in-memory judgment does not revoke older business writes. Client implementations, authoritative verification, lease caps, key and clock storage, and concurrency are separate, unverified work.
