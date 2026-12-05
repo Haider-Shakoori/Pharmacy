@@ -80,6 +80,34 @@ final class DesktopRefreshRecoveryContractTest extends TestCase
         }
     }
 
+    public function test_php_reproduces_the_shared_recovery_vector_byte_for_byte(): void
+    {
+        $raw = file_get_contents(__DIR__.'/../../Fixtures/licensing/desktop-refresh-recovery.v1.json');
+        self::assertIsString($raw);
+        $vector = json_decode($raw, true, flags: JSON_THROW_ON_ERROR);
+        $seed = sodium_crypto_sign_seed_keypair(str_repeat("\x42", SODIUM_CRYPTO_SIGN_SEEDBYTES));
+        config([
+            'pharmacy.license.signing_private_key' => base64_encode(sodium_crypto_sign_secretkey($seed)),
+            'pharmacy.license.signing_public_key' => base64_encode(sodium_crypto_sign_publickey($seed)),
+        ]);
+        $now = new DateTimeImmutable('@'.$vector['now']);
+        $deniedAt = new DateTimeImmutable('@'.$vector['first_verified_at']);
+        $device = $vector['denied_lease_claims']['device_id'];
+        $this->travelTo($now);
+
+        self::assertSame($vector['public_key'], config('pharmacy.license.signing_public_key'));
+        self::assertSame($vector['denied_lease'], $this->signer->sign($vector['denied_lease_claims']));
+        self::assertSame($vector['replacement_lease'], $this->signer->sign($vector['replacement_lease_claims']));
+        $denial = app(DesktopRefreshDenialContract::class)->payload(
+            $vector['denied_lease'], $device, 'activation_revoked', 8, $deniedAt,
+        );
+        self::assertSame($vector['denial'], $this->signer->sign($denial));
+        $proof = app(DesktopRefreshRecoveryContract::class)->payload(
+            $vector['denied_lease'], $vector['denial'], $vector['replacement_lease'], $device, 8, 9, $now,
+        );
+        self::assertSame($vector['recovery'], $this->signer->sign($proof));
+    }
+
     private function lease(array $overrides = []): string
     {
         return $this->signer->sign(array_replace([
