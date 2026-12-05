@@ -73,7 +73,51 @@ final class TenantQuotaGuard
     ): mixed {
         $this->assertScope($tenant);
 
+        return $this->createLocked($tenant, $resource, $willBeActive, $this->lockActivePolicy($tenant), $mutation);
+    }
+
+    /**
+     * Look up an existing record under the same tenant quota lock used for
+     * creation. The lookup must use a current read and must not update it.
+     * An existing inactive record remains inactive.
+     *
+     * @template T of Model
+     *
+     * @param  Closure(Connection): ?T  $findExisting
+     * @param  Closure(Connection): T  $create
+     * @return T
+     */
+    public function findOrCreate(
+        Connection $tenant,
+        TenantQuotaResource $resource,
+        bool $willBeActive,
+        Closure $findExisting,
+        Closure $create,
+    ): Model {
+        $this->assertScope($tenant);
+
         $policy = $this->lockActivePolicy($tenant);
+        $existing = $findExisting($tenant);
+        $this->assertScope($tenant);
+        if ($existing !== null) {
+            if (! $existing instanceof Model || ! $existing->exists || $existing->getKey() === null
+                || $existing->getConnection() !== $tenant || $existing->getTable() !== $resource->value) {
+                throw new LogicException('Tenant quota lookup did not return an existing record in the guarded resource.');
+            }
+
+            return $existing;
+        }
+
+        return $this->createLocked($tenant, $resource, $willBeActive, $policy, $create);
+    }
+
+    private function createLocked(
+        Connection $tenant,
+        TenantQuotaResource $resource,
+        bool $willBeActive,
+        ?string $policy,
+        Closure $mutation,
+    ): mixed {
         if ($willBeActive && $policy !== null) {
             $this->assertCapacity($tenant, $resource, $policy);
         }

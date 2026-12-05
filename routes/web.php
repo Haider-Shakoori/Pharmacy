@@ -7,6 +7,7 @@ use App\Http\Controllers\Platform\DarmaltoonCommercialPaymentController;
 use App\Http\Controllers\Platform\DashboardController as PlatformDashboardController;
 use App\Http\Controllers\Platform\EntitlementConfigurationController;
 use App\Http\Controllers\Platform\LicenseController;
+use App\Http\Controllers\Platform\LicenseSecurityCenterController;
 use App\Http\Controllers\Platform\PlanController;
 use App\Http\Controllers\Platform\SubscriptionController;
 use App\Http\Controllers\Platform\SubscriptionMonitoringController;
@@ -70,6 +71,7 @@ $platformRoutes = static function (): void {
 
         Route::get('/subscriptions', [SubscriptionController::class, 'index'])->name('subscriptions.index');
         Route::get('/monitoring', SubscriptionMonitoringController::class)->name('monitoring.index');
+        Route::get('/license-security', LicenseSecurityCenterController::class)->name('license-security.index');
         Route::get('/analytics', [WebsiteAnalyticsController::class, 'index'])->name('analytics.index');
         Route::post('/analytics/search-queries', [WebsiteAnalyticsController::class, 'importQueries'])
             ->middleware('throttle:5,1')->name('analytics.queries.import');
