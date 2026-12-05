@@ -13,6 +13,7 @@ use App\Http\Controllers\Api\LicenseActivationController;
 use App\Http\Controllers\Api\MobileDeviceRegistrationController;
 use App\Http\Controllers\Api\MobileMedicineCreateController;
 use App\Http\Controllers\Api\MobileMedicineDuplicateCheckController;
+use App\Http\Controllers\Api\MobileSessionLoginController;
 use App\Http\Controllers\Api\MobileSessionRefreshController;
 use App\Http\Controllers\Api\MobileSyncPullController;
 use App\Http\Controllers\Api\MobileSyncPushController;
@@ -38,6 +39,8 @@ Route::middleware('api.payload')->group(function (): void {
     Route::post('/v1/desktop/session/refresh', DesktopSessionRefreshController::class)
         ->middleware('throttle:license-activation');
 
+    Route::post('/v1/mobile/session/login', MobileSessionLoginController::class)
+        ->middleware('throttle:mobile-register');
     Route::post('/v1/mobile/register', MobileDeviceRegistrationController::class)
         ->middleware('throttle:mobile-register');
     Route::post('/v1/mobile/trial/register', TrialDeviceRegistrationController::class)

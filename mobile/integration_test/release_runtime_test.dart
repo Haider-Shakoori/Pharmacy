@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:businessos_pharmacy/app/app.dart';
+import 'package:businessos_pharmacy/core/auth/connected_activation.dart';
 import 'package:businessos_pharmacy/core/auth/connected_credentials.dart';
 import 'package:businessos_pharmacy/core/auth/connected_reauthentication.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
@@ -138,14 +139,34 @@ void main() {
       overrides: [
         secureStoreProvider.overrideWithValue(store),
         connectivityMonitorProvider.overrideWithValue(_OfflineMonitor()),
+        activateConnectedDeviceProvider.overrideWithValue((key) async {
+          expect(key, 'qa-license');
+          final activation = ConnectedActivation(
+            tenantId: id,
+            tenantName: user.tenantName,
+            activationId: user.activationId,
+            deviceId: user.deviceId!,
+            proof: user.leaseToken,
+          );
+          await ConnectedActivationRepository(store).save(activation);
+          return activation;
+        }),
         connectedOnlineSignInProvider.overrideWithValue(({
-          required previous,
-          required licenseKey,
+          previous,
+          activation,
           required email,
           required password,
         }) async {
-          expect(licenseKey, 'qa-license');
           expect(email, user.userEmail);
+          if (previous == null) {
+            expect(activation?.activationId, user.activationId);
+            await ConnectedCredentials(store)
+                .enrollAfterServerAuth(user, password);
+            await MobileRegistrationRepository(store).save(user);
+            await ConnectedActivationRepository(store).clear();
+            return user;
+          }
+          expect(activation, isNull);
           return ConnectedReauthentication(
             MobileRegistrationRepository(store),
             ConnectedCredentials(store),
@@ -165,17 +186,39 @@ void main() {
         child: const BusinessOsPharmacyApp(),
       ),
     );
-    await _waitFor(tester, find.text('Continue to sign in'));
+    await _waitFor(tester, find.byKey(const ValueKey('activate-device')));
+    expect(find.byType(TextField), findsOneWidget);
+    expect(find.byKey(const ValueKey('login-password')), findsNothing);
+    await tester.enterText(
+      find.byKey(const ValueKey('activation-license')),
+      'qa-license',
+    );
+    await _tapVisible(tester, find.byKey(const ValueKey('activate-device')));
+    await _waitFor(tester, find.byKey(const ValueKey('login-password')));
+    expect(find.byKey(const ValueKey('activation-license')), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: repo,
+        child: const BusinessOsPharmacyApp(),
+      ),
+    );
+    await _waitFor(tester, find.byKey(const ValueKey('login-password')));
+    expect(find.byKey(const ValueKey('activation-license')), findsNothing);
     expect(find.byType(NavigationBar), findsNothing);
     final registrationRepo = repo.read(mobileRegistrationRepositoryProvider);
-    await registrationRepo.save(user);
-    // Test fixture represents an existing server-verified installation.
-    await ConnectedCredentials(store)
-        .enrollAfterServerAuth(user, 'qa-password-123');
-    repo.invalidate(mobileRegistrationProvider);
-    await _waitFor(tester, find.text('Sign in'));
-    expect(find.byType(NavigationBar), findsNothing);
-
+    await tester.enterText(
+      find.byKey(const ValueKey('login-email')),
+      user.userEmail,
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('login-password')),
+      'qa-password-123',
+    );
+    await _tapVisible(tester, find.byKey(const ValueKey('login-submit')));
+    await _waitFor(tester, find.byType(NavigationBar));
+    expect((await registrationRepo.load())?.activationId, user.activationId);
+    expect(await ConnectedActivationRepository(store).load(), isNull);
     final db = await repo.read(pharmacyDatabaseProvider.future);
     await db.customStatement(
       "INSERT INTO local_medicines(id,brand_name) VALUES('m1','QA Medicine A'),('m2','QA Medicine B')",
@@ -183,9 +226,6 @@ void main() {
     await db.customStatement(
       "INSERT INTO local_inventory_batches(id,medicine_id,stock_location_id,batch_number,available_quantity,sale_price,purchase_cost) VALUES('b1','m1','main','LOT1','10','28','15'),('b2','m2','main','LOT2','10','32','20')",
     );
-    await tester.enterText(find.byType(TextField).last, 'qa-password-123');
-    await _tapVisible(tester, find.text('Sign in'));
-    await _waitFor(tester, find.byType(NavigationBar));
     await _tapVisible(tester, find.text('POS'));
     await _waitFor(tester, find.byKey(const ValueKey('pos-add-m1')));
     await _tapVisible(tester, find.byKey(const ValueKey('pos-add-m1')));
@@ -305,8 +345,8 @@ void main() {
     // A renewed server activation must retain the original tenant database
     // and every pending sale, even when the installation binding changes.
     await _tapVisible(tester, find.text('Verify changed password online'));
-    await _waitFor(tester, find.text('License key'));
-    await tester.enterText(find.byType(TextField).first, 'qa-license');
+    expect(find.byKey(const ValueKey('activation-license')), findsNothing);
+    expect(find.byType(TextField), findsNWidgets(2));
     await tester.enterText(find.byType(TextField).last, 'qa-password-123');
     await _tapVisible(tester, find.text('Sign in'));
     await _waitFor(tester, find.byType(NavigationBar));

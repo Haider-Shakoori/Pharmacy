@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:businessos_pharmacy/core/auth/connected_activation.dart';
 import 'package:businessos_pharmacy/core/auth/connected_credentials.dart';
 import 'package:businessos_pharmacy/core/auth/connected_reauthentication.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
@@ -214,6 +215,70 @@ void main() {
   });
 
   testWidgets(
+    'fresh activation shows only license, then persists activation across restart and shows only login',
+    (tester) async {
+      final store = _MemorySecureStore();
+      final locale = ValueNotifier(AppLocale.english);
+      addTearDown(locale.dispose);
+      final activation = ConnectedActivation(
+        tenantId: 'tenant-1',
+        tenantName: 'Pharmacy',
+        activationId: 'activation-1',
+        deviceId: 'device-1',
+        proof: 'signed-test-proof',
+      );
+      var activated = 0;
+      final container = ProviderContainer(
+        overrides: [
+          secureStoreProvider.overrideWithValue(store),
+          activateConnectedDeviceProvider.overrideWithValue((license) async {
+            expect(license, 'test-license');
+            activated++;
+            await ConnectedActivationRepository(store).save(activation);
+            return activation;
+          }),
+        ],
+      );
+      addTearDown(container.dispose);
+      Widget app() => UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          localizationsDelegates: darmaltoonLocalizationDelegates,
+          supportedLocales: const [Locale('en'), Locale('fa'), Locale('ps')],
+          home: StandaloneGate(
+            localeNotifier: locale,
+            child: const Scaffold(body: Text('Authenticated dashboard')),
+          ),
+        ),
+      );
+      await tester.pumpWidget(app());
+      await settleDatabase(tester);
+      expect(find.byType(TextField), findsOneWidget);
+      expect(find.byKey(const ValueKey('activation-license')), findsOneWidget);
+      expect(find.byKey(const ValueKey('login-password')), findsNothing);
+      await tester.enterText(
+        find.byKey(const ValueKey('activation-license')),
+        'test-license',
+      );
+      await tester.tap(find.byKey(const ValueKey('activate-device')));
+      await settleDatabase(tester);
+      expect(activated, 1);
+      expect(find.byKey(const ValueKey('activation-license')), findsNothing);
+      expect(find.byType(TextField), findsNWidgets(2));
+      expect(find.text('Authenticated dashboard'), findsNothing);
+      expect(store.values.values.join(), isNot(contains('test-license')));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(app());
+      await settleDatabase(tester);
+      expect(find.byKey(const ValueKey('login-email')), findsOneWidget);
+      expect(find.byKey(const ValueKey('activation-license')), findsNothing);
+      expect(activated, 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
     'existing installation signs in after server activation changes',
     (tester) async {
       final store = _MemorySecureStore(), now = DateTime.now();
@@ -241,18 +306,18 @@ void main() {
           secureStoreProvider.overrideWithValue(store),
           connectedCredentialsProvider.overrideWithValue(creds),
           connectedOnlineSignInProvider.overrideWithValue(({
-            required previous,
-            required licenseKey,
+            previous,
+            activation,
             required email,
             required password,
           }) async {
-            expect(licenseKey, 'test-license');
+            expect(activation, isNull);
             expect(email, fresh.userEmail);
             return ConnectedReauthentication(
               repo,
               creds,
             ).replaceAfterServerAuth(
-              previous: previous,
+              previous: previous!,
               fresh: fresh,
               requestedDeviceId: 'new-device',
               password: password,
@@ -276,8 +341,8 @@ void main() {
         ),
       );
       await settleDatabase(tester);
-      expect(find.text('License key'), findsOneWidget);
-      await tester.enterText(find.byType(TextField).first, 'test-license');
+      expect(find.text('License key'), findsNothing);
+      expect(find.byType(TextField), findsNWidgets(2));
       await tester.enterText(find.byType(TextField).last, 'test-password');
       await tester.ensureVisible(find.text('Sign in'));
       await tester.tap(find.text('Sign in'));

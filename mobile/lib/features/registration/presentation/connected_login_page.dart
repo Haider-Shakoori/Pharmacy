@@ -1,3 +1,4 @@
+import 'package:businessos_pharmacy/core/auth/connected_activation.dart';
 import 'package:businessos_pharmacy/core/auth/connected_credentials.dart';
 import 'package:businessos_pharmacy/core/auth/connected_reauthentication.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
@@ -5,12 +6,11 @@ import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart
 import 'package:businessos_pharmacy/core/localization/app_locale.dart';
 import 'package:businessos_pharmacy/core/theme/darmaltoon_widgets.dart';
 import 'package:businessos_pharmacy/features/medicines/presentation/medicine_ui_strings.dart';
-import 'package:businessos_pharmacy/features/registration/presentation/mobile_registration_card.dart';
+import 'package:businessos_pharmacy/features/standalone/presentation/standalone_activation_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 
-/// A session refresh must not unmount the authenticated app. Unlock identity
-/// excludes expiring access tokens but includes tenant, activation and user.
 class ConnectedLoginGate extends ConsumerStatefulWidget {
   const ConnectedLoginGate({
     required this.user,
@@ -29,9 +29,10 @@ class _ConnectedLoginGateState extends ConsumerState<ConnectedLoginGate> {
   final email = TextEditingController(),
       password = TextEditingController(),
       license = TextEditingController();
+  ConnectedActivation? activation;
   String? unlocked, error;
-  bool busy = false, needsLicense = false, checked = false;
-  String? checkedIdentity;
+  bool busy = false, checked = false, online = false;
+  int generation = 0;
   String t(String en, String fa, String ps) =>
       medicineText(context, en, fa, ps);
   @override
@@ -46,8 +47,8 @@ class _ConnectedLoginGateState extends ConsumerState<ConnectedLoginGate> {
     final next = widget.user, prev = old.user;
     if (next == null && prev != null) {
       unlocked = null;
-      checked = false;
-      checkedIdentity = null;
+      activation = null;
+      _prepare();
     }
     if (next != null &&
         (prev == null ||
@@ -58,27 +59,35 @@ class _ConnectedLoginGateState extends ConsumerState<ConnectedLoginGate> {
   }
 
   Future<void> _prepare() async {
+    final attempt = ++generation;
     final user = widget.user;
-    if (user == null) return;
-    final identity = ConnectedCredentials.identity(user);
-    email.text = user.userEmail;
     checked = false;
-    checkedIdentity = identity;
+    if (user != null) email.text = user.userEmail;
     try {
-      final enrolled = await ref
-          .read(connectedCredentialsProvider)
-          .enrolled(user);
-      if (mounted && checkedIdentity == identity) {
+      final pending = user == null
+          ? await ref.read(connectedActivationRepositoryProvider).load()
+          : null;
+      final mustOnline =
+          user == null ||
+          !await ref.read(connectedCredentialsProvider).enrolled(user);
+      if (mounted && attempt == generation) {
         setState(() {
-          needsLicense = !enrolled;
+          activation = pending;
+          online = mustOnline;
           checked = true;
+          error = null;
         });
       }
     } catch (_) {
-      if (mounted && checkedIdentity == identity) {
+      if (mounted && attempt == generation) {
         setState(() {
-          needsLicense = true;
+          online = true;
           checked = true;
+          error = t(
+            'Unable to read saved activation. Retry.',
+            'خواندن فعال‌سازی ممکن نیست. دوباره تلاش کنید.',
+            'فعالول ونه لوستل شول. بیا هڅه وکړئ.',
+          );
         });
       }
     }
@@ -92,28 +101,50 @@ class _ConnectedLoginGateState extends ConsumerState<ConnectedLoginGate> {
     super.dispose();
   }
 
-  Future<void> _login() async {
-    final user = widget.user;
-    if (user == null || busy || !checked) return;
+  Future<void> _activate() async {
+    if (busy || !checked || widget.user != null || activation != null) return;
     setState(() {
       busy = true;
       error = null;
     });
     try {
-      final credentials = ref.read(connectedCredentialsProvider);
-      final repository = ref.read(mobileRegistrationRepositoryProvider);
-      final identity = ConnectedCredentials.identity(user);
-      if (needsLicense) {
-        if (license.text.trim().isEmpty ||
-            email.text.trim().isEmpty ||
-            password.text.isEmpty) {
-          throw const FormatException(
-            'Enter the pharmacy license key, email and password.',
-          );
-        }
+      if (license.text.trim().isEmpty) {
+        throw const FormatException('Enter your pharmacy license key.');
+      }
+      final pending = await ref.read(activateConnectedDeviceProvider)(
+        license.text,
+      );
+      if (mounted) {
+        setState(() {
+          activation = pending;
+          online = true;
+          license.clear();
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => error = e is FormatException ? e.message : e.toString());
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> _login() async {
+    final user = widget.user;
+    if (busy || !checked || (user == null && activation == null)) return;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      if (email.text.trim().isEmpty || password.text.isEmpty) {
+        throw const FormatException('Enter your email and password.');
+      }
+      if (online || user == null) {
         final fresh = await ref.read(connectedOnlineSignInProvider)(
           previous: user,
-          licenseKey: license.text,
+          activation: activation,
           email: email.text,
           password: password.text,
         );
@@ -121,19 +152,25 @@ class _ConnectedLoginGateState extends ConsumerState<ConnectedLoginGate> {
         setState(() => unlocked = ConnectedCredentials.identity(fresh));
         ref.invalidate(mobileRegistrationProvider);
       } else {
-        if (!await credentials.unlock(user, email.text, password.text)) {
+        final creds = ref.read(connectedCredentialsProvider);
+        if (!await creds.unlock(user, email.text, password.text)) {
           throw const FormatException(
             'Incorrect email/password or temporary retry delay.',
           );
         }
-        final current = await repository.load();
+        final current = await ref
+            .read(mobileRegistrationRepositoryProvider)
+            .load();
         if (current == null ||
-            ConnectedCredentials.identity(current) != identity) {
+            ConnectedCredentials.identity(current) !=
+                ConnectedCredentials.identity(user)) {
           throw const FormatException(
             'Registration changed. Please sign in again.',
           );
         }
-        if (mounted) setState(() => unlocked = identity);
+        if (mounted) {
+          setState(() => unlocked = ConnectedCredentials.identity(user));
+        }
       }
     } catch (e) {
       if (mounted) {
@@ -144,7 +181,6 @@ class _ConnectedLoginGateState extends ConsumerState<ConnectedLoginGate> {
         setState(() {
           busy = false;
           password.clear();
-          license.clear();
         });
       }
     }
@@ -156,6 +192,7 @@ class _ConnectedLoginGateState extends ConsumerState<ConnectedLoginGate> {
     if (user != null && unlocked == ConnectedCredentials.identity(user)) {
       return widget.child;
     }
+    final activated = user != null || activation != null;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Darmaltoon'),
@@ -175,22 +212,82 @@ class _ConnectedLoginGateState extends ConsumerState<ConnectedLoginGate> {
           padding: const EdgeInsets.all(24),
           children: [
             const Center(child: DarmaltoonBrandMark()),
-            const SizedBox(height: 20),
-            if (user == null)
-              MobileRegistrationCard(
-                onAuthenticated: (registration) {
-                  if (mounted) {
-                    setState(
-                      () => unlocked = ConnectedCredentials.identity(
-                        registration,
-                      ),
-                    );
-                  }
-                },
-              )
-            else ...[
+            const SizedBox(height: 24),
+            if (!checked)
+              const LinearProgressIndicator()
+            else if (!activated) ...[
               Text(
-                user.tenantName,
+                t(
+                  'Activate your pharmacy',
+                  'فعال‌سازی دواخانه',
+                  'خپل درملتون فعال کړئ',
+                ),
+                style: Theme.of(context).textTheme.headlineSmall,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                t(
+                  'Enter your license key once to activate this device.',
+                  'کلید جواز را یک بار برای فعال‌سازی دستگاه وارد کنید.',
+                  'د وسیلې فعالولو لپاره د جواز کیلي یو ځل ولیکئ.',
+                ),
+              ),
+              const SizedBox(height: 20),
+              TextField(
+                key: const ValueKey('activation-license'),
+                controller: license,
+                autocorrect: false,
+                enableSuggestions: false,
+                onSubmitted: (_) => _activate(),
+                decoration: InputDecoration(
+                  labelText: t('License key', 'کلید جواز', 'د جواز کیلي'),
+                ),
+              ),
+              if (error != null)
+                Text(
+                  error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              const SizedBox(height: 16),
+              FilledButton(
+                key: const ValueKey('activate-device'),
+                onPressed: busy ? null : _activate,
+                child: Text(t('Activate', 'فعال‌سازی', 'فعالول')),
+              ),
+              TextButton(
+                onPressed: busy
+                    ? null
+                    : () => launchUrl(
+                        Uri.parse('https://darmaltoon.com'),
+                        mode: LaunchMode.externalApplication,
+                      ),
+                child: Text(
+                  t(
+                    'Not registered? Visit Darmaltoon',
+                    'ثبت‌نام نکرده‌اید؟ به درملتون مراجعه کنید',
+                    'ثبت نه یاست؟ درملتون ته لاړ شئ',
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: busy
+                    ? null
+                    : () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const StandaloneActivationPage(),
+                        ),
+                      ),
+                child: Text(
+                  t(
+                    'Standalone offline license',
+                    'جواز مستقل آفلاین',
+                    'خپلواک افلاین جواز',
+                  ),
+                ),
+              ),
+            ] else ...[
+              Text(
+                user?.tenantName ?? activation!.tenantName,
                 style: Theme.of(context).textTheme.headlineSmall,
               ),
               Text(
@@ -200,77 +297,59 @@ class _ConnectedLoginGateState extends ConsumerState<ConnectedLoginGate> {
                   'خپل درملتون ته ننوزئ',
                 ),
               ),
+              const SizedBox(height: 20),
+              TextField(
+                key: const ValueKey('login-email'),
+                controller: email,
+                keyboardType: TextInputType.emailAddress,
+                autocorrect: false,
+                decoration: InputDecoration(
+                  labelText: t(
+                    'Email / username',
+                    'ایمیل / نام کاربری',
+                    'برېښنالیک / کارن نوم',
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                key: const ValueKey('login-password'),
+                controller: password,
+                obscureText: true,
+                autocorrect: false,
+                enableSuggestions: false,
+                onSubmitted: (_) => _login(),
+                decoration: InputDecoration(
+                  labelText: t('Password', 'رمز عبور', 'پټنوم'),
+                ),
+              ),
+              if (error != null)
+                Text(
+                  error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
               const SizedBox(height: 16),
-              if (!checked)
-                const LinearProgressIndicator()
-              else ...[
-                if (needsLicense) ...[
-                  Text(
+              FilledButton(
+                key: const ValueKey('login-submit'),
+                onPressed: busy ? null : _login,
+                child: Text(t('Sign in', 'ورود', 'ننوتل')),
+              ),
+              if (user != null && !online)
+                TextButton(
+                  onPressed: busy
+                      ? null
+                      : () => setState(() {
+                          online = true;
+                          error = null;
+                        }),
+                  child: Text(
                     t(
-                      'One-time sign-in verification for this existing installation. Your saved stock and sales will remain intact.',
-                      'تایید یک‌باره ورود برای این نصب؛ موجودی و فروش محفوظ می‌ماند.',
-                      'د دې نصب لپاره یو ځل د ننوتلو تایید؛ زېرمه او پلور خوندي پاتې کېږي.',
-                    ),
-                  ),
-                  TextField(
-                    controller: license,
-                    autocorrect: false,
-                    enableSuggestions: false,
-                    decoration: InputDecoration(
-                      labelText: t('License key', 'کلید جواز', 'د جواز کیلي'),
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 12),
-                TextField(
-                  controller: email,
-                  keyboardType: TextInputType.emailAddress,
-                  autocorrect: false,
-                  decoration: InputDecoration(
-                    labelText: t(
-                      'Email / username',
-                      'ایمیل / نام کاربری',
-                      'برېښنالیک / کارن نوم',
+                      'Verify changed password online',
+                      'تایید رمز جدید آنلاین',
+                      'نوی پټنوم آنلاین تایید کړئ',
                     ),
                   ),
                 ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: password,
-                  obscureText: true,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  onSubmitted: (_) => _login(),
-                  decoration: InputDecoration(
-                    labelText: t('Password', 'رمز عبور', 'پټنوم'),
-                  ),
-                ),
-                if (error != null)
-                  Text(
-                    error!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
-                const SizedBox(height: 16),
-                FilledButton(
-                  onPressed: busy ? null : _login,
-                  child: Text(t('Sign in', 'ورود', 'ننوتل')),
-                ),
-                if (!needsLicense)
-                  TextButton(
-                    onPressed: busy
-                        ? null
-                        : () => setState(() => needsLicense = true),
-                    child: Text(
-                      t(
-                        'Verify changed password online',
-                        'تایید رمز جدید آنلاین',
-                        'نوی پټنوم آنلاین تایید کړئ',
-                      ),
-                    ),
-                  ),
-              ],
             ],
           ],
         ),

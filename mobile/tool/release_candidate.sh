@@ -38,7 +38,7 @@ if [[ "$platform" == android ]]; then
     apk=build/app/outputs/apk/release/app-release-unsigned.apk
   fi
   test -f "$apk"
-  file="$out/Darmaltoon-2.0.2-Unsigned.apk"
+  file="$out/Darmaltoon-2.0.3-Unsigned.apk"
   cp "$apk" "$file"
   unzip -tq "$file"
   sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
@@ -58,7 +58,7 @@ else
   trap 'rm -rf "$tmp"' EXIT
   mkdir "$tmp/Payload"
   cp -R "$app" "$tmp/Payload/Runner.app"
-  file="$out/Darmaltoon-2.0.2-Unsigned.ipa"
+  file="$out/Darmaltoon-2.0.3-Unsigned.ipa"
   destination="$(pwd)/$file"
   (cd "$tmp" && zip -qr -y "$destination" Payload)
   unzip -tq "$file"
@@ -67,4 +67,4 @@ fi
   cd "$out"
   shasum -a 256 "$(basename "$file")" > SHA256SUMS.txt
 )
-printf 'version=2.0.2+4\ncommit=%s\nplatform=%s\nsigning=unsigned\nstandalone_license=%s\nproduction_ready=false\n' "$(git rev-parse HEAD)" "$platform" "$offline" > "$out/release-metadata.txt"
+printf 'version=2.0.3+5\ncommit=%s\nplatform=%s\nsigning=unsigned\nstandalone_license=%s\nproduction_ready=false\n' "$(git rev-parse HEAD)" "$platform" "$offline" > "$out/release-metadata.txt"

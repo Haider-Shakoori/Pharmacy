@@ -1,9 +1,9 @@
+import 'package:businessos_pharmacy/core/auth/connected_activation.dart';
 import 'package:businessos_pharmacy/core/auth/connected_credentials.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_client.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_repository.dart';
-import 'package:businessos_pharmacy/core/device/device_identity_service.dart';
 import 'package:businessos_pharmacy/core/network/server_endpoint.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -66,43 +66,66 @@ class ConnectedReauthentication {
 }
 
 typedef ConnectedOnlineSignIn = Future<MobileRegistration> Function({
-  required MobileRegistration previous,
-  required String licenseKey,
+  MobileRegistration? previous,
+  ConnectedActivation? activation,
   required String email,
   required String password,
 });
 
 final connectedOnlineSignInProvider = Provider<ConnectedOnlineSignIn>((ref) {
-  return ({
-    required previous,
-    required licenseKey,
-    required email,
-    required password,
-  }) async {
+  return ({previous, activation, required email, required password}) async {
     final repository = ref.read(mobileRegistrationRepositoryProvider);
     final credentials = ref.read(connectedCredentialsProvider);
-    final device = await ref.read(deviceIdentityServiceProvider).load();
+    final proof = previous?.accessToken ?? activation?.proof;
+    if (proof == null || proof.isEmpty) {
+      throw const MobileRegistrationException(
+        'Activate the device before signing in.',
+      );
+    }
     final client = MobileRegistrationClient();
     try {
-      final fresh = await client.register(
+      final fresh = await client.loginActivated(
         endpoint: ServerEndpoint.fromInput(
           'https://darmaltoon.com',
           ServerEndpointKind.cloud,
         ),
-        device: device,
-        licenseKey: licenseKey,
+        proof: proof,
         email: email,
         password: password,
       );
-      return await ConnectedReauthentication(
-        repository,
-        credentials,
-      ).replaceAfterServerAuth(
-        previous: previous,
-        fresh: fresh,
-        requestedDeviceId: device.installationId,
-        password: password,
-      );
+      if (previous != null) {
+        // Server verifies the saved signed activation. No new license or
+        // installation is requested, including after a password change.
+        return await ConnectedReauthentication(
+          repository,
+          credentials,
+        ).replaceAfterServerAuth(
+          previous: previous,
+          fresh: fresh,
+          requestedDeviceId: previous.deviceId ?? fresh.deviceId ?? '',
+          password: password,
+        );
+      }
+      if (activation == null ||
+          fresh.standalone ||
+          fresh.tenantId != activation.tenantId ||
+          fresh.activationId != activation.activationId ||
+          fresh.deviceId != activation.deviceId ||
+          fresh.accessExpired ||
+          fresh.accessToken.isEmpty) {
+        throw const MobileRegistrationException(
+          'The login does not match this activated device.',
+        );
+      }
+      if (await repository.load() != null) {
+        throw const MobileRegistrationException(
+          'The saved registration changed. Please sign in again.',
+        );
+      }
+      await credentials.enrollAfterServerAuth(fresh, password);
+      await repository.save(fresh);
+      await ref.read(connectedActivationRepositoryProvider).clear();
+      return fresh;
     } finally {
       client.close();
     }

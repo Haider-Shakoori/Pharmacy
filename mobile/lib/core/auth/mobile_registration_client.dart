@@ -53,6 +53,83 @@ class MobileRegistrationClient {
     return response;
   }
 
+  Future<Map<String, dynamic>> activate({
+    required ServerEndpoint endpoint,
+    required DeviceIdentity device,
+    required String licenseKey,
+  }) => _activationRequest(endpoint, '/api/v1/license/activate', {
+    'license_key': licenseKey.trim(),
+    'device_id': device.installationId,
+    'platform': device.platform,
+    'device_name': device.deviceName,
+    'device_model': device.model,
+    'os_version': device.osVersion,
+    'app_version': device.appVersion,
+    'build_number': device.buildNumber,
+  });
+
+  Future<MobileRegistration> loginActivated({
+    required ServerEndpoint endpoint,
+    required String proof,
+    required String email,
+    required String password,
+  }) async {
+    final data = await _activationRequest(
+      endpoint,
+      '/api/v1/mobile/session/login',
+      {'email': email.trim(), 'password': password},
+      proof: proof,
+    );
+    return MobileRegistration.fromApi(data);
+  }
+
+  Future<Map<String, dynamic>> _activationRequest(
+    ServerEndpoint endpoint,
+    String path,
+    Map<String, Object?> body, {
+    String? proof,
+  }) async {
+    try {
+      final response = await _securePost(
+        endpoint.uri.resolve(path),
+        headers: {
+          'Accept': 'application/json',
+          'Content-Type': 'application/json',
+          if (proof != null) 'Authorization': 'Bearer $proof',
+        },
+        body: jsonEncode(body),
+      ).timeout(timeout);
+      final decoded = jsonDecode(response.body);
+      final payload = decoded is Map<String, dynamic>
+          ? decoded
+          : <String, dynamic>{};
+      if (response.statusCode >= 200 &&
+          response.statusCode < 300 &&
+          payload['data'] is Map<String, dynamic>) {
+        return payload['data'] as Map<String, dynamic>;
+      }
+      throw MobileRegistrationException(
+        _errorMessage(payload) ??
+            (response.statusCode == 404
+                ? 'The updated login service is not available on this server. Contact Darmaltoon support.'
+                : 'Request failed with status ${response.statusCode}.'),
+        retryable: response.statusCode == 429 || response.statusCode >= 500,
+      );
+    } on MobileRegistrationException {
+      rethrow;
+    } on TimeoutException {
+      throw const MobileRegistrationException(
+        'The pharmacy server did not respond in time.',
+        retryable: true,
+      );
+    } on Object {
+      throw const MobileRegistrationException(
+        'The pharmacy server could not be reached or returned an invalid response.',
+        retryable: true,
+      );
+    }
+  }
+
   Future<MobileRegistration> register({
     required ServerEndpoint endpoint,
     required DeviceIdentity device,

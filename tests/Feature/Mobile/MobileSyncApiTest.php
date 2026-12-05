@@ -147,6 +147,26 @@ class MobileSyncApiTest extends TestCase
         $this->accessToken = $registration->json('data.access_token');
     }
 
+    public function test_activation_and_login_are_separate_and_existing_device_never_needs_license_again(): void
+    {
+        $count = LicenseActivation::query()->count();
+        $activation = $this->postJson('/api/v1/license/activate', [
+            'license_key' => $this->licenseKey, 'device_id' => $this->deviceId, 'platform' => 'android',
+        ])->assertOk()->assertJsonMissingPath('data.access_token')->assertJsonMissingPath('data.user');
+        $proof = $activation->json('data.lease_token');
+        $credentials = ['email' => 'mobile@sync.test', 'password' => 'password'];
+        $this->postJson('/api/v1/mobile/session/login', $credentials)->assertUnauthorized();
+        $this->withToken($proof)->postJson('/api/v1/mobile/session/login', [...$credentials, 'password' => 'wrong'])->assertUnprocessable();
+        $login = $this->withToken($proof)->postJson('/api/v1/mobile/session/login', $credentials)->assertOk()->assertJsonPath('data.activation_id', $activation->json('data.activation_id'))->assertJsonPath('data.tenant.id', $this->tenant->id);
+        $token = $login->json('data.access_token');
+        $this->withToken($token)->postJson('/api/v1/mobile/session/login', $credentials)->assertOk()->assertJsonPath('data.activation_id', $activation->json('data.activation_id'));
+        $this->withToken($token)->getJson('/api/v1/mobile/sync/pull/medicines')->assertOk();
+        $this->assertSame($count, LicenseActivation::query()->count());
+        LicenseActivation::query()->where('device_id', $this->deviceId)->update(['revoked_at' => now()]);
+        $this->withToken($proof)->postJson('/api/v1/mobile/session/login', $credentials)->assertUnauthorized();
+        $this->withToken($token)->postJson('/api/v1/mobile/session/login', $credentials)->assertUnauthorized();
+    }
+
     public function test_revoked_device_cannot_pull_or_refresh_with_existing_token(): void
     {
         $this->withToken($this->accessToken)
