@@ -609,6 +609,7 @@ class OfflinePosCheckoutService {
             available: FixedDecimal.parse(
               row.read<String>('available_quantity'),
             ),
+            storedQuantity: row.read<String>('available_quantity'),
             salePrice: FixedDecimal.parse(row.read<String>('sale_price')),
             purchaseCost: FixedDecimal.parse(row.read<String>('purchase_cost')),
           ),
@@ -644,11 +645,7 @@ class OfflinePosCheckoutService {
         SET available_quantity = ?
         WHERE id = ? AND available_quantity = ?
         ''',
-        <Object?>[
-          availableAfter.toString(),
-          batch.id,
-          batch.available.toString(),
-        ],
+        <Object?>[availableAfter.toString(), batch.id, batch.storedQuantity],
       );
       final changed = await _database
           .customSelect('SELECT changes() AS affected')
@@ -720,12 +717,14 @@ class _OfflineBatchSnapshot {
   const _OfflineBatchSnapshot({
     required this.id,
     required this.available,
+    required this.storedQuantity,
     required this.salePrice,
     required this.purchaseCost,
   });
 
   final String id;
   final FixedDecimal available;
+  final String storedQuantity;
   final FixedDecimal salePrice;
   final FixedDecimal purchaseCost;
 }

@@ -13,6 +13,7 @@ import 'package:businessos_pharmacy/core/sync/mobile_sync_repository.dart';
 import 'package:businessos_pharmacy/core/sync/mobile_sync_transport.dart';
 import 'package:businessos_pharmacy/core/sync/sync_models.dart';
 import 'package:businessos_pharmacy/features/medicines/presentation/medicine_ui_strings.dart';
+import 'package:businessos_pharmacy/features/sync/application/foreground_sync.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
@@ -112,6 +113,7 @@ class _SyncStatusCardState extends ConsumerState<SyncStatusCard> {
 
       final SyncRunResult result = await engine.syncNow();
       ref.invalidate(mobileRegistrationProvider);
+      ref.read(foregroundSyncFeedbackProvider.notifier).setMessage(null);
 
       if (!mounted) {
         return;
@@ -144,7 +146,6 @@ class _SyncStatusCardState extends ConsumerState<SyncStatusCard> {
     } finally {
       client.close();
       if (mounted) {
-        ref.invalidate(mobileRegistrationProvider);
         await _load();
       }
     }
@@ -215,6 +216,7 @@ class _SyncStatusCardState extends ConsumerState<SyncStatusCard> {
 
   @override
   Widget build(BuildContext context) {
+    final foregroundError = ref.watch(foregroundSyncFeedbackProvider);
     final AppStrings strings = AppStrings.of(context);
     final AsyncValue<MobileRegistration?> registration = ref.watch(
       mobileRegistrationProvider,
@@ -268,10 +270,10 @@ class _SyncStatusCardState extends ConsumerState<SyncStatusCard> {
                   const SizedBox(height: 12),
                   Text(_message!),
                 ],
-                if (_error != null) ...<Widget>[
+                if (_error != null || foregroundError != null) ...<Widget>[
                   const SizedBox(height: 12),
                   Text(
-                    _error!,
+                    _error ?? foregroundError!,
                     style: TextStyle(
                       color: Theme.of(context).colorScheme.error,
                     ),

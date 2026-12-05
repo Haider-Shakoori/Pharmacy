@@ -45,7 +45,12 @@ class _HomeDashboardState extends ConsumerState<HomeDashboard> {
   ) {
     if (_future == null ||
         !identical(_db, db) ||
-        !identical(_user, user) ||
+        _user?.tenantId != user.tenantId ||
+        _user?.userId != user.userId ||
+        _user?.permissions.join(",") != user.permissions.join(",") ||
+        _user?.lowStockThreshold != user.lowStockThreshold ||
+        _user?.nearExpiryDays != user.nearExpiryDays ||
+        _user?.accessExpiresAt != user.accessExpiresAt ||
         _date != dashboardDate(now)) {
       _db = db;
       _user = user;
@@ -59,7 +64,7 @@ class _HomeDashboardState extends ConsumerState<HomeDashboard> {
   Widget build(BuildContext context) {
     final s = ModuleStrings.of(context);
     final registration = ref.watch(mobileRegistrationProvider);
-    final user = registration.asData?.value;
+    final user = registration.value;
     final now = DateTime.now();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -124,7 +129,8 @@ class _HomeDashboardState extends ConsumerState<HomeDashboard> {
                 data: (db) => FutureBuilder<DashboardSnapshot>(
                   future: _load(db, user, now),
                   builder: (context, snapshot) {
-                    if (snapshot.connectionState != ConnectionState.done) {
+                    if (snapshot.connectionState != ConnectionState.done &&
+                        !snapshot.hasData) {
                       return Column(
                         children: [
                           const LinearProgressIndicator(),

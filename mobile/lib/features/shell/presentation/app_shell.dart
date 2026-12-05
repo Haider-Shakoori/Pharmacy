@@ -44,7 +44,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   Widget build(BuildContext context) {
     final AppStrings strings = AppStrings.of(context);
     final ModuleStrings s = ModuleStrings.of(context);
-    final user = ref.watch(mobileRegistrationProvider).asData?.value;
+    final user = ref.watch(mobileRegistrationProvider).value;
     final List<_ShellDestination> destinations = <_ShellDestination>[
       _ShellDestination(icon: Icons.dashboard_outlined, label: strings.home),
       _ShellDestination(icon: Icons.point_of_sale_rounded, label: strings.pos),

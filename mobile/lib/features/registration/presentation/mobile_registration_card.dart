@@ -1,3 +1,4 @@
+import 'package:businessos_pharmacy/core/auth/connected_credentials.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_client.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
@@ -20,7 +21,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 class MobileRegistrationCard extends ConsumerStatefulWidget {
-  const MobileRegistrationCard({super.key});
+  const MobileRegistrationCard({this.onAuthenticated, super.key});
+  final void Function(MobileRegistration)? onAuthenticated;
 
   @override
   ConsumerState<MobileRegistrationCard> createState() =>
@@ -35,6 +37,8 @@ class _MobileRegistrationCardState
   final TextEditingController _passwordController = TextEditingController();
 
   bool _registering = false;
+  bool _credentialsStep = false;
+  bool _trialMode = false;
   String? _error;
 
   @override
@@ -253,11 +257,13 @@ class _MobileRegistrationCardState
       );
     }
 
+    await ref
+        .read(connectedCredentialsProvider)
+        .enrollAfterServerAuth(registration, _passwordController.text);
     await ref.read(mobileRegistrationRepositoryProvider).save(registration);
+    widget.onAuthenticated?.call(registration);
 
     ref.invalidate(mobileRegistrationProvider);
-    ref.invalidate(localDatabaseScopeProvider);
-    ref.invalidate(pharmacyDatabaseProvider);
   }
 
   Future<void> _unregister() async {
@@ -464,75 +470,139 @@ class _MobileRegistrationCardState
                     ),
                   ),
                 ),
-                Text(strings.registrationBody),
-                const SizedBox(height: 8),
-                Text(
-                  strings.registrationRequired,
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  'First time here? Start a one-time 7-day trial for an already provisioned Darmaltoon pharmacy.',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _pharmacyCodeController,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  decoration: const InputDecoration(
-                    labelText: 'Pharmacy code',
-                    hintText: 'e.g. kabul-central',
+                if (!_credentialsStep) ...[
+                  Text(
+                    medicineText(
+                      context,
+                      'Step 1 — Activate your pharmacy',
+                      'مرحله ۱ — فعال‌سازی دواخانه',
+                      'لومړی ګام — درملتون فعال کړئ',
+                    ),
                   ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _emailController,
-                  keyboardType: TextInputType.emailAddress,
-                  autocorrect: false,
-                  decoration: InputDecoration(labelText: strings.email),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _passwordController,
-                  obscureText: true,
-                  enableSuggestions: false,
-                  autocorrect: false,
-                  decoration: InputDecoration(labelText: strings.password),
-                  onSubmitted: (_) {
-                    if (_registering) {
-                      return;
-                    }
-                    if (_pharmacyCodeController.text.trim().isNotEmpty &&
-                        _licenseController.text.trim().isEmpty) {
-                      _startTrial();
-                    } else {
-                      _register();
-                    }
-                  },
-                ),
-                const SizedBox(height: 12),
-                OutlinedButton.icon(
-                  onPressed: _registering ? null : _startTrial,
-                  icon: const Icon(Icons.schedule_rounded),
-                  label: Text(
-                    _registering ? strings.registering : 'Start 7-Day Trial',
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _licenseController,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    decoration: InputDecoration(labelText: strings.licenseKey),
                   ),
-                ),
-                const SizedBox(height: 20),
-                const Divider(),
-                const SizedBox(height: 12),
-                Text(
-                  'Already licensed? Register this device with your license key.',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _licenseController,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  decoration: InputDecoration(labelText: strings.licenseKey),
-                ),
+                  const SizedBox(height: 12),
+                  FilledButton(
+                    onPressed: _registering
+                        ? null
+                        : () {
+                            if (_licenseController.text.trim().isEmpty) {
+                              setState(
+                                () =>
+                                    _error = 'Enter your pharmacy license key.',
+                              );
+                              return;
+                            }
+                            setState(() {
+                              _credentialsStep = true;
+                              _trialMode = false;
+                              _error = null;
+                            });
+                          },
+                    child: Text(
+                      medicineText(
+                        context,
+                        'Continue to sign in',
+                        'ادامه ورود',
+                        'ننوتلو ته دوام ورکړئ',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: _pharmacyCodeController,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    decoration: InputDecoration(
+                      labelText: medicineText(
+                        context,
+                        'Pharmacy code (trial)',
+                        'کد دواخانه (آزمایشی)',
+                        'د درملتون کوډ (ازمایښتي)',
+                      ),
+                    ),
+                  ),
+                  OutlinedButton(
+                    onPressed: _registering
+                        ? null
+                        : () {
+                            if (_pharmacyCodeController.text.trim().isEmpty) {
+                              setState(
+                                () => _error =
+                                    'Enter the provisioned pharmacy code.',
+                              );
+                              return;
+                            }
+                            setState(() {
+                              _credentialsStep = true;
+                              _trialMode = true;
+                              _error = null;
+                            });
+                          },
+                    child: Text(
+                      medicineText(
+                        context,
+                        'Continue with trial',
+                        'ادامه آزمایشی',
+                        'ازمایښتي دوام ورکړئ',
+                      ),
+                    ),
+                  ),
+                ] else ...[
+                  Text(
+                    medicineText(
+                      context,
+                      'Step 2 — Sign in',
+                      'مرحله ۲ — ورود',
+                      'دویم ګام — ننوتل',
+                    ),
+                  ),
+                  TextField(
+                    controller: _emailController,
+                    keyboardType: TextInputType.emailAddress,
+                    autocorrect: false,
+                    decoration: InputDecoration(labelText: strings.email),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _passwordController,
+                    obscureText: true,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    decoration: InputDecoration(labelText: strings.password),
+                    onSubmitted: (_) {
+                      if (!_registering) {
+                        if (_trialMode) {
+                          _startTrial();
+                        } else {
+                          _register();
+                        }
+                      }
+                    },
+                  ),
+                  TextButton(
+                    onPressed: _registering
+                        ? null
+                        : () => setState(() {
+                            _credentialsStep = false;
+                            _error = null;
+                            _passwordController.clear();
+                          }),
+                    child: Text(
+                      medicineText(
+                        context,
+                        'Back to activation',
+                        'بازگشت به فعال‌سازی',
+                        'فعالولو ته بېرته',
+                      ),
+                    ),
+                  ),
+                ],
                 if (_error != null) ...<Widget>[
                   const SizedBox(height: 12),
                   Text(
@@ -543,13 +613,18 @@ class _MobileRegistrationCardState
                   ),
                 ],
                 const SizedBox(height: 16),
-                FilledButton.icon(
-                  onPressed: _registering ? null : _register,
-                  icon: const Icon(Icons.verified_user_outlined),
-                  label: Text(
-                    _registering ? strings.registering : strings.registerDevice,
+                if (_credentialsStep)
+                  FilledButton.icon(
+                    onPressed: _registering
+                        ? null
+                        : (_trialMode ? _startTrial : _register),
+                    icon: const Icon(Icons.verified_user_outlined),
+                    label: Text(
+                      _registering
+                          ? strings.registering
+                          : medicineText(context, "Sign in", "ورود", "ننوتل"),
+                    ),
                   ),
-                ),
               ],
             );
           },

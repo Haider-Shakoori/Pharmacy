@@ -11,6 +11,7 @@ import 'package:businessos_pharmacy/core/licensing/offline_lease_verifier.dart';
 import 'package:businessos_pharmacy/core/localization/app_strings.dart';
 import 'package:businessos_pharmacy/core/localization/module_strings.dart';
 import 'package:businessos_pharmacy/core/localization/scanner_strings.dart';
+import 'package:businessos_pharmacy/core/storage/secure_store.dart';
 import 'package:businessos_pharmacy/core/theme/app_theme.dart';
 import 'package:businessos_pharmacy/core/theme/darmaltoon_widgets.dart';
 import 'package:businessos_pharmacy/core/widgets/medicine_barcode_scanner.dart';
@@ -74,6 +75,7 @@ class OfflinePosPanel extends ConsumerWidget {
               data: (PharmacyDatabase pharmacyDatabase) => _OfflinePosBody(
                 key: ValueKey((pharmacyDatabase, mobileRegistration.userId)),
                 database: pharmacyDatabase,
+                secureStore: ref.read(secureStoreProvider),
                 openScannerOnEntry: openScannerOnEntry,
                 registration: mobileRegistration,
                 registrationRepository: ref.read(
@@ -89,6 +91,7 @@ class OfflinePosPanel extends ConsumerWidget {
 class _OfflinePosBody extends StatefulWidget {
   const _OfflinePosBody({
     required this.database,
+    required this.secureStore,
     required this.openScannerOnEntry,
     super.key,
     required this.registration,
@@ -96,6 +99,7 @@ class _OfflinePosBody extends StatefulWidget {
   });
 
   final PharmacyDatabase database;
+  final SecureStore secureStore;
   final bool openScannerOnEntry;
   final MobileRegistration registration;
   final MobileRegistrationRepository registrationRepository;
@@ -139,6 +143,7 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
     );
     final OfflineLeaseAuthorizer leaseAuthorizer = OfflineLeaseAuthorizer(
       database: widget.database,
+      secureStore: widget.secureStore,
       registrationRepository: widget.registrationRepository,
     );
     _checkout = OfflinePosCheckoutService(
@@ -177,7 +182,12 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
   Future<void> _load() async {
     try {
       final List<String> locations = await _catalog.stockLocationIds();
-      final List<OfflineReceipt> recent = await _receipts.recentCompleted();
+      List<OfflineReceipt> recent = [];
+      try {
+        recent = await _receipts.recentCompleted();
+      } catch (error, stack) {
+        debugPrint("Recent receipt load failed: ${error.runtimeType}\n$stack");
+      }
       final held = await _heldRepository.list();
       final String? selected = locations.isEmpty ? null : locations.first;
 
@@ -624,7 +634,8 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
   }
 
   Future<void> _openCheckout() async {
-    if (_working || _checkingOut || _cart.isEmpty || _locationId == null) {
+    final location = _locationId;
+    if (_working || _checkingOut || _cart.isEmpty || location == null) {
       return;
     }
     setState(() {
@@ -635,7 +646,7 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
       final fresh = <_CartEntry>[];
       for (final entry in _cart) {
         final items = await _catalog.search(
-          stockLocationId: _locationId!,
+          stockLocationId: location,
           medicineId: entry.item.medicineId,
           limit: 1,
         );
@@ -688,7 +699,8 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
       } else {
         await _complete(choice);
       }
-    } catch (error) {
+    } catch (error, stack) {
+      debugPrint("POS review failed: ${error.runtimeType}\n$stack");
       if (mounted) setState(() => _error = error.toString());
     } finally {
       if (mounted) setState(() => _working = false);
@@ -729,7 +741,8 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
           payments: choice.plan!.payments,
         ),
       );
-    } catch (error) {
+    } catch (error, stack) {
+      debugPrint("POS commit failed: ${error.runtimeType}\n$stack");
       if (mounted) {
         setState(() {
           _checkingOut = false;

@@ -6,6 +6,7 @@ import 'package:businessos_pharmacy/core/localization/app_locale.dart';
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
 import 'package:businessos_pharmacy/core/theme/darmaltoon_widgets.dart';
 import 'package:businessos_pharmacy/features/medicines/presentation/medicine_ui_strings.dart';
+import 'package:businessos_pharmacy/features/registration/presentation/connected_login_page.dart';
 import 'package:businessos_pharmacy/features/standalone/data/standalone_credentials.dart';
 import 'package:businessos_pharmacy/features/standalone/data/standalone_ledger.dart';
 import 'package:businessos_pharmacy/features/standalone/data/standalone_license.dart';
@@ -117,11 +118,27 @@ class _StandaloneGateState extends ConsumerState<StandaloneGate>
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(mobileRegistrationProvider);
-    if (state.isLoading) {
+    if (state.isLoading && !state.hasValue) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
-    final user = state.asData?.value;
-    if (user == null || !user.standalone) return widget.child;
+    if (state.hasError && !state.hasValue) {
+      return Scaffold(
+        body: Center(
+          child: FilledButton(
+            onPressed: () => ref.invalidate(mobileRegistrationProvider),
+            child: Text(t('Retry sign in', 'ورود دوباره', 'بیا ننوتل')),
+          ),
+        ),
+      );
+    }
+    final user = state.value;
+    if (user == null || !user.standalone) {
+      return ConnectedLoginGate(
+        user: user,
+        localeNotifier: widget.localeNotifier,
+        child: widget.child,
+      );
+    }
     if (unlocked == user.leaseToken) {
       return StandaloneShell(
         user: user,

@@ -1,16 +1,32 @@
+import 'dart:convert';
+
+import 'package:businessos_pharmacy/core/auth/connected_credentials.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
+import 'package:businessos_pharmacy/core/auth/mobile_registration_repository.dart';
 import 'package:businessos_pharmacy/core/database/database_providers.dart';
 import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
 import 'package:businessos_pharmacy/core/localization/app_locale.dart';
 import 'package:businessos_pharmacy/core/localization/app_localization_delegates.dart';
+import 'package:businessos_pharmacy/core/network/connection_profile_repository.dart';
+import 'package:businessos_pharmacy/core/network/connection_route_resolver.dart';
+import 'package:businessos_pharmacy/core/storage/secure_store.dart';
+import 'package:businessos_pharmacy/core/sync/mobile_sync_engine.dart';
+import 'package:businessos_pharmacy/core/sync/mobile_sync_repository.dart';
+import 'package:businessos_pharmacy/core/sync/mobile_sync_transport.dart';
 import 'package:businessos_pharmacy/core/theme/app_theme.dart';
 import 'package:businessos_pharmacy/features/pos/data/held_sale_repository.dart';
+import 'package:businessos_pharmacy/features/pos/data/offline_pos_checkout_service.dart';
+import 'package:businessos_pharmacy/features/pos/domain/offline_pos_models.dart';
 import 'package:businessos_pharmacy/features/pos/presentation/offline_pos_panel.dart';
+import 'package:businessos_pharmacy/features/standalone/presentation/standalone_gate.dart';
+import 'package:cryptography/cryptography.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 Future<void> settleDatabase(WidgetTester tester) async {
   await tester.runAsync(() async {
@@ -22,7 +38,336 @@ Future<void> settleDatabase(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+class _MemorySecureStore implements SecureStore {
+  final Map<String, String> values = <String, String>{};
+
+  @override
+  Future<void> delete(String key) async {
+    values.remove(key);
+  }
+
+  @override
+  Future<String?> read(String key) async => values[key];
+
+  @override
+  Future<void> write(String key, String value) async {
+    values[key] = value;
+  }
+}
+
+Future<MobileRegistration> _registration({
+  required DateTime issuedAt,
+  required DateTime expiresAt,
+  String deviceId = 'device-1',
+}) async {
+  final Ed25519 algorithm = Ed25519();
+  final KeyPair keyPair = await algorithm.newKeyPair();
+  final SimplePublicKey publicKey =
+      (await keyPair.extractPublicKey()) as SimplePublicKey;
+  final Map<String, Object?> payload = <String, Object?>{
+    'v': 1,
+    'tenant_id': 'tenant-1',
+    'subscription_id': 'subscription-1',
+    'license_id': 'license-1',
+    'license_version': 1,
+    'activation_id': 'activation-1',
+    'device_id': 'device-1',
+    'plan_code': 'STANDARD',
+    'subscription_status': 'active',
+    'issued_at': issuedAt.toUtc().millisecondsSinceEpoch ~/ 1000,
+    'expires_at': expiresAt.toUtc().millisecondsSinceEpoch ~/ 1000,
+  };
+  final String payloadText = jsonEncode(payload);
+  final List<int> payloadBytes = utf8.encode(payloadText);
+  final Signature signature = await algorithm.sign(
+    payloadBytes,
+    keyPair: keyPair,
+  );
+
+  String urlEncode(List<int> bytes) {
+    return base64UrlEncode(bytes).replaceAll('=', '');
+  }
+
+  return MobileRegistration(
+    tenantId: 'tenant-1',
+    tenantName: 'Test Pharmacy',
+    activationId: 'activation-1',
+    deviceId: deviceId,
+    accessToken: 'access',
+    accessExpiresAt: expiresAt,
+    leaseToken: 'v1.${urlEncode(payloadBytes)}.${urlEncode(signature.bytes)}',
+    leaseExpiresAt: expiresAt,
+    leasePublicKey: base64Encode(publicKey.bytes),
+    userId: '1',
+    userName: 'Pharmacist',
+    userEmail: 'pharmacist@example.test',
+    permissions: const <String>['pos.sell'],
+  );
+}
+
 void main() {
+  test('legacy enrolled device pushes a local sale and continues independent streams', () async {
+    final db = PharmacyDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final store = _MemorySecureStore(), now = DateTime.now();
+    final user = await _registration(
+      issuedAt: now.subtract(const Duration(minutes: 1)),
+      expiresAt: now.add(const Duration(days: 2)),
+    );
+    final registrations = MobileRegistrationRepository(store);
+    await registrations.save(user);
+    await db.customStatement(
+      "INSERT INTO local_medicines(id,brand_name) VALUES('m','Medicine')",
+    );
+    await db.customStatement(
+      "INSERT INTO local_inventory_batches(id,medicine_id,stock_location_id,batch_number,available_quantity,sale_price,purchase_cost) VALUES('b','m','main','LOT','10','10','4')",
+    );
+    await OfflinePosCheckoutService(
+      db,
+      authorizeTransaction: () async {},
+    ).checkout(
+      OfflinePosCheckoutRequest(
+        stockLocationId: 'main',
+        cashierUserId: user.userId,
+        permissions: {'pos.sell'},
+        lines: [
+          OfflinePosLineInput(medicineId: 'm', quantity: '1', unitPrice: '10'),
+        ],
+        payments: [OfflinePosPaymentInput(method: 'cash', amount: '10')],
+      ),
+    );
+    var pushes = 0;
+    final pulled = <String>[];
+    final client = MockClient((request) async {
+      expect(request.url.host, 'darmaltoon.com');
+      expect(request.headers['authorization'], 'Bearer access');
+      final path = request.url.path;
+      if (path.endsWith('/session/refresh')) {
+        return http.Response(
+          jsonEncode({
+            'data': {
+              'access_token': 'access',
+              'access_expires_at': user.accessExpiresAt.toIso8601String(),
+              'device_id': user.deviceId,
+              'offline_lease': {
+                'token': user.leaseToken,
+                'expires_at': user.leaseExpiresAt.toIso8601String(),
+                'public_key': user.leasePublicKey,
+              },
+            },
+          }),
+          200,
+        );
+      }
+      if (path.endsWith('/sync/push')) {
+        pushes++;
+        final event =
+            ((jsonDecode(request.body) as Map<String, dynamic>)['events']
+                        as List)
+                    .single
+                as Map<String, dynamic>;
+        return http.Response(
+          jsonEncode({
+            'data': {
+              'results': [
+                {
+                  'idempotency_key': event['idempotency_key'],
+                  'status': 'accepted',
+                  'server_id': 'sale-server',
+                },
+              ],
+            },
+          }),
+          200,
+        );
+      }
+      final stream = request.url.pathSegments.last;
+      pulled.add(stream);
+      if (stream == 'cashier_shifts') {
+        return http.Response(
+          jsonEncode({'message': 'Unsupported stream'}),
+          404,
+        );
+      }
+      return http.Response(
+        jsonEncode({
+          'data': {
+            'stream': stream,
+            'data': <Object>[],
+            'next_cursor': null,
+            'has_more': false,
+          },
+        }),
+        200,
+      );
+    });
+    addTearDown(client.close);
+    final engine = MobileSyncEngine(
+      registrationRepository: registrations,
+      profileRepository: ConnectionProfileRepository(
+        store,
+        defaultCloudUri: Uri.parse('https://darmaltoon.com'),
+      ),
+      routeResolver: ConnectionRouteResolver((_) async => true),
+      transport: HttpMobileSyncTransport(client),
+      repository: MobileSyncRepository(db),
+    );
+    await expectLater(
+      engine.syncNow(),
+      throwsA(
+        predicate<Object>(
+          (error) => error.toString().contains('cashier_shifts'),
+        ),
+      ),
+    );
+    expect(pushes, 1);
+    expect(pulled, containsAll(['medicines', 'inventory', 'sales']));
+    expect(
+      (await db.customSelect('SELECT sync_state FROM local_sales').getSingle())
+          .read<String>('sync_state'),
+      'synced',
+    );
+    expect((await MobileSyncRepository(db).status()).pending, 0);
+    await expectLater(
+      engine.syncNow(),
+      throwsA(
+        predicate<Object>(
+          (error) => error.toString().contains('cashier_shifts'),
+        ),
+      ),
+    );
+    expect(pushes, 1);
+  });
+
+  testWidgets(
+    'connected login keeps the active screen during registration refresh',
+    (tester) async {
+      final store = _MemorySecureStore();
+      final now = DateTime.now();
+      final user = (await tester.runAsync(
+        () => _registration(
+          issuedAt: now.subtract(const Duration(minutes: 1)),
+          expiresAt: now.add(const Duration(days: 2)),
+        ),
+      ))!;
+      final creds = ConnectedCredentials(store, iterations: 1000);
+      await tester.runAsync(() async {
+        await MobileRegistrationRepository(store).save(user);
+        await creds.enrollAfterServerAuth(user, 'test-password');
+      });
+      final locale = ValueNotifier(AppLocale.english);
+      addTearDown(locale.dispose);
+      final container = ProviderContainer(
+        overrides: [
+          secureStoreProvider.overrideWithValue(store),
+          connectedCredentialsProvider.overrideWithValue(creds),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            localizationsDelegates: darmaltoonLocalizationDelegates,
+            supportedLocales: const [Locale('en'), Locale('fa'), Locale('ps')],
+            home: StandaloneGate(
+              localeNotifier: locale,
+              child: const Scaffold(body: Text('Authenticated dashboard')),
+            ),
+          ),
+        ),
+      );
+      await settleDatabase(tester);
+      expect(find.text('Sign in'), findsOneWidget);
+      expect(find.text('Authenticated dashboard'), findsNothing);
+      await tester.enterText(find.byType(TextField).last, 'test-password');
+      await tester.tap(find.text('Sign in'));
+      await settleDatabase(tester);
+      expect(find.text('Authenticated dashboard'), findsOneWidget);
+      container.invalidate(mobileRegistrationProvider);
+      await tester.pump();
+      expect(find.text('Authenticated dashboard'), findsOneWidget);
+      await settleDatabase(tester);
+      expect(find.text('Authenticated dashboard'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('signed cash checkout persists both sale lines and outbox', (
+    tester,
+  ) async {
+    final db = PharmacyDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final store = _MemorySecureStore();
+    final now = DateTime.now();
+    final registration = await tester.runAsync(() async {
+      final u = await _registration(
+        issuedAt: now.subtract(const Duration(minutes: 1)),
+        expiresAt: now.add(const Duration(days: 2)),
+      );
+      await MobileRegistrationRepository(store).save(u);
+      await db.customStatement(
+        "INSERT INTO local_medicines(id,brand_name) VALUES('m1','Augmentin'),('m2','Cefixime')",
+      );
+      await db.customStatement(
+        "INSERT INTO local_inventory_batches(id,medicine_id,stock_location_id,batch_number,available_quantity,sale_price,purchase_cost) VALUES('b1','m1','main','LOT1','10','28','15'),('b2','m2','main','LOT2','10','32','20')",
+      );
+      return u;
+    });
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          secureStoreProvider.overrideWithValue(store),
+          mobileRegistrationProvider.overrideWith((ref) async => registration),
+          pharmacyDatabaseProvider.overrideWith((ref) async => db),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          localizationsDelegates: darmaltoonLocalizationDelegates,
+          supportedLocales: const [Locale('en'), Locale('fa'), Locale('ps')],
+          home: const Scaffold(body: SafeArea(child: OfflinePosPanel())),
+        ),
+      ),
+    );
+    await settleDatabase(tester);
+    await tester.tap(find.byKey(const ValueKey('pos-add-m1')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('pos-add-m2')));
+    await tester.pump();
+    await tester.tap(find.text('Charge'));
+    await settleDatabase(tester);
+    expect(find.text('Checkout'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Print'),
+      150,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.tap(find.text('Print'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Complete offline sale'));
+    await settleDatabase(tester);
+    final rows = await tester.runAsync(
+      () => db.customSelect('SELECT total,sync_state FROM local_sales').get(),
+    );
+    expect(rows, hasLength(1));
+    expect(rows!.single.read<String>('total'), '60.0000');
+    expect(rows.single.read<String>('sync_state'), 'pending');
+    final outbox = await tester.runAsync(
+      () => db
+          .customSelect('SELECT COUNT(*) AS n FROM sync_outbox_entries')
+          .getSingle(),
+    );
+    expect(outbox!.read<int>('n'), 1);
+    expect(find.text('Null check operator used on a null value'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   testWidgets(
     'POS checkout route previews FEFO and holds without completing a sale',
     (tester) async {

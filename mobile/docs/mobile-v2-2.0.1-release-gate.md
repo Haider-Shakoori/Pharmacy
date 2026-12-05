@@ -1,0 +1,17 @@
+# Darmaltoon 2.0.1 release gate
+
+The 2.0.0 physical-device feedback identified a gap between widget tests and installed-app behavior. The corrective release has a mandatory automated gate: all Flutter unit/widget tests, full Laravel unit/feature suite, apex domain routing test, Android emulator runtime test and iOS simulator runtime test must pass before either unsigned release-candidate package is compiled. There is no continue-on-error or skipped-test fallback.
+
+The native runtime test exercises the real application router, native secure storage, signed test lease, persistent SQLite database, offline login, cart preservation during registration refresh, two-medicine AFN 60 checkout, stock deduction, pending outbox persistence, database reopening and renewed startup login. Synthetic records and an offline network override prevent writing to real pharmacies. Simulator tests do not prove actual cloud authentication or physical hardware reliability. The existing mock-transport tests cover accepted acknowledgments, retries, duplicate prevention and partial synchronization.
+
+## Physical/staging acceptance before customer distribution
+
+- Install a correctly signed candidate over the previous installation, retaining the same bundle identity and signing identity. Verify keychain and database migration, existing pending/rejected transactions, first activation and subsequent login. Use a disposable QA tenant and device backups.
+- Verify online and offline login with correct and wrong credentials, expired and revoked lease, reconnect, clock rollback, and app termination/relaunch.
+- Complete cash, bank/mobile, split and permitted credit sales; verify invoice, receipt, stock, outbox, server acknowledgment, and reports exactly once, including interruption and retry. Test the actual iPhone null-value failure and repeated dashboard flashing.
+- Test real web/desktop/mobile push and pull on an isolated staging tenant, including older server capability compatibility, concurrent writes, LAN TLS authorization, daily closing, payments and reversals, supplier returns and transfers.
+- Verify native camera/barcode/OCR, receipt printer, network changes, all three languages and narrow screens. Verify the configured standalone signing public key and standalone transactions on real devices.
+- Verify safe backup/recovery and device replacement before any standalone production use. Existing limitations in the Batch 9 completion document remain; do not distribute a standalone edition before recovery is validated.
+- Confirm correct signing credentials, device/platform acceptance evidence, and production migration/backup approval before any customer release.
+
+The workflow produces unsigned QA artifacts only; no deployment or public release is authorized by a green CI result. Production/customer distribution remains blocked until the remaining physical/staging checks are recorded.

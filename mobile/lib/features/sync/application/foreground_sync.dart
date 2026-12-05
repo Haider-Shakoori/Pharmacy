@@ -12,9 +12,23 @@ import 'package:businessos_pharmacy/core/storage/secure_store.dart';
 import 'package:businessos_pharmacy/core/sync/mobile_sync_engine.dart';
 import 'package:businessos_pharmacy/core/sync/mobile_sync_repository.dart';
 import 'package:businessos_pharmacy/core/sync/mobile_sync_transport.dart';
+import 'package:businessos_pharmacy/core/sync/sync_models.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
+
+class ForegroundSyncFeedback extends Notifier<String?> {
+  @override
+  String? build() => null;
+  void setMessage(String? message) {
+    state = message;
+  }
+}
+
+final foregroundSyncFeedbackProvider =
+    NotifierProvider<ForegroundSyncFeedback, String?>(
+      ForegroundSyncFeedback.new,
+    );
 
 /// Foreground only. Never starts a second sync, never posts with no enrolled
 /// pharmacy, never schedules work while the app is suspended.
@@ -96,16 +110,14 @@ class _ForegroundSyncState extends ConsumerState<ForegroundSync>
         now.difference(_lastAttempt!) < const Duration(seconds: 30)) {
       return;
     }
-    final enrolled = ref.read(mobileRegistrationProvider).asData?.value;
-    if (enrolled == null ||
-        enrolled.standalone ||
-        enrolled.cloudBaseUrl == null) {
+    final enrolled = ref.read(mobileRegistrationProvider).value;
+    if (enrolled == null || enrolled.standalone) {
       return;
     }
     _busy = true;
     _lastAttempt = now;
     final client = http.Client();
-    var started = false;
+    var refreshed = false;
     try {
       final registrationRepo = ref.read(mobileRegistrationRepositoryProvider);
       final profileRepo = ConnectionProfileRepository(
@@ -115,7 +127,8 @@ class _ForegroundSyncState extends ConsumerState<ForegroundSync>
       final profile = await profileRepo.load();
       if (!mounted ||
           !_active ||
-          profile.mode != DeploymentMode.automatic ||
+          profile.mode == DeploymentMode.local &&
+              profile.localEndpoint == null ||
           MobileSyncEngine.isRunning) {
         return;
       }
@@ -137,7 +150,6 @@ class _ForegroundSyncState extends ConsumerState<ForegroundSync>
         return;
       }
       if (!mounted || !_active || MobileSyncEngine.isRunning) return;
-      started = true;
       await MobileSyncEngine(
         registrationRepository: registrationRepo,
         profileRepository: profileRepo,
@@ -149,24 +161,33 @@ class _ForegroundSyncState extends ConsumerState<ForegroundSync>
         transport: HttpMobileSyncTransport(client),
         repository: local,
       ).syncNow();
+      refreshed = true;
+      if (mounted) {
+        ref.read(foregroundSyncFeedbackProvider.notifier).setMessage(null);
+      }
       _lastSuccess = DateTime.now();
       _lastActivation = enrolled.activationId;
-    } catch (_) {
-      // Network and server errors retain the outbox; manual Sync still shows
-      // details. The next foreground attempt retries with the original keys.
+    } catch (error) {
+      if (mounted) {
+        ref
+            .read(foregroundSyncFeedbackProvider.notifier)
+            .setMessage(
+              error is MobileSyncException ? error.message : "Synchronization could not finish. Open Sync Status to retry.",
+            );
+      }
+      // Pending records remain durable and retry with their original keys.
     } finally {
       client.close();
       _busy = false;
-      if (mounted && started) ref.invalidate(mobileRegistrationProvider);
+      if (mounted && refreshed) ref.invalidate(mobileRegistrationProvider);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     ref.listen(mobileRegistrationProvider, (previous, next) {
-      if (previous?.asData?.value?.activationId !=
-              next.asData?.value?.activationId &&
-          next.asData?.value != null) {
+      if (previous?.value?.activationId != next.value?.activationId &&
+          next.value != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) unawaited(_attempt());
         });

@@ -21,10 +21,24 @@ class RegisteredServerPolicy {
 
   ServerEndpoint? cloud(MobileRegistration registration) {
     final raw = registration.cloudBaseUrl;
-    if (raw == null || raw.trim().isEmpty) return null;
-    final endpoint = ServerEndpoint.fromInput(raw, ServerEndpointKind.cloud);
+    if (registration.standalone) return null;
+    final endpoint = ServerEndpoint.fromInput(
+      raw == null || raw.trim().isEmpty ? 'https://darmaltoon.com' : raw,
+      ServerEndpointKind.cloud,
+    );
     final uri = endpoint.uri;
-    if (!trustedOrigin(uri) || uri.host == 'darmaltoon.com') {
+    // Older installed apps may retain the former BusinessOS pharmacy origin.
+    // Migrate only that known legacy namespace to our fixed central API;
+    // never forward its credentials to an arbitrary address.
+    if (uri.scheme == 'https' &&
+        uri.port == 443 &&
+        uri.host.endsWith('.businessos.af')) {
+      return ServerEndpoint.fromInput(
+        'https://darmaltoon.com',
+        ServerEndpointKind.cloud,
+      );
+    }
+    if (!trustedOrigin(uri)) {
       throw const FormatException(
         'Registered cloud server must use a Darmaltoon tenant HTTPS origin.',
       );

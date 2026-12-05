@@ -218,6 +218,7 @@ class MobileSyncEngine {
     }
 
     final incompleteStreams = <String>[];
+    final failedStreams = <String>[];
     for (final String stream in <String>[
       'medicines',
       'inventory',
@@ -282,56 +283,68 @@ class MobileSyncEngine {
       ],
     ]) {
       await _assertCurrent(registration);
-      await repository.prepareMetadataBackfill(stream);
-      String? cursor = await repository.checkpoint(stream);
-      int pageCount = 0;
-      final replayBoundary =
-          cursor != null && !await repository.hasIncompletePage(stream);
-      final Set<String> seenCursors = <String>{
-        if (!replayBoundary && cursor != null) cursor,
-      };
-      const int maxPagesPerStream = 50;
+      try {
+        await repository.prepareMetadataBackfill(stream);
+        String? cursor = await repository.checkpoint(stream);
+        int pageCount = 0;
+        final replayBoundary =
+            cursor != null && !await repository.hasIncompletePage(stream);
+        final Set<String> seenCursors = <String>{
+          if (!replayBoundary && cursor != null) cursor,
+        };
+        const int maxPagesPerStream = 50;
 
-      while (pageCount < maxPagesPerStream) {
-        final SyncPullPage page = await transport.pull(
-          endpoint: endpoint,
-          registration: registration,
-          stream: stream,
-          cursor: cursor,
-          replayBoundary: pageCount == 0 && replayBoundary,
-        );
-
-        if (page.stream != stream) {
-          throw MobileSyncException(
-            'Synchronization returned the wrong stream for $stream.',
+        while (pageCount < maxPagesPerStream) {
+          final SyncPullPage page = await transport.pull(
+            endpoint: endpoint,
+            registration: registration,
+            stream: stream,
+            cursor: cursor,
+            replayBoundary: pageCount == 0 && replayBoundary,
           );
-        }
-        if (page.hasMore &&
-            (page.nextCursor == null ||
-                page.nextCursor!.trim().isEmpty ||
-                seenCursors.contains(page.nextCursor))) {
-          throw MobileSyncException(
-            'Synchronization returned an invalid continuation cursor for '
-            '$stream. Local data was not changed for this page.',
-          );
-        }
 
-        await _assertCurrent(registration);
-        await repository.applyPullPage(page);
-        pulled += page.data.length;
-        cursor = page.nextCursor;
-        if (cursor != null) seenCursors.add(cursor);
-        pageCount += 1;
+          if (page.stream != stream) {
+            throw MobileSyncException(
+              'Synchronization returned the wrong stream for $stream.',
+            );
+          }
+          if (page.hasMore &&
+              (page.nextCursor == null ||
+                  page.nextCursor!.trim().isEmpty ||
+                  seenCursors.contains(page.nextCursor))) {
+            throw MobileSyncException(
+              'Synchronization returned an invalid continuation cursor for '
+              '$stream. Local data was not changed for this page.',
+            );
+          }
 
-        if (!page.hasMore) {
-          break;
+          await _assertCurrent(registration);
+          await repository.applyPullPage(page);
+          pulled += page.data.length;
+          cursor = page.nextCursor;
+          if (cursor != null) seenCursors.add(cursor);
+          pageCount += 1;
+
+          if (!page.hasMore) {
+            break;
+          }
+          if (pageCount == maxPagesPerStream) {
+            incompleteStreams.add(stream);
+          }
         }
-        if (pageCount == maxPagesPerStream) {
-          incompleteStreams.add(stream);
-        }
+      } on MobileSyncException catch (error) {
+        if (error.statusCode == 401) rethrow;
+        // Do not mark a failed page complete or advance its cursor. Continue
+        // independent streams, and report partial synchronization explicitly.
+        failedStreams.add('$stream: ${error.message}');
       }
     }
 
+    if (failedStreams.isNotEmpty) {
+      throw MobileSyncException(
+        "Partial synchronization. ${failedStreams.join("; ")}",
+      );
+    }
     if (incompleteStreams.isNotEmpty) {
       throw MobileSyncException(
         "Synchronization incomplete for: ${incompleteStreams.join(", ")}. Run Sync Now again to continue.",
