@@ -1,0 +1,5 @@
+# Signed Desktop recovery candidate
+
+The unwired recovery contract defines a separate `desktop_refresh_recovery` purpose. It binds the exact old signed lease, the signed denial retained by Desktop, and a newer valid replacement lease to the same tenant, subscription, license, activation and device. The recovery revision must exceed the exact recorded denial revision, and the proof window cannot extend the replacement lease. An ordinary login or successful HTTP refresh, a different activation, or a copied old lease is not a recovery proof.
+
+This formatter does not authenticate an operator or decide reactivation. It does not allocate authority revisions, sign or emit a response, edit a license, or clear Desktop state. A future transactional authority must confirm the current exact scope and recovery authorization before allocating a sequence. Desktop must verify a fresh signed recovery, then atomically replace the lease and retained denial in shared protected storage. Hardware reassignment requires a distinct audited workflow. Interop, Windows DPAPI/ACL behavior, and rollback-resistant anchoring remain separate gates.
