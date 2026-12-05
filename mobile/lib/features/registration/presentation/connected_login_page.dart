@@ -1,10 +1,8 @@
 import 'package:businessos_pharmacy/core/auth/connected_credentials.dart';
+import 'package:businessos_pharmacy/core/auth/connected_reauthentication.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
-import 'package:businessos_pharmacy/core/auth/mobile_registration_client.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
-import 'package:businessos_pharmacy/core/device/device_identity_service.dart';
 import 'package:businessos_pharmacy/core/localization/app_locale.dart';
-import 'package:businessos_pharmacy/core/network/server_endpoint.dart';
 import 'package:businessos_pharmacy/core/theme/darmaltoon_widgets.dart';
 import 'package:businessos_pharmacy/features/medicines/presentation/medicine_ui_strings.dart';
 import 'package:businessos_pharmacy/features/registration/presentation/mobile_registration_card.dart';
@@ -113,56 +111,34 @@ class _ConnectedLoginGateState extends ConsumerState<ConnectedLoginGate> {
             'Enter the pharmacy license key, email and password.',
           );
         }
-        final device = await ref.read(deviceIdentityServiceProvider).load();
-        final client = MobileRegistrationClient();
-        try {
-          final fresh = await client.register(
-            endpoint: ServerEndpoint.fromInput(
-              'https://darmaltoon.com',
-              ServerEndpointKind.cloud,
-            ),
-            device: device,
-            licenseKey: license.text,
-            email: email.text,
-            password: password.text,
-          );
-          if (ConnectedCredentials.identity(fresh) != identity &&
-              !(user.deviceId == null &&
-                  fresh.tenantId == user.tenantId &&
-                  fresh.activationId == user.activationId &&
-                  fresh.userId == user.userId)) {
-            throw StateError(
-              'Sign in using the original pharmacy and user. Existing records have not been changed.',
-            );
-          }
-          final current = await repository.load();
-          if (current == null ||
-              ConnectedCredentials.identity(current) != identity) {
-            throw StateError('Registration changed.');
-          }
-          await credentials.enrollAfterServerAuth(fresh, password.text);
-          await repository.save(fresh);
-          if (!mounted) return;
-          setState(() => unlocked = ConnectedCredentials.identity(fresh));
-          ref.invalidate(mobileRegistrationProvider);
-        } finally {
-          client.close();
-        }
+        final fresh = await ref.read(connectedOnlineSignInProvider)(
+          previous: user,
+          licenseKey: license.text,
+          email: email.text,
+          password: password.text,
+        );
+        if (!mounted) return;
+        setState(() => unlocked = ConnectedCredentials.identity(fresh));
+        ref.invalidate(mobileRegistrationProvider);
       } else {
         if (!await credentials.unlock(user, email.text, password.text)) {
-          throw StateError(
+          throw const FormatException(
             'Incorrect email/password or temporary retry delay.',
           );
         }
         final current = await repository.load();
         if (current == null ||
             ConnectedCredentials.identity(current) != identity) {
-          throw StateError('Registration changed.');
+          throw const FormatException(
+            'Registration changed. Please sign in again.',
+          );
         }
         if (mounted) setState(() => unlocked = identity);
       }
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted) {
+        setState(() => error = e is FormatException ? e.message : e.toString());
+      }
     } finally {
       if (mounted) {
         setState(() {

@@ -1,7 +1,9 @@
 import 'dart:convert';
 
 import 'package:businessos_pharmacy/core/auth/connected_credentials.dart';
+import 'package:businessos_pharmacy/core/auth/connected_reauthentication.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
+import 'package:businessos_pharmacy/core/auth/mobile_registration_client.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_repository.dart';
 import 'package:businessos_pharmacy/core/database/database_providers.dart';
@@ -59,6 +61,9 @@ Future<MobileRegistration> _registration({
   required DateTime issuedAt,
   required DateTime expiresAt,
   String deviceId = 'device-1',
+  String activationId = 'activation-1',
+  String tenantId = 'tenant-1',
+  String userId = '1',
 }) async {
   final Ed25519 algorithm = Ed25519();
   final KeyPair keyPair = await algorithm.newKeyPair();
@@ -66,12 +71,12 @@ Future<MobileRegistration> _registration({
       (await keyPair.extractPublicKey()) as SimplePublicKey;
   final Map<String, Object?> payload = <String, Object?>{
     'v': 1,
-    'tenant_id': 'tenant-1',
+    'tenant_id': tenantId,
     'subscription_id': 'subscription-1',
     'license_id': 'license-1',
     'license_version': 1,
-    'activation_id': 'activation-1',
-    'device_id': 'device-1',
+    'activation_id': activationId,
+    'device_id': deviceId,
     'plan_code': 'STANDARD',
     'subscription_status': 'active',
     'issued_at': issuedAt.toUtc().millisecondsSinceEpoch ~/ 1000,
@@ -89,16 +94,16 @@ Future<MobileRegistration> _registration({
   }
 
   return MobileRegistration(
-    tenantId: 'tenant-1',
+    tenantId: tenantId,
     tenantName: 'Test Pharmacy',
-    activationId: 'activation-1',
+    activationId: activationId,
     deviceId: deviceId,
     accessToken: 'access',
     accessExpiresAt: expiresAt,
     leaseToken: 'v1.${urlEncode(payloadBytes)}.${urlEncode(signature.bytes)}',
     leaseExpiresAt: expiresAt,
     leasePublicKey: base64Encode(publicKey.bytes),
-    userId: '1',
+    userId: userId,
     userName: 'Pharmacist',
     userEmail: 'pharmacist@example.test',
     permissions: const <String>['pos.sell'],
@@ -106,6 +111,187 @@ Future<MobileRegistration> _registration({
 }
 
 void main() {
+  test('reauthentication accepts rotated activation and installation, rejects cross-tenant or cross-user response and preserves pending sale', () async {
+    final store = _MemorySecureStore(), now = DateTime.now();
+    final repo = MobileRegistrationRepository(store);
+    final creds = ConnectedCredentials(store, iterations: 1000);
+    final service = ConnectedReauthentication(repo, creds);
+    final db = PharmacyDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final previous = await _registration(
+      issuedAt: now,
+      expiresAt: now.add(const Duration(days: 2)),
+    );
+    final fresh = await _registration(
+      issuedAt: now,
+      expiresAt: now.add(const Duration(days: 2)),
+      activationId: 'renewed-activation',
+      deviceId: 'new-installation',
+    );
+    await repo.save(previous);
+    await db.customStatement(
+      "INSERT INTO local_medicines(id,brand_name) VALUES('m','Medicine')",
+    );
+    await db.customStatement(
+      "INSERT INTO local_inventory_batches(id,medicine_id,stock_location_id,batch_number,available_quantity,sale_price,purchase_cost) VALUES('b','m','main','LOT','10','10','4')",
+    );
+    await OfflinePosCheckoutService(
+      db,
+      authorizeTransaction: () async {},
+    ).checkout(
+      OfflinePosCheckoutRequest(
+        stockLocationId: 'main',
+        cashierUserId: previous.userId,
+        permissions: {'pos.sell'},
+        lines: [
+          OfflinePosLineInput(medicineId: 'm', quantity: '1', unitPrice: '10'),
+        ],
+        payments: [OfflinePosPaymentInput(method: 'cash', amount: '10')],
+      ),
+    );
+    final oldQueue =
+        (await db.customSelect('SELECT * FROM sync_outbox_entries').getSingle())
+            .data;
+    for (final wrong in [
+      await _registration(
+        issuedAt: now,
+        expiresAt: now.add(const Duration(days: 2)),
+        tenantId: 'other',
+        deviceId: 'new-installation',
+      ),
+      await _registration(
+        issuedAt: now,
+        expiresAt: now.add(const Duration(days: 2)),
+        userId: 'other',
+        deviceId: 'new-installation',
+      ),
+    ]) {
+      await expectLater(
+        service.replaceAfterServerAuth(
+          previous: previous,
+          fresh: wrong,
+          requestedDeviceId: 'new-installation',
+          password: 'test-password',
+        ),
+        throwsA(isA<MobileRegistrationException>()),
+      );
+      expect(
+        ConnectedCredentials.identity((await repo.load())!),
+        ConnectedCredentials.identity(previous),
+      );
+      expect(await creds.enrolled(wrong), isFalse);
+    }
+    await expectLater(
+      service.replaceAfterServerAuth(
+        previous: previous,
+        fresh: fresh,
+        requestedDeviceId: 'wrong-device',
+        password: 'test-password',
+      ),
+      throwsA(isA<MobileRegistrationException>()),
+    );
+    await service.replaceAfterServerAuth(
+      previous: previous,
+      fresh: fresh,
+      requestedDeviceId: 'new-installation',
+      password: 'test-password',
+    );
+    expect(
+      ConnectedCredentials.identity((await repo.load())!),
+      ConnectedCredentials.identity(fresh),
+    );
+    expect(await creds.unlock(fresh, fresh.userEmail, 'test-password'), isTrue);
+    expect(
+      (await db.customSelect('SELECT * FROM sync_outbox_entries').getSingle())
+          .data,
+      oldQueue,
+    );
+    expect(
+      (await db.customSelect('SELECT total FROM local_sales').getSingle())
+          .read<String>('total'),
+      '10.0000',
+    );
+  });
+
+  testWidgets(
+    'existing installation signs in after server activation changes',
+    (tester) async {
+      final store = _MemorySecureStore(), now = DateTime.now();
+      final repo = MobileRegistrationRepository(store);
+      final creds = ConnectedCredentials(store, iterations: 1000);
+      final previous = (await tester.runAsync(
+        () => _registration(
+          issuedAt: now,
+          expiresAt: now.add(const Duration(days: 2)),
+        ),
+      ))!;
+      final fresh = (await tester.runAsync(
+        () => _registration(
+          issuedAt: now,
+          expiresAt: now.add(const Duration(days: 2)),
+          activationId: 'new-activation',
+          deviceId: 'new-device',
+        ),
+      ))!;
+      await tester.runAsync(() => repo.save(previous));
+      final locale = ValueNotifier(AppLocale.english);
+      addTearDown(locale.dispose);
+      final container = ProviderContainer(
+        overrides: [
+          secureStoreProvider.overrideWithValue(store),
+          connectedCredentialsProvider.overrideWithValue(creds),
+          connectedOnlineSignInProvider.overrideWithValue(({
+            required previous,
+            required licenseKey,
+            required email,
+            required password,
+          }) async {
+            expect(licenseKey, 'test-license');
+            expect(email, fresh.userEmail);
+            return ConnectedReauthentication(
+              repo,
+              creds,
+            ).replaceAfterServerAuth(
+              previous: previous,
+              fresh: fresh,
+              requestedDeviceId: 'new-device',
+              password: password,
+            );
+          }),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            localizationsDelegates: darmaltoonLocalizationDelegates,
+            supportedLocales: const [Locale('en'), Locale('fa'), Locale('ps')],
+            home: StandaloneGate(
+              localeNotifier: locale,
+              child: const Scaffold(body: Text('Authenticated dashboard')),
+            ),
+          ),
+        ),
+      );
+      await settleDatabase(tester);
+      expect(find.text('License key'), findsOneWidget);
+      await tester.enterText(find.byType(TextField).first, 'test-license');
+      await tester.enterText(find.byType(TextField).last, 'test-password');
+      await tester.ensureVisible(find.text('Sign in'));
+      await tester.tap(find.text('Sign in'));
+      await settleDatabase(tester);
+      expect(find.text('Authenticated dashboard'), findsOneWidget);
+      expect(
+        (await tester.runAsync(repo.load))!.activationId,
+        'new-activation',
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   test('legacy enrolled device pushes a local sale and continues independent streams', () async {
     final db = PharmacyDatabase(NativeDatabase.memory());
     addTearDown(db.close);

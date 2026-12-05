@@ -2,8 +2,10 @@ import 'dart:convert';
 
 import 'package:businessos_pharmacy/app/app.dart';
 import 'package:businessos_pharmacy/core/auth/connected_credentials.dart';
+import 'package:businessos_pharmacy/core/auth/connected_reauthentication.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
+import 'package:businessos_pharmacy/core/auth/mobile_registration_repository.dart';
 import 'package:businessos_pharmacy/core/database/database_providers.dart';
 import 'package:businessos_pharmacy/core/database/local_database_scope.dart';
 import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
@@ -50,7 +52,11 @@ class _OfflineMonitor implements ConnectivityMonitor {
   Stream<NetworkLinkState> watch() => Stream.value(NetworkLinkState.offline);
 }
 
-Future<MobileRegistration> _registration(String id) async {
+Future<MobileRegistration> _registration(
+  String id, {
+  String activationId = 'test-activation',
+  String deviceId = 'test-device',
+}) async {
   final now = DateTime.now().toUtc();
   final expiry = now.add(const Duration(days: 2));
   final algorithm = Ed25519();
@@ -60,8 +66,8 @@ Future<MobileRegistration> _registration(String id) async {
     jsonEncode({
       'v': 1,
       'tenant_id': id,
-      'activation_id': 'test-activation',
-      'device_id': 'test-device',
+      'activation_id': activationId,
+      'device_id': deviceId,
       'subscription_status': 'active',
       'issued_at':
           now.subtract(const Duration(minutes: 1)).millisecondsSinceEpoch ~/
@@ -73,8 +79,8 @@ Future<MobileRegistration> _registration(String id) async {
   return MobileRegistration(
     tenantId: id,
     tenantName: 'Runtime QA Pharmacy',
-    activationId: 'test-activation',
-    deviceId: 'test-device',
+    activationId: activationId,
+    deviceId: deviceId,
     accessToken: 'test-only-not-valid-on-server',
     accessExpiresAt: expiry,
     leaseToken:
@@ -123,10 +129,33 @@ void main() {
     // Exercise actual connectivity platform plugin; test app itself is offline.
     await ConnectivityPlusMonitor().current();
     final user = await _registration(id);
+    final renewed = await _registration(
+      id,
+      activationId: "renewed-activation",
+      deviceId: "renewed-device",
+    );
     final repo = ProviderContainer(
       overrides: [
         secureStoreProvider.overrideWithValue(store),
         connectivityMonitorProvider.overrideWithValue(_OfflineMonitor()),
+        connectedOnlineSignInProvider.overrideWithValue(({
+          required previous,
+          required licenseKey,
+          required email,
+          required password,
+        }) async {
+          expect(licenseKey, 'qa-license');
+          expect(email, user.userEmail);
+          return ConnectedReauthentication(
+            MobileRegistrationRepository(store),
+            ConnectedCredentials(store),
+          ).replaceAfterServerAuth(
+            previous: previous,
+            fresh: renewed,
+            requestedDeviceId: renewed.deviceId!,
+            password: password,
+          );
+        }),
       ],
     );
     addTearDown(repo.dispose);
@@ -272,6 +301,32 @@ void main() {
     );
     await _waitFor(tester, find.text('Sign in'));
     expect(find.byType(NavigationBar), findsNothing);
+    expect(tester.takeException(), isNull);
+    // A renewed server activation must retain the original tenant database
+    // and every pending sale, even when the installation binding changes.
+    await _tapVisible(tester, find.text('Verify changed password online'));
+    await _waitFor(tester, find.text('License key'));
+    await tester.enterText(find.byType(TextField).first, 'qa-license');
+    await tester.enterText(find.byType(TextField).last, 'qa-password-123');
+    await _tapVisible(tester, find.text('Sign in'));
+    await _waitFor(tester, find.byType(NavigationBar));
+    expect((await registrationRepo.load())?.activationId, renewed.activationId);
+    expect(
+      identical(await repo.read(pharmacyDatabaseProvider.future), db),
+      isTrue,
+    );
+    expect(
+      (await db.customSelect('SELECT total FROM local_sales').getSingle())
+          .read<String>('total'),
+      '60.0000',
+    );
+    expect(
+      (await db
+              .customSelect('SELECT COUNT(*) AS n FROM sync_outbox_entries')
+              .getSingle())
+          .read<int>('n'),
+      1,
+    );
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
