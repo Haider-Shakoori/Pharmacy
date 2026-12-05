@@ -15,3 +15,7 @@ The native runtime test exercises the real application router, native secure sto
 - Confirm correct signing credentials, device/platform acceptance evidence, and production migration/backup approval before any customer release.
 
 The workflow produces unsigned QA artifacts only; no deployment or public release is authorized by a green CI result. Production/customer distribution remains blocked until the remaining physical/staging checks are recorded.
+
+## Android release plugin registration
+
+Both native runtime acceptance jobs passed on commit e10be08. Android release compilation failed because an earlier pub get generated a debug plugin registrant containing integration_test, while --no-pub skipped the Flutter release-mode tooling regeneration. The release build now explicitly enables pub/tooling regeneration, enforces the dependency lockfile, rejects manifest/lockfile drift, and asserts that the generated Java registrant contains no integration_test reference. The integration test dependency and all runtime gates remain enabled. No generated registrant is committed and no Flutter SDK or Gradle dependency is patched.

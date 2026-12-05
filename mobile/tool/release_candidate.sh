@@ -16,10 +16,23 @@ else
 fi
 out="build/release-candidate/$platform"
 mkdir -p "$out"
-args=(--release --no-pub --dart-define=API_BASE_URL=https://darmaltoon.com "--dart-define=DARMALTOON_OFFLINE_PUBLIC_KEY_B64=$key")
+args=(--release --dart-define=API_BASE_URL=https://darmaltoon.com "--dart-define=DARMALTOON_OFFLINE_PUBLIC_KEY_B64=$key")
 if [[ "$platform" == android ]]; then
   unset DARMALTOON_ANDROID_KEYSTORE DARMALTOON_ANDROID_STORE_PASSWORD DARMALTOON_ANDROID_KEY_ALIAS DARMALTOON_ANDROID_KEY_PASSWORD
-  flutter build apk "${args[@]}"
+  # Flutter 3.47 regenerates native plugin registrants in release mode
+  # only when pub/tooling regeneration is enabled. --no-pub would leave
+  # integration_test in GeneratedPluginRegistrant.java even though Gradle
+  # correctly excludes dev-only plugins from the release classpath.
+  # Keep the checked-in lockfile authoritative and reject resolution drift.
+  flutter pub get --enforce-lockfile
+  flutter build apk --pub "${args[@]}"
+  git diff --exit-code HEAD -- pubspec.lock pubspec.yaml
+  registrant=android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java
+  test -s "$registrant"
+  if grep -q 'dev.flutter.plugins.integration_test' "$registrant"; then
+    echo 'Dev-only integration_test plugin leaked into release registrant' >&2
+    exit 1
+  fi
   apk=build/app/outputs/flutter-apk/app-release.apk
   if [[ ! -f "$apk" ]]; then
     apk=build/app/outputs/apk/release/app-release-unsigned.apk
@@ -35,7 +48,7 @@ if [[ "$platform" == android ]]; then
     echo 'Unexpected APK signature' >&2; exit 1
   fi
 else
-  flutter build ios "${args[@]}" --no-codesign
+  flutter build ios --no-pub "${args[@]}" --no-codesign
   app=build/ios/iphoneos/Runner.app
   test -d "$app"
   if codesign -dv "$app" >/dev/null 2>&1; then
