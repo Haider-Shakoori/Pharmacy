@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Models\PlatformAdmin;
 use App\Models\User;
 use App\Services\Licensing\DesktopRecoveryAuthorityRehearsal;
 use App\Services\Licensing\DesktopRefreshRecoveryContract;
