@@ -66,7 +66,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Haider-Shakoori/PharmaDesktop
-          ref: 85f88328f01122c4077f20535a3ffc0ccba001c4
+          ref: 6d86dd17aebf0f7efa3e2608a7d6f1a472cf888c
           path: desktop
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
@@ -135,7 +135,7 @@ jobs:
           dotnet build $project -c LanRehearsal --verbosity minimal
           if ($LASTEXITCODE -ne 0) { throw 'The disposable LAN build failed.' }
           $exe = Resolve-Path 'desktop/src/BusinessOS.Pharmacy.LocalServer/bin/LanRehearsal/net10.0/BusinessOS.Pharmacy.LocalServer.exe'
-          foreach ($case in @('missing','denied','invalid','upstream-error','expired-offline','offline','online','runtime-expiry','runtime-denial','runtime-uncertain','runtime-renewal','runtime-offline','runtime-read-only','runtime-php-archive')) {
+          foreach ($case in @('missing','denied','invalid','upstream-error','expired-offline','offline','online','runtime-expiry','runtime-denial','runtime-uncertain','runtime-renewal','runtime-offline','runtime-read-only','runtime-php-archive','runtime-php-archive-prepare','runtime-php-archive-restart')) {
             & $exe $case
             if ($LASTEXITCODE -ne 0) { throw "LAN startup failed: $case" }
           }
