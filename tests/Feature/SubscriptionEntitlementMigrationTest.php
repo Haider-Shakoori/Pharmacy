@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use Illuminate\Container\Container;
 use Illuminate\Database\Capsule\Manager;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
@@ -33,8 +34,10 @@ class SubscriptionEntitlementMigrationTest extends TestCase
         $connection->table('subscriptions')->insert($existingSubscription);
 
         $previousApp = Schema::getFacadeApplication();
-        $previousSchema = $previousApp === null ? null : Schema::getFacadeRoot();
-        Schema::swap($schema);
+        $isolatedApp = new Container;
+        $isolatedApp->instance('db.schema', $schema);
+        Schema::clearResolvedInstance('db.schema');
+        Schema::setFacadeApplication($isolatedApp);
 
         try {
             $migration = require __DIR__.'/../../database/migrations/2026_12_05_120000_add_versioned_entitlements_to_central_plans_and_subscriptions.php';
@@ -52,9 +55,7 @@ class SubscriptionEntitlementMigrationTest extends TestCase
             self::assertSame($existingSubscription, (array) $connection->table('subscriptions')->first());
         } finally {
             Schema::clearResolvedInstance('db.schema');
-            if ($previousSchema !== null) {
-                Schema::swap($previousSchema);
-            }
+            Schema::setFacadeApplication($previousApp);
             $connection->disconnect();
         }
     }
