@@ -70,7 +70,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Haider-Shakoori/PharmaDesktop
-          ref: 424d45a847f9b6c600d9bb78ac8fc5fbf3ec9a46
+          ref: a40c0a9cc8cb13b94d88cd2fc67ab833e0f610a5
           path: desktop
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
@@ -121,12 +121,13 @@ jobs:
           if (-not $first.standaloneCatalogChoices) { throw 'Standalone setup did not verify both starter catalog choices.' }
           foreach ($report in @($first, $second)) {
             if (-not $report.standaloneLanguageChoices) { throw 'Standalone language persistence did not pass.' }
+            if (-not $report.standaloneProfileChoices) { throw 'Standalone pharmacy name persistence and isolation did not pass.' }
             if (-not $report.dbCreated -or $report.hostStarts -ne 1 -or $report.lanCalls -ne 3 -or -not $report.serverId) {
               throw 'The WPF report did not verify database and loopback startup.'
             }
           }
           if ($first.serverId -ne $second.serverId) { throw 'The SQLite LAN identity changed on restart.' }
-          Write-Host 'Both WPF processes verified SQLite startup and isolated loopback. Standalone first-run verified languages, layout direction, and catalog choices across restart.'
+          Write-Host 'Both WPF processes verified SQLite startup and isolated loopback. Standalone first-run verified languages, local pharmacy name, and catalog choices across restart.'
 
       - name: Verify LAN licensing and read-only archive over HTTPS
         shell: pwsh
