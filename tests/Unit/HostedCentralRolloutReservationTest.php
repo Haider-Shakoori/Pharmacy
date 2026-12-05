@@ -15,6 +15,9 @@ use App\Services\Subscriptions\HostedRolloutHoldReadbackState;
 use App\Services\Subscriptions\HostedRolloutPhase;
 use App\Services\Subscriptions\HostedRolloutPlanner;
 use App\Services\Subscriptions\HostedRolloutStoreObservation;
+use App\Services\Subscriptions\HostedTenantFenceReceipt;
+use App\Services\Subscriptions\HostedTenantFenceReservation;
+use App\Services\Subscriptions\HostedTenantShadowInstaller;
 use App\Services\Subscriptions\HostedTenantWriteHoldRehearsal;
 use App\Support\Tenancy\TenantContext;
 use DateTimeImmutable;
@@ -22,6 +25,7 @@ use Illuminate\Container\Container;
 use Illuminate\Database\Capsule\Manager;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use LogicException;
 use PHPUnit\Framework\TestCase;
@@ -156,6 +160,63 @@ final class HostedCentralRolloutReservationTest extends TestCase
         (new HostedRolloutHoldReadback($manager->getDatabaseManager(), $context))->compare($pending);
     }
 
+    public function test_staged_rollout_resumes_after_rejected_tenant_hold_without_activating_policy(): void
+    {
+        [$adapter, $manager, $pending, $approval, , $now, $ledger] = $this->fixture();
+        $db = $manager->getDatabaseManager();
+        $context = $this->createStub(TenantContext::class);
+        $context->method('has')->willReturn(true);
+        $context->method('id')->willReturn(self::TENANT);
+        $central = $manager->getConnection('central');
+        $tenant = $manager->getConnection('tenant');
+        $centralHold = new HostedCentralWriteHoldRehearsal($db, $ledger);
+        $tenantHold = new HostedTenantWriteHoldRehearsal($context, $db);
+        $readback = new HostedRolloutHoldReadback($db, $context);
+
+        $ledger->recordInitial($pending, $approval, '01J00000000000000000000006', $now);
+        $verified = $ledger->findInitial($pending, $now);
+        self::assertNotNull($verified);
+        (new HostedTenantShadowInstaller($context, $db))->installInitial($pending, $verified, $now);
+        $row = $tenant->table('tenant_entitlement_publication_receipts')->where('publication_id', $pending->publicationId)->first();
+        self::assertNotNull($row);
+        self::assertSame('shadow', $row->observed_state);
+        $shadow = new HostedRolloutStoreObservation(HostedRolloutPhase::ShadowInstalled, 0, 0, null, $row->review_digest, hash('sha256', $row->quota_document));
+
+        $centralReservation = $adapter->holdInitial($pending, $verified, $shadow, $now);
+        self::assertSame(HostedRolloutHoldReadbackState::NeitherRecorded, $readback->compare($pending));
+        $centralHold->hold($pending, $centralReservation, $now);
+        self::assertSame(HostedRolloutHoldReadbackState::CentralOnly, $readback->compare($pending));
+        $centralEvidence = new HostedRolloutStoreObservation(HostedRolloutPhase::Held, $centralReservation->epoch, 0, null, $centralReservation->publicationDigest);
+        $tenantReservation = (new HostedTenantFenceReservation($context, $db))->reserveInitial($pending, $centralEvidence, $shadow, $verified, $now, true);
+        $incorrect = new HostedTenantFenceReceipt($tenantReservation->publicationId, 1, $tenantReservation->observedCentralEpoch + 1, $tenantReservation->planDigest);
+
+        try {
+            $tenantHold->hold($incorrect, $now);
+            self::fail('An incorrect local receipt must not establish a hold.');
+        } catch (LogicException) {
+            self::assertSame(HostedRolloutHoldReadbackState::CentralOnly, $readback->compare($pending));
+        }
+
+        $tenantHold->hold($tenantReservation, $now);
+        self::assertSame(HostedRolloutHoldReadbackState::BothRecorded, $readback->compare($pending));
+        foreach ([
+            fn () => $centralHold->write(self::TENANT, self::SUBSCRIPTION, fn () => self::fail('The central callback must not run.')),
+            fn () => $tenantHold->write(fn () => self::fail('The tenant callback must not run.')),
+        ] as $attempt) {
+            try {
+                $attempt();
+                self::fail('The protected write must be blocked.');
+            } catch (LogicException $exception) {
+                self::assertStringContainsString('while the rollout is held', $exception->getMessage());
+            }
+        }
+
+        self::assertSame(0, $central->table('hosted_effective_publication_confirmations')->count());
+        self::assertSame('requested', $central->table('hosted_entitlement_publication_candidates')->value('state'));
+        self::assertNull($tenant->table('tenant_quota_state')->value('active_quota_policy'));
+        self::assertSame('shadow', $tenant->table('tenant_entitlement_publication_receipts')->value('observed_state'));
+    }
+
     private function assertHoldRejected(
         HostedCentralWriteHoldRehearsal $gate,
         Manager $manager,
@@ -210,6 +271,7 @@ final class HostedCentralRolloutReservationTest extends TestCase
         $prior = Schema::getFacadeApplication();
         $app = new Container;
         $app->instance('db', $manager->getDatabaseManager());
+        DB::clearResolvedInstance('db');
         Schema::clearResolvedInstance('db.schema');
         Schema::setFacadeApplication($app);
         try {
@@ -220,9 +282,17 @@ final class HostedCentralRolloutReservationTest extends TestCase
                 $migration = require __DIR__.'/../../database/migrations/'.$file.'.php';
                 $migration->up();
             }
-            $tenantMigration = require __DIR__.'/../../database/migrations/tenant/2026_12_05_182000_create_tenant_entitlement_rehearsal_holds.php';
-            $tenantMigration->up();
+            foreach ([
+                '2026_12_05_140000_create_tenant_quota_state_table',
+                '2026_12_05_152100_create_tenant_entitlement_publication_receipts',
+                '2026_12_05_181000_create_tenant_entitlement_rollout_fences',
+                '2026_12_05_182000_create_tenant_entitlement_rehearsal_holds',
+            ] as $file) {
+                $migration = require __DIR__.'/../../database/migrations/tenant/'.$file.'.php';
+                $migration->up();
+            }
         } finally {
+            DB::clearResolvedInstance('db');
             Schema::clearResolvedInstance('db.schema');
             Schema::setFacadeApplication($prior);
         }
