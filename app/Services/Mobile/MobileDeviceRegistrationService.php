@@ -172,7 +172,7 @@ class MobileDeviceRegistrationService
     {
         $claims = app(SignedTokenVerifier::class)->verify($proof, allowExpired: true);
         $purpose = $claims['purpose'] ?? null;
-        if (! in_array($purpose, ['offline_lease', 'mobile_access'], true) || MobileLanAuthority::serviceOrigin() !== null) {
+        if (! in_array($purpose, ['offline_lease', 'mobile_access'], true) || (class_exists(MobileLanAuthority::class) && MobileLanAuthority::serviceOrigin() !== null)) {
             throw new AuthenticationException('A mobile activation proof is required.');
         }
         foreach (['activation_id', 'tenant_id', 'device_id'] as $field) {
@@ -205,6 +205,8 @@ class MobileDeviceRegistrationService
 
         return [
             ...app(MobileAccessService::class)->refresh($context),
+            'activation_id' => (string) $activation->id,
+            'tenant_id' => (string) $tenant->id,
             'tenant' => ['id' => $tenant->id, 'name' => $subscription->business->pharmacy_name,
                 'cloud_base_url' => 'https://'.$subscription->business->slug.'.'.config('pharmacy.tenant_domain')],
         ];
