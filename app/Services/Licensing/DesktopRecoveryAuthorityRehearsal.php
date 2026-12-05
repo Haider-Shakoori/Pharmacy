@@ -8,13 +8,14 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\SessionGuard;
 use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Contracts\Auth\Factory as AuthFactory;
+use Illuminate\Contracts\Encryption\Encrypter;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Expression;
 use LogicException;
 
 /**
  * Unregistered initial authority rehearsal. Records an authorized recovery of
- * the same active Windows installation; returns unsigned claims only.
+ * the same active Windows installation. No live endpoint is registered.
  */
 final readonly class DesktopRecoveryAuthorityRehearsal
 {
@@ -28,6 +29,8 @@ final readonly class DesktopRecoveryAuthorityRehearsal
         private Gate $gate,
         private SignedTokenVerifier $tokens,
         private DesktopRefreshRecoveryContract $contract,
+        private OfflineLeaseSigner $signer,
+        private Encrypter $encrypter,
     ) {}
 
     /** A review reference, not proof that a person approved anything. */
@@ -36,7 +39,7 @@ final readonly class DesktopRecoveryAuthorityRehearsal
         return hash('sha256', 'desktop-recovery-review.v1:'.hash('sha256', $oldLease).hash('sha256', $denial).hash('sha256', $replacement));
     }
 
-    public function record(string $oldLease, string $denial, string $replacement, string $device, string $reviewedDigest): array
+    public function record(string $oldLease, string $denial, string $replacement, string $device, string $reviewedDigest): string
     {
         $guard = $this->auth->guard('platform');
         $actor = $guard instanceof SessionGuard ? $guard->user() : null;
@@ -63,7 +66,7 @@ final readonly class DesktopRecoveryAuthorityRehearsal
             throw new LogicException('Recovery rehearsal requires a fresh central transaction.');
         }
 
-        return $db->transaction(function () use ($db, $actor, $actorId, $digest, $scope, $oldLease, $denial, $replacement, $device, $priorDenial, $next): array {
+        return $db->transaction(function () use ($db, $actor, $actorId, $digest, $scope, $oldLease, $denial, $replacement, $device, $priorDenial, $next): string {
             $admin = $db->table('platform_admins')->where('id', $actorId)->lockForUpdate()->first(['id', 'is_active']);
             if ($admin === null || $admin->id !== $actorId || ! in_array($admin->is_active, [true, 1, '1'], true)) {
                 throw new AuthorizationException('Recovery requires a current platform administrator.');
@@ -110,12 +113,57 @@ final readonly class DesktopRecoveryAuthorityRehearsal
             }
 
             $revision = $priorDenial['authority_revision'];
-            if ($revision <= 0 || $revision >= PHP_INT_MAX - 1
-                || $db->table(self::TABLE)->where('activation_id', $scope['activation_id'])->where('authority_revision', '>', $revision)
-                    ->lockForUpdate()->first(['authority_revision']) !== null) {
+            if ($revision <= 0 || $revision >= PHP_INT_MAX - 1) {
+                throw new LogicException('The recovery authority revision is invalid.');
+            }
+
+            $recovery = $db->table(self::TABLE)->where('activation_id', $scope['activation_id']);
+            $previous = (clone $recovery)->where('denial_revision', $revision)->lockForUpdate()->first();
+            if ($previous !== null) {
+                foreach ($scope as $key => $value) {
+                    if (($previous->{$key} ?? null) !== $value) {
+                        throw new LogicException('The recorded recovery scope conflicts.');
+                    }
+                }
+                if ($previous->authority_reference_id !== $actorId || $previous->review_digest !== $digest
+                    || (string) $previous->authority_revision !== (string) ($revision + 1)
+                    || (int) $previous->expires_at_epoch <= $clock->getTimestamp()) {
+                    throw new LogicException('The exact recorded recovery is no longer available.');
+                }
+
+                $token = $this->encrypter->decrypt($previous->encrypted_proof, false);
+                if (! is_string($token)) {
+                    throw new LogicException('The recorded recovery proof is invalid.');
+                }
+                $proof = $this->tokens->verify($token, purpose: DesktopRefreshRecoveryContract::PURPOSE);
+                foreach ($scope as $key => $value) {
+                    if (($proof[$key] ?? null) !== $value) {
+                        throw new LogicException('The recorded proof scope conflicts.');
+                    }
+                }
+                if (($proof['device_id'] ?? null) !== $device || ($proof['authority_revision'] ?? null) !== $revision + 1
+                    || ($proof['denial_revision'] ?? null) !== $revision || ($proof['denial_sha256'] ?? null) !== hash('sha256', $denial)
+                    || ($proof['denied_lease_sha256'] ?? null) !== hash('sha256', $oldLease)
+                    || ($proof['replacement_lease_sha256'] ?? null) !== hash('sha256', $replacement)
+                    || (string) ($proof['expires_at'] ?? '') !== (string) $previous->expires_at_epoch
+                    || (string) ($proof['issued_at'] ?? '') !== (string) $previous->recorded_at_epoch) {
+                    throw new LogicException('The recorded proof does not match the authorized recovery.');
+                }
+
+                return $token;
+            }
+            if ($recovery->where('authority_revision', '>', $revision)->lockForUpdate()->first(['authority_revision']) !== null) {
                 throw new LogicException('This denial has already been superseded.');
             }
+
             $claims = $this->contract->payload($oldLease, $denial, $replacement, $device, $revision, $revision + 1, $clock);
+            $token = $this->signer->sign($claims);
+            // Confirm signer and configured verifier agree before committing a
+            // proof that an exact retry must return without re-signing.
+            if ($this->tokens->verify($token, purpose: DesktopRefreshRecoveryContract::PURPOSE) !== $claims) {
+                throw new LogicException('The signed recovery did not match the authorized claims.');
+            }
+            $encrypted = $this->encrypter->encrypt($token, false);
             $db->table(self::TABLE)->insert([
                 ...$scope,
                 'authority_reference_id' => $actorId,
@@ -123,9 +171,11 @@ final readonly class DesktopRecoveryAuthorityRehearsal
                 'authority_revision' => $revision + 1,
                 'denial_revision' => $revision,
                 'recorded_at_epoch' => $claims['issued_at'],
+                'expires_at_epoch' => $claims['expires_at'],
+                'encrypted_proof' => $encrypted,
             ]);
 
-            return $claims;
+            return $token;
         });
     }
 

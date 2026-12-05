@@ -21,6 +21,8 @@ return new class extends Migration
             $table->unsignedBigInteger('authority_revision');
             $table->unsignedBigInteger('denial_revision');
             $table->unsignedBigInteger('recorded_at_epoch');
+            $table->unsignedBigInteger('expires_at_epoch');
+            $table->text('encrypted_proof');
             $table->primary(['activation_id', 'authority_revision'], 'desktop_recovery_revision_pk');
             $table->unique(['activation_id', 'denial_revision'], 'desktop_recovery_denial_once');
         });

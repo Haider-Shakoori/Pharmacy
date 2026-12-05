@@ -20,6 +20,7 @@ use Illuminate\Database\Capsule\Manager;
 use Illuminate\Database\Connection;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Encryption\Encrypter;
 use Illuminate\Support\Facades\Schema;
 use LogicException;
 use Tests\TestCase;
@@ -179,7 +180,7 @@ final class DesktopDenialAuthorityRehearsalTest extends TestCase
         }
     }
 
-    public function test_authorized_recovery_records_exact_once_and_later_revocation_advances_revision(): void
+    public function test_exact_authorized_retry_returns_the_same_envelope_and_later_revocation_advances(): void
     {
         [$old, $proof, $new, $review] = $this->recoveryCandidate();
         $gate = new Gate(new Container, fn () => null);
@@ -188,17 +189,16 @@ final class DesktopDenialAuthorityRehearsalTest extends TestCase
                 && $scope['activation_id'] === self::ACTIVATION && $digest === $review;
         });
         $issuer = $this->recoveryIssuer($gate);
-        $claims = $issuer->record($old, $proof, $new, self::DEVICE, $review);
+        $token = $issuer->record($old, $proof, $new, self::DEVICE, $review);
+        $claims = app(SignedTokenVerifier::class)->verify($token, purpose: DesktopRefreshRecoveryContract::PURPOSE);
         self::assertSame(1, $claims['denial_revision']);
         self::assertSame(2, $claims['authority_revision']);
         self::assertSame(self::ADMIN, $this->central->table(DesktopRecoveryAuthorityRehearsal::TABLE)->value('authority_reference_id'));
+        self::assertStringNotContainsString($token, $this->central->table(DesktopRecoveryAuthorityRehearsal::TABLE)->value('encrypted_proof'));
 
-        try {
-            $issuer->record($old, $proof, $new, self::DEVICE, $review);
-            self::fail('The same denial must not be recovered a second time.');
-        } catch (LogicException) {
-            self::assertSame(1, $this->central->table(DesktopRecoveryAuthorityRehearsal::TABLE)->count());
-        }
+        $this->travelTo($this->now->modify('+5 seconds'));
+        self::assertSame($token, $issuer->record($old, $proof, $new, self::DEVICE, $review));
+        self::assertSame(1, $this->central->table(DesktopRecoveryAuthorityRehearsal::TABLE)->count());
 
         $this->central->table('license_activations')->update(['revoked_at' => $this->now->format('Y-m-d H:i:s')]);
         $nextDenial = $this->authority->record($new, self::DEVICE, $this->now);
@@ -241,6 +241,54 @@ final class DesktopDenialAuthorityRehearsalTest extends TestCase
         }
     }
 
+    public function test_retry_does_not_reissue_or_return_proof_after_the_scope_changes(): void
+    {
+        [$old, $proof, $new, $review] = $this->recoveryCandidate();
+        $gate = new Gate(new Container, fn () => null);
+        $gate->define(DesktopRecoveryAuthorityRehearsal::ABILITY, fn () => true);
+        $issuer = $this->recoveryIssuer($gate);
+        $issuer->record($old, $proof, $new, self::DEVICE, $review);
+
+        $changed = $this->lease(['issued_at' => $this->now->getTimestamp() - 20]);
+        try {
+            $issuer->record($old, $proof, $changed, self::DEVICE, DesktopRecoveryAuthorityRehearsal::reviewDigest($old, $proof, $changed));
+            self::fail('A different replacement must not get the old signed response.');
+        } catch (LogicException) {
+            self::assertSame(1, $this->central->table(DesktopRecoveryAuthorityRehearsal::TABLE)->count());
+        }
+
+        $this->central->table('subscriptions')->update(['status' => 'suspended']);
+        try {
+            $issuer->record($old, $proof, $new, self::DEVICE, $review);
+            self::fail('An exact retry must still verify the current subscription.');
+        } catch (LogicException) {
+            self::assertSame(1, $this->central->table(DesktopRecoveryAuthorityRehearsal::TABLE)->count());
+        }
+    }
+
+    public function test_retry_refuses_an_expired_proof_without_advancing_the_sequence(): void
+    {
+        [$old, $proof] = $this->recoveryCandidate();
+        $new = $this->lease([
+            'issued_at' => $this->now->getTimestamp() - 30,
+            'expires_at' => $this->now->getTimestamp() + 1800,
+        ]);
+        $review = DesktopRecoveryAuthorityRehearsal::reviewDigest($old, $proof, $new);
+        $gate = new Gate(new Container, fn () => null);
+        $gate->define(DesktopRecoveryAuthorityRehearsal::ABILITY, fn () => true);
+        $issuer = $this->recoveryIssuer($gate);
+        $issuer->record($old, $proof, $new, self::DEVICE, $review);
+        $this->travelTo($this->now->modify('+900 seconds'));
+
+        try {
+            $issuer->record($old, $proof, $new, self::DEVICE, $review);
+            self::fail('An expired recovery proof must not reissue.');
+        } catch (LogicException) {
+            self::assertSame(1, $this->central->table(DesktopRecoveryAuthorityRehearsal::TABLE)->count());
+            self::assertSame(2, (int) $this->central->table(DesktopRecoveryAuthorityRehearsal::TABLE)->value('authority_revision'));
+        }
+    }
+
     private function recoveryCandidate(): array
     {
         $old = $this->lease();
@@ -265,7 +313,15 @@ final class DesktopDenialAuthorityRehearsalTest extends TestCase
         $auth->method('guard')->with('platform')->willReturn($guard);
         $tokens = new SignedTokenVerifier;
 
-        return new DesktopRecoveryAuthorityRehearsal($this->database, $auth, $gate, $tokens, new DesktopRefreshRecoveryContract($tokens));
+        return new DesktopRecoveryAuthorityRehearsal(
+            $this->database,
+            $auth,
+            $gate,
+            $tokens,
+            new DesktopRefreshRecoveryContract($tokens),
+            app(OfflineLeaseSigner::class),
+            new Encrypter(str_repeat("\x31", 32), 'AES-256-CBC'),
+        );
     }
 
     private function lease(array $overrides = []): string
