@@ -16,26 +16,26 @@ class EntitlementAdminAccessTest extends TestCase
     {
         [$plan, $admin] = $this->fixtures();
         config(['entitlement_admin.plan_admin_ids' => [$admin->id]]);
-        $this->actingAs($admin, 'platform')->get("/platform/plans/{$plan->id}/entitlements/edit")->assertNotFound();
-        $this->put("/platform/plans/{$plan->id}/entitlements", [])->assertNotFound();
+        $this->actingAs($admin, 'platform')->get(route('platform.entitlements.plans.edit', $plan))->assertNotFound();
+        $this->put(route('platform.entitlements.plans.update', $plan), [])->assertNotFound();
     }
 
     public function test_plan_scope_does_not_grant_access_to_customer_configuration(): void
     {
         [$plan, $admin, $tenant] = $this->fixtures();
         config(['entitlement_admin.enabled' => true, 'entitlement_admin.plan_admin_ids' => [$admin->id]]);
-        $this->actingAs($admin, 'platform')->get("/platform/plans/{$plan->id}/entitlements/edit")
+        $this->actingAs($admin, 'platform')->get(route('platform.entitlements.plans.edit', $plan))
             ->assertOk()->assertSee('No template has been configured.');
-        $this->get("/platform/subscriptions/{$tenant->id}/entitlements/edit")->assertForbidden();
-        $this->put("/platform/subscriptions/{$tenant->id}/entitlements", [])->assertForbidden();
+        $this->get(route('platform.entitlements.customers.edit', $tenant))->assertForbidden();
+        $this->put(route('platform.entitlements.customers.update', $tenant), [])->assertForbidden();
     }
 
     public function test_allowed_plan_admin_can_save_a_staged_template_without_changing_existing_contracts(): void
     {
         [$plan, $admin, , $subscription] = $this->fixtures();
         config(['entitlement_admin.enabled' => true, 'entitlement_admin.plan_admin_ids' => [$admin->id]]);
-        $update = "/platform/plans/{$plan->id}/entitlements";
-        $edit = "{$update}/edit";
+        $update = route('platform.entitlements.plans.update', $plan);
+        $edit = route('platform.entitlements.plans.edit', $plan);
 
         $this->actingAs($admin, 'platform')
             ->put($update, $this->webOnly() + ['confirmed' => '1', 'price' => 1])
@@ -59,15 +59,15 @@ class EntitlementAdminAccessTest extends TestCase
         [$plan, $admin] = $this->fixtures();
         config(['entitlement_admin.enabled' => true, 'entitlement_admin.plan_admin_ids' => [$admin->id]]);
         $admin->forceFill(['is_active' => false])->save();
-        $this->actingAs($admin, 'platform')->put("/platform/plans/{$plan->id}/entitlements", [])->assertForbidden();
+        $this->actingAs($admin, 'platform')->put(route('platform.entitlements.plans.update', $plan), [])->assertForbidden();
     }
 
     public function test_customer_edit_shows_legacy_status_and_put_requires_explicit_confirmation(): void
     {
         [$plan, $admin, $tenant, $subscription] = $this->fixtures();
         config(['entitlement_admin.enabled' => true, 'entitlement_admin.customer_admin_ids' => [$admin->id]]);
-        $edit = "/platform/subscriptions/{$tenant->id}/entitlements/edit";
-        $update = "/platform/subscriptions/{$tenant->id}/entitlements";
+        $edit = route('platform.entitlements.customers.edit', $tenant);
+        $update = route('platform.entitlements.customers.update', $tenant);
         $this->actingAs($admin, 'platform')->get($edit)->assertOk()->assertSee('Legacy contract unchanged.');
         $this->from($edit)->put($update, $this->webOnly())->assertRedirect($edit)->assertSessionHasErrors('confirmed');
         $this->assertNull($subscription->fresh()->getRawOriginal('entitlement_snapshot'));
@@ -78,7 +78,7 @@ class EntitlementAdminAccessTest extends TestCase
         [$plan, $admin, $tenant, $subscription] = $this->fixtures();
         config(['entitlement_admin.enabled' => true, 'entitlement_admin.customer_admin_ids' => [$admin->id]]);
         $payload = $this->webOnly() + ['confirmed' => '1', 'price' => 0, 'ends_at' => '2100-12-31', 'status' => 'active'];
-        $this->actingAs($admin, 'platform')->put("/platform/subscriptions/{$tenant->id}/entitlements", $payload)->assertRedirect();
+        $this->actingAs($admin, 'platform')->put(route('platform.entitlements.customers.update', $tenant), $payload)->assertRedirect();
         $updated = $subscription->fresh();
         $this->assertNotNull($updated->getRawOriginal('entitlement_snapshot'));
         $this->assertSame($subscription->getRawOriginal('status'), $updated->getRawOriginal('status'));
@@ -93,7 +93,7 @@ class EntitlementAdminAccessTest extends TestCase
         [, $admin, $tenant, $subscription] = $this->fixtures();
         $subscription->forceFill(['status' => 'active', 'trial_ends_at' => '2026-11-01'])->save();
         config(['entitlement_admin.enabled' => true, 'entitlement_admin.customer_admin_ids' => [$admin->id]]);
-        $this->actingAs($admin, 'platform')->get("/platform/subscriptions/{$tenant->id}/entitlements/edit")
+        $this->actingAs($admin, 'platform')->get(route('platform.entitlements.customers.edit', $tenant))
             ->assertOk()->assertSee('2027-12-05')->assertDontSee('2026-11-01');
     }
 

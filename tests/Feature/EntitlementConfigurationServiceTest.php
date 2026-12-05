@@ -29,7 +29,7 @@ class EntitlementConfigurationServiceTest extends TestCase
 
     private ?ConnectionResolverInterface $previousResolver;
 
-    private mixed $previousSchema;
+    private mixed $previousFacadeApplication;
 
     private Connection $central;
 
@@ -49,7 +49,7 @@ class EntitlementConfigurationServiceTest extends TestCase
 
         $this->previousContainer = Container::getInstance();
         $this->previousResolver = Model::getConnectionResolver();
-        $this->previousSchema = Schema::getFacadeApplication() === null ? null : Schema::getFacadeRoot();
+        $this->previousFacadeApplication = Schema::getFacadeApplication();
         $container = new Container;
         $container->instance('config', new Repository(['tenancy' => ['database' => ['central_connection' => 'central']]]));
         Container::setInstance($container);
@@ -80,7 +80,9 @@ class EntitlementConfigurationServiceTest extends TestCase
             $table->boolean('is_active');
         });
 
-        Schema::swap($schema);
+        $container->instance('db.schema', $schema);
+        Schema::clearResolvedInstance('db.schema');
+        Schema::setFacadeApplication($container);
         $migration = require __DIR__.'/../../database/migrations/2026_12_05_130000_create_entitlement_configuration_audits_table.php';
         $migration->up();
 
@@ -104,9 +106,7 @@ class EntitlementConfigurationServiceTest extends TestCase
     protected function tearDown(): void
     {
         Schema::clearResolvedInstance('db.schema');
-        if ($this->previousSchema !== null) {
-            Schema::swap($this->previousSchema);
-        }
+        Schema::setFacadeApplication($this->previousFacadeApplication);
         if ($this->previousResolver === null) {
             Model::unsetConnectionResolver();
         } else {
