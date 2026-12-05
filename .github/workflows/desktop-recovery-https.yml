@@ -58,7 +58,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Haider-Shakoori/PharmaDesktop
-          ref: ff8b7e06c76701ac2dc94cfd0150dfb8e8e0024f
+          ref: 14bb6bb0afbaee470bc5c4979b34234e0eedb41f
           path: desktop
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
