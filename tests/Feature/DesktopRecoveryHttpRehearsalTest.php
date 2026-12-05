@@ -14,7 +14,6 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Testing\TestResponse;
-use LogicException;
 use Tests\Support\DesktopRecoveryFixture;
 use Tests\TestCase;
 
@@ -132,13 +131,9 @@ final class DesktopRecoveryHttpRehearsalTest extends TestCase
         $claims = app(SignedTokenVerifier::class)->verify($reply['recovery_proof'], purpose: DesktopRefreshRecoveryContract::PURPOSE);
         self::assertSame(2, $claims['authority_revision']);
 
-        $this->app->instance(OfflineLeaseSigner::class, new class extends OfflineLeaseSigner
-        {
-            public function sign(array $payload): string
-            {
-                throw new LogicException('An exact retry must not sign another recovery.');
-            }
-        });
+        $signer = $this->createMock(OfflineLeaseSigner::class);
+        $signer->expects(self::never())->method('sign');
+        $this->app->instance(OfflineLeaseSigner::class, $signer);
         $this->submit()->assertOk()->assertExactJson($reply);
         $this->submit(['password' => 'incorrect'])->assertForbidden();
         $db = DB::connection('central');
