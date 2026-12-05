@@ -64,9 +64,9 @@ class LicenseActivationService
         ?string $buildNumber = null,
         string $platform = 'android',
     ): array {
-        $platform = in_array($platform, ['android', 'ios', 'windows'], true)
-            ? $platform
-            : 'android';
+        if (! in_array($platform, ['android', 'ios', 'windows'], true)) {
+            throw ValidationException::withMessages(['platform' => 'The activation platform is invalid.']);
+        }
 
         return DB::transaction(function () use ($license, $deviceId, $deviceName, $appVersion, $deviceModel, $osVersion, $buildNumber, $platform): array {
             /** @var License $license */
@@ -89,7 +89,14 @@ class LicenseActivationService
             $activation = LicenseActivation::query()
                 ->where('license_id', $license->id)
                 ->where('device_id', $deviceId)
+                ->lockForUpdate()
                 ->first();
+
+            if ($activation !== null && $activation->platform !== $platform) {
+                throw ValidationException::withMessages([
+                    'device_id' => 'This device is assigned to another platform. Contact Darmaltoon support for reassignment.',
+                ]);
+            }
 
             $deviceLimit = $platform === 'windows'
                 ? $plan->max_windows_devices

@@ -1,0 +1,5 @@
+# Dormant tenant fence reservation
+
+The initial approved tenant shadow at epoch 0 can reserve epoch 1 after a trusted central observation of the matching held state. The local transaction locks the quota singleton first, confirms the exact shadow and legacy-null effective quota, and records the bound publication, plan, approval scope and observed central epoch. An exact retry returns the same reservation, and all conflicts or expiry retain existing records without advancing state. Only the initial transition is supported.
+
+This does not enforce a request fence, activate or release policy, write to the central database, or authorize rollout. A future trusted coordinator must bind verified current central approval and observations (not request input), persist and enforce both stores' fences under their local mutexes, and reconcile any cross-store drift before proceeding. The returned observation is a reservation receipt, not an authorization decision. No runtime caller or endpoint is registered.

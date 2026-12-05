@@ -18,7 +18,10 @@ use App\Http\Controllers\Api\MobileSyncPullController;
 use App\Http\Controllers\Api\MobileSyncPushController;
 use App\Http\Controllers\Api\TrialDeviceRegistrationController;
 use App\Http\Controllers\Api\WebsiteLeadImportController;
+use App\Support\Licensing\DesktopRecoveryStaging;
 use Illuminate\Support\Facades\Route;
+
+DesktopRecoveryStaging::registerDenial();
 
 Route::get('/v1/marketing/launch-offer', DarmaltoonLaunchOfferController::class)
     ->middleware('throttle:30,1');

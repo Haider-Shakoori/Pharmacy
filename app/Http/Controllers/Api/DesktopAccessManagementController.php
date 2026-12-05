@@ -7,6 +7,7 @@ use App\Models\Permission;
 use App\Models\Role;
 use App\Models\User;
 use App\Services\Desktop\DesktopAccessService;
+use App\Services\Subscriptions\HostedUserQuotaWriter;
 use App\Services\Sync\SyncAccessContext;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -28,22 +29,20 @@ class DesktopAccessManagementController extends Controller
         });
     }
 
-    public function storeUser(Request $request, DesktopAccessService $access): JsonResponse
+    public function storeUser(Request $request, DesktopAccessService $access, HostedUserQuotaWriter $users): JsonResponse
     {
         $context = $access->authenticate($request);
         $this->requirePermission($context, 'users.manage');
 
-        return $context->tenant->run(function () use ($request): JsonResponse {
+        return $context->tenant->run(function () use ($request, $users): JsonResponse {
             $data = $request->validate($this->userRules());
 
-            $user = User::query()->create([
+            $users->create([
                 'name' => trim($data['name']),
                 'email' => Str::lower(trim($data['email'])),
                 'password' => $data['password'],
                 'is_active' => (bool) $data['is_active'],
-            ]);
-            $user->roles()->sync($data['role_ids']);
-            $user->touch();
+            ], $data['role_ids']);
 
             return response()->json([
                 'data' => $this->snapshot(),
@@ -57,11 +56,12 @@ class DesktopAccessManagementController extends Controller
         Request $request,
         int $userId,
         DesktopAccessService $access,
+        HostedUserQuotaWriter $users,
     ): JsonResponse {
         $context = $access->authenticate($request);
         $this->requirePermission($context, 'users.manage');
 
-        return $context->tenant->run(function () use ($request, $context, $userId): JsonResponse {
+        return $context->tenant->run(function () use ($request, $context, $userId, $users): JsonResponse {
             $user = User::query()->findOrFail($userId);
             $data = $request->validate($this->userRules($userId, creating: false));
 
@@ -80,8 +80,7 @@ class DesktopAccessManagementController extends Controller
                 $updates['password'] = $data['password'];
             }
 
-            $user->update($updates);
-            $user->roles()->sync($data['role_ids']);
+            $users->update($user, $updates, $data['role_ids'], touchAfterRoles: false);
 
             return response()->json([
                 'data' => $this->snapshot(),

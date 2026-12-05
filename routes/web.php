@@ -5,7 +5,9 @@ use App\Http\Controllers\Platform\Account\PasswordController as PlatformPassword
 use App\Http\Controllers\Platform\Auth\LoginController as PlatformLoginController;
 use App\Http\Controllers\Platform\DarmaltoonCommercialPaymentController;
 use App\Http\Controllers\Platform\DashboardController as PlatformDashboardController;
+use App\Http\Controllers\Platform\EntitlementConfigurationController;
 use App\Http\Controllers\Platform\LicenseController;
+use App\Http\Controllers\Platform\LicenseSecurityCenterController;
 use App\Http\Controllers\Platform\PlanController;
 use App\Http\Controllers\Platform\SubscriptionController;
 use App\Http\Controllers\Platform\SubscriptionMonitoringController;
@@ -19,7 +21,10 @@ use App\Http\Controllers\Platform\WebsiteAnalyticsController;
 use App\Http\Controllers\Platform\WebsiteLeadController;
 use App\Http\Controllers\PublicTrialRequestController;
 use App\Http\Middleware\ExcludeOwnerMarketingVisits;
+use App\Support\Licensing\DesktopRecoveryStaging;
 use Illuminate\Support\Facades\Route;
+
+DesktopRecoveryStaging::register();
 
 $platformRoutes = static function (): void {
     Route::middleware('guest:platform')->group(function (): void {
@@ -69,6 +74,7 @@ $platformRoutes = static function (): void {
 
         Route::get('/subscriptions', [SubscriptionController::class, 'index'])->name('subscriptions.index');
         Route::get('/monitoring', SubscriptionMonitoringController::class)->name('monitoring.index');
+        Route::get('/license-security', LicenseSecurityCenterController::class)->name('license-security.index');
         Route::get('/analytics', [WebsiteAnalyticsController::class, 'index'])->name('analytics.index');
         Route::post('/analytics/search-queries', [WebsiteAnalyticsController::class, 'importQueries'])
             ->middleware('throttle:5,1')->name('analytics.queries.import');
@@ -78,6 +84,15 @@ $platformRoutes = static function (): void {
             ->name('subscriptions.commercial.initial')->middleware('throttle:5,1');
         Route::post('/subscriptions/{tenant}/commercial/renew', [DarmaltoonCommercialPaymentController::class, 'renew'])
             ->name('subscriptions.commercial.renew')->middleware('throttle:5,1');
+        Route::get('/plans/{plan}/entitlements/edit', [EntitlementConfigurationController::class, 'editPlan'])
+            ->name('entitlements.plans.edit');
+        Route::put('/plans/{plan}/entitlements', [EntitlementConfigurationController::class, 'updatePlan'])
+            ->name('entitlements.plans.update');
+        Route::get('/subscriptions/{tenant}/entitlements/edit', [EntitlementConfigurationController::class, 'editCustomer'])
+            ->name('entitlements.customers.edit');
+        Route::put('/subscriptions/{tenant}/entitlements', [EntitlementConfigurationController::class, 'updateCustomer'])
+            ->name('entitlements.customers.update');
+
         Route::get('/subscriptions/{tenant}/edit', [SubscriptionController::class, 'edit'])->name('subscriptions.edit');
         Route::put('/subscriptions/{tenant}', [SubscriptionController::class, 'update'])->name('subscriptions.update');
 

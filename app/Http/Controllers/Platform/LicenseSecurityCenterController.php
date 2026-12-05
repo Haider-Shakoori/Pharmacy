@@ -1,0 +1,27 @@
+<?php
+
+namespace App\Http\Controllers\Platform;
+
+use App\Http\Controllers\Controller;
+use App\Models\PlatformAdmin;
+use App\Services\Subscriptions\LicenseSecuritySummary;
+use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+
+final class LicenseSecurityCenterController extends Controller
+{
+    public function __invoke(Request $request, LicenseSecuritySummary $summary): Response
+    {
+        abort_unless(config('entitlement_admin.enabled') === true && config('license_security.read_enabled') === true, 404);
+
+        $admin = $request->user('platform');
+        abort_unless($admin instanceof PlatformAdmin && $admin->is_active
+            && in_array((string) $admin->getKey(), (array) config('license_security.read_admin_ids', []), true), 403);
+
+        $page = $request->integer('page', 1);
+        abort_if($page < 1 || $page > LicenseSecuritySummary::MAX_PAGE, 404);
+
+        return response()->view('platform.license-security.index', $summary->read($page))
+            ->header('Cache-Control', 'private, no-store');
+    }
+}

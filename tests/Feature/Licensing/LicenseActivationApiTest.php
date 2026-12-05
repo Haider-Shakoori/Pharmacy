@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Licensing;
 
+use App\Models\LicenseActivation;
 use App\Models\Plan;
 use App\Models\Subscription;
 use App\Models\Tenant;
@@ -105,6 +106,31 @@ class LicenseActivationApiTest extends TestCase
         ])
             ->assertUnprocessable()
             ->assertJsonValidationErrors('device_id');
+    }
+
+    public function test_registered_device_does_not_change_platform_when_registering_again(): void
+    {
+        $android = '11111111-1111-4111-8111-111111111111';
+        $ios = '22222222-2222-4222-8222-222222222222';
+        $activate = fn (string $device, string $platform) => $this->postJson('/api/v1/license/activate', [
+            'license_key' => $this->plainTextKey,
+            'device_id' => $device,
+            'platform' => $platform,
+        ]);
+
+        $activate($android, 'android')->assertOk();
+        $activate($ios, 'ios')->assertOk();
+        $activate($ios, 'android')->assertUnprocessable()->assertJsonValidationErrors('device_id');
+        $activate($android, 'windows')->assertUnprocessable()->assertJsonValidationErrors('device_id');
+        $this->assertDatabaseCount('license_activations', 2);
+        $this->assertDatabaseHas('license_activations', ['device_id' => $ios, 'platform' => 'ios', 'revoked_at' => null]);
+        $this->assertDatabaseHas('license_activations', ['device_id' => $android, 'platform' => 'android', 'revoked_at' => null]);
+        $this->assertDatabaseHas('licenses', ['id' => $this->subscription->license->id, 'windows_activation_key_consumed_at' => null]);
+
+        LicenseActivation::query()->where('device_id', $ios)->update(['revoked_at' => now()]);
+        $activate($ios, 'windows')->assertUnprocessable()->assertJsonValidationErrors('device_id');
+        $activate($ios, 'ios')->assertOk();
+        $this->assertDatabaseHas('license_activations', ['device_id' => $ios, 'platform' => 'ios', 'revoked_at' => null]);
     }
 
     public function test_windows_device_has_separate_limit_and_records_desktop_metadata(): void

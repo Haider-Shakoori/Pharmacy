@@ -1,0 +1,5 @@
+# Tenant write hold rehearsal
+
+This unregistered tenant-only rehearsal deliberately establishes a separate local hold after exact reservation readback. On the selected tenant database, hold establishment and guarded mutations use the existing quota mutex inside a single transaction. A reservation alone does not stop fixture writes. A committed hold blocks the guarded callback before it can mutate anything. An expired approval cannot establish a hold; it cannot silently remove a hold already established either.
+
+The service registers no route, worker, application binding, effective policy, or release path. It accepts only trusted internal inputs and callbacks. No existing customer traffic goes through it. It does not establish central authority or cross-database atomicity. Before any staging integration, define central hold enforcement, test real contention and multi-store reconciliation, and design explicit audited release with readback. Never clear a hold merely because a timeout elapsed.

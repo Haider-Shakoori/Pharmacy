@@ -40,7 +40,8 @@ class MobileAccessService
         );
 
         foreach (['activation_id', 'tenant_id', 'device_id', 'user_id'] as $field) {
-            if (! isset($payload[$field]) || $payload[$field] === '') {
+            if (! isset($payload[$field]) || (! is_string($payload[$field]) && ! is_int($payload[$field]))
+                || (string) $payload[$field] === '') {
                 throw new AuthenticationException('The mobile access token is incomplete.');
             }
         }
@@ -55,6 +56,8 @@ class MobileAccessService
         if ($activation === null || $activation->revoked_at !== null) {
             throw new AuthenticationException('This device activation is no longer valid.');
         }
+
+        $this->assertPlatform($activation, $payload);
 
         $license = $activation->license;
         $subscription = $license?->subscription;
@@ -138,8 +141,16 @@ class MobileAccessService
             throw new AuthenticationException('This device activation is no longer valid.');
         }
 
+        $this->assertPlatform($activation, ['platform' => $context->activation->platform]);
         $license = $activation->license;
-        $subscription = $license->subscription;
+        $subscription = $license?->subscription;
+        if ($license === null || $subscription === null || $license->status !== LicenseStatus::Active
+            || $license->revoked_at !== null || $activation->license_id !== $context->activation->license_id
+            || $activation->device_id !== $context->activation->device_id
+            || $subscription->business?->tenant?->id !== $context->tenant->id) {
+            throw new AuthenticationException('The mobile access token no longer matches an active subscription.');
+        }
+
         $plan = $subscription->plan;
         $health = $this->health->forSubscription($subscription);
 
@@ -162,12 +173,14 @@ class MobileAccessService
 
         $leasePayload = [
             'v' => 1,
+            'purpose' => 'offline_lease',
             'tenant_id' => $context->tenant->id,
             'subscription_id' => $subscription->id,
             'license_id' => $license->id,
             'license_version' => $license->version,
             'activation_id' => $activation->id,
             'device_id' => $activation->device_id,
+            'platform' => $activation->platform,
             'plan_code' => $plan->code,
             'subscription_status' => $subscription->status->value,
             'issued_at' => $now->getTimestamp(),
@@ -180,6 +193,7 @@ class MobileAccessService
             'tenant_id' => $context->tenant->id,
             'activation_id' => $activation->id,
             'device_id' => $activation->device_id,
+            'platform' => $activation->platform,
             'user_id' => $context->userId,
             'issued_at' => $now->getTimestamp(),
             'expires_at' => $leaseExpiresAt->getTimestamp(),
@@ -198,5 +212,15 @@ class MobileAccessService
             ],
             'user' => $context->user,
         ];
+    }
+
+    private function assertPlatform(LicenseActivation $activation, array $payload): void
+    {
+        // Signed older mobile tokens did not include a platform. Keep them
+        // usable only for the still-active Android/iOS activation they name.
+        if (! in_array($activation->platform, ['android', 'ios'], true)
+            || (array_key_exists('platform', $payload) && $payload['platform'] !== $activation->platform)) {
+            throw new AuthenticationException('The mobile access token does not match the registered device platform.');
+        }
     }
 }
