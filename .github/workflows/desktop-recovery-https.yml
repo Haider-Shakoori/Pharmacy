@@ -21,7 +21,7 @@ jobs:
   issue-via-https:
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v7
         with:
@@ -58,7 +58,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Haider-Shakoori/PharmaDesktop
-          ref: 7caa96447ef115abc1719d098be3db6b24b81b51
+          ref: 4ba5452994a1df918bb56ae7f75e6869c8c9fcdb
           path: desktop
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
@@ -72,3 +72,38 @@ jobs:
         shell: pwsh
         run: |
           dotnet run --project pharmacy/tools/desktop-recovery-https/WindowsProofCheck.csproj -c Release "-p:DarmaltoonDesktopSource=$env:GITHUB_WORKSPACE/desktop" -p:TreatWarningsAsErrors=true -- "$env:RUNNER_TEMP/desktop-recovery-vector/darmaltoon-https-recovery-vector.json"
+
+      - name: Build and launch the actual WPF app twice in its disposable startup configuration
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'darmaltoon-wpf-recovery'
+          if (Test-Path -LiteralPath $work) { throw 'The disposable WPF workspace already exists.' }
+          New-Item -ItemType Directory -Path $work | Out-Null
+          Copy-Item -LiteralPath "$env:RUNNER_TEMP/desktop-recovery-vector/darmaltoon-https-recovery-vector.json" -Destination $work
+          $project = 'desktop/src/BusinessOS.Pharmacy.Desktop/BusinessOS.Pharmacy.Desktop.csproj'
+          dotnet build $project -c RecoveryRehearsal --verbosity minimal
+          if ($LASTEXITCODE -ne 0) { throw 'The disposable WPF build failed.' }
+          $exe = Resolve-Path 'desktop/src/BusinessOS.Pharmacy.Desktop/bin/RecoveryRehearsal/net10.0-windows/Darmaltoon.exe'
+          function Run-Rehearsal([string] $Argument, [string] $Report) {
+            $process = Start-Process -FilePath $exe -ArgumentList $Argument -WorkingDirectory $work -PassThru
+            try {
+              if (-not $process.WaitForExit(45000)) {
+                $process.Kill($true)
+                throw "The WPF process timed out: $Argument"
+              }
+              $path = Join-Path $work $Report
+              if (-not (Test-Path -LiteralPath $path)) { throw "No WPF report: $Argument" }
+              $result = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+              if ($process.ExitCode -ne 0 -or -not $result.success -or $result.revision -ne 2 -or $result.processId -ne $process.Id) {
+                throw "WPF failed in phase $($result.phase): $($result.type)"
+              }
+              return $result
+            } finally {
+              $process.Dispose()
+            }
+          }
+          $first = Run-Rehearsal '--recovery-startup' 'startup-result.json'
+          $second = Run-Rehearsal '--recovery-restart' 'restart-result.json'
+          if ($first.processId -eq $second.processId) { throw 'Expected a separate Windows process for restart.' }
+          Write-Host 'Both WPF processes rendered staff sign-in after the protected recovery path.'
