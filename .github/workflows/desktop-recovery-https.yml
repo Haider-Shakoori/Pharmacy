@@ -66,7 +66,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Haider-Shakoori/PharmaDesktop
-          ref: ffd4eb4f7b120b8ec759a210f411178bef36b22b
+          ref: 742fa9571af37a5055d7b9fc8665c1b453d0ad05
           path: desktop
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
@@ -135,7 +135,7 @@ jobs:
           dotnet build $project -c LanRehearsal --verbosity minimal
           if ($LASTEXITCODE -ne 0) { throw 'The disposable LAN build failed.' }
           $exe = Resolve-Path 'desktop/src/BusinessOS.Pharmacy.LocalServer/bin/LanRehearsal/net10.0/BusinessOS.Pharmacy.LocalServer.exe'
-          foreach ($case in @('missing','denied','invalid','upstream-error','expired-offline','offline','online','runtime-expiry','runtime-denial','runtime-uncertain','runtime-renewal','runtime-offline','runtime-read-only','runtime-php-archive','runtime-php-archive-prepare','runtime-php-archive-restart','denial-fence-record','denial-fence-restart','denial-fence-recover','denial-fence-recovered-offline','denial-fence-missing','runtime-commit-expiry')) {
+          foreach ($case in @('missing','denied','invalid','upstream-error','expired-offline','offline','online','runtime-expiry','runtime-denial','runtime-uncertain','runtime-renewal','runtime-offline','runtime-read-only','runtime-php-archive','runtime-php-archive-prepare','runtime-php-archive-restart','denial-fence-record','denial-fence-restart','denial-fence-recover','denial-fence-recovered-offline','denial-fence-missing','denial-fence-corrupt','runtime-commit-expiry')) {
             & $exe $case
             if ($LASTEXITCODE -ne 0) { throw "LAN startup failed: $case" }
           }
