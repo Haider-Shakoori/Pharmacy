@@ -79,33 +79,48 @@ final readonly class HostedRolloutApprovalLedger
         HostedEntitlementPublication $publication,
         DateTimeImmutable $serverNow,
     ): ?HostedRolloutApproval {
-        $digest = $this->initialDigest($publication);
         $db = $this->central();
 
-        return $db->transaction(function () use ($db, $publication, $serverNow, $digest): ?HostedRolloutApproval {
-            try {
-                $candidateReference = $this->verifyCandidate($db, $publication);
-                $row = $db->table(self::TABLE)->where('publication_id', $publication->publicationId)->lockForUpdate()->first();
-                if ($row === null || $row->tenant_id !== $publication->tenantId
-                    || $row->subscription_id !== $publication->subscriptionId
-                    || ! $this->matchesInteger($row->revision, $publication->revision)
-                    || $row->review_digest !== $publication->digest || $row->approval_reference_id !== $candidateReference
-                    || ! is_string($row->plan_digest) || ! $this->isReference($row->authority_reference_id)) {
-                    return null;
-                }
+        return $db->transaction(fn (): ?HostedRolloutApproval => $this->findInitialInTransaction($db, $publication, $serverNow));
+    }
 
-                $approval = new HostedRolloutApproval(
-                    $row->plan_digest,
-                    $candidateReference,
-                    $this->storedTime($row->approved_at_epoch),
-                    $this->storedTime($row->expires_at_epoch),
-                );
+    /**
+     * Re-read approval within a trusted caller's held central transaction.
+     * This is read evidence only; it cannot create an effective entitlement.
+     */
+    public function findInitialInTransaction(
+        Connection $db,
+        HostedEntitlementPublication $publication,
+        DateTimeImmutable $serverNow,
+    ): ?HostedRolloutApproval {
+        if ($db !== $this->database->connection('central') || $db->getName() !== 'central' || $db->transactionLevel() !== 1) {
+            throw new LogicException('Approval verification requires the outer central transaction.');
+        }
 
-                return $this->isCurrent($approval, $digest, $serverNow) ? $approval : null;
-            } catch (InvalidArgumentException) {
+        $digest = $this->initialDigest($publication);
+
+        try {
+            $candidateReference = $this->verifyCandidate($db, $publication);
+            $row = $db->table(self::TABLE)->where('publication_id', $publication->publicationId)->lockForUpdate()->first();
+            if ($row === null || $row->tenant_id !== $publication->tenantId
+                || $row->subscription_id !== $publication->subscriptionId
+                || ! $this->matchesInteger($row->revision, $publication->revision)
+                || $row->review_digest !== $publication->digest || $row->approval_reference_id !== $candidateReference
+                || ! is_string($row->plan_digest) || ! $this->isReference($row->authority_reference_id)) {
                 return null;
             }
-        });
+
+            $approval = new HostedRolloutApproval(
+                $row->plan_digest,
+                $candidateReference,
+                $this->storedTime($row->approved_at_epoch),
+                $this->storedTime($row->expires_at_epoch),
+            );
+
+            return $this->isCurrent($approval, $digest, $serverNow) ? $approval : null;
+        } catch (InvalidArgumentException) {
+            return null;
+        }
     }
 
     private function central(): Connection

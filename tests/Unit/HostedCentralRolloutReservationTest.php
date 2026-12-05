@@ -5,14 +5,20 @@ namespace Tests\Unit;
 use App\Services\Subscriptions\EntitlementPolicy;
 use App\Services\Subscriptions\EntitlementResolver;
 use App\Services\Subscriptions\HostedCentralRolloutReservation;
+use App\Services\Subscriptions\HostedCentralRolloutReservationReceipt;
+use App\Services\Subscriptions\HostedCentralWriteHoldRehearsal;
 use App\Services\Subscriptions\HostedEntitlementPublication;
 use App\Services\Subscriptions\HostedRolloutApproval;
+use App\Services\Subscriptions\HostedRolloutApprovalLedger;
 use App\Services\Subscriptions\HostedRolloutPhase;
 use App\Services\Subscriptions\HostedRolloutPlanner;
 use App\Services\Subscriptions\HostedRolloutStoreObservation;
 use DateTimeImmutable;
+use Illuminate\Container\Container;
 use Illuminate\Database\Capsule\Manager;
+use Illuminate\Database\Connection;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
 use LogicException;
 use PHPUnit\Framework\TestCase;
 
@@ -65,6 +71,63 @@ final class HostedCentralRolloutReservationTest extends TestCase
         }
     }
 
+    public function test_explicit_hold_blocks_only_the_exact_subscription_without_activating_policy(): void
+    {
+        [$adapter, $manager, $pending, $approval, $shadow, $now, $ledger] = $this->fixture();
+        $db = $manager->getConnection('central');
+        $other = '01J00000000000000000000007';
+        $snapshot = $db->table('subscriptions')->value('entitlement_snapshot');
+        $db->table('subscriptions')->insert(['id' => $other, 'business_id' => 1, 'entitlement_snapshot' => $snapshot]);
+        $gate = new HostedCentralWriteHoldRehearsal($manager->getDatabaseManager(), $ledger);
+        $receipt = $adapter->holdInitial($pending, $approval, $shadow, $now);
+        $mutate = fn (Connection $connection): int => $connection->table('subscriptions')->where('id', self::SUBSCRIPTION)->update(['fixture_writes' => 1]);
+
+        self::assertSame(1, $gate->write(self::TENANT, self::SUBSCRIPTION, $mutate));
+        $ledger->recordInitial($pending, $approval, '01J00000000000000000000006', $now);
+        $gate->hold($pending, $receipt, $now);
+        $gate->hold($pending, $receipt, $now);
+
+        try {
+            $gate->write(self::TENANT, self::SUBSCRIPTION, fn () => self::fail('A protected callback ran under a hold.'));
+            self::fail('A held subscription must not accept protected writes.');
+        } catch (LogicException $exception) {
+            self::assertStringContainsString('while the rollout is held', $exception->getMessage());
+        }
+
+        self::assertSame(1, $gate->write(self::TENANT, $other, fn (Connection $connection): int => $connection->table('subscriptions')->where('id', $other)->update(['fixture_writes' => 2])));
+        self::assertSame(1, (int) $db->table('subscriptions')->where('id', self::SUBSCRIPTION)->value('fixture_writes'));
+        self::assertSame(1, $db->table(HostedCentralWriteHoldRehearsal::TABLE)->count());
+        self::assertSame(0, $db->table('hosted_effective_publication_confirmations')->count());
+        self::assertFalse($manager->getConnection('tenant')->getSchemaBuilder()->hasTable(HostedCentralWriteHoldRehearsal::TABLE));
+    }
+
+    public function test_hold_requires_ledger_approval_and_rejects_mismatched_or_expired_evidence(): void
+    {
+        [$adapter, $manager, $pending, $approval, $shadow, $now, $ledger] = $this->fixture();
+        $gate = new HostedCentralWriteHoldRehearsal($manager->getDatabaseManager(), $ledger);
+        $receipt = $adapter->holdInitial($pending, $approval, $shadow, $now);
+        $this->assertHoldRejected($gate, $manager, $pending, $receipt, $now);
+
+        $ledger->recordInitial($pending, $approval, '01J00000000000000000000006', $now);
+        $this->assertHoldRejected($gate, $manager, $pending, $receipt, $approval->expiresAt);
+        $this->assertHoldRejected($gate, $manager, $pending, new HostedCentralRolloutReservationReceipt(self::PUBLICATION, str_repeat('f', 64), 1), $now);
+    }
+
+    private function assertHoldRejected(
+        HostedCentralWriteHoldRehearsal $gate,
+        Manager $manager,
+        HostedEntitlementPublication $pending,
+        HostedCentralRolloutReservationReceipt $receipt,
+        DateTimeImmutable $now,
+    ): void {
+        try {
+            $gate->hold($pending, $receipt, $now);
+            self::fail('An unapproved or mismatched hold must not be installed.');
+        } catch (LogicException) {
+            self::assertSame(0, $manager->getConnection('central')->table(HostedCentralWriteHoldRehearsal::TABLE)->count());
+        }
+    }
+
     private function fixture(): array
     {
         $manager = new Manager;
@@ -80,6 +143,7 @@ final class HostedCentralRolloutReservationTest extends TestCase
             $table->string('id')->primary();
             $table->integer('business_id');
             $table->text('entitlement_snapshot');
+            $table->integer('fixture_writes')->default(0);
         });
         $schema->create('hosted_entitlement_publication_candidates', function (Blueprint $table): void {
             $table->string('id')->primary();
@@ -88,6 +152,7 @@ final class HostedCentralRolloutReservationTest extends TestCase
             }
             $table->integer('revision');
             $table->integer('prior_active_revision');
+            $table->text('pending_policy');
         });
         $schema->create('hosted_effective_publication_confirmations', function (Blueprint $table): void {
             $table->string('subscription_id')->primary();
@@ -99,6 +164,23 @@ final class HostedCentralRolloutReservationTest extends TestCase
             }
             $table->integer('epoch');
         });
+        $prior = Schema::getFacadeApplication();
+        $app = new Container;
+        $app->instance('db', $manager->getDatabaseManager());
+        Schema::clearResolvedInstance('db.schema');
+        Schema::setFacadeApplication($app);
+        try {
+            foreach ([
+                '2026_12_05_161000_create_hosted_rollout_approvals',
+                '2026_12_05_183000_create_hosted_central_rehearsal_holds',
+            ] as $file) {
+                $migration = require __DIR__.'/../../database/migrations/'.$file.'.php';
+                $migration->up();
+            }
+        } finally {
+            Schema::clearResolvedInstance('db.schema');
+            Schema::setFacadeApplication($prior);
+        }
         $policy = EntitlementPolicy::fromArray([
             'schema_version' => 1, 'entitlement_version' => 1, 'edition' => 'web_only',
             'web' => true, 'desktop' => false, 'mobile' => false, 'desktop_cloud_sync' => false,
@@ -115,7 +197,7 @@ final class HostedCentralRolloutReservationTest extends TestCase
         $central->table('hosted_entitlement_publication_candidates')->insert([
             'id' => self::PUBLICATION, 'tenant_id' => self::TENANT, 'subscription_id' => self::SUBSCRIPTION,
             'state' => 'requested', 'review_digest' => $digest, 'approval_reference_id' => self::APPROVAL,
-            'revision' => 1, 'prior_active_revision' => 0,
+            'revision' => 1, 'prior_active_revision' => 0, 'pending_policy' => json_encode($policy->toArray(), JSON_THROW_ON_ERROR),
         ]);
         $now = new DateTimeImmutable('2026-12-05T12:00:00Z');
         $approval = new HostedRolloutApproval((new HostedRolloutPlanner($pending, null))->digest(), self::APPROVAL, $now, $now->modify('+1 hour'));
@@ -123,6 +205,6 @@ final class HostedCentralRolloutReservationTest extends TestCase
             HostedRolloutPhase::ShadowInstalled, 0, 0, null, $pending->digest, hash('sha256', $pending->tenantQuotaCandidate()),
         );
 
-        return [new HostedCentralRolloutReservation($manager->getDatabaseManager(), new EntitlementResolver), $manager, $pending, $approval, $shadow, $now];
+        return [new HostedCentralRolloutReservation($manager->getDatabaseManager(), new EntitlementResolver), $manager, $pending, $approval, $shadow, $now, new HostedRolloutApprovalLedger($manager->getDatabaseManager())];
     }
 }
