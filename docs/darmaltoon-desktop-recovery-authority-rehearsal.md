@@ -1,0 +1,5 @@
+# Desktop recovery authority rehearsal
+
+The unregistered recovery authority requires an authenticated, non-remembered active Platform admin with the dedicated scoped ability and confirmation of the digest of all three exact envelopes. It locks the current tenant, business, active subscription, license and exact Windows activation and checks the latest matching recorded denial. Its intentionally conservative first scope does not allow trial or different-device recovery. It records one recovery per denial, and the subsequent denial shares the same monotonic revision sequence under the activation lock. It cannot reactivate a subscription, issue a signed response, or clear any client state.
+
+The ability is not defined outside synthetic tests. Production issuance would require reviewed session/reauthentication routing, lock order audit, representative InnoDB concurrency tests, and a safe exact-response retry/outbox design. A lost response currently needs explicit reconciliation in the rehearsal; it must not generate another sequence or clear a denial speculatively. No production routes or migrations were run.

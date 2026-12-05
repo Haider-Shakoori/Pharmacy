@@ -76,7 +76,12 @@ final readonly class DesktopDenialAuthorityRehearsal
             }
 
             $last = (clone $events)->orderByDesc('authority_revision')->lockForUpdate()->first(['authority_revision']);
-            $lastRevision = $last === null ? 0 : $this->revision($last->authority_revision);
+            $lastRecovery = $db->table(DesktopRecoveryAuthorityRehearsal::TABLE)->where('activation_id', $scope['activation_id'])
+                ->orderByDesc('authority_revision')->lockForUpdate()->first(['authority_revision']);
+            $lastRevision = max(
+                $last === null ? 0 : $this->revision($last->authority_revision),
+                $lastRecovery === null ? 0 : $this->revision($lastRecovery->authority_revision),
+            );
             if ($lastRevision >= PHP_INT_MAX - 1) {
                 throw new LogicException('The denial authority sequence is exhausted.');
             }

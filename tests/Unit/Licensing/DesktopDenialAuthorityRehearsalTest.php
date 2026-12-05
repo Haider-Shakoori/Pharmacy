@@ -3,16 +3,25 @@
 namespace Tests\Unit\Licensing;
 
 use App\Services\Licensing\DesktopDenialAuthorityRehearsal;
+use App\Models\PlatformAdmin;
+use App\Services\Licensing\DesktopRecoveryAuthorityRehearsal;
 use App\Services\Licensing\DesktopRefreshDenialContract;
+use App\Services\Licensing\DesktopRefreshRecoveryContract;
 use App\Services\Licensing\OfflineLeaseSigner;
 use App\Services\Licensing\SignedTokenVerifier;
 use DateTimeImmutable;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Auth\Access\Gate;
 use Illuminate\Auth\AuthenticationException;
+use Illuminate\Auth\SessionGuard;
 use Illuminate\Container\Container;
+use Illuminate\Contracts\Auth\Factory as AuthFactory;
 use Illuminate\Database\Capsule\Manager;
 use Illuminate\Database\Connection;
+use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
+use LogicException;
 use Tests\TestCase;
 
 final class DesktopDenialAuthorityRehearsalTest extends TestCase
@@ -27,9 +36,13 @@ final class DesktopDenialAuthorityRehearsalTest extends TestCase
 
     private const DEVICE = 'fe000000-0000-4000-8000-000000000001';
 
+    private const ADMIN = '01J00000000000000000000006';
+
     private Connection $central;
 
     private Connection $tenant;
+
+    private DatabaseManager $database;
 
     private DesktopDenialAuthorityRehearsal $authority;
 
@@ -40,6 +53,7 @@ final class DesktopDenialAuthorityRehearsalTest extends TestCase
         parent::setUp();
 
         $this->now = new DateTimeImmutable;
+        $this->travelTo($this->now);
         $keys = sodium_crypto_sign_keypair();
         config([
             'pharmacy.license.signing_private_key' => base64_encode(sodium_crypto_sign_secretkey($keys)),
@@ -49,12 +63,21 @@ final class DesktopDenialAuthorityRehearsalTest extends TestCase
         $manager->addConnection(['driver' => 'sqlite', 'database' => ':memory:'], 'central');
         $manager->addConnection(['driver' => 'sqlite', 'database' => ':memory:'], 'tenant');
         $db = $manager->getDatabaseManager();
+        $this->database = $db;
         $this->central = $db->connection('central');
         $this->tenant = $db->connection('tenant');
         $tokens = new SignedTokenVerifier;
         $this->authority = new DesktopDenialAuthorityRehearsal($db, $tokens, new DesktopRefreshDenialContract($tokens));
 
         $schema = $this->central->getSchemaBuilder();
+        $schema->create('platform_admins', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->boolean('is_active');
+        });
+        $schema->create('tenants', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('status');
+        });
         $schema->create('businesses', function (Blueprint $table): void {
             $table->integer('id')->primary();
             $table->string('tenant_id')->unique();
@@ -62,6 +85,9 @@ final class DesktopDenialAuthorityRehearsalTest extends TestCase
         $schema->create('subscriptions', function (Blueprint $table): void {
             $table->string('id')->primary();
             $table->integer('business_id');
+            $table->string('status');
+            $table->dateTime('starts_at')->nullable();
+            $table->dateTime('ends_at')->nullable();
         });
         $schema->create('licenses', function (Blueprint $table): void {
             $table->string('id')->primary();
@@ -83,15 +109,22 @@ final class DesktopDenialAuthorityRehearsalTest extends TestCase
         Schema::clearResolvedInstance('db.schema');
         Schema::setFacadeApplication($app);
         try {
-            $migration = require __DIR__.'/../../../database/migrations/2026_12_05_184000_create_desktop_denial_authority_events.php';
-            $migration->up();
+            foreach ([
+                '2026_12_05_184000_create_desktop_denial_authority_events',
+                '2026_12_05_185000_create_desktop_recovery_authority_events',
+            ] as $file) {
+                $migration = require __DIR__.'/../../../database/migrations/'.$file.'.php';
+                $migration->up();
+            }
         } finally {
             Schema::clearResolvedInstance('db.schema');
             Schema::setFacadeApplication($prior);
         }
 
+        $this->central->table('platform_admins')->insert(['id' => self::ADMIN, 'is_active' => true]);
+        $this->central->table('tenants')->insert(['id' => self::TENANT, 'status' => 'active']);
         $this->central->table('businesses')->insert(['id' => 1, 'tenant_id' => self::TENANT]);
-        $this->central->table('subscriptions')->insert(['id' => self::SUBSCRIPTION, 'business_id' => 1]);
+        $this->central->table('subscriptions')->insert(['id' => self::SUBSCRIPTION, 'business_id' => 1, 'status' => 'active']);
         $this->central->table('licenses')->insert([
             'id' => self::LICENSE, 'subscription_id' => self::SUBSCRIPTION, 'status' => 'active', 'version' => 2,
         ]);
@@ -144,6 +177,80 @@ final class DesktopDenialAuthorityRehearsalTest extends TestCase
                 self::assertSame(0, $this->central->table(DesktopDenialAuthorityRehearsal::TABLE)->count());
             }
         }
+    }
+
+    public function test_authorized_recovery_records_exact_once_and_later_revocation_advances_revision(): void
+    {
+        [$old, $proof, $new, $review] = $this->recoveryCandidate();
+        $gate = new Gate(new Container, fn () => null);
+        $gate->define(DesktopRecoveryAuthorityRehearsal::ABILITY, function (PlatformAdmin $actor, array $scope, string $digest) use ($review): bool {
+            return $actor->getAuthIdentifier() === self::ADMIN && $scope['tenant_id'] === self::TENANT
+                && $scope['activation_id'] === self::ACTIVATION && $digest === $review;
+        });
+        $issuer = $this->recoveryIssuer($gate);
+        $claims = $issuer->record($old, $proof, $new, self::DEVICE, $review);
+        self::assertSame(1, $claims['denial_revision']);
+        self::assertSame(2, $claims['authority_revision']);
+        self::assertSame(self::ADMIN, $this->central->table(DesktopRecoveryAuthorityRehearsal::TABLE)->value('authority_reference_id'));
+
+        try {
+            $issuer->record($old, $proof, $new, self::DEVICE, $review);
+            self::fail('The same denial must not be recovered a second time.');
+        } catch (LogicException) {
+            self::assertSame(1, $this->central->table(DesktopRecoveryAuthorityRehearsal::TABLE)->count());
+        }
+
+        $this->central->table('license_activations')->update(['revoked_at' => $this->now->format('Y-m-d H:i:s')]);
+        $nextDenial = $this->authority->record($new, self::DEVICE, $this->now);
+        self::assertSame(3, $nextDenial['authority_revision']);
+    }
+
+    public function test_recovery_denies_undefined_ability_and_inactive_subscription(): void
+    {
+        [$old, $proof, $new, $review] = $this->recoveryCandidate();
+        $gate = new Gate(new Container, fn () => null);
+        try {
+            $this->recoveryIssuer($gate)->record($old, $proof, $new, self::DEVICE, $review);
+            self::fail('An unavailable recovery ability must fail closed.');
+        } catch (AuthorizationException) {
+            self::assertSame(0, $this->central->table(DesktopRecoveryAuthorityRehearsal::TABLE)->count());
+        }
+        $gate->define(DesktopRecoveryAuthorityRehearsal::ABILITY, fn () => true);
+        $this->central->table('subscriptions')->update(['status' => 'suspended']);
+
+        try {
+            $this->recoveryIssuer($gate)->record($old, $proof, $new, self::DEVICE, $review);
+            self::fail('An authorized operator still needs a reactivated subscription.');
+        } catch (LogicException) {
+            self::assertSame(0, $this->central->table(DesktopRecoveryAuthorityRehearsal::TABLE)->count());
+        }
+    }
+
+    private function recoveryCandidate(): array
+    {
+        $old = $this->lease();
+        $this->central->table('license_activations')->update(['revoked_at' => $this->now->modify('-60 seconds')->format('Y-m-d H:i:s')]);
+        $denial = $this->authority->record($old, self::DEVICE, $this->now->modify('-60 seconds'));
+        self::assertNotNull($denial);
+        $proof = app(OfflineLeaseSigner::class)->sign($denial);
+        $this->central->table('license_activations')->update(['revoked_at' => null]);
+        $new = $this->lease(['issued_at' => $this->now->getTimestamp() - 30]);
+
+        return [$old, $proof, $new, DesktopRecoveryAuthorityRehearsal::reviewDigest($old, $proof, $new)];
+    }
+
+    private function recoveryIssuer(Gate $gate): DesktopRecoveryAuthorityRehearsal
+    {
+        $actor = new PlatformAdmin;
+        $actor->forceFill(['id' => self::ADMIN]);
+        $guard = $this->createMock(SessionGuard::class);
+        $guard->method('user')->willReturn($actor);
+        $guard->method('viaRemember')->willReturn(false);
+        $auth = $this->createMock(AuthFactory::class);
+        $auth->method('guard')->with('platform')->willReturn($guard);
+        $tokens = new SignedTokenVerifier;
+
+        return new DesktopRecoveryAuthorityRehearsal($this->database, $auth, $gate, $tokens, new DesktopRefreshRecoveryContract($tokens));
     }
 
     private function lease(array $overrides = []): string
