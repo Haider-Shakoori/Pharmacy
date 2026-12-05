@@ -58,7 +58,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Haider-Shakoori/PharmaDesktop
-          ref: 05b08ecf901a8517e0acbf46140b6c1e938b8a83
+          ref: ff8b7e06c76701ac2dc94cfd0150dfb8e8e0024f
           path: desktop
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
@@ -113,3 +113,20 @@ jobs:
           }
           if ($first.serverId -ne $second.serverId) { throw 'The SQLite LAN identity changed on restart.' }
           Write-Host 'Both WPF processes verified SQLite startup and isolated loopback; denied recovery started neither.'
+
+      - name: Verify the independent LAN executable fails closed before opening resources
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'darmaltoon-lan-rehearsal'
+          if (Test-Path -LiteralPath $work) { throw 'The disposable LAN workspace already exists.' }
+          New-Item -ItemType Directory -Path $work | Out-Null
+          Copy-Item -LiteralPath "$env:RUNNER_TEMP/desktop-recovery-vector/darmaltoon-https-recovery-vector.json" -Destination $work
+          $project = 'desktop/src/BusinessOS.Pharmacy.LocalServer/BusinessOS.Pharmacy.LocalServer.csproj'
+          dotnet build $project -c LanRehearsal --verbosity minimal
+          if ($LASTEXITCODE -ne 0) { throw 'The disposable LAN build failed.' }
+          $exe = Resolve-Path 'desktop/src/BusinessOS.Pharmacy.LocalServer/bin/LanRehearsal/net10.0/BusinessOS.Pharmacy.LocalServer.exe'
+          foreach ($case in @('missing','denied','invalid','upstream-error','expired-offline','offline','online')) {
+            & $exe $case
+            if ($LASTEXITCODE -ne 0) { throw "LAN startup failed: $case" }
+          }
