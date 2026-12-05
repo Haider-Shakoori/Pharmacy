@@ -2,8 +2,8 @@
 
 namespace Tests\Unit\Licensing;
 
-use App\Services\Licensing\DesktopDenialAuthorityRehearsal;
 use App\Models\PlatformAdmin;
+use App\Services\Licensing\DesktopDenialAuthorityRehearsal;
 use App\Services\Licensing\DesktopRecoveryAuthorityRehearsal;
 use App\Services\Licensing\DesktopRefreshDenialContract;
 use App\Services\Licensing\DesktopRefreshRecoveryContract;
