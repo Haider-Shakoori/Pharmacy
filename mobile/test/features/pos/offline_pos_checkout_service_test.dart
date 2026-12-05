@@ -26,10 +26,10 @@ void main() {
 
     await database.customStatement(
       '''
-      INSERT INTO local_medicines (
+      INSERT INTO local_medicines (prescription_required,
         id, medicine_code, brand_name, generic_name, sale_unit,
         is_active, is_deleted
-      ) VALUES (?, ?, ?, ?, ?, 1, 0)
+      ) VALUES (0, ?, ?, ?, ?, ?, 1, 0)
       ''',
       <Object?>['medicine-1', 'MED-001', 'Test Medicine', 'Generic', 'box'],
     );
@@ -55,6 +55,74 @@ void main() {
 
   tearDown(() async {
     await database.close();
+  });
+
+  test('requires synchronized prescription status and genuine reference before stock or outbox changes', () async {
+    OfflinePosCheckoutRequest request(String? reference) =>
+        OfflinePosCheckoutRequest(
+          stockLocationId: 'main-location',
+          cashierUserId: '7',
+          permissions: {'pos.sell'},
+          prescriptionReference: reference,
+          lines: [
+            OfflinePosLineInput(
+              medicineId: 'medicine-1',
+              quantity: '2',
+              unitPrice: '12.5',
+            ),
+          ],
+          payments: [OfflinePosPaymentInput(method: 'cash', amount: '25')],
+        );
+    Future<void> unchanged() async {
+      expect(
+        (await database
+                .customSelect(
+                  'SELECT available_quantity FROM local_inventory_batches',
+                )
+                .getSingle())
+            .read<String>('available_quantity'),
+        '20.0000',
+      );
+      expect(await database.select(database.localSales).get(), isEmpty);
+      expect(await database.select(database.syncOutboxEntries).get(), isEmpty);
+    }
+
+    await database.customStatement(
+      'UPDATE local_medicines SET prescription_required=NULL',
+    );
+    await expectLater(
+      service.checkout(request(null)),
+      throwsA(isA<OfflinePosException>()),
+    );
+    await unchanged();
+    await database.customStatement(
+      'UPDATE local_medicines SET prescription_required=1',
+    );
+    for (final invalid in [null, '   ', List.filled(121, 'x').join()]) {
+      await expectLater(
+        service.checkout(request(invalid)),
+        throwsA(isA<OfflinePosException>()),
+      );
+      await unchanged();
+    }
+    final sale = await service.checkout(request(' RX-TEST-001 '));
+    final stored = await database.select(database.localSales).getSingle();
+    expect(stored.localId, sale.saleLocalId);
+    expect(stored.prescriptionReference, 'RX-TEST-001');
+    final event = await database.select(database.syncOutboxEntries).getSingle();
+    expect(
+      (jsonDecode(event.payloadJson) as Map)['prescription_reference'],
+      'RX-TEST-001',
+    );
+    expect(
+      (await database
+              .customSelect(
+                'SELECT available_quantity FROM local_inventory_batches',
+              )
+              .getSingle())
+          .read<String>('available_quantity'),
+      '18.0000',
+    );
   });
 
   test(

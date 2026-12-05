@@ -368,7 +368,9 @@ class MobileSyncRepository {
     ].contains(stream)) {
       return;
     }
-    final key = ['inventory', 'purchase_invoices'].contains(stream)
+    final key = stream == 'medicines'
+        ? 'mobile.v3.prescription_policy:medicines'
+        : ['inventory', 'purchase_invoices'].contains(stream)
         ? 'mobile.v2.return_provenance:$stream'
         : 'mobile.v2.metadata_replay:$stream';
     await _database.transaction(() async {
@@ -554,7 +556,12 @@ class MobileSyncRepository {
       if (!page.hasMore) {
         await _database.customStatement(
           "UPDATE app_metadata SET value='complete',updated_at=? WHERE key=?",
-          [now, 'mobile.v2.metadata_replay:${page.stream}'],
+          [
+            now,
+            page.stream == 'medicines'
+                ? 'mobile.v3.prescription_policy:medicines'
+                : 'mobile.v2.metadata_replay:${page.stream}',
+          ],
         );
       }
       await _database.customStatement(
@@ -599,6 +606,119 @@ class MobileSyncRepository {
         )
         .toList();
   }
+
+  Future<List<RejectedMobileRequest>> rejectedSales(String actorId) async {
+    final rows = await _database.customSelect("""
+      SELECT o.idempotency_key,o.event_type,o.last_error,o.payload_json
+      FROM sync_outbox_entries o JOIN local_sales s ON s.local_id=o.aggregate_id
+      WHERE o.status='rejected' AND o.event_type='sale.completed'
+        AND s.sync_state='rejected' AND s.server_id IS NULL
+      ORDER BY o.created_at,o.idempotency_key
+    """).get();
+    final requests = <RejectedMobileRequest>[];
+    for (final row in rows) {
+      try {
+        final payload = jsonDecode(row.read<String>('payload_json'));
+        if (payload is Map &&
+            payload['cashier_user_id']?.toString() == actorId) {
+          requests.add(
+            RejectedMobileRequest(
+              row.read<String>('idempotency_key'),
+              row.read<String>('event_type'),
+              row.readNullable<String>('last_error'),
+            ),
+          );
+        }
+      } on FormatException {
+        // A malformed local payload is not safe to attribute to this user.
+      }
+    }
+    return requests;
+  }
+
+  /// Local-only resolution for a confirmed unposted test sale. Never
+  /// reverse a posted sale or synthesize stock from rejected quantities.
+  Future<void> cancelRejectedPrescriptionTestSale(
+    String key,
+    String actorId, {
+    required bool verifiedUnpostedTestSale,
+  }) async {
+    if (!verifiedUnpostedTestSale) {
+      throw StateError(
+        'Verify the exact transaction on the server before cancellation.',
+      );
+    }
+    await _database.transaction(() async {
+      final row = await _database
+          .customSelect(
+            """
+        SELECT o.aggregate_id,o.payload_json,o.last_error
+        FROM sync_outbox_entries o JOIN local_sales s ON s.local_id=o.aggregate_id
+        WHERE o.idempotency_key=? AND o.event_type='sale.completed' AND o.status='rejected'
+          AND s.status='completed' AND s.sync_state='rejected' AND s.server_id IS NULL
+      """,
+            variables: [Variable<String>(key)],
+          )
+          .getSingleOrNull();
+      if (row == null ||
+          row.readNullable<String>('last_error') != prescriptionRejection) {
+        throw StateError(
+          'Only an unposted prescription-rejected test sale may be cancelled here.',
+        );
+      }
+      final saleId = row.read<String>('aggregate_id');
+      final payload = jsonDecode(row.read<String>('payload_json'));
+      if (payload is! Map ||
+          payload['cashier_user_id']?.toString() != actorId ||
+          payload['local_id'] != saleId ||
+          payload['idempotency_key'] != key) {
+        throw StateError('Sale identity or ownership does not match.');
+      }
+      final posted = await _database
+          .customSelect(
+            'SELECT id FROM local_report_sale_details WHERE idempotency_key=? LIMIT 1',
+            variables: [Variable<String>(key)],
+          )
+          .getSingleOrNull();
+      if (posted != null) {
+        throw StateError(
+          'A matching server sale exists. Do not cancel this local transaction.',
+        );
+      }
+      final stamp = _seconds(DateTime.now());
+      // Quarantine only affected cached batches until authoritative inventory
+      // is pulled again. Adding the rejected amount could overstate stock.
+      await _database.customStatement(
+        """
+        UPDATE local_inventory_batches SET available_quantity='0.0000'
+        WHERE id IN (SELECT a.product_batch_id FROM local_sale_batch_allocations a
+          JOIN local_sale_lines l ON l.local_id=a.sale_line_local_id WHERE l.sale_local_id=?)
+      """,
+        [saleId],
+      );
+      await _database.customStatement(
+        "UPDATE local_sales SET status='cancelled',sync_state='archived',updated_at=? WHERE local_id=?",
+        [stamp, saleId],
+      );
+      await _database.customStatement(
+        "UPDATE sync_outbox_entries SET status='archived',next_attempt_at=NULL,updated_at=? WHERE idempotency_key=?",
+        [stamp, key],
+      );
+      await _database.customStatement(
+        "DELETE FROM sync_checkpoints WHERE stream='inventory'",
+      );
+      await _database.customStatement(
+        """
+        INSERT INTO app_metadata(key,value,updated_at) VALUES ('sync.incomplete:inventory','1',?)
+        ON CONFLICT(key) DO UPDATE SET value='1',updated_at=excluded.updated_at
+      """,
+        [stamp],
+      );
+    });
+  }
+
+  static const prescriptionRejection =
+      'A prescription reference is required for prescription-only medicines.';
 
   Future<void> archiveRejectedRequest(String key, String actorId) async {
     await _database.transaction(() async {
@@ -810,14 +930,15 @@ class MobileSyncRepository {
       '''
       INSERT INTO local_medicines (
         id, medicine_code, barcode, strength, dosage_form, medicine_category_id, brand_name, generic_name, sale_unit,
-        is_active, is_deleted, server_updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        is_active, is_deleted, server_updated_at, prescription_required
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         medicine_code = excluded.medicine_code,
         barcode = CASE WHEN ? = 1 THEN excluded.barcode ELSE local_medicines.barcode END,
         strength = CASE WHEN ? = 1 THEN excluded.strength ELSE local_medicines.strength END,
         dosage_form = CASE WHEN ? = 1 THEN excluded.dosage_form ELSE local_medicines.dosage_form END,
         medicine_category_id = CASE WHEN ? = 1 THEN excluded.medicine_category_id ELSE local_medicines.medicine_category_id END,
+        prescription_required = COALESCE(excluded.prescription_required, local_medicines.prescription_required),
         brand_name = excluded.brand_name,
         generic_name = excluded.generic_name,
         sale_unit = excluded.sale_unit,
@@ -841,6 +962,9 @@ class MobileSyncRepository {
         _snapshotBool(item, 'is_active') ? 1 : 0,
         _snapshotBool(item, 'is_deleted') ? 1 : 0,
         _serverSeconds(item),
+        item['prescription_required'] == null
+            ? null
+            : (_snapshotBool(item, 'prescription_required') ? 1 : 0),
         item.containsKey('barcode') ? 1 : 0,
         item.containsKey('strength') ? 1 : 0,
         item.containsKey('dosage_form') ? 1 : 0,
@@ -971,7 +1095,7 @@ class MobileSyncRepository {
       INNER JOIN local_sales sale
         ON sale.local_id = line.sale_local_id
       WHERE allocation.product_batch_id = ?
-        AND sale.sync_state <> 'synced'
+        AND sale.sync_state <> 'synced' AND sale.status = 'completed'
       ''',
           variables: <Variable<Object>>[Variable<String>(batchId)],
         )

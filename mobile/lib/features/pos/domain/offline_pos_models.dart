@@ -9,12 +9,14 @@ class OfflinePosCatalogItem {
     required this.salePrice,
     required this.availableQuantity,
     this.genericName,
+    this.prescriptionRequired,
     this.batches = const [],
   });
 
   final String medicineId;
   final String brandName;
   final String? genericName;
+  final bool? prescriptionRequired;
   final String saleUnit;
   final String stockLocationId;
   final FixedDecimal salePrice;
@@ -68,6 +70,7 @@ class OfflinePosCheckoutRequest {
     required this.payments,
     this.customerId,
     this.businessDate,
+    this.prescriptionReference,
     this.allowCredit = false,
   });
 
@@ -78,6 +81,7 @@ class OfflinePosCheckoutRequest {
   final List<OfflinePosPaymentInput> payments;
   final String? customerId;
   final String? businessDate;
+  final String? prescriptionReference;
   final bool allowCredit;
 }
 

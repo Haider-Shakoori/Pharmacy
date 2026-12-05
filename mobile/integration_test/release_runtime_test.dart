@@ -221,7 +221,7 @@ void main() {
     expect(await ConnectedActivationRepository(store).load(), isNull);
     final db = await repo.read(pharmacyDatabaseProvider.future);
     await db.customStatement(
-      "INSERT INTO local_medicines(id,brand_name) VALUES('m1','QA Medicine A'),('m2','QA Medicine B')",
+      "INSERT INTO local_medicines(prescription_required, id,brand_name) VALUES(0, 'm1','QA Medicine A'),(0, 'm2','QA Medicine B')",
     );
     await db.customStatement(
       "INSERT INTO local_inventory_batches(id,medicine_id,stock_location_id,batch_number,available_quantity,sale_price,purchase_cost) VALUES('b1','m1','main','LOT1','10','28','15'),('b2','m2','main','LOT2','10','32','20')",

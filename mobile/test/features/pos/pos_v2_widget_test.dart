@@ -131,7 +131,7 @@ void main() {
     );
     await repo.save(previous);
     await db.customStatement(
-      "INSERT INTO local_medicines(id,brand_name) VALUES('m','Medicine')",
+      "INSERT INTO local_medicines(prescription_required, id,brand_name) VALUES(0, 'm','Medicine')",
     );
     await db.customStatement(
       "INSERT INTO local_inventory_batches(id,medicine_id,stock_location_id,batch_number,available_quantity,sale_price,purchase_cost) VALUES('b','m','main','LOT','10','10','4')",
@@ -368,7 +368,7 @@ void main() {
     final registrations = MobileRegistrationRepository(store);
     await registrations.save(user);
     await db.customStatement(
-      "INSERT INTO local_medicines(id,brand_name) VALUES('m','Medicine')",
+      "INSERT INTO local_medicines(prescription_required, id,brand_name) VALUES(0, 'm','Medicine')",
     );
     await db.customStatement(
       "INSERT INTO local_inventory_batches(id,medicine_id,stock_location_id,batch_number,available_quantity,sale_price,purchase_cost) VALUES('b','m','main','LOT','10','10','4')",
@@ -580,7 +580,7 @@ void main() {
       );
       await MobileRegistrationRepository(store).save(u);
       await db.customStatement(
-        "INSERT INTO local_medicines(id,brand_name) VALUES('m1','Augmentin'),('m2','Cefixime')",
+        "INSERT INTO local_medicines(prescription_required, id,brand_name) VALUES(0, 'm1','Augmentin'),(0, 'm2','Cefixime')",
       );
       await db.customStatement(
         "INSERT INTO local_inventory_batches(id,medicine_id,stock_location_id,batch_number,available_quantity,sale_price,purchase_cost) VALUES('b1','m1','main','LOT1','10','28','15'),('b2','m2','main','LOT2','10','32','20')",
@@ -654,7 +654,7 @@ void main() {
       addTearDown(db.close);
       await tester.runAsync(() async {
         await db.customStatement(
-          "INSERT INTO local_medicines (id, brand_name, barcode) VALUES ('m1', 'Test medicine', '12345')",
+          "INSERT INTO local_medicines (prescription_required, id, brand_name, barcode) VALUES (0, 'm1', 'Test medicine', '12345')",
         );
         await db.customStatement("""
         INSERT INTO local_inventory_batches (id, medicine_id, stock_location_id, batch_number, available_quantity, sale_price, expires_at)
@@ -743,7 +743,7 @@ void main() {
         addTearDown(db.close);
         await tester.runAsync(() async {
           await db.customStatement(
-            "INSERT INTO local_medicines (id, brand_name, barcode) VALUES ('m1', 'Paracetamol 500 mg', '12345')",
+            "INSERT INTO local_medicines (prescription_required, id, brand_name, barcode) VALUES (0, 'm1', 'Paracetamol 500 mg', '12345')",
           );
           await db.customStatement("""
           INSERT INTO local_inventory_batches (id, medicine_id, stock_location_id, batch_number, available_quantity, sale_price, expires_at)

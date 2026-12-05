@@ -72,6 +72,12 @@ class OfflinePosCheckoutService {
         'Business date must be a valid YYYY-MM-DD date.',
       );
     }
+    final String? prescription = request.prescriptionReference?.trim();
+    if (prescription != null && prescription.length > 120) {
+      throw const OfflinePosException(
+        'Prescription references cannot exceed 120 characters.',
+      );
+    }
     final String saleId = _idGenerator();
     final String idempotencyKey = 'sale:$saleId:completed';
 
@@ -125,6 +131,18 @@ class OfflinePosCheckoutService {
           );
         }
 
+        if (standaloneAuthority == null &&
+            medicine.prescriptionRequired == null) {
+          throw const OfflinePosException(
+            'Prescription status is not synchronized. Sync medicine data before selling.',
+          );
+        }
+        if (medicine.prescriptionRequired == true &&
+            (prescription == null || prescription.isEmpty)) {
+          throw const OfflinePosException(
+            'A prescription reference is required for prescription-only medicines.',
+          );
+        }
         final FixedDecimal quantity = FixedDecimal.parse(input.quantity);
         final FixedDecimal unitPrice = FixedDecimal.parse(input.unitPrice);
         final FixedDecimal discount = FixedDecimal.parse(input.discountAmount);
@@ -309,8 +327,8 @@ class OfflinePosCheckoutService {
         INSERT INTO local_sales (
           local_id, server_id, customer_id, stock_location_id, business_date,
           currency, status, sync_state, subtotal, discount_amount, total,
-          tendered_amount, change_amount, created_at, updated_at, completed_at
-        ) VALUES (?, NULL, ?, ?, ?, 'AFN', 'completed', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          tendered_amount, change_amount, created_at, updated_at, completed_at, prescription_reference
+        ) VALUES (?, NULL, ?, ?, ?, 'AFN', 'completed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ''',
         <Object?>[
           saleId,
@@ -326,6 +344,7 @@ class OfflinePosCheckoutService {
           timestamp,
           timestamp,
           timestamp,
+          prescription?.isEmpty == true ? null : prescription,
         ],
       );
 
@@ -337,6 +356,8 @@ class OfflinePosCheckoutService {
         'stock_location_id': stockLocationId,
         'customer_id': customerId,
         'cashier_user_id': cashierUserId,
+        if (prescription != null && prescription.isNotEmpty)
+          'prescription_reference': prescription,
         'business_date': businessDate,
         'currency': 'AFN',
         'subtotal': subtotal.toString(),

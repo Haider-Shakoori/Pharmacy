@@ -27,6 +27,20 @@ class MobileSyncEngine {
   static bool _running = false;
   static bool get isRunning => _running;
 
+  static Future<T> exclusiveLocalMaintenance<T>(
+    Future<T> Function() action,
+  ) async {
+    if (_running) {
+      throw const MobileSyncException('Synchronization is already running.');
+    }
+    _running = true;
+    try {
+      return await action();
+    } finally {
+      _running = false;
+    }
+  }
+
   Future<SyncRunResult> syncNow() async {
     if (_running) {
       throw const MobileSyncException('Synchronization is already running.');

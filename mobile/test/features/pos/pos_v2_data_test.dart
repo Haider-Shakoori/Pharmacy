@@ -169,7 +169,7 @@ void main() {
     () async {
       for (final id in ['a', 'b', 'c']) {
         await db.customStatement(
-          'INSERT INTO local_medicines (id, brand_name) VALUES (?, ?)',
+          'INSERT INTO local_medicines (prescription_required, id, brand_name) VALUES (0, ?, ?)',
           [id, id],
         );
         await db.customStatement(

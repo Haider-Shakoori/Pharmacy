@@ -739,6 +739,7 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
           customerId: _customer?.id,
           lines: _lines,
           payments: choice.plan!.payments,
+          prescriptionReference: choice.prescriptionReference,
         ),
       );
     } catch (error, stack) {
@@ -1212,7 +1213,9 @@ class _CheckoutChoice {
     this.print = false,
     this.share = false,
     this.customer,
+    this.prescriptionReference,
   });
+  final String? prescriptionReference;
   final PosPaymentPlan? plan;
   final bool hold;
   final bool print;
@@ -1239,6 +1242,9 @@ class _CheckoutPageState extends State<_CheckoutPage> {
   final cash = TextEditingController();
   final bank = TextEditingController();
   final mobile = TextEditingController();
+  final prescription = TextEditingController();
+  bool get requiresPrescription =>
+      widget.cart.any((line) => line.item.prescriptionRequired == true);
   PosTender tender = PosTender.cash;
   CustomerSnapshot? selectedCustomer;
   bool print = true;
@@ -1266,6 +1272,7 @@ class _CheckoutPageState extends State<_CheckoutPage> {
     cash.dispose();
     bank.dispose();
     mobile.dispose();
+    prescription.dispose();
     super.dispose();
   }
 
@@ -1540,6 +1547,22 @@ class _CheckoutPageState extends State<_CheckoutPage> {
                       '${a.receiptChange}: ${currentPlan == null ? '—' : 'AFN ${currentPlan.change.compact}'}',
                       style: const TextStyle(fontWeight: FontWeight.w800),
                     ),
+                    if (requiresPrescription) ...[
+                      const SizedBox(height: 12),
+                      TextField(
+                        key: const ValueKey('pos-prescription-reference'),
+                        controller: prescription,
+                        maxLength: 120,
+                        decoration: InputDecoration(
+                          labelText: _posText(
+                            context,
+                            'Prescription reference (required)',
+                            'شماره نسخه (ضروری)',
+                            'د نسخې شمېره (اړینه)',
+                          ),
+                        ),
+                      ),
+                    ],
                     CheckboxListTile(
                       key: const ValueKey('pos-checkout-print'),
                       contentPadding: EdgeInsets.zero,
@@ -1588,6 +1611,18 @@ class _CheckoutPageState extends State<_CheckoutPage> {
                     flex: 2,
                     child: FilledButton(
                       onPressed: () {
+                        if (requiresPrescription &&
+                            prescription.text.trim().isEmpty) {
+                          setState(
+                            () => error = _posText(
+                              context,
+                              'A prescription reference is required for prescription-only medicines.',
+                              'برای دواهای نسخه‌ای، شماره نسخه ضروری است.',
+                              'د نسخې وړ درملو لپاره د نسخې شمېره اړینه ده.',
+                            ),
+                          );
+                          return;
+                        }
                         final payment = plan;
                         if (payment == null) {
                           setState(
@@ -1604,6 +1639,7 @@ class _CheckoutPageState extends State<_CheckoutPage> {
                           context,
                           _CheckoutChoice(
                             plan: payment,
+                            prescriptionReference: prescription.text.trim(),
                             print: print,
                             share: share,
                             customer: selectedCustomer,

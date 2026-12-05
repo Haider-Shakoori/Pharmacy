@@ -1,4 +1,4 @@
-name: Darmaltoon Mobile 2.0.4 Release Candidate
+name: Darmaltoon Mobile 2.0.5 Release Candidate
 
 on:
   workflow_dispatch:

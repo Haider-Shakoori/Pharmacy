@@ -24,6 +24,8 @@ class LocalMedicines extends Table {
   TextColumn get genericName => text().nullable()();
   TextColumn get saleUnit =>
       text().withDefault(const Constant<String>('unit'))();
+  // NULL means the prescription policy has not been synchronized.
+  BoolColumn get prescriptionRequired => boolean().nullable()();
   BoolColumn get isActive =>
       boolean().withDefault(const Constant<bool>(true))();
   BoolColumn get isDeleted =>
@@ -89,6 +91,7 @@ class LocalSales extends Table {
   TextColumn get customerId => text().nullable()();
   TextColumn get stockLocationId => text()();
   TextColumn get businessDate => text()();
+  TextColumn get prescriptionReference => text().nullable()();
   TextColumn get currency =>
       text().withDefault(const Constant<String>('AFN'))();
   TextColumn get status =>
@@ -203,11 +206,15 @@ final class PharmacyDatabase extends _$PharmacyDatabase {
       );
 
   @override
-  int get schemaVersion => 12;
+  int get schemaVersion => 13;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onUpgrade: (Migrator m, int from, int to) async {
+      if (from < 13) {
+        await m.addColumn(localMedicines, localMedicines.prescriptionRequired);
+        await m.addColumn(localSales, localSales.prescriptionReference);
+      }
       if (from < 6) {
         await m.createTable(localStockLocations);
       }

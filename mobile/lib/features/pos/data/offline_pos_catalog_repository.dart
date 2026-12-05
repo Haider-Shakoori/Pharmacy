@@ -172,6 +172,7 @@ class OfflinePosCatalogRepository {
           medicineId: medicine.id,
           brandName: medicine.brandName,
           genericName: medicine.genericName,
+          prescriptionRequired: medicine.prescriptionRequired,
           saleUnit: medicine.saleUnit,
           stockLocationId: locationId,
           salePrice: salePrice,

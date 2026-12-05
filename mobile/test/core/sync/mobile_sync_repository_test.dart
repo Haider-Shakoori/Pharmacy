@@ -63,6 +63,61 @@ void main() {
     await database.close();
   });
 
+  test('prescription metadata backfill preserves stock and distinguishes unknown from OTC', () async {
+    final stamp = '2026-12-05T00:00:00Z';
+    Future<void> pull(Map<String, dynamic> fields, String cursor) =>
+        repository.applyPullPage(
+          SyncPullPage(
+            stream: 'medicines',
+            data: [
+              {
+                'id': 'rx-med',
+                'brand_name': 'Medicine',
+                'is_active': true,
+                'server_updated_at': stamp,
+                ...fields,
+              },
+            ],
+            nextCursor: cursor,
+            hasMore: false,
+          ),
+        );
+    await pull({}, 'legacy');
+    expect(
+      (await database.select(database.localMedicines).getSingle())
+          .prescriptionRequired,
+      isNull,
+    );
+    await repository.prepareMetadataBackfill('medicines');
+    expect(await repository.checkpoint('medicines'), isNull);
+    await pull({'prescription_required': true}, 'fresh');
+    expect(
+      (await database.select(database.localMedicines).getSingle())
+          .prescriptionRequired,
+      isTrue,
+    );
+    await pull({}, 'preserve');
+    expect(
+      (await database.select(database.localMedicines).getSingle())
+          .prescriptionRequired,
+      isTrue,
+    );
+    await expectLater(
+      pull({'prescription_required': 'false'}, 'bad'),
+      throwsFormatException,
+    );
+    expect(await repository.checkpoint('medicines'), 'preserve');
+    await pull({'prescription_required': false}, 'otc');
+    expect(
+      (await database.select(database.localMedicines).getSingle())
+          .prescriptionRequired,
+      isFalse,
+    );
+    await repository.prepareMetadataBackfill('medicines');
+    expect(await repository.checkpoint('medicines'), 'otc');
+    expect((await repository.status()).pending, 1);
+  });
+
   test('cashier shift accepts integer and string user IDs; malformed page is atomic', () async {
     Map<String, dynamic> shift(String id, Object? user) => {
       'id': id,
@@ -922,6 +977,115 @@ void main() {
     expect(outbox.read<String>('status'), 'rejected');
     expect(outbox.read<String>('last_error'), 'Insufficient stock.');
     expect(sale.read<String>('sync_state'), 'rejected');
+  });
+
+  test('verified unposted test sale cancellation retains audit and requires authoritative stock replay', () async {
+    final key = 'sale:sale-local-1:completed';
+    final payload = jsonEncode({
+      'local_id': 'sale-local-1',
+      'idempotency_key': key,
+      'cashier_user_id': '7',
+    });
+    await database.customStatement(
+      'UPDATE sync_outbox_entries SET payload_json=?',
+      [payload],
+    );
+    final event = (await repository.pendingOutbox()).single;
+    await repository.markSending([event]);
+    await repository.reject(
+      event,
+      SyncPushResult(
+        idempotencyKey: key,
+        status: 'rejected',
+        code: 'validation_failed',
+        message: MobileSyncRepository.prescriptionRejection,
+      ),
+    );
+    expect(await repository.rejectedSales('8'), isEmpty);
+    expect((await repository.rejectedSales('7')).single.key, key);
+    await database.customStatement(
+      "INSERT INTO local_sale_lines(local_id,sale_local_id,medicine_id,quantity,unit_price,line_total) VALUES ('line','sale-local-1','m','2','5','10')",
+    );
+    await database.customStatement(
+      "INSERT INTO local_sale_batch_allocations(local_id,sale_line_local_id,product_batch_id,quantity,unit_cost,created_at) VALUES ('a','line','b','2','1',1)",
+    );
+    Future<void> stock(String cursor) => repository.applyPullPage(
+      SyncPullPage(
+        stream: 'inventory',
+        data: [
+          {
+            'id': 'b',
+            'medicine_id': 'm',
+            'stock_location_id': 'main',
+            'batch_number': 'LOT',
+            'available_quantity': '20',
+            'sale_price': '5',
+            'purchase_cost': '1',
+            'server_updated_at': '2026-12-05T00:00:00Z',
+          },
+        ],
+        nextCursor: cursor,
+        hasMore: false,
+      ),
+    );
+    await stock('old');
+    Future<String> quantity() async =>
+        (await database
+                .customSelect(
+                  "SELECT available_quantity FROM local_inventory_batches WHERE id='b'",
+                )
+                .getSingle())
+            .read<String>('available_quantity');
+    expect(await quantity(), '18.0000');
+    await expectLater(
+      repository.cancelRejectedPrescriptionTestSale(
+        key,
+        '7',
+        verifiedUnpostedTestSale: false,
+      ),
+      throwsStateError,
+    );
+    await expectLater(
+      repository.cancelRejectedPrescriptionTestSale(
+        key,
+        '8',
+        verifiedUnpostedTestSale: true,
+      ),
+      throwsStateError,
+    );
+    expect(await quantity(), '18.0000');
+    expect((await repository.status()).rejected, 1);
+    await repository.cancelRejectedPrescriptionTestSale(
+      key,
+      '7',
+      verifiedUnpostedTestSale: true,
+    );
+    expect((await repository.status()).rejected, 0);
+    expect(
+      (await database.select(database.localSales).getSingle()).status,
+      'cancelled',
+    );
+    final archived = await database
+        .select(database.syncOutboxEntries)
+        .getSingle();
+    expect(archived.status, 'archived');
+    expect(archived.payloadJson, payload);
+    expect(archived.lastError, MobileSyncRepository.prescriptionRejection);
+    expect(await quantity(), '0.0000');
+    expect(await repository.checkpoint('inventory'), isNull);
+    expect(await repository.hasIncompletePage('inventory'), isTrue);
+    expect(await repository.pendingOutbox(), isEmpty);
+    await stock('new');
+    expect(await quantity(), '20.0000');
+    expect(await repository.hasIncompletePage('inventory'), isFalse);
+    await expectLater(
+      repository.cancelRejectedPrescriptionTestSale(
+        key,
+        '7',
+        verifiedUnpostedTestSale: true,
+      ),
+      throwsStateError,
+    );
   });
 
   test('inventory pull preserves stock reserved by an unresolved offline sale', () async {
