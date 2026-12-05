@@ -1,0 +1,74 @@
+name: Desktop recovery over HTTPS
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/desktop-recovery-https.yml'
+      - 'tests/Support/DesktopRecoveryFixture.php'
+      - 'tests/Support/SeedDesktopRecoveryHttpsFixture.php'
+      - 'tests/Support/run_desktop_recovery_https.py'
+      - 'tools/desktop-recovery-https/**'
+      - 'app/Http/Controllers/Platform/DesktopRecoveryStagingController.php'
+      - 'app/Support/Licensing/DesktopRecoveryStaging.php'
+      - 'app/Services/Licensing/DesktopRecoveryAuthorityRehearsal.php'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  issue-via-https:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo_sqlite, sodium
+          coverage: none
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - run: npm install --no-audit --no-fund && npm run build
+      - name: Sign in and issue a synthetic recovery over loopback TLS
+        run: python3 tests/Support/run_desktop_recovery_https.py
+      - name: Pass only the signed synthetic vector to Windows
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-recovery-disposable-vector
+          path: ${{ runner.temp }}/darmaltoon-https-recovery-vector.json
+          if-no-files-found: error
+          retention-days: 1
+
+  verify-on-windows:
+    needs: issue-via-https
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: pharmacy
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: Haider-Shakoori/PharmaDesktop
+          ref: 7caa96447ef115abc1719d098be3db6b24b81b51
+          path: desktop
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-recovery-disposable-vector
+          path: ${{ runner.temp }}/desktop-recovery-vector
+      - name: Verify the HTTPS-issued proof with pinned Desktop code and native DPAPI
+        shell: pwsh
+        run: |
+          dotnet run --project pharmacy/tools/desktop-recovery-https/WindowsProofCheck.csproj -c Release "-p:DarmaltoonDesktopSource=$env:GITHUB_WORKSPACE/desktop" -p:TreatWarningsAsErrors=true -- "$env:RUNNER_TEMP/desktop-recovery-vector/darmaltoon-https-recovery-vector.json"

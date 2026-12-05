@@ -40,6 +40,8 @@ trait DesktopRecoveryFixture
             $table->string('email')->unique();
             $table->string('password');
             $table->boolean('is_active');
+            $table->dateTime('last_login_at')->nullable();
+            $table->timestamps();
         });
         $schema->create('tenants', function (Blueprint $table): void {
             $table->engine = 'InnoDB';
@@ -115,6 +117,7 @@ trait DesktopRecoveryFixture
         $tokens = new SignedTokenVerifier;
         $leaseClaims = [
             'v' => 1, 'purpose' => 'offline_lease', 'platform' => 'windows',
+            'plan_code' => 'fixture', 'subscription_status' => 'active',
             'tenant_id' => self::TENANT, 'subscription_id' => self::SUBSCRIPTION, 'license_id' => self::LICENSE,
             'activation_id' => self::ACTIVATION, 'device_id' => self::DEVICE, 'license_version' => 2,
             'issued_at' => $now->getTimestamp() - 120, 'expires_at' => $now->getTimestamp() + 600,

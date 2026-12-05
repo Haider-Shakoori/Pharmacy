@@ -19,3 +19,9 @@ Use only a disposable, access-restricted installation with internal DNS, HTTPS, 
 - The exact allowed actor, tenant, activation and review digest, plus validation of the signed envelopes and current activation by the recovery authority. The JSON body fields are `password`, `old_lease`, `denial`, `replacement`, `device` and `review_digest`.
 
 Only the signed proof is returned on success, with no-store caching. The request is limited per source IP and per Platform account. After rehearsal disable the flag, rebuild any cached config/routes and delete the disposable installation under the staging operator's controls. This is not a production route or a production approval mechanism. Deployed ingress, real Windows/LAN acceptance and a reviewed production step-up policy are separate release gates.
+
+## Disposable HTTPS and Windows verification
+
+The dedicated GitHub Actions workflow runs a real Platform sign-in and recovery request over a loopback TLS listener with an ephemeral test certificate, a fresh SQLite fixture and a new signing key. It checks session rotation, guest and CSRF refusal, byte-identical retry, and one recorded recovery revision. Only the signed synthetic vector and its public key go to the second runner; the SQLite file, password, session and private keys are never uploaded.
+
+On Windows, the pinned Desktop recovery verifier consumes the actual proof from the HTTPS run. The harness loads the disposable denied state through native DPAPI, rejects an invalid and an expired proof, applies the exact verified transition once, and rejects a stale replacement. Validation uses the recorded issuance window from the HTTPS run rather than relying on Windows runner queue timing. This does not launch the WPF application, change installed activation state, or deploy staging to a persistent host.
