@@ -343,13 +343,21 @@ void main() {
     await tester.tap(find.text('Charge'));
     await settleDatabase(tester);
     expect(find.text('Checkout'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.text('Print'),
-      150,
-      scrollable: find.byType(Scrollable).last,
+    final scroll = find.descendant(
+      of: find.byKey(const ValueKey('pos-checkout-scroll')),
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is Scrollable && widget.axisDirection == AxisDirection.down,
+      ),
     );
-    await tester.tap(find.text('Print'));
+    expect(scroll, findsOneWidget);
+    final printToggle = find.byKey(const ValueKey('pos-checkout-print'));
+    await tester.scrollUntilVisible(printToggle, 180, scrollable: scroll);
     await tester.pumpAndSettle();
+    expect(tester.widget<CheckboxListTile>(printToggle).value, isTrue);
+    await tester.tap(printToggle);
+    await tester.pumpAndSettle();
+    expect(tester.widget<CheckboxListTile>(printToggle).value, isFalse);
     await tester.tap(find.text('Complete offline sale'));
     await settleDatabase(tester);
     final rows = await tester.runAsync(

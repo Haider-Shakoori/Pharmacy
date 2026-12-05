@@ -106,8 +106,9 @@ Future<void> _tapVisible(WidgetTester tester, Finder finder) async {
   await _waitFor(tester, finder);
   await tester.ensureVisible(finder);
   await tester.pumpAndSettle();
+  expect(finder.hitTestable(), findsOneWidget);
   await tester.tap(finder);
-  await tester.pump();
+  await tester.pumpAndSettle();
 }
 
 void main() {
@@ -172,13 +173,29 @@ void main() {
       isTrue,
     );
     await _tapVisible(tester, find.text('Charge'));
-    await _waitFor(tester, find.text('Checkout'));
-    await tester.scrollUntilVisible(
-      find.text('Print'),
-      150,
-      scrollable: find.byType(Scrollable).last,
+    await _waitFor(tester, find.byKey(const ValueKey('pos-checkout-scroll')));
+    // Match the actual vertical checkout ListView, not a text field's
+    // horizontal EditableText scrollable. Wait for the route transition.
+    await tester.pumpAndSettle();
+    final checkoutScroll = find.descendant(
+      of: find.byKey(const ValueKey('pos-checkout-scroll')),
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is Scrollable && widget.axisDirection == AxisDirection.down,
+      ),
     );
-    await _tapVisible(tester, find.text('Print'));
+    expect(checkoutScroll, findsOneWidget);
+    final printToggle = find.byKey(const ValueKey('pos-checkout-print'));
+    await tester.scrollUntilVisible(
+      printToggle,
+      180,
+      scrollable: checkoutScroll,
+      maxScrolls: 30,
+    );
+    await tester.pumpAndSettle();
+    expect(tester.widget<CheckboxListTile>(printToggle).value, isTrue);
+    await _tapVisible(tester, printToggle);
+    expect(tester.widget<CheckboxListTile>(printToggle).value, isFalse);
     await _tapVisible(tester, find.text('Complete offline sale'));
     await _waitFor(tester, find.text('Charge'));
     final deadline = DateTime.now().add(const Duration(seconds: 30));

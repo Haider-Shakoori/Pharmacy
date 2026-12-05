@@ -1346,6 +1346,7 @@ class _CheckoutPageState extends State<_CheckoutPage> {
             children: [
               Expanded(
                 child: ListView(
+                  key: const ValueKey('pos-checkout-scroll'),
                   children: [
                     DarmaltoonCard(
                       child: Row(
@@ -1540,6 +1541,7 @@ class _CheckoutPageState extends State<_CheckoutPage> {
                       style: const TextStyle(fontWeight: FontWeight.w800),
                     ),
                     CheckboxListTile(
+                      key: const ValueKey('pos-checkout-print'),
                       contentPadding: EdgeInsets.zero,
                       title: Text(a.receiptPrint),
                       value: print,
