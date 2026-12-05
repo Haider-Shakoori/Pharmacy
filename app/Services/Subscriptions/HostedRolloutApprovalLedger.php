@@ -2,6 +2,7 @@
 
 namespace App\Services\Subscriptions;
 
+use Closure;
 use DateTimeImmutable;
 use Illuminate\Database\Connection;
 use Illuminate\Database\DatabaseManager;
@@ -20,13 +21,18 @@ final readonly class HostedRolloutApprovalLedger
      * Server-only adapter: the caller must authenticate the authority and
      * independently verify that it actually approved this exact plan. An
      * authority/reference ID, a staged snapshot, or a request is not approval.
+     * An authorization recheck, when supplied, runs under the same central
+     * transaction and before candidate locks or writes.
      * This unregistered repository never activates or revokes a publication.
+     *
+     * @param  (Closure(Connection): void)|null  $recheckAuthority
      */
     public function recordInitial(
         HostedEntitlementPublication $publication,
         HostedRolloutApproval $verifiedApproval,
         string $verifiedAuthorityReference,
         DateTimeImmutable $serverNow,
+        ?Closure $recheckAuthority = null,
     ): HostedRolloutApproval {
         $digest = $this->initialDigest($publication);
         if (! $this->isReference($verifiedAuthorityReference) || ! $this->isCurrent($verifiedApproval, $digest, $serverNow)) {
@@ -35,7 +41,8 @@ final readonly class HostedRolloutApprovalLedger
 
         $db = $this->central();
 
-        return $db->transaction(function () use ($db, $publication, $verifiedApproval, $verifiedAuthorityReference): HostedRolloutApproval {
+        return $db->transaction(function () use ($db, $publication, $verifiedApproval, $verifiedAuthorityReference, $recheckAuthority): HostedRolloutApproval {
+            $recheckAuthority?->__invoke($db);
             $this->verifyCandidate($db, $publication, $verifiedApproval->auditReference);
             if ($db->table('hosted_effective_publication_confirmations')->where('subscription_id', $publication->subscriptionId)->lockForUpdate()->first(['subscription_id']) !== null) {
                 throw new LogicException('An effective publication already exists for this subscription.');

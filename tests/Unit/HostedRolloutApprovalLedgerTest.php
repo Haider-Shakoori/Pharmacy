@@ -2,13 +2,20 @@
 
 namespace Tests\Unit;
 
+use App\Models\PlatformAdmin;
+use App\Models\User;
 use App\Services\Subscriptions\EntitlementPolicy;
 use App\Services\Subscriptions\HostedEntitlementPublication;
 use App\Services\Subscriptions\HostedRolloutApproval;
+use App\Services\Subscriptions\HostedRolloutApprovalIssuer;
 use App\Services\Subscriptions\HostedRolloutApprovalLedger;
 use App\Services\Subscriptions\HostedRolloutPlanner;
 use DateTimeImmutable;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Auth\Access\Gate;
+use Illuminate\Auth\SessionGuard;
 use Illuminate\Container\Container;
+use Illuminate\Contracts\Auth\Factory as AuthFactory;
 use Illuminate\Database\Capsule\Manager;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Schema\Blueprint;
@@ -88,6 +95,11 @@ final class HostedRolloutApprovalLedgerTest extends TestCase
         }
 
         $schema = $this->central->getSchemaBuilder();
+        $schema->create('platform_admins', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->boolean('is_active');
+        });
+        $this->central->table('platform_admins')->insert(['id' => self::AUTHORITY, 'is_active' => true]);
         $schema->create('businesses', function (Blueprint $table): void {
             $table->string('id')->primary();
             $table->string('tenant_id')->unique();
@@ -179,6 +191,94 @@ final class HostedRolloutApprovalLedgerTest extends TestCase
         } catch (InvalidArgumentException) {
             self::assertNull($this->ledger->findInitial($this->publication, $this->now));
         }
+    }
+
+    public function test_issuer_records_exact_scoped_confirmation_from_authenticated_platform_admin(): void
+    {
+        $actor = new PlatformAdmin;
+        $actor->forceFill(['id' => self::AUTHORITY, 'is_active' => true]);
+        $gate = new Gate(new Container, fn () => null);
+        $gate->define(HostedRolloutApprovalIssuer::ABILITY, function (PlatformAdmin $user, HostedEntitlementPublication $publication, string $digest): bool {
+            return $this->central->transactionLevel() === 1
+                && $user->getAuthIdentifier() === self::AUTHORITY
+                && $publication->tenantId === self::TENANT && $publication->subscriptionId === self::SUBSCRIPTION
+                && $publication->publicationId === self::PUBLICATION && $digest === $this->approval->planDigest;
+        });
+
+        $receipt = $this->issuer($actor, $gate)->approveInitial($this->publication, $this->approval->planDigest, self::APPROVAL);
+
+        self::assertSame(self::AUTHORITY, $this->central->table(HostedRolloutApprovalLedger::TABLE)->value('authority_reference_id'));
+        self::assertSame(900, $receipt->expiresAt->getTimestamp() - $receipt->approvedAt->getTimestamp());
+        self::assertSame($receipt->auditReference, $this->ledger->findInitial($this->publication, $receipt->approvedAt)?->auditReference);
+        self::assertSame(0, $this->central->table('hosted_effective_publication_confirmations')->count());
+    }
+
+    public function test_issuer_denies_when_platform_ability_is_unregistered(): void
+    {
+        $actor = new PlatformAdmin;
+        $actor->forceFill(['id' => self::AUTHORITY, 'is_active' => true]);
+
+        $this->assertIssuerDenied($this->issuer($actor, new Gate(new Container, fn () => null)));
+    }
+
+    public function test_issuer_does_not_use_guest_tenant_user_or_remembered_session(): void
+    {
+        $gate = new Gate(new Container, fn () => null);
+        $gate->define(HostedRolloutApprovalIssuer::ABILITY, fn () => true);
+        $actor = new PlatformAdmin;
+        $actor->forceFill(['id' => self::AUTHORITY, 'is_active' => true]);
+
+        $this->assertIssuerDenied($this->issuer(null, $gate));
+        $this->assertIssuerDenied($this->issuer(new User, $gate));
+        $this->assertIssuerDenied($this->issuer($actor, $gate, true));
+    }
+
+    public function test_issuer_requires_live_admin_record_even_when_session_and_gate_allow(): void
+    {
+        $actor = new PlatformAdmin;
+        $actor->forceFill(['id' => self::AUTHORITY, 'is_active' => true]);
+        $gate = new Gate(new Container, fn () => null);
+        $gate->define(HostedRolloutApprovalIssuer::ABILITY, fn () => true);
+        $this->central->table('platform_admins')->update(['is_active' => false]);
+
+        $this->assertIssuerDenied($this->issuer($actor, $gate));
+    }
+
+    public function test_issuer_rejects_plan_digest_or_candidate_reference_drift(): void
+    {
+        $actor = new PlatformAdmin;
+        $actor->forceFill(['id' => self::AUTHORITY, 'is_active' => true]);
+        $gate = new Gate(new Container, fn () => null);
+        $gate->define(HostedRolloutApprovalIssuer::ABILITY, fn () => true);
+        foreach ([[str_repeat('f', 64), self::APPROVAL], [$this->approval->planDigest, self::AUTHORITY]] as [$digest, $reference]) {
+            try {
+                $this->issuer($actor, $gate)->approveInitial($this->publication, $digest, $reference);
+                self::fail('The approval request must match the exact staged plan and reference.');
+            } catch (InvalidArgumentException) {
+                self::assertSame(0, $this->central->table(HostedRolloutApprovalLedger::TABLE)->count());
+            }
+        }
+    }
+
+    private function assertIssuerDenied(HostedRolloutApprovalIssuer $issuer): void
+    {
+        try {
+            $issuer->approveInitial($this->publication, $this->approval->planDigest, self::APPROVAL);
+            self::fail('The untrusted actor must not issue an approval.');
+        } catch (AuthorizationException) {
+            self::assertSame(0, $this->central->table(HostedRolloutApprovalLedger::TABLE)->count());
+        }
+    }
+
+    private function issuer(PlatformAdmin|User|null $actor, Gate $gate, bool $remembered = false): HostedRolloutApprovalIssuer
+    {
+        $guard = $this->createMock(SessionGuard::class);
+        $guard->method('user')->willReturn($actor);
+        $guard->method('viaRemember')->willReturn($remembered);
+        $auth = $this->createMock(AuthFactory::class);
+        $auth->expects($this->once())->method('guard')->with('platform')->willReturn($guard);
+
+        return new HostedRolloutApprovalIssuer($auth, $gate, $this->ledger);
     }
 
     private function record(): void
