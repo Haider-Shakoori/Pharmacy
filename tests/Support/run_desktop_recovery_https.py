@@ -123,13 +123,21 @@ def exercise(port, ca, fixture, database):
     guest, _, _ = request("POST", RECOVERY, payload, {**content_type, "X-CSRF-TOKEN": login_token.token})
     check(guest == 401, f"Expected the guest to be rejected: HTTP {guest}.")
 
-    before_auth = cookies[SESSION]
+    sessions = database.parents[2] / "framework/sessions"
+
+    def session_ids():
+        return {file.name for file in sessions.iterdir() if file.is_file() and len(file.name) == 40 and file.name.isalnum()}
+
+    pre_login_ids = session_ids()
+    check(len(pre_login_ids) == 1, "The fixture did not persist exactly one anonymous session.")
     status, headers, _ = request("POST", LOGIN, urlencode({
         "_token": login_token.token, "email": fixture["email"], "password": fixture["password"],
     }), {"Content-Type": "application/x-www-form-urlencoded"})
     check(status == 302 and headers.get("Location", "").rstrip("/") == f"https://{HOST}:{port}",
           f"Real Platform sign-in did not redirect as expected: HTTP {status}.")
-    check(cookies.get(SESSION) != before_auth, "Platform sign-in did not rotate the session.")
+    post_login_ids = session_ids()
+    check(len(post_login_ids) == 1 and pre_login_ids.isdisjoint(post_login_ids),
+          "Platform sign-in did not replace the persisted anonymous session.")
     check("XSRF-TOKEN" in cookies, "No post-login CSRF cookie was issued.")
     missing, _, _ = request("POST", RECOVERY, payload, content_type)
     check(missing == 419, f"Expected missing CSRF to be rejected: HTTP {missing}.")
