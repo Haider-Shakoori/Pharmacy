@@ -7,6 +7,7 @@ use App\Services\Licensing\DesktopDenialAuthorityRehearsal;
 use App\Services\Licensing\DesktopRecoveryAuthorityRehearsal;
 use App\Services\Licensing\DesktopRefreshDenialContract;
 use App\Services\Licensing\DesktopRefreshRecoveryContract;
+use App\Services\Licensing\ExpiredLanReadGrantAuthorityRehearsal;
 use App\Services\Licensing\OfflineLeaseSigner;
 use App\Services\Licensing\SignedTokenVerifier;
 use DateTimeImmutable;
@@ -287,6 +288,112 @@ final class DesktopDenialAuthorityRehearsalTest extends TestCase
             self::assertSame(1, $this->central->table(DesktopRecoveryAuthorityRehearsal::TABLE)->count());
             self::assertSame(2, (int) $this->central->table(DesktopRecoveryAuthorityRehearsal::TABLE)->value('authority_revision'));
         }
+    }
+
+    public function test_archive_grant_is_scoped_and_uses_only_the_independent_key(): void
+    {
+        $lease = $this->expiredArchiveLease();
+        $until = $this->now->getTimestamp() + 900;
+        $expectedScope = [
+            'tenant_id' => self::TENANT, 'subscription_id' => self::SUBSCRIPTION, 'license_id' => self::LICENSE,
+            'activation_id' => self::ACTIVATION, 'license_version' => 2, 'device_id' => self::DEVICE,
+            'server_id' => 'server-1', 'terminal_id' => 'terminal-1', 'user_id' => 'cashier-1', 'role' => 'cashier',
+            'permission' => 'reports.view',
+        ];
+        $gate = new Gate(new Container, fn () => null);
+        $digest = hash('sha256', json_encode(['lan_expired_read', hash('sha256', $lease), $expectedScope, $until], JSON_THROW_ON_ERROR));
+        $gate->define(ExpiredLanReadGrantAuthorityRehearsal::ABILITY,
+            fn (PlatformAdmin $operator, array $scope, string $review, int $deadline): bool => $operator->getAuthIdentifier() === self::ADMIN
+                && $scope === $expectedScope && $review === $digest && $deadline === $until);
+        $seed = random_bytes(SODIUM_CRYPTO_SIGN_SEEDBYTES);
+        $token = $this->archiveIssuer($gate)->issue($lease, 'server-1', 'terminal-1', 'cashier-1', 'cashier', $until, $seed);
+        [$prefix, $payload, $signature] = explode('.', $token);
+        $decode = static fn (string $value): string => base64_decode(strtr($value, '-_', '+/'), true);
+        self::assertSame('v1', $prefix);
+        $body = $decode($payload);
+        $sig = $decode($signature);
+        $key = sodium_crypto_sign_publickey(sodium_crypto_sign_seed_keypair($seed));
+        self::assertTrue(sodium_crypto_sign_verify_detached($sig, $body, $key));
+        self::assertFalse(sodium_crypto_sign_verify_detached($sig, $body, base64_decode(config('pharmacy.license.signing_public_key'), true)));
+        self::assertSame(['v' => 1, 'purpose' => 'lan_expired_read', ...$expectedScope, 'issued_at' => $this->now->getTimestamp(), 'expires_at' => $until],
+            json_decode($body, true, 4, JSON_THROW_ON_ERROR));
+        self::assertSame(0, $this->central->table(DesktopDenialAuthorityRehearsal::TABLE)->count());
+        self::assertSame(0, $this->central->table(DesktopRecoveryAuthorityRehearsal::TABLE)->count());
+
+        $this->expectException(AuthorizationException::class);
+        $this->archiveIssuer($gate)->issue($lease, 'server-1', 'other-terminal', 'cashier-1', 'cashier', $until, $seed);
+    }
+
+    public function test_archive_requires_an_active_admin_explicit_approval_and_an_expired_not_denied_license(): void
+    {
+        $lease = $this->expiredArchiveLease();
+        $now = $this->now->getTimestamp();
+        $seed = random_bytes(SODIUM_CRYPTO_SIGN_SEEDBYTES);
+        $gate = new Gate(new Container, fn () => null);
+        $issue = fn (string $lease, int $until): string => $this->archiveIssuer($gate)->issue($lease, 's', 't', 'u', 'r', $until, $seed);
+        $reject = static function (callable $attempt): void {
+            try {
+                $attempt();
+                self::fail('The unapproved or ineligible archive request was signed.');
+            } catch (AuthorizationException) {
+                self::assertTrue(true);
+            }
+        };
+        $reject(fn () => $issue($lease, $now + 60)); // No registered review policy.
+        $gate->define(ExpiredLanReadGrantAuthorityRehearsal::ABILITY, fn () => true);
+        $reject(fn () => $issue($lease, $now));
+        $reject(fn () => $issue($lease, $now + 86401));
+        $reject(fn () => $issue($this->lease(['license_version' => 1, 'expires_at' => $now - 30]), $now + 60));
+        $reject(fn () => $issue($this->lease(), $now + 60)); // Lease is still valid.
+        $this->central->table('platform_admins')->update(['is_active' => false]);
+        $reject(fn () => $issue($lease, $now + 60));
+        $this->central->table('platform_admins')->update(['is_active' => true]);
+
+        foreach (['active', 'suspended', 'cancelled'] as $status) {
+            $this->central->table('subscriptions')->update(['status' => $status]);
+            $reject(fn () => $issue($lease, $now + 60));
+        }
+        $this->central->table('subscriptions')->update(['status' => 'expired']);
+        $this->central->table('license_activations')->update(['revoked_at' => now()]);
+        $reject(fn () => $issue($lease, $now + 60));
+        self::assertNotNull($this->authority->record($lease, self::DEVICE, $this->now));
+        $this->central->table('license_activations')->update(['revoked_at' => null]);
+        $reject(fn () => $issue($lease, $now + 60));
+    }
+
+    public function test_archive_issuer_rejects_reuse_of_the_online_signing_key(): void
+    {
+        $seed = random_bytes(SODIUM_CRYPTO_SIGN_SEEDBYTES);
+        $keys = sodium_crypto_sign_seed_keypair($seed);
+        config([
+            'pharmacy.license.signing_private_key' => base64_encode(sodium_crypto_sign_secretkey($keys)),
+            'pharmacy.license.signing_public_key' => base64_encode(sodium_crypto_sign_publickey($keys)),
+        ]);
+        $lease = $this->expiredArchiveLease();
+        $gate = new Gate(new Container, fn () => null);
+        $gate->define(ExpiredLanReadGrantAuthorityRehearsal::ABILITY, fn () => true);
+        $this->expectExceptionMessage('Archive signing requires a separate key');
+        $this->archiveIssuer($gate)->issue($lease, 's', 't', 'u', 'r', $this->now->getTimestamp() + 60, $seed);
+    }
+
+    private function expiredArchiveLease(): string
+    {
+        $this->central->table('subscriptions')->update(['status' => 'expired', 'ends_at' => now()->subMinute()->format('Y-m-d H:i:s')]);
+
+        return $this->lease(['expires_at' => $this->now->getTimestamp() - 60]);
+    }
+
+    private function archiveIssuer(Gate $gate): ExpiredLanReadGrantAuthorityRehearsal
+    {
+        $actor = new PlatformAdmin;
+        $actor->forceFill(['id' => self::ADMIN]);
+        $guard = $this->createMock(SessionGuard::class);
+        $guard->method('user')->willReturn($actor);
+        $guard->method('viaRemember')->willReturn(false);
+        $auth = $this->createMock(AuthFactory::class);
+        $auth->method('guard')->with('platform')->willReturn($guard);
+
+        return new ExpiredLanReadGrantAuthorityRehearsal($this->database, $auth, $gate, new SignedTokenVerifier);
     }
 
     private function recoveryCandidate(): array
