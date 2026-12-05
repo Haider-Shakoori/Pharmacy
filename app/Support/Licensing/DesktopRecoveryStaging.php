@@ -2,6 +2,7 @@
 
 namespace App\Support\Licensing;
 
+use App\Http\Controllers\Platform\DesktopDenialStagingController;
 use App\Http\Controllers\Platform\DesktopRecoveryStagingController;
 use App\Http\Middleware\RequireRecoveryStagingCsrf;
 use App\Models\PlatformAdmin;
@@ -16,6 +17,10 @@ final class DesktopRecoveryStaging
 
     public const ROUTE = 'staging.desktop-recovery';
 
+    public const DENIAL_PATH = '/__staging/desktop-refresh-denial';
+
+    public const DENIAL_ROUTE = 'staging.desktop-refresh-denial';
+
     public static function register(): void
     {
         if (! self::enabled()) {
@@ -26,6 +31,25 @@ final class DesktopRecoveryStaging
             ->post(self::PATH, DesktopRecoveryStagingController::class)
             ->middleware(RequireRecoveryStagingCsrf::class)
             ->name(self::ROUTE);
+    }
+
+    public static function registerDenial(): void
+    {
+        if (self::denialEnabled()) {
+            Route::domain(self::HOST)
+                ->post(self::DENIAL_PATH, DesktopDenialStagingController::class)
+                ->middleware('api.payload')
+                ->name(self::DENIAL_ROUTE);
+        }
+    }
+
+    public static function denialEnabled(): bool
+    {
+        $fingerprint = config('desktop_recovery_staging.denial_lease_sha256');
+
+        return self::enabled()
+            && config('desktop_recovery_staging.denial_enabled') === true
+            && is_string($fingerprint) && preg_match('/\A[a-f0-9]{64}\z/', $fingerprint) === 1;
     }
 
     public static function enabled(): bool

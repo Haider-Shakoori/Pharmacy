@@ -24,7 +24,7 @@ final readonly class DesktopDenialAuthorityRehearsal
         private DesktopRefreshDenialContract $contract,
     ) {}
 
-    public function record(string $originalLease, string $deviceId, DateTimeImmutable $serverNow): ?array
+    public function record(string $originalLease, string $deviceId, DateTimeImmutable $serverNow, bool $stableEnvelope = false): ?array
     {
         $lease = $this->tokens->verify($originalLease, purpose: 'offline_lease', allowExpired: true);
         $scope = [];
@@ -47,7 +47,7 @@ final readonly class DesktopDenialAuthorityRehearsal
             throw new LogicException('Denial rehearsal requires a fresh central transaction.');
         }
 
-        return $db->transaction(function () use ($db, $scope, $version, $originalLease, $deviceId, $serverNow): ?array {
+        return $db->transaction(function () use ($db, $scope, $version, $originalLease, $deviceId, $serverNow, $stableEnvelope): ?array {
             [$license, $activation] = $this->lockScope($db, $scope, $version, $deviceId);
             $reason = match (true) {
                 $license->status === LicenseStatus::Revoked->value || $license->revoked_at !== null => 'license_revoked',
@@ -72,7 +72,12 @@ final readonly class DesktopDenialAuthorityRehearsal
                     throw new LogicException('Denial evidence does not match the locked lease.');
                 }
 
-                return $this->contract->payload($originalLease, $deviceId, $reason, $this->revision($retry->authority_revision), $serverNow);
+                $issuedAt = $stableEnvelope ? $serverNow->setTimestamp($this->revision($retry->recorded_at_epoch)) : $serverNow;
+                if ($issuedAt > $serverNow) {
+                    throw new LogicException('Denial authority observation is ahead of the server clock.');
+                }
+
+                return $this->contract->payload($originalLease, $deviceId, $reason, $this->revision($retry->authority_revision), $issuedAt);
             }
 
             $last = (clone $events)->orderByDesc('authority_revision')->lockForUpdate()->first(['authority_revision']);

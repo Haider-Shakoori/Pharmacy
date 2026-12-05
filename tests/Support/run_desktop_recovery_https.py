@@ -3,6 +3,7 @@
 import base64
 from contextlib import closing
 from html.parser import HTMLParser
+import hashlib
 import http.client
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,6 +24,7 @@ from urllib.parse import urlencode, unquote
 HOST = "desktop-licensing-staging.darmaltoon.test"
 LOGIN = "/login"
 RECOVERY = "/__staging/desktop-recovery"
+DENIAL = "/api/__staging/desktop-refresh-denial"
 SESSION = "darmaltoon_recovery_rehearsal"
 
 
@@ -52,7 +54,7 @@ def start_server(certificate, key, backend):
             pass
 
         def forward(self):
-            if self.path not in (LOGIN, RECOVERY) or self.headers.get("Host") != f"{HOST}:{self.server.server_port}":
+            if self.path not in (LOGIN, RECOVERY, DENIAL) or self.headers.get("Host") != f"{HOST}:{self.server.server_port}":
                 self.send_error(404)
                 return
             length = int(self.headers.get("Content-Length", 0))
@@ -61,7 +63,7 @@ def start_server(certificate, key, backend):
                 return
             outgoing = {
                 name: self.headers[name]
-                for name in ("Host", "Accept", "Cookie", "Content-Type", "X-CSRF-TOKEN", "X-XSRF-TOKEN")
+                for name in ("Host", "Accept", "Cookie", "Content-Type", "X-CSRF-TOKEN", "X-XSRF-TOKEN", "Authorization")
                 if name in self.headers
             }
             with closing(http.client.HTTPConnection("127.0.0.1", backend, timeout=8)) as connection:
@@ -115,6 +117,34 @@ def exercise(port, ca, fixture, database):
     command = fixture["command"]
     payload = json.dumps({**command, "password": fixture["password"]})
     content_type = {"Content-Type": "application/json"}
+    denial_body = json.dumps({"device_id": command["device"]})
+    denial_headers = {**content_type, "Authorization": "Bearer " + command["old_lease"]}
+    unscoped, _, _ = request("POST", DENIAL, denial_body, content_type)
+    check(unscoped == 401, f"Expected an unscoped denial refusal: HTTP {unscoped}.")
+    healthy, _, _ = request("POST", DENIAL, denial_body, denial_headers)
+    check(healthy == 409, f"Healthy candidate did not refuse signed denial: HTTP {healthy}.")
+
+    # Flip only the artificial fixture activation, then restore it before
+    # testing recovery. This section runs inside the checked disposable DB.
+    def set_revoked(value):
+        with closing(sqlite3.connect(database)) as db, db:
+            changed = db.execute("UPDATE license_activations SET revoked_at = ? WHERE id = ?",
+                                 (value, fixture["activation_id"])).rowcount
+            check(changed == 1, "The disposable Windows activation was unavailable.")
+
+    set_revoked(time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(fixture["first_verified_at"])))
+    try:
+        code, headers, body = request("POST", DENIAL, denial_body, denial_headers)
+        check(code == 403 and "no-store" in headers.get("Cache-Control", ""),
+              f"The revoked fixture did not return a private signed denial: HTTP {code}.")
+        denied = json.loads(body)
+        check(denied == {"signed_denial": command["denial"]}, "The denial response did not preserve exact signed evidence.")
+        code, _, repeated = request("POST", DENIAL, denial_body, denial_headers)
+        check(code == 403 and repeated == body, "Signed denial retry did not preserve exact response bytes.")
+    finally:
+        set_revoked(None)
+    print("Loopback HTTPS signed denial of revoked Windows fixture and exact retry passed.")
+
     status, _, login_page = request("GET", LOGIN, headers={"Accept": "text/html"})
     check(status == 200 and SESSION in cookies, f"Platform sign-in did not open: HTTP {status}.")
     login_token = LoginToken()
@@ -167,7 +197,7 @@ def exercise(port, ca, fixture, database):
         "verified_at": event[0][3],
         "device": command["device"],
         "old_lease": command["old_lease"],
-        "denial": command["denial"],
+        "denial": denied["signed_denial"],
         "replacement": command["replacement"],
         "proof": reply["recovery_proof"],
     }
@@ -205,6 +235,8 @@ def main():
         check(fixture["host"] == HOST, "The fixture host is not the isolated HTTPS host.")
         env.update({
             "DESKTOP_RECOVERY_STAGING_ENABLED": "true", "APP_URL": f"https://{HOST}",
+            "DESKTOP_DENIAL_STAGING_ENABLED": "true",
+            "DESKTOP_DENIAL_STAGING_LEASE_SHA256": hashlib.sha256(fixture["command"]["old_lease"].encode("ascii")).hexdigest(),
             "DESKTOP_RECOVERY_STAGING_ADMIN_ID": fixture["admin_id"],
             "DESKTOP_RECOVERY_STAGING_TENANT_ID": fixture["tenant_id"],
             "DESKTOP_RECOVERY_STAGING_ACTIVATION_ID": fixture["activation_id"],

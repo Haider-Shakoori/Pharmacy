@@ -178,6 +178,29 @@ final class DesktopRecoveryHttpRehearsalTest extends TestCase
         $this->assertNoProofs();
     }
 
+    public function test_the_signed_denial_route_requires_its_own_switch_and_the_exact_isolated_environment(): void
+    {
+        self::assertNull(Route::getRoutes()->getByName(DesktopRecoveryStaging::DENIAL_ROUTE));
+        self::assertFalse(DesktopRecoveryStaging::denialEnabled());
+        $lease = $this->command['old_lease'];
+        config([
+            'desktop_recovery_staging.denial_enabled' => true,
+            'desktop_recovery_staging.denial_lease_sha256' => hash('sha256', $lease),
+        ]);
+        Route::prefix('api')->group(DesktopRecoveryStaging::registerDenial(...));
+        $path = 'https://'.DesktopRecoveryStaging::HOST.'/api'.DesktopRecoveryStaging::DENIAL_PATH;
+
+        $this->postJson($path, ['device_id' => $this->command['device']])->assertUnauthorized();
+        $this->postJson($path, ['device_id' => 'other-device'], ['Authorization' => 'Bearer '.$lease])->assertUnauthorized();
+        $this->postJson($path, ['device_id' => $this->command['device']], ['Authorization' => 'Bearer '.$lease])->assertConflict();
+
+        $this->app->instance('env', 'production');
+        $this->postJson($path, ['device_id' => $this->command['device']], ['Authorization' => 'Bearer '.$lease])->assertNotFound();
+        $this->app->instance('env', 'staging');
+        config(['desktop_recovery_staging.denial_enabled' => false]);
+        $this->postJson($path, ['device_id' => $this->command['device']], ['Authorization' => 'Bearer '.$lease])->assertNotFound();
+    }
+
     private function submit(array $overrides = [], ?string $actor = self::ADMIN, bool $csrf = true, ?string $url = null): TestResponse
     {
         $guard = Auth::guard('platform');

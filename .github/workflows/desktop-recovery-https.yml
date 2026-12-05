@@ -10,6 +10,10 @@ on:
       - 'tests/Support/run_desktop_recovery_https.py'
       - 'tools/desktop-recovery-https/**'
       - 'app/Http/Controllers/Platform/DesktopRecoveryStagingController.php'
+      - 'app/Http/Controllers/Platform/DesktopDenialStagingController.php'
+      - 'app/Services/Licensing/DesktopDenialAuthorityRehearsal.php'
+      - 'config/desktop_recovery_staging.php'
+      - 'routes/api.php'
       - 'app/Support/Licensing/DesktopRecoveryStaging.php'
       - 'app/Services/Licensing/DesktopRecoveryAuthorityRehearsal.php'
       - 'app/Services/Licensing/ExpiredLanReadGrantAuthorityRehearsal.php'
@@ -38,7 +42,7 @@ jobs:
           node-version: '22'
       - run: composer install --no-interaction --prefer-dist --no-progress
       - run: npm install --no-audit --no-fund && npm run build
-      - name: Sign in and issue a synthetic recovery over loopback TLS
+      - name: Issue synthetic signed denial and recovery over loopback TLS
         run: python3 tests/Support/run_desktop_recovery_https.py
       - name: Issue a signed archive grant from the isolated Laravel test
         env:
