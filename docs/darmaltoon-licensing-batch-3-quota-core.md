@@ -1,0 +1,13 @@
+# Batch 3 hosted tenant quota primitives
+
+Baseline examined: Pharmacy main `30e005f9bcbe4a539851147a086f49b80c96d41e`, licensing draft #127 `fe0f9617f1676e6a315f0399f06012b6e08f0f98`, and admin draft #128 `3ac95db86c477a1d7a4fa92aade2d520200be47c`. Stancl reserves the dynamic `tenant` connection; users and branches use `is_active` and tenant-local tables. The migration lives in `database/migrations/tenant` and names that connection explicitly.
+
+This is inactive infrastructure only. No routes, models, imports, sync jobs, tenants, licenses, or applications have been wired. A future approved publisher must independently validate and audit the tenant-local active projection, serialize its own write on the same singleton row, and must never copy a staged customer snapshot into eligibility automatically. No publisher or activation UI exists here. Each tenant's migration seeds one row with a SQL NULL projection (legacy). A standalone customer does not have to create this database.
+
+## Future caller contract
+
+Open exactly one transaction on the initialized tenant's resolved connection, run the guard for each create or active-state change, apply the named row change on that same connection, and allow an exception to roll back the whole transaction. Use a stable ID even for new rows. Multiple entry points are safe only after every actor touching active occupancy uses this guard. No support for central, tenant switching midway, or nested transactions. Keep the transaction narrow; it holds a tenant-wide singleton through commit.
+
+Existing active edits and reductions of occupancy are not restricted. An activation of a previously inactive or absent row consumes one slot; all active users, including the owner, count. No role or status special exceptions are silently inferred. Zero branches denies increases but never removes or disables an existing active/default branch. A projected reduction below occupancy preserves records and allows releases; increases remain blocked until capacity opens. No policy-controlled device/LAN mutation is part of this core.
+
+The singleton's id-to-itself update acquires a write lock without changing state; then use locked/current reads, including the capacity threshold query, so MySQL READ COMMITTED/REPEATABLE READ don't use a stale ordinary read view. SQLite ignores FOR UPDATE; the write acquires its writer reservation. Verify both engines with real concurrent transactions before enforcement. Invalid persisted active state rejects additions, while releases still work; a missing singleton indicates a migration/setup fault. Preserve active projection state if rolling back code; do not drop the activated table without an approved backup and migration plan.

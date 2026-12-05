@@ -1,0 +1,46 @@
+name: Licensing MySQL Quota Fixture
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/licensing-mysql-quota-fixture.yml'
+      - 'app/Services/Subscriptions/Tenant*Quota*.php'
+      - 'tests/Feature/TenantQuotaMysqlConcurrencyTest.php'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mysql-quota:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: disposable-local-mysql-root
+          MYSQL_DATABASE: darmaltoon_quota_test
+          MYSQL_USER: darmaltoon_quota_runner
+          MYSQL_PASSWORD: disposable-quota-fixture-only
+        ports:
+          - 33306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo_mysql, pcntl
+          coverage: none
+      - name: Install PHP dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Verify the last user slot under concurrent MySQL sessions
+        env:
+          DARMALTOON_MYSQL_QUOTA_TEST: '1'
+        run: vendor/bin/phpunit --no-configuration --no-progress --do-not-cache-result --bootstrap vendor/autoload.php tests/Feature/TenantQuotaMysqlConcurrencyTest.php

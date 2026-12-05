@@ -1,0 +1,13 @@
+# Hosted rollout protocol planner
+
+This is executable decision logic over trusted observations. It performs no writes and is not connected to production. The actual central pending request remains immutable; neither a staged override nor a shadow receipt becomes a grant.
+
+The planner selects a sequence for a single rollout: stage the precise tenant shadow; acquire and fence the central and tenant routes; promote locally under the tenant fence; confirm centrally against the same committed tenant effective receipt; release the tenant fence, then the central fence. Both stores must move from the exact prior active revision/digest to the exact approved revision/digest. Read existing physical state on retry rather than repeating a remembered command. Return quarantine for missing/disagreeing/out-of-order evidence or loss of exact approval after partial progress. Quarantine preserves fences and does not roll back or issue a grant.
+
+Before any future wiring:
+
+- Enforce fences in all relevant mutation and issuance paths, first; an unenforced marker is not a barrier. Existing offline grants cannot be changed instantly by a server fence; retain prior contracted rights unless separately approved. Never infer prior legacy eligibility from a missing row.
+- Use durable monotonically increasing per-subject store epochs, one rollout owner, and an idempotency key (publication digest and step). Acquire same-database CAS guards on the exact local expected snapshot, reread trusted remote state before progress, and verify outstanding remote fence guarantees in a coordinator. An outside reviewer must verify the central/tenant transaction boundaries and effective local publication writes; this pure planner provides neither a distributed lock nor an atomic cross-DB commit.
+- Approval must bind the exact plan digest and verified actor and be checked at execution time; authorization is not established by constructor input. Require checked control-plane state and freshness; absent or unverifiable evidence is quarantine. Quarantine must block affected new-policy work even if stores disagree; do not silently interpret failed checks as legacy or automatic rollback.
+- When both cursors are effective, compare exact confirmation IDs and policy/quota digests before unlocking. A retry using stale epochs or a different published plan must be rejected by persisted adapters, not by UI state. Changes after confirmation are new migrations, not automatic return to the predecessor.
+- Run independent, fault-injected tests on staging covering process crashes before/after each commit, network loss, two writers, clock skew, receipt delay and manual repair. Add MySQL checks before enabling anything; current fixtures test planner ordering only.
