@@ -226,6 +226,21 @@ final class DesktopDenialAuthorityRehearsalTest extends TestCase
         }
     }
 
+    public function test_recovery_cannot_reinstate_a_lease_past_a_shortened_subscription(): void
+    {
+        [$old, $proof, $new, $review] = $this->recoveryCandidate();
+        $gate = new Gate(new Container, fn () => null);
+        $gate->define(DesktopRecoveryAuthorityRehearsal::ABILITY, fn () => true);
+        $this->central->table('subscriptions')->update(['ends_at' => now()->addSeconds(15)->format('Y-m-d H:i:s')]);
+
+        try {
+            $this->recoveryIssuer($gate)->record($old, $proof, $new, self::DEVICE, $review);
+            self::fail('Recovery must not extend a contracted expiration.');
+        } catch (LogicException) {
+            self::assertSame(0, $this->central->table(DesktopRecoveryAuthorityRehearsal::TABLE)->count());
+        }
+    }
+
     private function recoveryCandidate(): array
     {
         $old = $this->lease();

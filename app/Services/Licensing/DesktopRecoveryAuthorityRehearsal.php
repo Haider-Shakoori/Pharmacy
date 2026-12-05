@@ -81,11 +81,12 @@ final readonly class DesktopRecoveryAuthorityRehearsal
             $activation = $license === null ? null : $db->table('license_activations')->where('id', $scope['activation_id'])
                 ->where('license_id', $license->id)->lockForUpdate()->first(['id', 'device_id', 'platform', 'revoked_at']);
             $clock = now()->toImmutable();
+            $endsAt = $subscription?->ends_at === null ? null : new DateTimeImmutable($subscription->ends_at, $clock->getTimezone());
             if ($tenant === null || $tenant->id !== $scope['tenant_id'] || $tenant->status !== 'active'
                 || $business === null || $business->tenant_id !== $scope['tenant_id']
                 || $subscription === null || $subscription->id !== $scope['subscription_id'] || $subscription->status !== 'active'
                 || ($subscription->starts_at !== null && new DateTimeImmutable($subscription->starts_at, $clock->getTimezone()) > $clock)
-                || ($subscription->ends_at !== null && new DateTimeImmutable($subscription->ends_at, $clock->getTimezone()) <= $clock)
+                || ($endsAt !== null && ($endsAt <= $clock || ! is_int($next['expires_at'] ?? null) || $next['expires_at'] > $endsAt->getTimestamp()))
                 || $license === null || $license->id !== $scope['license_id'] || $license->status !== 'active' || $license->revoked_at !== null
                 || ! is_int($next['license_version'] ?? null) || (string) $license->version !== (string) $next['license_version']
                 || $activation === null || $activation->id !== $scope['activation_id'] || $activation->device_id !== $device
@@ -98,6 +99,7 @@ final readonly class DesktopRecoveryAuthorityRehearsal
             if ($latest === null || $latest->device_id !== $device || $latest->lease_sha256 !== hash('sha256', $oldLease)
                 || $latest->reason !== ($priorDenial['reason'] ?? null) || ! is_int($priorDenial['authority_revision'] ?? null)
                 || (string) $latest->authority_revision !== (string) $priorDenial['authority_revision']
+                || ! is_int($priorDenial['issued_at'] ?? null) || $priorDenial['issued_at'] < (int) $latest->recorded_at_epoch
                 || (string) $latest->license_version !== (string) ($priorDenial['license_version'] ?? null)) {
                 throw new LogicException('Recovery no longer matches the latest recorded denial.');
             }
