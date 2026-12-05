@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/licensing-mysql-quota-fixture.yml'
       - 'app/Services/Subscriptions/Tenant*Quota*.php'
+      - 'app/Services/Subscriptions/HostedTenant*Hold*.php'
+      - 'database/migrations/tenant/*rehearsal_holds.php'
       - 'tests/Feature/TenantQuotaMysqlConcurrencyTest.php'
   workflow_dispatch:
 
@@ -40,7 +42,7 @@ jobs:
           coverage: none
       - name: Install PHP dependencies
         run: composer install --no-interaction --prefer-dist --no-progress
-      - name: Verify the last user slot under concurrent MySQL sessions
+      - name: Verify quota and write holds under concurrent MySQL sessions
         env:
           DARMALTOON_MYSQL_QUOTA_TEST: '1'
         run: vendor/bin/phpunit --no-configuration --no-progress --do-not-cache-result --bootstrap vendor/autoload.php tests/Feature/TenantQuotaMysqlConcurrencyTest.php
