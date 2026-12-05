@@ -66,7 +66,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Haider-Shakoori/PharmaDesktop
-          ref: 1933b7d84e7abf2ebfaf1f123a158524036d2b44
+          ref: e7cf100e8d2d1b89b6ea089433760dc4c2a15887
           path: desktop
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
@@ -139,3 +139,9 @@ jobs:
             & $exe $case
             if ($LASTEXITCODE -ne 0) { throw "LAN startup failed: $case" }
           }
+
+      - name: Run the real inventory adjustment rollback test on Windows
+        shell: pwsh
+        run: |
+          dotnet test desktop/tests/BusinessOS.Pharmacy.IntegrationTests/BusinessOS.Pharmacy.IntegrationTests.csproj -c Release --filter "FullyQualifiedName~Adjustment_blocked_at_commit_rolls_back_records_stock_outbox_and_sequence" --logger "console;verbosity=normal"
+          if ($LASTEXITCODE -ne 0) { throw 'Inventory adjustment commit guard test failed.' }
