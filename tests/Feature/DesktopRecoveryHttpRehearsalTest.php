@@ -184,12 +184,8 @@ final class DesktopRecoveryHttpRehearsalTest extends TestCase
         $this->assertNoProofs();
     }
 
-    private function submit(
-        array $overrides = [],
-        ?string $actor = self::ADMIN,
-        bool $csrf = true,
-        ?string $url = null,
-    ): TestResponse {
+    private function submit(array $overrides = [], ?string $actor = self::ADMIN, bool $csrf = true, ?string $url = null): TestResponse
+    {
         $guard = Auth::guard('platform');
         $sessionKey = $guard->getName();
         $guard->forgetUser();
@@ -207,4 +203,3 @@ final class DesktopRecoveryHttpRehearsalTest extends TestCase
         self::assertSame(0, DB::connection('central')->table(DesktopRecoveryAuthorityRehearsal::TABLE)->count());
     }
 }
-
