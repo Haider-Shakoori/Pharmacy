@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Http\Controllers\Api\BranchScopeController;
 use App\Http\Controllers\Pharmacy\AccountingAdjustmentController;
 use App\Http\Controllers\Pharmacy\AccountingController;
 use App\Http\Controllers\Pharmacy\AccountStatementController;
@@ -63,6 +64,7 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
         Route::post('/logout', [PharmacyLoginController::class, 'destroy'])->name('logout');
 
         Route::middleware('subscription.operational')->group(function (): void {
+            Route::get('/access/branch-scope', [BranchScopeController::class, 'web'])->name('access.branch-scope');
             Route::get('/', PharmacyDashboardController::class)
                 ->middleware('permission:dashboard.view')
                 ->name('dashboard');

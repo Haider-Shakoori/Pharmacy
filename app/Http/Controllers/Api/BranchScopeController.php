@@ -1,0 +1,44 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Services\Branches\BranchScopeService;
+use App\Services\Desktop\DesktopAccessService;
+use App\Services\Mobile\MobileAccessService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+
+final class BranchScopeController extends Controller
+{
+    public function web(Request $request, BranchScopeService $scope): JsonResponse
+    {
+        abort_unless($request->user()?->is_active, 403);
+
+        return $this->preview($scope->forUser((int) $request->user()->getAuthIdentifier()));
+    }
+
+    public function mobile(Request $request, MobileAccessService $access, BranchScopeService $scope): JsonResponse
+    {
+        return $this->preview($scope->forSession($access->authenticate($request)));
+    }
+
+    public function desktop(Request $request, DesktopAccessService $access, BranchScopeService $scope): JsonResponse
+    {
+        $session = $access->authenticate($request);
+        if (! (bool) ($session->tenant->business?->desktop_cloud_sync_enabled ?? true)) {
+            return response()->json([
+                'message' => 'Live server synchronization is disabled by the platform.',
+                'code' => 'desktop_sync_disabled',
+            ], 409);
+        }
+
+        return $this->preview($scope->forSession($session));
+    }
+
+    private function preview(array $scope): JsonResponse
+    {
+        return response()->json(['data' => $scope, 'server_time' => now()->toIso8601String()])
+            ->header('Cache-Control', 'no-store, private');
+    }
+}

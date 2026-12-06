@@ -49,6 +49,28 @@ class MultiBranchFoundationTest extends TestCase
         $this->onTenantDomain($tenant)->actingAs($owner)->post('/inventory/branches', ['code' => 'B3', 'name' => 'Third branch'])->assertForbidden();
     }
 
+    public function test_web_scope_uses_current_user_permissions_and_active_locations(): void
+    {
+        $tenant = $this->createTenant();
+        $main = app(InventoryProvisioner::class)->ensureDefaults($tenant);
+        app(TrialProvisioner::class)->provision($tenant);
+        $owner = app(RbacProvisioner::class)->provisionOwner($tenant, 'Owner', 'owner@example.test', 'password123');
+        $path = '/access/branch-scope';
+        $first = $this->onTenantDomain($tenant)->actingAs($owner)->getJson($path.'?user_id=999')
+            ->assertOk()->assertJsonPath('data.tenant_id', $tenant->id)
+            ->assertJsonPath('data.user_id', (string) $owner->id)
+            ->assertJsonPath('data.location_ids', [$main->id])
+            ->assertJsonPath('data.offline_authorized', false);
+        $tenant->run(function () use ($owner): void {
+            User::query()->findOrFail($owner->id)->roles()->detach();
+        });
+        $after = $this->onTenantDomain($tenant)->actingAs($owner)->getJson($path)->assertOk()
+            ->assertJsonPath('data.permissions', []);
+        $this->assertNotSame($first->json('data.revision'), $after->json('data.revision'));
+        $tenant->run(fn () => StockLocation::query()->whereKey($main->id)->update(['is_active' => false]));
+        $this->onTenantDomain($tenant)->actingAs($owner)->getJson($path)->assertOk()->assertJsonPath('data.location_ids', []);
+    }
+
     public function test_draft_assignments_and_policy_are_tenant_local_and_deny_unassigned_locations(): void
     {
         $tenant = $this->createTenant();
@@ -92,7 +114,7 @@ class MultiBranchFoundationTest extends TestCase
             $this->assertSame(0, $policy->locations($cashier)->count());
             $assign->saveDraft($owner, $cashier, 'all', []);
             $this->assertSame([$main->id], $policy->locations($cashier->fresh())->pluck('id')->all());
-            $this->assertSame(0,$cashier->branches()->count());
+            $this->assertSame(0, $cashier->branches()->count());
         });
     }
 }

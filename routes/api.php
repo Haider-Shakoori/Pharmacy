@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\BranchScopeController;
 use App\Http\Controllers\Api\DarmaltoonLaunchOfferController;
 use App\Http\Controllers\Api\DesktopAccessManagementController;
 use App\Http\Controllers\Api\DesktopLicenseRefreshController;
@@ -49,6 +50,7 @@ Route::prefix('/v1/desktop')
     ->group(function (): void {
         Route::get('/update/manifest', DesktopUpdateManifestController::class);
         Route::get('/sync/status', DesktopSyncStatusController::class);
+        Route::get('/access/branch-scope', [BranchScopeController::class, 'desktop']);
         Route::post('/sync/push', DesktopSyncPushController::class);
         Route::get('/sync/pull/{stream}', DesktopSyncPullController::class);
         Route::get('/access', [DesktopAccessManagementController::class, 'index']);
@@ -62,6 +64,7 @@ Route::prefix('/v1/mobile')
     ->middleware(['api.payload', 'throttle:mobile-api'])
     ->group(function (): void {
         Route::post('/session/refresh', MobileSessionRefreshController::class);
+        Route::get('/access/branch-scope', [BranchScopeController::class, 'mobile']);
         Route::post('/medicines/duplicate-check', MobileMedicineDuplicateCheckController::class);
         Route::post('/medicines', MobileMedicineCreateController::class);
         Route::post('/sync/push', MobileSyncPushController::class);

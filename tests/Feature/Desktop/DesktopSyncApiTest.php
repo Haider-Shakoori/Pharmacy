@@ -11,6 +11,7 @@ use App\Models\Sale;
 use App\Models\StockLocation;
 use App\Models\Subscription;
 use App\Models\Tenant;
+use App\Models\User;
 use App\Services\Access\RbacProvisioner;
 use App\Services\Inventory\StockMovementService;
 use App\Services\Licensing\LicenseKeyService;
@@ -106,6 +107,33 @@ class DesktopSyncApiTest extends TestCase
             ->assertOk();
 
         $this->accessToken = (string) $login->json('data.access_token');
+    }
+
+    public function test_desktop_branch_scope_uses_same_contract_and_respects_cloud_sync_setting(): void
+    {
+        $route = '/api/v1/desktop/access/branch-scope';
+        $this->getJson($route)->assertUnauthorized();
+        $before = $this->withToken($this->accessToken)->getJson($route)->assertOk()
+            ->assertJsonPath('data.tenant_id', $this->tenant->id)
+            ->assertJsonPath('data.user_id', (string) $this->userId)
+            ->assertJsonPath('data.mode', 'all')
+            ->assertJsonPath('data.enforcement', 'preview_only')
+            ->assertJsonPath('data.offline_authorized', false);
+        $ids = $this->tenant->run(function (): array {
+            $branch = Branch::query()->create(['code' => 'B2', 'name' => 'Other branch', 'is_active' => true]);
+            $location = $branch->locations()->create(['code' => 'MAIN', 'name' => 'Branch stock', 'kind' => 'store', 'is_active' => true]);
+            $user = User::query()->findOrFail($this->userId);
+            $user->forceFill(['branch_access_mode' => 'assigned'])->save();
+            $user->branches()->sync([$branch->id]);
+
+            return [$branch->id, $location->id];
+        });
+        $after = $this->withToken($this->accessToken)->getJson($route)->assertOk()
+            ->assertJsonPath('data.branch_ids', [$ids[0]])
+            ->assertJsonPath('data.location_ids', [$ids[1]]);
+        $this->assertNotSame($before->json('data.revision'), $after->json('data.revision'));
+        $this->tenant->business->forceFill(['desktop_cloud_sync_enabled' => false])->save();
+        $this->withToken($this->accessToken)->getJson($route)->assertStatus(409)->assertJsonPath('code', 'desktop_sync_disabled');
     }
 
     public function test_platform_can_disable_desktop_cloud_sync_without_disabling_local_session(): void

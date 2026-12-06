@@ -14,9 +14,11 @@ use App\Models\StockLocation;
 use App\Models\Supplier;
 use App\Models\User;
 use App\Services\Access\RbacProvisioner;
+use App\Services\Branches\BranchScopeService;
 use App\Services\Inventory\StockMovementService;
 use App\Services\Mobile\MobileGoodsReceiptService;
 use App\Services\Subscriptions\TrialProvisioner;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
@@ -129,6 +131,50 @@ class MobileSyncApiTest extends TestCase
         ])->assertOk();
 
         $this->accessToken = $registration->json('data.access_token');
+    }
+
+    public function test_branch_scope_is_current_authenticated_and_preview_only(): void
+    {
+        $route = '/api/v1/mobile/access/branch-scope';
+        $this->getJson($route)->assertUnauthorized();
+        $before = $this->withToken($this->accessToken)->getJson($route.'?user_id=999&tenant_id=foreign')
+            ->assertOk()->assertJsonPath('data.tenant_id', $this->tenant->id)
+            ->assertJsonPath('data.mode', 'all')
+            ->assertJsonPath('data.enforcement', 'preview_only')
+            ->assertJsonPath('data.offline_authorized', false);
+        $revision = $before->json('data.revision');
+        $this->withToken($this->accessToken)->getJson($route)->assertJsonPath('data.revision', $revision);
+        $ids = $this->tenant->run(function (): array {
+            $branch = Branch::query()->create(['code' => 'B2', 'name' => 'Other branch', 'is_active' => true]);
+            $location = $branch->locations()->create(['code' => 'MAIN', 'name' => 'Other stock', 'is_active' => true, 'kind' => 'store']);
+            $user = User::query()->where('email', 'mobile@sync.test')->sole();
+            $user->forceFill(['branch_access_mode' => 'assigned'])->save();
+            $user->branches()->sync([$branch->id]);
+
+            return [$branch->id, $location->id, (string) $user->id];
+        });
+        $after = $this->withToken($this->accessToken)->getJson($route)
+            ->assertOk()->assertJsonPath('data.user_id', $ids[2])
+            ->assertJsonPath('data.mode', 'assigned')
+            ->assertJsonPath('data.branch_ids', [$ids[0]])
+            ->assertJsonPath('data.location_ids', [$ids[1]]);
+        $this->assertNotSame($revision, $after->json('data.revision'));
+        $this->tenant->run(function () use ($ids): void {
+            $user = User::query()->findOrFail($ids[2]);
+            $service = app(BranchScopeService::class);
+            $scope = $service->forUser($user->id);
+            $service->assertCurrentLocation($user->id, $scope['revision'], $ids[1]);
+            $user->branches()->detach();
+            $this->assertSame([], $service->forUser($user->id)['location_ids']);
+            try {
+                $service->assertCurrentLocation($user->id, $scope['revision'], $ids[1]);
+                $this->fail('Stale scope accepted.');
+            } catch (AuthorizationException) {
+            }
+        });
+        $this->withToken($this->accessToken)->getJson($route)->assertOk()->assertJsonPath('data.location_ids', []);
+        LicenseActivation::query()->where('device_id', $this->deviceId)->update(['revoked_at' => now()]);
+        $this->withToken($this->accessToken)->getJson($route)->assertUnauthorized();
     }
 
     public function test_revoked_device_cannot_pull_or_refresh_with_existing_token(): void
