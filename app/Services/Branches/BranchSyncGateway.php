@@ -17,6 +17,7 @@ final class BranchSyncGateway
         private readonly BranchScopeService $scopes,
         private readonly MobileSyncPullService $pulls,
         private readonly MobileSyncPushService $pushes,
+        private readonly DesktopBranchInventoryAdjustment $desktopAdjustments,
     ) {}
 
     public function pull(MobileAccessContext $session, string $stream, ?string $cursor, int $limit, ?string $revision): array
@@ -43,13 +44,19 @@ final class BranchSyncGateway
         });
     }
 
-    public function push(SyncAccessContext $session, array $events, ?string $revision): array
+    public function push(SyncAccessContext $session, array $events, ?string $revision, bool $desktop = false): array
     {
-        return $this->withinTenant($session, function () use ($session, $events, $revision): array {
-            return DB::connection('tenant')->transaction(function () use ($session, $events, $revision): array {
+        return $this->withinTenant($session, function () use ($session, $events, $revision, $desktop): array {
+            return DB::connection('tenant')->transaction(function () use ($session, $events, $revision, $desktop): array {
                 $scope = $this->checkedScope($session, $revision);
                 if ($revision === null) {
-                    return $this->pushes->push($session, $events);
+                    if (! $desktop || ! collect($events)->contains(fn (array $event): bool => $this->isDesktopScopedAdjustment($event))) {
+                        return $this->pushes->push($session, $events);
+                    }
+
+                    return array_map(fn (array $event): array => $this->isDesktopScopedAdjustment($event)
+                        ? $this->defer($event['idempotency_key'], 'branch_protocol_required', 'Refresh branch scope; retain the original adjustment.')
+                        : $this->pushes->push($session, [$event])[0], $events);
                 }
 
                 $freshSession = new SyncAccessContext(
@@ -60,6 +67,12 @@ final class BranchSyncGateway
                 foreach ($events as $event) {
                     $key = $event['idempotency_key'];
                     $payload = $event['payload'];
+                    if ($desktop && $event['event_type'] === 'inventory.adjusted'
+                        && config('pharmacy.branch_management.desktop_adjustment_sync') === true) {
+                        $results[] = $this->desktopAdjustments->push($freshSession, $scope, $key, $payload);
+
+                        continue;
+                    }
                     // Do not infer branch ownership for legacy purchasing, adjustment,
                     // return, or global master-data mutations. Preserve them for review.
                     if ($event['event_type'] !== 'sale.completed') {
@@ -104,6 +117,14 @@ final class BranchSyncGateway
                 return $results;
             });
         });
+    }
+
+    private function isDesktopScopedAdjustment(array $event): bool
+    {
+        return $event['event_type'] === 'inventory.adjusted'
+            && (($event['payload']['protocol'] ?? null) === DesktopBranchInventoryAdjustment::PROTOCOL
+                || array_key_exists('server_product_batch_id', $event['payload'])
+                || array_key_exists('branch_id', $event['payload']));
     }
 
     private function checkedScope(SyncAccessContext $session, ?string $revision): array

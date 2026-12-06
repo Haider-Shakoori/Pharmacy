@@ -33,7 +33,7 @@ class DesktopSyncPushController extends Controller
 
         return response()->json([
             'data' => [
-                'results' => $sync->push($context, $validated['events'], $request->header('X-Darmaltoon-Branch-Scope')),
+                'results' => $sync->push($context, $validated['events'], $request->header('X-Darmaltoon-Branch-Scope'), desktop: true),
             ],
             'server_time' => now()->toIso8601String(),
         ]);

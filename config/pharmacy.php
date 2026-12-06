@@ -6,6 +6,7 @@ return [
         'desktop_offline_grants' => false,
         'desktop_read_models' => false,
         'desktop_transfer_commands' => false,
+        'desktop_adjustment_sync' => false,
     ],
 
     'marketing_leads' => [
