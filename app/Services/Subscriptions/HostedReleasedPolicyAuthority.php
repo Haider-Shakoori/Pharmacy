@@ -26,7 +26,7 @@ final readonly class HostedReleasedPolicyAuthority
     /**
      * @template T
      *
-     * @param  Closure(EntitlementPolicy, Connection): T  $operation
+     * @param  Closure(EntitlementPolicy, Connection, int): T  $operation
      * @return T
      */
     public function withReleased(string $tenantId, string $subscriptionId, Closure $operation): mixed
@@ -71,7 +71,12 @@ final readonly class HostedReleasedPolicyAuthority
             }
 
             $approval = $this->one($central->table(HostedRolloutApprovalLedger::TABLE)->where('publication_id', $publication->publicationId));
-            if ($approval->tenant_id !== $tenantId || $approval->subscription_id !== $subscriptionId
+            $releasedAt = $hold->released_at_epoch;
+            if ((! is_int($releasedAt) && ! is_string($releasedAt))
+                || preg_match('/\A[1-9][0-9]{0,11}\z/', (string) $releasedAt) !== 1
+                || (int) $releasedAt < (int) $approval->approved_at_epoch
+                || (int) $releasedAt >= (int) $approval->expires_at_epoch
+                || $approval->tenant_id !== $tenantId || $approval->subscription_id !== $subscriptionId
                 || (string) $approval->revision !== (string) $publication->revision
                 || $approval->review_digest !== $publication->digest || $approval->plan_digest !== $planDigest
                 || $approval->approval_reference_id !== $reservation->approval_reference_id
@@ -80,7 +85,7 @@ final readonly class HostedReleasedPolicyAuthority
                 throw $this->unavailable();
             }
 
-            return $tenant->transaction(function () use ($central, $tenant, $publication, $planDigest, $release, $approval, $operation): mixed {
+            return $tenant->transaction(function () use ($central, $tenant, $publication, $planDigest, $release, $approval, $operation, $releasedAt): mixed {
                 $mutex = $tenant->table(TenantQuotaGuard::TABLE)->where('id', 1);
                 (clone $mutex)->update(['id' => 1]);
                 $state = $this->one($mutex);
@@ -111,7 +116,7 @@ final readonly class HostedReleasedPolicyAuthority
                     throw $this->unavailable();
                 }
 
-                $result = $operation($publication->reviewedPolicy(), $central);
+                $result = $operation($publication->reviewedPolicy(), $central, (int) $releasedAt);
                 if ($central->transactionLevel() !== 1 || $tenant->transactionLevel() !== 1
                     || ! $this->context->has() || $this->context->id() !== $publication->tenantId) {
                     throw $this->unavailable();
