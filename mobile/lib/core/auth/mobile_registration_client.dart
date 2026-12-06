@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
+import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
 import 'package:businessos_pharmacy/core/device/device_identity.dart';
 import 'package:businessos_pharmacy/core/network/server_endpoint.dart';
 import 'package:http/http.dart' as http;
@@ -19,10 +20,12 @@ class MobileRegistrationException implements Exception {
 class MobileRegistrationClient {
   MobileRegistrationClient({
     http.Client? client,
+    this.releasedProtocol,
     this.timeout = const Duration(seconds: 10),
   }) : _client = client ?? http.Client();
 
   final http.Client _client;
+  final ReleasedMobileProtocol? releasedProtocol;
   final Duration timeout;
 
   /// Release the underlying HTTP connection pool after registration.
@@ -35,6 +38,16 @@ class MobileRegistrationClient {
     required String email,
     required String password,
   }) async {
+    final released = releasedProtocol ?? (ReleasedMobileProtocol.enabled ? ReleasedMobileProtocol() : null);
+    if (released != null && await released.requiredForInstallation()) {
+      try {
+        return await released.register(_client, device, licenseKey, email, password, timeout);
+      } on ReleasedMobileFailure catch (error) {
+        throw MobileRegistrationException(error.toString());
+      } on Object {
+        throw const MobileRegistrationException('Released mobile enrollment could not be verified.');
+      }
+    }
     final Uri uri = endpoint.uri.resolve('/api/v1/mobile/register');
 
     try {
@@ -115,6 +128,10 @@ class MobileRegistrationClient {
     required String email,
     required String password,
   }) async {
+    final released = releasedProtocol ?? (ReleasedMobileProtocol.enabled ? ReleasedMobileProtocol() : null);
+    if (released != null && await released.requiredForInstallation()) {
+      throw const MobileRegistrationException('Use the approved seven-day trial license key to enroll this device.');
+    }
     final Uri uri = endpoint.uri.resolve('/api/v1/mobile/trial/register');
 
     try {

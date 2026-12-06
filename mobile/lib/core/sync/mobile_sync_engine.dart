@@ -1,4 +1,5 @@
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
+import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_repository.dart';
 import 'package:businessos_pharmacy/core/network/connection_profile_repository.dart';
 import 'package:businessos_pharmacy/core/network/connection_route_resolver.dart';
@@ -30,9 +31,9 @@ class MobileSyncEngine {
       );
     }
 
-    final profile = await profileRepository.load();
-    final route = await routeResolver.resolve(profile);
-    final ServerEndpoint? endpoint = route.endpoint;
+    final ServerEndpoint? endpoint = current.releasedProtocol
+        ? ReleasedMobileProtocol.endpoint
+        : (await routeResolver.resolve(await profileRepository.load())).endpoint;
 
     if (endpoint == null) {
       throw const MobileSyncException(

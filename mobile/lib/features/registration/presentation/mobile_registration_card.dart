@@ -1,4 +1,5 @@
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
+import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_client.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
 import 'package:businessos_pharmacy/core/config/app_environment.dart';
@@ -57,7 +58,8 @@ class _MobileRegistrationCardState
             defaultCloudUri: AppEnvironment.current.apiBaseUri,
           );
       final ConnectionProfile profile = await profileRepository.load();
-      final List<ServerEndpoint> candidates = _candidates(profile);
+      final List<ServerEndpoint> candidates = await ReleasedMobileProtocol(store: store).requiredForInstallation()
+          ? <ServerEndpoint>[ReleasedMobileProtocol.endpoint] : _candidates(profile);
 
       if (candidates.isEmpty) {
         throw MobileRegistrationException(strings.noServerConfigured);
@@ -66,7 +68,7 @@ class _MobileRegistrationCardState
       final DeviceIdentity device = await ref
           .read(deviceIdentityServiceProvider)
           .load();
-      final MobileRegistrationClient client = MobileRegistrationClient();
+      final MobileRegistrationClient client = MobileRegistrationClient(releasedProtocol: ReleasedMobileProtocol(store: store));
 
       MobileRegistration? registration;
       MobileRegistrationException? lastError;
@@ -169,7 +171,7 @@ class _MobileRegistrationCardState
           .read(deviceIdentityServiceProvider)
           .load();
 
-      final MobileRegistrationClient client = MobileRegistrationClient();
+      final MobileRegistrationClient client = MobileRegistrationClient(releasedProtocol: ReleasedMobileProtocol(store: store));
       late final MobileRegistration registration;
       try {
         registration = await client.startTrial(
@@ -242,8 +244,8 @@ class _MobileRegistrationCardState
       );
       await profileRepository.save(
         ConnectionProfile(
-          mode: profile.mode,
-          localEndpoint: profile.localEndpoint,
+          mode: registration.releasedProtocol ? DeploymentMode.cloud : profile.mode,
+          localEndpoint: registration.releasedProtocol ? null : profile.localEndpoint,
           cloudEndpoint: cloud,
         ),
       );

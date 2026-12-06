@@ -298,6 +298,7 @@ final readonly class ReleasedMobileAccessService
         $end = min($now + 900, $active->subscriptionExpiresAt);
         $activation->forceFill(['session_version' => $version, 'current_user_id' => $user->id,
             'last_seen_at' => now(), 'session_issued_at' => now(), 'session_expires_at' => now()->setTimestamp($end)])->save();
+        $snapshot = $this->snapshot($user);
         $payload = [
             'v' => 1, 'purpose' => self::ACCESS, 'tenant_id' => $active->tenantId,
             'subscription_id' => $active->subscriptionId, 'license_id' => $active->licenseId,
@@ -305,20 +306,28 @@ final readonly class ReleasedMobileAccessService
             'activation_id' => $activation->id, 'device_id' => $activation->device_id,
             'platform' => $activation->platform, 'device_key_fingerprint' => $key->fingerprint,
             'user_id' => (int) $user->id, 'session_version' => $version, 'issued_at' => $now, 'expires_at' => $end,
+            'permissions' => $snapshot['permissions'],
         ];
         $policy = $active->policy->toArray();
         $offline = null;
         if ($policy['offline_verification_seconds'] > 0) {
             $claims = LicenseEntitlementClaims::forDevice($active, $activation->id, $activation->device_id,
                 $activation->platform, $now, $key->fingerprint);
-            $offline = ['token' => $this->issuer->issue($claims),
-                'expires_at' => now()->setTimestamp($claims->toArray()['expires_at'])->toIso8601String()];
+            $token = $this->issuer->issue($claims);
+            $offlineEnd = $claims->toArray()['expires_at'];
+            $offline = ['token' => $token, 'expires_at' => now()->setTimestamp($offlineEnd)->toIso8601String(),
+                'session_token' => $this->signer->sign(array_replace($payload, [
+                    'purpose' => 'released_mobile_offline_session',
+                    'entitlement_sha256' => hash('sha256', $token), 'expires_at' => $offlineEnd,
+                ]))];
         }
 
-        return ['access_token' => $this->signer->sign($payload), 'access_expires_at' => now()->setTimestamp($end)->toIso8601String(),
+        return ['license_protocol' => 2, 'access_token' => $this->signer->sign($payload), 'access_expires_at' => now()->setTimestamp($end)->toIso8601String(),
             'activation_id' => $activation->id, 'device_id' => $activation->device_id, 'policy' => $policy,
             'offline_lease' => $offline, 'tenant_id' => $active->tenantId,
-            'user' => $this->snapshot($user), 'inventory_policy' => $this->settings->inventory($tenant)];
+            'tenant' => ['id' => $active->tenantId, 'name' => $tenant->business->pharmacy_name,
+                'cloud_base_url' => 'https://darmaltoon.com'],
+            'user' => $snapshot, 'inventory_policy' => $this->settings->inventory($tenant)];
     }
 
     private function snapshot(User $user): array

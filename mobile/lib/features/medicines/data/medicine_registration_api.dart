@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
+import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
 import 'package:businessos_pharmacy/core/config/app_environment.dart';
 import 'package:businessos_pharmacy/features/medicines/data/medicine_duplicate_preflight.dart';
 import 'package:businessos_pharmacy/features/medicines/domain/medicine_registration_form_state.dart';
@@ -21,7 +22,7 @@ class MedicineRegistrationApi {
     required MobileRegistration registration,
     required MedicineRegistrationFormState form,
   }) async {
-    final base = environment.apiBaseUri;
+    final base = registration.releasedProtocol ? ReleasedMobileProtocol.endpoint.uri : environment.apiBaseUri;
     if (base == null || registration.accessExpired) {
       throw StateError('An active online session is required');
     }
@@ -38,7 +39,10 @@ class MedicineRegistrationApi {
     }
     final http.Response response;
     try {
-      response = await client
+      response = registration.releasedProtocol
+          ? await ReleasedMobileProtocol.send(client, 'POST', base.resolve('/api/v1/mobile/medicines'),
+              {'Authorization': 'Bearer ' + registration.accessToken, 'Accept': 'application/json', 'Content-Type': 'application/json'}, jsonEncode(payload), const Duration(seconds: 25))
+          : await client
           .post(
             base.resolve('api/v1/mobile/medicines'),
             headers: <String, String>{

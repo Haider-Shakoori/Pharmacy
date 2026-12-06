@@ -16,15 +16,17 @@ class MobileRegistration {
     this.deviceId,
     this.leasePublicKey,
     this.cloudBaseUrl,
+    this.releasedProtocol = false,
+    this.offlineSessionToken,
   });
 
   factory MobileRegistration.fromApi(Map<String, dynamic> data) {
     final Map<String, dynamic> tenant = _requiredMap(data['tenant'], 'tenant');
     final Map<String, dynamic> user = _requiredMap(data['user'], 'user');
-    final Map<String, dynamic> lease = _requiredMap(
-      data['offline_lease'],
-      'offline_lease',
-    );
+    final bool released = data['license_protocol'] == 2;
+    final Map<String, dynamic> lease = released && data['offline_lease'] == null
+        ? <String, dynamic>{}
+        : _requiredMap(data['offline_lease'], 'offline_lease');
     final Map<String, dynamic> inventoryPolicy = data['inventory_policy'] is Map
         ? Map<String, dynamic>.from(data['inventory_policy'] as Map)
         : <String, dynamic>{};
@@ -36,8 +38,11 @@ class MobileRegistration {
       deviceId: data['device_id']?.toString(),
       accessToken: _requiredString(data['access_token'], 'access_token'),
       accessExpiresAt: DateTime.parse(data['access_expires_at'].toString()),
-      leaseToken: _requiredString(lease['token'], 'offline_lease.token'),
-      leaseExpiresAt: DateTime.parse(lease['expires_at'].toString()),
+      leaseToken: released && lease.isEmpty ? '' : _requiredString(lease['token'], 'offline_lease.token'),
+      leaseExpiresAt: released && lease.isEmpty ? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true)
+          : DateTime.parse(lease['expires_at'].toString()),
+      releasedProtocol: released,
+      offlineSessionToken: lease['session_token']?.toString(),
       leasePublicKey: lease['public_key']?.toString(),
       userId: _requiredString(user['id'], 'user.id'),
       userName: _requiredString(user['name'], 'user.name'),
@@ -63,7 +68,9 @@ class MobileRegistration {
       deviceId: json['device_id']?.toString(),
       accessToken: _requiredString(json['access_token'], 'access_token'),
       accessExpiresAt: DateTime.parse(json['access_expires_at'].toString()),
-      leaseToken: _requiredString(json['lease_token'], 'lease_token'),
+      leaseToken: json['released_protocol'] == true && json['lease_token'] == '' ? '' : _requiredString(json['lease_token'], 'lease_token'),
+      releasedProtocol: json['released_protocol'] == true,
+      offlineSessionToken: json['offline_session_token']?.toString(),
       leaseExpiresAt: DateTime.parse(json['lease_expires_at'].toString()),
       leasePublicKey: json['lease_public_key']?.toString(),
       userId: _requiredString(json['user_id'], 'user_id'),
@@ -109,6 +116,17 @@ class MobileRegistration {
   }
 
   MobileRegistration withRefreshedSession(Map<String, dynamic> data) {
+    if (releasedProtocol) {
+      final next = MobileRegistration.fromApi(data);
+      if (!next.releasedProtocol || next.tenantId != tenantId || next.activationId != activationId ||
+          next.userId != userId || next.deviceId != deviceId) {
+        throw const FormatException('Released mobile session identity changed.');
+      }
+      return next;
+    }
+    if (data['license_protocol'] == 2) {
+      throw const FormatException('Explicit released mobile enrollment is required.');
+    }
     final Map<String, dynamic> lease = _requiredMap(
       data['offline_lease'],
       'offline_lease',
@@ -205,6 +223,8 @@ class MobileRegistration {
   final int lowStockThreshold;
   final int nearExpiryDays;
   final String? cloudBaseUrl;
+  final bool releasedProtocol;
+  final String? offlineSessionToken;
 
   bool get accessExpired => !DateTime.now().isBefore(accessExpiresAt);
 
@@ -228,6 +248,8 @@ class MobileRegistration {
       'low_stock_threshold': lowStockThreshold,
       'near_expiry_days': nearExpiryDays,
       'cloud_base_url': cloudBaseUrl,
+      'released_protocol': releasedProtocol,
+      'offline_session_token': offlineSessionToken,
     };
   }
 }

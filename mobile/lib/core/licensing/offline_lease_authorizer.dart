@@ -41,7 +41,7 @@ class OfflineLeaseAuthorizer {
     final int nowEpoch = now.millisecondsSinceEpoch ~/ 1000;
     final int issuedEpoch = claims.issuedAt.millisecondsSinceEpoch ~/ 1000;
     final int expiresEpoch = claims.expiresAt.millisecondsSinceEpoch ~/ 1000;
-    final int tolerance = clockSkewTolerance.inSeconds;
+    final int tolerance = registration.releasedProtocol ? 0 : clockSkewTolerance.inSeconds;
     final String anchorKey = _anchorKey(registration);
     final int? databaseEpoch = await _databaseLastSeenEpoch(anchorKey);
     final int? secureEpoch = await _secureLastSeenEpoch(anchorKey);
@@ -55,7 +55,10 @@ class OfflineLeaseAuthorizer {
       );
     }
 
-    if (nowEpoch >= expiresEpoch) {
+    if (nowEpoch >= expiresEpoch || (registration.releasedProtocol && lastSeenEpoch != null && lastSeenEpoch >= expiresEpoch)) {
+      if (registration.releasedProtocol) {
+        await _storeLastSeenEpoch(anchorKey, _greatest(nowEpoch, lastSeenEpoch)!);
+      }
       throw const OfflineLeaseException(
         OfflineLeaseFailure.expired,
         'The offline license lease has expired. Synchronize while online to renew it.',

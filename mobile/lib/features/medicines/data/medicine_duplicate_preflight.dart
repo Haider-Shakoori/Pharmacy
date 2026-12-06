@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
+import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
 import 'package:businessos_pharmacy/core/config/app_environment.dart';
 import 'package:businessos_pharmacy/features/medicines/domain/medicine_registration_handoff.dart';
 import 'package:http/http.dart' as http;
@@ -20,7 +21,7 @@ class MedicineDuplicatePreflight {
     required MobileRegistration registration,
     required MedicineRegistrationHandoff handoff,
   }) async {
-    final base = environment.apiBaseUri;
+    final base = registration.releasedProtocol ? ReleasedMobileProtocol.endpoint.uri : environment.apiBaseUri;
     if (base == null || registration.accessExpired) {
       throw StateError('A valid online mobile session is required');
     }
@@ -30,7 +31,10 @@ class MedicineDuplicatePreflight {
     final uri = base.resolve('api/v1/mobile/medicines/duplicate-check');
     final http.Response response;
     try {
-      response = await client
+      response = registration.releasedProtocol
+          ? await ReleasedMobileProtocol.send(client, 'POST', uri,
+              {'Authorization': 'Bearer ' + registration.accessToken, 'Accept': 'application/json', 'Content-Type': 'application/json'}, jsonEncode(<String, String>{'brand_name': handoff.brandName, if (handoff.barcode != null) 'barcode': handoff.barcode!}), const Duration(seconds: 15))
+          : await client
           .post(
             uri,
             headers: <String, String>{

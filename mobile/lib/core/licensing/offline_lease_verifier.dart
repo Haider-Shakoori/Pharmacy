@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:cryptography/cryptography.dart';
+import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
 
 enum OfflineLeaseFailure { missing, invalid, expired, clockRollback }
 
@@ -29,6 +30,18 @@ class OfflineLeaseVerifier {
   final SignatureAlgorithm _algorithm;
 
   Future<OfflineLeaseClaims> verify(MobileRegistration registration) async {
+    if (registration.releasedProtocol) {
+      try {
+        final claims = await ReleasedMobileProtocol().verifyRegistration(registration, requireOffline: true);
+        return OfflineLeaseClaims(
+          issuedAt: DateTime.fromMillisecondsSinceEpoch((claims['issued_at'] as int) * 1000, isUtc: true),
+          expiresAt: DateTime.fromMillisecondsSinceEpoch((claims['expires_at'] as int) * 1000, isUtc: true),
+        );
+      } on Object {
+        throw const OfflineLeaseException(OfflineLeaseFailure.invalid,
+            'Released mobile license or offline user authority is unavailable.');
+      }
+    }
     final String? publicKeyText = registration.leasePublicKey;
     final String? deviceId = registration.deviceId;
 
