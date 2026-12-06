@@ -339,6 +339,54 @@ class MobileSyncApiTest extends TestCase
             'lines' => [['sale_line_id' => $saleLine, 'quantity' => '1']], 'refunds' => [['method' => 'cash', 'amount' => '10']]]);
         $returnId = $post($return)->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
         $post($return)->assertJsonPath('data.results.0.server_id', $returnId);
+        // Exact-location references cannot reveal foreign records even for
+        // shared customers; only the original sale at this location is visible.
+        $branch = $this->tenant->run(fn () => StockLocation::findOrFail($refs['location'])->branch_id);
+        $referencePath = '/api/v1/mobile/branches/'.$branch.'/references/';
+        $this->getJson($referencePath.'invoices?location='.$refs['location'].'&id='.$invoiceId)
+            ->assertOk()->assertJsonPath('data.rows.0.id', $invoiceId)
+            ->assertJsonPath('data.rows.0.stock_location_id', $refs['location']);
+        $this->getJson($referencePath.'sales?location='.$refs['location'].'&id='.$refs['foreign_sale'])
+            ->assertOk()->assertJsonCount(0, 'data.rows');
+        $this->getJson($referencePath.'sales?location='.$refs['foreign_location'])->assertForbidden();
+
+        $this->tenant->run(function () use ($refs): void {
+            Customer::findOrFail($refs['customer'])->update(['credit_limit' => '100']);
+            app(PharmacySettings::class)->record($this->tenant)->update(['sales_policy' => ['allow_credit_sales' => true]]);
+        });
+        $online = $command('mobile.branch.sale.checkout', [
+            'customer_id' => $refs['customer'], 'business_date' => $refs['day'], 'expected_total' => '20',
+            'lines' => [['medicine_id' => $purchase['medicine'], 'quantity' => '2']],
+            'payments' => [['method' => 'cash', 'amount' => '5'], ['method' => 'credit', 'amount' => '15']],
+        ]);
+        $wrongTotal = $online;
+        $wrongTotal['payload']['expected_total'] = '19';
+        $post($wrongTotal)->assertJsonPath('data.results.0.status', 'rejected');
+        $onlineId = $post($online)->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $post($online)->assertJsonPath('data.results.0.server_id', $onlineId);
+        $onlineLine = $this->tenant->run(fn () => Sale::findOrFail($onlineId)->lines()->sole()->id);
+        $firstReturn = $command('mobile.branch.sale.return', [
+            'sale_id' => $onlineId, 'business_date' => $refs['day'], 'reason' => 'Credit item return', 'expected_due' => '15',
+            'lines' => [['sale_line_id' => $onlineLine, 'quantity' => '1']],
+            'refunds' => [['method' => 'credit', 'amount' => '10']],
+        ]);
+        $refundId = $post($firstReturn)->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $post($firstReturn)->assertJsonPath('data.results.0.server_id', $refundId);
+        $secondReturn = $command('mobile.branch.sale.return', [
+            'sale_id' => $onlineId, 'business_date' => $refs['day'], 'reason' => 'Remaining item return', 'expected_due' => '5',
+            'lines' => [['sale_line_id' => $onlineLine, 'quantity' => '1']],
+            'refunds' => [['method' => 'cash', 'amount' => '5'], ['method' => 'credit', 'amount' => '5']],
+        ]);
+        $overCash = $secondReturn;
+        $overCash['payload']['refunds'] = [['method' => 'cash', 'amount' => '10']];
+        $post($overCash)->assertJsonPath('data.results.0.status', 'rejected');
+        $post($secondReturn)->assertJsonPath('data.results.0.status', 'accepted');
+        $this->tenant->run(function () use ($onlineId): void {
+            $sale = Sale::findOrFail($onlineId);
+            $this->assertSame('0.0000', $sale->due_total);
+            $this->assertSame('paid', $sale->payment_status);
+            $this->assertSame('5.0000', $sale->paid_total);
+        });
         $this->tenant->run(function () use ($refs, $orderId, $receiptId, $batch, $returnId): void {
             $this->assertSame('received', PurchaseOrder::findOrFail($orderId)->status);
             $this->assertSame($refs['location'], GoodsReceipt::findOrFail($receiptId)->stock_location_id);
