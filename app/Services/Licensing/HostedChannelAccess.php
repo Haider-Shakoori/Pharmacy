@@ -2,19 +2,19 @@
 
 namespace App\Services\Licensing;
 
-use App\Models\Tenant;
+use App\Enums\SubscriptionStatus;
 use App\Models\Subscription;
+use App\Models\Tenant;
 use App\Services\Subscriptions\EntitlementPolicy;
 use App\Services\Subscriptions\HostedReleasedPolicyAuthority;
 use App\Services\Subscriptions\HostedTenantWriteHoldRehearsal;
 use App\Services\Subscriptions\SubscriptionHealthService;
 use App\Services\Subscriptions\TenantQuotaGuard;
 use App\Support\Tenancy\TenantContext;
+use Closure;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Connection;
 use Illuminate\Database\DatabaseManager;
-use LogicException;
-use Closure;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -121,6 +121,7 @@ final readonly class HostedChannelAccess
             if ($legacy instanceof Response) {
                 return $legacy;
             }
+
             return $this->released->withReleased($tenantId, $id,
                 function (EntitlementPolicy $policy, Connection $db, int $releasedAt) use ($id, $operation): Response {
                     $subscription = Subscription::query()->with('business.tenant')->lockForUpdate()->find($id);
@@ -132,7 +133,7 @@ final readonly class HostedChannelAccess
                     if (! $this->health->forSubscription($subscription)->isOperational() || $releasedAt > now()->getTimestamp()) {
                         abort(403, 'The subscription is not operational.');
                     }
-                    $expiry = $subscription->status === \App\Enums\SubscriptionStatus::Trial
+                    $expiry = $subscription->status === SubscriptionStatus::Trial
                         ? $subscription->trial_ends_at : $subscription->ends_at;
                     if ($expiry === null || ! $expiry->isFuture()) {
                         abort(403, 'The subscription is not operational.');
@@ -164,6 +165,7 @@ final readonly class HostedChannelAccess
         if ($central === $local || $local->getName() !== 'tenant') {
             return false;
         }
+
         return $central->transaction(function () use ($central, $local, $tenantId, $subscriptionId, $operation): bool|Response {
             if (! $this->legacy->allowsLocked($central, $subscriptionId)
                 || ! $central->table('subscriptions')->join('businesses', 'businesses.id', '=', 'subscriptions.business_id')
@@ -171,6 +173,7 @@ final readonly class HostedChannelAccess
                     ->useWritePdo()->exists()) {
                 return false;
             }
+
             // A missing central marker must not turn an effective local
             // publication back into an unlicensed legacy session.
             return $local->transaction(function () use ($local, $operation, $subscriptionId): bool|Response {

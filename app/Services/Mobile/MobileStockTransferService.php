@@ -94,7 +94,7 @@ final class MobileStockTransferService
                     ['account' => $account, 'credit' => (string) $value, 'stock_location_id' => $source->id],
                 ]);
             }
-            DB::table('mobile_stock_transfer_receipts')->where('idempotency_key',$key)->update(['destination_batch_id' => $target->id, 'updated_at' => now()]);
+            DB::table('mobile_stock_transfer_receipts')->where('idempotency_key', $key)->update(['destination_batch_id' => $target->id, 'updated_at' => now()]);
 
             return (string) $target->id;
         }));

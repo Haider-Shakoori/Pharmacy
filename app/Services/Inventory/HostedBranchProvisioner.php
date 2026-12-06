@@ -10,6 +10,7 @@ use App\Services\Subscriptions\TenantQuotaResource;
 use Closure;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use LogicException;
 
@@ -65,8 +66,8 @@ final class HostedBranchProvisioner
         };
 
         return $this->writePath->run(
-            fn (): Branch => $this->within(\Illuminate\Support\Facades\DB::connection('tenant'),
-                fn (): Branch => $create(\Illuminate\Support\Facades\DB::connection('tenant'))),
+            fn (): Branch => $this->within(DB::connection('tenant'),
+                fn (): Branch => $create(DB::connection('tenant'))),
             fn (Connection $tenant): Branch => $this->within($tenant, fn (): Branch => $this->quotas->create(
                 $tenant, TenantQuotaResource::Branch, true, fn (): Branch => $create($tenant),
             )),

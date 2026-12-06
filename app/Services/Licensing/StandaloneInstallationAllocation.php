@@ -3,6 +3,8 @@
 namespace App\Services\Licensing;
 
 use App\Enums\SubscriptionEdition;
+use App\Models\LicenseActivation;
+use App\Models\LicenseSupportAction;
 use App\Models\PlatformAdmin;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Connection;
@@ -87,7 +89,7 @@ final class StandaloneInstallationAllocation
             ...$allocation, 'subscription_id' => $active->subscriptionId, 'device_id' => $deviceId,
             'platform_admin_id' => $admin->id, 'reserved_at_epoch' => now()->getTimestamp(),
         ]);
-        \App\Models\LicenseSupportAction::query()->create([
+        LicenseSupportAction::query()->create([
             'license_id' => $active->licenseId, 'platform_admin_id' => $admin->id,
             'action' => 'standalone_allocation_reserved',
             'metadata' => ['allocation_id' => $allocation['id'], 'users' => $users, 'branches' => $branches, 'lan' => $lan],
@@ -113,7 +115,7 @@ final class StandaloneInstallationAllocation
         $key = 'PHM-'.strtoupper(bin2hex(random_bytes(24)));
         $version = (int) $row->activation_key_version + 1;
         $query->update(['activation_key_hash' => hash('sha256', $key), 'activation_key_version' => $version]);
-        \App\Models\LicenseSupportAction::query()->create([
+        LicenseSupportAction::query()->create([
             'license_id' => $active->licenseId, 'platform_admin_id' => $actor->id,
             'action' => 'standalone_allocation_key_issued',
             'metadata' => ['allocation_id' => $allocation['id'], 'key_version' => $version],
@@ -145,7 +147,7 @@ final class StandaloneInstallationAllocation
             throw $this->denied();
         }
         $this->assertBudget($rows, $policy);
-        $old = \App\Models\LicenseActivation::query()->where('license_id', $active->licenseId)
+        $old = LicenseActivation::query()->where('license_id', $active->licenseId)
             ->where('device_id', $row->device_id)->where('platform', 'windows')->lockForUpdate()->first();
         if ($old === null || $old->revoked_at === null
             || ($row->activation_id !== null && $row->activation_id !== $old->id)
@@ -161,7 +163,7 @@ final class StandaloneInstallationAllocation
             'activation_id' => null, 'activation_key_hash' => null,
             'consumed_at_epoch' => null, 'reserved_at_epoch' => now()->getTimestamp(),
         ]);
-        \App\Models\LicenseSupportAction::query()->create([
+        LicenseSupportAction::query()->create([
             'license_id' => $active->licenseId, 'license_activation_id' => $old->id,
             'platform_admin_id' => $admin->id, 'action' => 'standalone_allocation_transferred',
             'metadata' => ['allocation_id' => $row->id, 'reason_code' => $reason,

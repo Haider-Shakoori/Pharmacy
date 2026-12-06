@@ -55,6 +55,7 @@ final class DurableTrialHistory
                 'status' => 'pending', 'created_epoch' => $now,
             ]);
             $this->audit($db, $id, null, 'requested', $kind, $now);
+
             return false;
         }
         if ($review->status === 'consumed') {
@@ -65,6 +66,7 @@ final class DurableTrialHistory
         if ($review->status === 'approved' && (int) $review->approved_until > $now) {
             $query->update(['status' => 'consumed']);
             $this->audit($db, $review->id, null, 'consumed', 'authorized_exception', $now);
+
             return true;
         }
         if ($review->status === 'approved') {

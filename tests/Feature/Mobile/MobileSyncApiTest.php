@@ -15,17 +15,20 @@ use App\Models\ProductBatch;
 use App\Models\PurchaseInvoice;
 use App\Models\PurchaseOrder;
 use App\Models\Sale;
+use App\Models\SaleReturn;
 use App\Models\StockLocation;
 use App\Models\StockMovement;
 use App\Models\Supplier;
 use App\Models\SupplierPayment;
 use App\Models\User;
 use App\Services\Access\RbacProvisioner;
-use App\Services\Branches\BranchScopeService;
 use App\Services\Accounting\OperationalAccountingService;
+use App\Services\Branches\BranchScopeService;
 use App\Services\DailyClosing\BusinessDateResolver;
+use App\Services\Inventory\PostGoodsReceiptToInventory;
 use App\Services\Inventory\StockMovementService;
 use App\Services\Licensing\SignedTokenVerifier;
+use App\Services\Mobile\MobileAccessService;
 use App\Services\Mobile\MobileGoodsReceiptService;
 use App\Services\Mobile\MobileLanAuthority;
 use App\Services\Mobile\MobileSyncCursor;
@@ -35,6 +38,8 @@ use App\Services\Settings\PharmacySettings;
 use App\Services\Subscriptions\TrialProvisioner;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
@@ -199,16 +204,16 @@ class MobileSyncApiTest extends TestCase
 
         // Exercise the exact released-controller transaction boundary with a
         // controlled authenticated session. Device-proof E2E is a separate gate.
-        $access = app(\App\Services\Mobile\MobileAccessService::class);
-        $request = \Illuminate\Http\Request::create('/');
+        $access = app(MobileAccessService::class);
+        $request = Request::create('/');
         $request->headers->set('Authorization', 'Bearer '.$this->accessToken);
         $context = $access->authenticate($request);
-        $mock = \Mockery::mock(\App\Services\Mobile\MobileAccessService::class);
+        $mock = \Mockery::mock(MobileAccessService::class);
         $mock->shouldReceive('usesReleasedProtocol')->andReturn(true);
         $mock->shouldReceive('mutate')->andReturnUsing(fn ($request, $operation) => $context->tenant->run(
-            fn () => \Illuminate\Support\Facades\DB::connection('tenant')->transaction(fn () => $operation($context)),
+            fn () => DB::connection('tenant')->transaction(fn () => $operation($context)),
         ));
-        $this->app->instance(\App\Services\Mobile\MobileAccessService::class, $mock);
+        $this->app->instance(MobileAccessService::class, $mock);
         foreach (app('router')->getRoutes() as $route) {
             $route->flushController();
         }
@@ -281,7 +286,7 @@ class MobileSyncApiTest extends TestCase
             $this->assertNull($receipt->inventory_posted_at);
             $this->assertEquals(0, ProductBatch::where('stock_location_id', $refs['location'])->sum('available_quantity'));
             try {
-                app(\App\Services\Inventory\PostGoodsReceiptToInventory::class)->post($receipt, StockLocation::findOrFail($refs['foreign_location']), (int) $refs['user']);
+                app(PostGoodsReceiptToInventory::class)->post($receipt, StockLocation::findOrFail($refs['foreign_location']), (int) $refs['user']);
                 $this->fail('A pinned receipt must not post to another branch.');
             } catch (ValidationException) {
                 $this->assertNull($receipt->fresh()->inventory_posted_at);
@@ -314,11 +319,11 @@ class MobileSyncApiTest extends TestCase
         ]);
         $post($duplicateInvoice)->assertJsonPath('data.results.0.status', 'rejected');
         $this->tenant->run(function () use ($refs, $receiptId, $invoiceId): void {
-            $invoice = \App\Models\PurchaseInvoice::findOrFail($invoiceId);
+            $invoice = PurchaseInvoice::findOrFail($invoiceId);
             $this->assertSame($receiptId, $invoice->goods_receipt_id);
             $this->assertSame('40.0000', $invoice->balance_due);
-            $this->assertSame(1, \App\Models\PurchaseInvoice::where('goods_receipt_id', $receiptId)->count());
-            $journal = \App\Models\JournalEntry::where('idempotency_key', 'accounting:purchase-invoice:'.$invoiceId)->sole();
+            $this->assertSame(1, PurchaseInvoice::where('goods_receipt_id', $receiptId)->count());
+            $journal = JournalEntry::where('idempotency_key', 'accounting:purchase-invoice:'.$invoiceId)->sole();
             $this->assertSame([$refs['location']], $journal->lines()->pluck('stock_location_id')->unique()->values()->all());
         });
 
@@ -392,7 +397,7 @@ class MobileSyncApiTest extends TestCase
             $this->assertSame($refs['location'], GoodsReceipt::findOrFail($receiptId)->stock_location_id);
             $this->assertSame('7.0000', ProductBatch::findOrFail($batch)->available_quantity);
             $this->assertSame('10.0000', ProductBatch::findOrFail($refs['foreign_batch'])->available_quantity);
-            $this->assertSame($refs['location'], \App\Models\SaleReturn::findOrFail($returnId)->stock_location_id);
+            $this->assertSame($refs['location'], SaleReturn::findOrFail($returnId)->stock_location_id);
         });
     }
 
@@ -408,16 +413,16 @@ class MobileSyncApiTest extends TestCase
         // Use the existing authenticated fixture to exercise the controller
         // under an explicit released-authority adapter. Real device-proof
         // enrollment/refresh and MySQL lock behavior are separate E2E gates.
-        $access = app(\App\Services\Mobile\MobileAccessService::class);
-        $request = \Illuminate\Http\Request::create('/');
+        $access = app(MobileAccessService::class);
+        $request = Request::create('/');
         $request->headers->set('Authorization', 'Bearer '.$this->accessToken);
         $context = $access->authenticate($request);
-        $mock = \Mockery::mock(\App\Services\Mobile\MobileAccessService::class);
+        $mock = \Mockery::mock(MobileAccessService::class);
         $mock->shouldReceive('usesReleasedProtocol')->andReturn(true);
         $mock->shouldReceive('mutate')->andReturnUsing(fn ($request, $operation) => $context->tenant->run(
-            fn () => \Illuminate\Support\Facades\DB::connection('tenant')->transaction(fn () => $operation($context)),
+            fn () => DB::connection('tenant')->transaction(fn () => $operation($context)),
         ));
-        $this->app->instance(\App\Services\Mobile\MobileAccessService::class, $mock);
+        $this->app->instance(MobileAccessService::class, $mock);
         foreach (app('router')->getRoutes() as $route) {
             $route->flushController();
         }

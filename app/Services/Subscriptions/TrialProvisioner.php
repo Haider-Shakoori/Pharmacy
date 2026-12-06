@@ -3,12 +3,12 @@
 namespace App\Services\Subscriptions;
 
 use App\Enums\SubscriptionStatus;
-use Carbon\CarbonImmutable;
 use App\Models\Business;
 use App\Models\Plan;
 use App\Models\Subscription;
 use App\Models\Tenant;
 use App\Services\Licensing\LicenseKeyService;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
