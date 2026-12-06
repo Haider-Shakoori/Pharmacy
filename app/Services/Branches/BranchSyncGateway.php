@@ -117,7 +117,7 @@ final class BranchSyncGateway
                     // No fallback to a non-unique stock-location code.
                     unset($payload['stock_location_code']);
                     $event['payload'] = $payload;
-                    $results[] = $this->pushes->push($freshSession, [$event], strictBranchScope: true)[0];
+                    $results[] = $this->pushes->push($freshSession, [$event], strictBranchScope: true, branchNoCredit: $releasedMobile)[0];
                 }
 
                 return $results;
