@@ -9,6 +9,7 @@ use App\Models\Tenant;
 use App\Services\Licensing\LicenseKeyService;
 use App\Services\Licensing\SignedTokenVerifier;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class LicenseActivationApiTest extends TestCase
@@ -91,6 +92,75 @@ class LicenseActivationApiTest extends TestCase
             'device_id' => '11111111-1111-4111-8111-111111111111',
             'revoked_at' => null,
         ]);
+    }
+
+    public function test_legacy_activation_and_refresh_cannot_bypass_a_committed_rollout_hold(): void
+    {
+        $device = '55555555-5555-4555-8555-555555555555';
+        $token = $this->postJson('/api/v1/license/activate', [
+            'license_key' => $this->plainTextKey,
+            'device_id' => $device,
+            'platform' => 'windows',
+            'app_version' => '1.0.0',
+        ])->assertOk()->json('data.lease_token');
+
+        DB::connection('central')->table('hosted_central_rehearsal_holds')->insert([
+            'subscription_id' => $this->subscription->id,
+            'tenant_id' => $this->tenant->id,
+            'publication_id' => '01J00000000000000000000001',
+            'plan_digest' => str_repeat('a', 64),
+        ]);
+
+        $this->postJson('/api/v1/license/activate', [
+            'license_key' => $this->plainTextKey,
+            'device_id' => '11111111-1111-4111-8111-111111111111',
+            'platform' => 'android',
+        ])->assertUnprocessable()->assertJsonValidationErrors('license_key');
+
+        $this->withToken($token)->postJson('/api/v1/desktop/license/refresh', [
+            'device_id' => $device,
+            'app_version' => '1.0.1',
+        ])->assertUnauthorized();
+
+        $this->assertDatabaseCount('license_activations', 1);
+        $this->assertDatabaseHas('license_activations', [
+            'device_id' => $device,
+            'app_version' => '1.0.0',
+            'revoked_at' => null,
+        ]);
+
+        // A recorded release does not make the old plan-based issuer valid.
+        DB::connection('central')->table('hosted_central_rehearsal_holds')
+            ->where('subscription_id', $this->subscription->id)
+            ->update(['released_confirmation_id' => '01J00000000000000000000002']);
+
+        $this->postJson('/api/v1/license/activate', [
+            'license_key' => $this->plainTextKey,
+            'device_id' => '22222222-2222-4222-8222-222222222222',
+            'platform' => 'ios',
+        ])->assertUnprocessable()->assertJsonValidationErrors('license_key');
+        $this->assertDatabaseCount('license_activations', 1);
+    }
+
+    public function test_confirmation_without_hold_never_delegates_to_legacy_issuance(): void
+    {
+        DB::connection('central')->table('hosted_effective_publication_confirmations')->insert([
+            'subscription_id' => $this->subscription->id,
+            'tenant_id' => $this->tenant->id,
+            'publication_id' => '01J00000000000000000000001',
+            'confirmation_id' => '01J00000000000000000000002',
+            'prior_active_revision' => 0,
+            'revision' => 1,
+            'review_digest' => str_repeat('b', 64),
+            'effective_policy' => '{}',
+        ]);
+
+        $this->postJson('/api/v1/license/activate', [
+            'license_key' => $this->plainTextKey,
+            'device_id' => '11111111-1111-4111-8111-111111111111',
+        ])->assertUnprocessable()->assertJsonValidationErrors('license_key');
+
+        $this->assertDatabaseCount('license_activations', 0);
     }
 
     public function test_plan_device_limit_blocks_second_android_device(): void
