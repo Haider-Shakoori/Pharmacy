@@ -43,6 +43,25 @@ class MobileSyncPushService
         return $results;
     }
 
+    public function pushAuthorizedEvent(SyncAccessContext $context, array $event): array
+    {
+        $result = $this->pushEvent($context, $event);
+        if (($result['status'] ?? null) !== 'accepted') {
+            throw new RejectedReleasedSyncEvent($result);
+        }
+
+        return $result;
+    }
+
+    private function withinTenant(SyncAccessContext $context, \Closure $operation): mixed
+    {
+        if (tenancy()->initialized && (string) tenancy()->tenant->id === (string) $context->tenant->id) {
+            return $operation();
+        }
+
+        return $context->tenant->run($operation);
+    }
+
     private function pushEvent(
         SyncAccessContext $context,
         array $event,
@@ -119,7 +138,7 @@ class MobileSyncPushService
         }
 
         try {
-            return $context->tenant->run(function () use (
+            return $this->withinTenant($context, function () use (
                 $context,
                 $payload,
                 $idempotencyKey,
@@ -243,7 +262,7 @@ class MobileSyncPushService
         }
 
         try {
-            return $context->tenant->run(function () use (
+            return $this->withinTenant($context, function () use (
                 $context, $payload, $idempotencyKey
             ): array {
                 $existing = PurchaseInvoice::query()
@@ -319,7 +338,7 @@ class MobileSyncPushService
         }
 
         try {
-            return $context->tenant->run(function () use ($context, $payload, $idempotencyKey): array {
+            return $this->withinTenant($context, function () use ($context, $payload, $idempotencyKey): array {
                 $user = User::query()->whereKey($context->userId)->where('is_active', true)->firstOrFail();
                 $receipt = $this->goodsReceipts->capture($user, $payload, $idempotencyKey);
 
@@ -380,7 +399,7 @@ class MobileSyncPushService
         }
 
         try {
-            return $context->tenant->run(function () use (
+            return $this->withinTenant($context, function () use (
                 $context, $payload, $idempotencyKey
             ): array {
                 $location = StockLocation::query()
@@ -483,7 +502,7 @@ class MobileSyncPushService
         }
 
         try {
-            return $context->tenant->run(function () use (
+            return $this->withinTenant($context, function () use (
                 $context, $payload, $idempotencyKey
             ): array {
                 $invoice = PurchaseInvoice::query()
@@ -560,7 +579,7 @@ class MobileSyncPushService
         }
 
         try {
-            return $context->tenant->run(function () use (
+            return $this->withinTenant($context, function () use (
                 $context, $payload, $idempotencyKey
             ): array {
                 $medicine = Medicine::query()
@@ -647,7 +666,7 @@ class MobileSyncPushService
         }
 
         try {
-            return $context->tenant->run(function () use (
+            return $this->withinTenant($context, function () use (
                 $context, $payload, $idempotencyKey
             ): array {
                 $medicine = Medicine::query()
@@ -770,7 +789,7 @@ class MobileSyncPushService
         }
 
         try {
-            return $context->tenant->run(function () use (
+            return $this->withinTenant($context, function () use (
                 $payload,
                 $idempotencyKey,
             ): array {
@@ -919,7 +938,7 @@ class MobileSyncPushService
         }
 
         try {
-            return $context->tenant->run(function () use (
+            return $this->withinTenant($context, function () use (
                 $payload,
                 $idempotencyKey,
             ): array {

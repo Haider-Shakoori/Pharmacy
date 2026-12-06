@@ -141,6 +141,25 @@ class MobileAccessService
         );
     }
 
+    public function usesReleasedProtocol(Request $request): bool
+    {
+        $token = $request->bearerToken();
+        if (! is_string($token) || $token === '') {
+            throw new AuthenticationException('A mobile access token is required.');
+        }
+
+        return ($this->tokens->verify($token)['purpose'] ?? null) === ReleasedMobileAccessService::ACCESS;
+    }
+
+    public function mutate(Request $request, \Closure $operation): mixed
+    {
+        if ($this->usesReleasedProtocol($request)) {
+            return $this->released->mutate((string) $request->bearerToken(), $operation);
+        }
+
+        return $operation($this->authenticate($request));
+    }
+
     public function refresh(MobileAccessContext $context): array
     {
         $activation = $context->activation->fresh([

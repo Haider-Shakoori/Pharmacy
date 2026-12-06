@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Services\Mobile\MobileAccessService;
 use App\Services\Mobile\MobileSyncPushService;
+use App\Services\Mobile\RejectedReleasedSyncEvent;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -22,11 +23,23 @@ class MobileSyncPushController extends Controller
             'events.*.payload' => ['required', 'array'],
         ]);
 
-        $context = $access->authenticate($request);
+        if ($access->usesReleasedProtocol($request)) {
+            $results = [];
+            foreach ($validated['events'] as $event) {
+                try {
+                    $results[] = $access->mutate($request,
+                        fn ($context) => $sync->pushAuthorizedEvent($context, $event));
+                } catch (RejectedReleasedSyncEvent $exception) {
+                    $results[] = $exception->result;
+                }
+            }
+        } else {
+            $results = $sync->push($access->authenticate($request), $validated['events']);
+        }
 
         return response()->json([
             'data' => [
-                'results' => $sync->push($context, $validated['events']),
+                'results' => $results,
             ],
             'server_time' => now()->toIso8601String(),
         ]);

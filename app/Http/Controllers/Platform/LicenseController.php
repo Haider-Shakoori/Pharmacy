@@ -140,7 +140,8 @@ class LicenseController extends Controller
         return back()->with(
             'success',
             'The current desktop session was invalidated. The user must sign in again.',
-        );        });
+        );
+        });
     }
 
     public function revokeActivation(
@@ -181,7 +182,8 @@ class LicenseController extends Controller
         return back()->with(
             'success',
             'The device activation was revoked. A Windows device cannot be activated again until support reassigns the Windows license.',
-        );        });
+        );
+        });
     }
 
     private function activationForSubscription(

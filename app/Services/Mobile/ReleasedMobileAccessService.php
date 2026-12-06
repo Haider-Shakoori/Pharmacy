@@ -158,6 +158,26 @@ final readonly class ReleasedMobileAccessService
             });
     }
 
+    /** Keep released authority and tenant locks until the protected write finishes. */
+    public function mutate(string $token, Closure $operation): mixed
+    {
+        $this->enabled();
+        $claims = $this->tokens->verify($token, purpose: self::ACCESS);
+
+        return $this->withSession($claims, (string) ($claims['device_id'] ?? ''),
+            function (PublishedLicenseEntitlement $active, Connection $db, Tenant $tenant,
+                LicenseActivation $activation, DevicePublicKey $key, User $user) use ($claims, $operation): mixed {
+                $snapshot = $this->snapshot($user);
+                $context = new MobileAccessContext($tenant, $activation, (int) $user->id, $snapshot, $snapshot['permissions']);
+                $result = $operation($context);
+                if (now()->getTimestamp() >= min($claims['expires_at'], $active->subscriptionExpiresAt)) {
+                    throw $this->denied();
+                }
+
+                return $result;
+            });
+    }
+
     private function withSession(array $claims, string $deviceId, Closure $operation): mixed
     {
         foreach (['tenant_id', 'subscription_id', 'license_id', 'activation_id', 'device_id', 'platform', 'device_key_fingerprint'] as $field) {
