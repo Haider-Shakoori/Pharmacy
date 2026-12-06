@@ -49,6 +49,40 @@ class HostedUserQuotaWriterTest extends TestCase
         });
     }
 
+    public function test_committed_rollout_hold_blocks_real_user_writes_without_modifying_records(): void
+    {
+        config(['tenant_quotas.enabled' => true]);
+        $tenant = $this->createTenant();
+
+        $tenant->run(function () use ($tenant): void {
+            $role = Role::query()->create(['name' => 'Owner', 'code' => 'owner', 'is_system' => true]);
+            $writer = app(HostedUserQuotaWriter::class);
+            $owner = $writer->create($this->attributes('owner', true), [$role->id]);
+            DB::connection('tenant')->table('tenant_entitlement_rehearsal_holds')->insert([
+                'id' => 1,
+                'tenant_id' => (string) $tenant->getTenantKey(),
+                'publication_id' => '01J00000000000000000000001',
+                'plan_digest' => str_repeat('a', 64),
+            ]);
+
+            foreach ([
+                fn () => $writer->create($this->attributes('employee', true), [$role->id]),
+                fn () => $writer->update($owner, ['is_active' => false], [$role->id]),
+            ] as $mutation) {
+                try {
+                    $mutation();
+                    self::fail('A committed hold must block the actual user writer.');
+                } catch (LogicException $exception) {
+                    self::assertStringContainsString('fully released rollout', $exception->getMessage());
+                }
+            }
+
+            self::assertSame(1, User::query()->count());
+            self::assertTrue($owner->fresh()->is_active);
+            self::assertSame([$role->id], $owner->roles()->pluck('roles.id')->all());
+        });
+    }
+
     public function test_disabled_hosted_integration_needs_no_quota_state_for_legacy_tenant(): void
     {
         config(['tenant_quotas.enabled' => false]);
