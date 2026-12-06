@@ -77,6 +77,8 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         config(['license_standalone_activation.enabled' => true]);
         $this->postJson($challengePath, $request)->assertUnauthorized();
         $this->release($tenant, $subscription);
+        config(['license_standalone_activation.connected_windows_enabled' => true]);
+        $this->postJson($challengePath, [...$request, 'mode' => 'connected'])->assertUnauthorized();
 
         $challenge = $this->postJson($challengePath, $request)->assertOk()->json('data');
         $complete = [
@@ -460,6 +462,7 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         $device = sodium_crypto_sign_keypair();
         $input = [
             'license_key' => $key,
+            'mode' => 'connected',
             'device_id' => '11111111-1111-4111-8111-111111111111',
             'key_algorithm' => 'ed25519',
             'public_key' => base64_encode(sodium_crypto_sign_publickey($device)),
@@ -468,12 +471,15 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         $challengePath = '/api/v2/desktop/activation/challenge';
         $this->postJson($challengePath, $input)->assertUnauthorized();
         config(['license_standalone_activation.connected_windows_enabled' => true]);
+        $this->postJson($challengePath, array_replace($input, ['mode' => 'standalone']))->assertUnauthorized();
         $challenge = $this->postJson($challengePath, $input)->assertOk()->json('data');
         $proof = [
             ...$input,
             'challenge_token' => $challenge['challenge_token'],
             'signature' => base64_encode(sodium_crypto_sign_detached($challenge['signing_payload'], sodium_crypto_sign_secretkey($device))),
         ];
+        $this->postJson('/api/v2/desktop/activation/complete', array_replace($proof, ['mode' => 'standalone']))->assertUnauthorized();
+        $this->assertDatabaseCount('license_activations', 0);
         $result = $this->postJson('/api/v2/desktop/activation/complete', $proof)->assertOk()
             ->assertJsonMissingPath('data.setup_grant')->json('data');
         $claims = app(SignedTokenVerifier::class)->verify($result['entitlement_token'], purpose: 'license_entitlements');

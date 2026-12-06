@@ -18,7 +18,7 @@ final class StandaloneDeviceActivationController extends Controller
         $input = $request->validate($this->rules());
 
         return response()->json(['data' => $activation->challenge(
-            $input['license_key'], $input['device_id'], $this->key($input),
+            $input['license_key'], $input['device_id'], $this->key($input), $input['mode'] ?? 'standalone',
         )])->header('Cache-Control', 'no-store');
     }
 
@@ -36,7 +36,7 @@ final class StandaloneDeviceActivationController extends Controller
         }
 
         return response()->json(['data' => $activation->activate(
-            $input['license_key'], $input['device_id'], $this->key($input), $input['challenge_token'], $signature,
+            $input['license_key'], $input['device_id'], $this->key($input), $input['challenge_token'], $signature, $input['mode'] ?? 'standalone',
         )])->header('Cache-Control', 'no-store');
     }
 
@@ -135,6 +135,7 @@ final class StandaloneDeviceActivationController extends Controller
     {
         return [
             'license_key' => ['required', 'string', 'max:120'],
+            'mode' => ['sometimes', 'required', 'string', 'in:standalone,connected'],
             'device_id' => ['required', 'uuid'],
             'key_algorithm' => ['required', 'string', 'in:ed25519,ecdsa-p256-sha256'],
             'public_key' => ['required', 'string', 'max:1024'],
