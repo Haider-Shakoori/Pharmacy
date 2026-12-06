@@ -5,9 +5,11 @@ namespace App\Http\Controllers\Pharmacy;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Pharmacy\StoreUserRequest;
 use App\Http\Requests\Pharmacy\UpdateUserRequest;
+use App\Models\Branch;
 use App\Models\Role;
 use App\Models\User;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
 
@@ -51,6 +53,8 @@ class UserController extends Controller
     {
         return view('pharmacy.users.edit', [
             'user' => $user->load('roles'),
+            'branchChoices' => Branch::query()->where('is_active', true)->orderBy('name')->get(),
+            'branchDraft' => DB::table('branch_assignment_drafts')->where('user_id', $user->id)->first(),
             'roles' => Role::query()->orderBy('name')->get(),
         ]);
     }

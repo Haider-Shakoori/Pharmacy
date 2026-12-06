@@ -219,7 +219,7 @@ class PosSaleService
                 $customer,
                 $data['payments'],
                 $grandTotal,
-                $this->settings->sales($tenant)['allow_credit_sales'],
+                ! ($data['_branch_no_credit'] ?? false) && $this->settings->sales($tenant)['allow_credit_sales'],
             );
 
             $sale->update([

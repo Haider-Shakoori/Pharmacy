@@ -10,6 +10,7 @@ use App\Http\Controllers\Pharmacy\AlertController;
 use App\Http\Controllers\Pharmacy\AlertHistoryController;
 use App\Http\Controllers\Pharmacy\Auth\LoginController as PharmacyLoginController;
 use App\Http\Controllers\Pharmacy\BatchStatusController;
+use App\Http\Controllers\Pharmacy\BranchWorkspaceController;
 use App\Http\Controllers\Pharmacy\CustomerController;
 use App\Http\Controllers\Pharmacy\DailyClosingController;
 use App\Http\Controllers\Pharmacy\DashboardController as PharmacyDashboardController;
@@ -33,6 +34,7 @@ use App\Http\Controllers\Pharmacy\SupplierController;
 use App\Http\Controllers\Pharmacy\SupplierPaymentController;
 use App\Http\Controllers\Pharmacy\UserController as PharmacyUserController;
 use App\Http\Controllers\Platform\PharmacyAccessSetupController;
+use App\Http\Middleware\EnforceWebBranchScope;
 use App\Http\Middleware\SetTenantRouteDefaults;
 use Illuminate\Support\Facades\Route;
 use Stancl\Tenancy\Middleware\InitializeTenancyByDomain;
@@ -63,7 +65,10 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
     Route::middleware(['tenant.preferences', 'auth:web'])->group(function (): void {
         Route::post('/logout', [PharmacyLoginController::class, 'destroy'])->name('logout');
 
-        Route::middleware('subscription.operational')->group(function (): void {
+        Route::middleware(['subscription.operational', EnforceWebBranchScope::class])->group(function (): void {
+            Route::get('/branches/workspace', [BranchWorkspaceController::class, 'index'])->name('branches.workspace');
+            Route::post('/branches/select', [BranchWorkspaceController::class, 'select'])->name('branches.select');
+            Route::post('/users/{user}/branch-draft', [BranchWorkspaceController::class, 'draft'])->middleware('permission:users.manage')->name('branches.draft');
             Route::get('/access/branch-scope', [BranchScopeController::class, 'web'])->name('access.branch-scope');
             Route::get('/', PharmacyDashboardController::class)
                 ->middleware('permission:dashboard.view')
