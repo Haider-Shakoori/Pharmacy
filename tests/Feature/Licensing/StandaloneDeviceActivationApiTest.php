@@ -7,6 +7,7 @@ use App\Models\Subscription;
 use App\Models\Tenant;
 use App\Services\Licensing\LicenseKeyService;
 use App\Services\Licensing\SignedTokenVerifier;
+use App\Services\Licensing\StandaloneV2Enrollment;
 use App\Services\Subscriptions\EntitlementPolicy;
 use App\Services\Subscriptions\HostedCentralRolloutReservation;
 use App\Services\Subscriptions\HostedCentralWriteHoldRehearsal;
@@ -84,6 +85,10 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         self::assertFalse($claims['policy']['desktop_cloud_sync']);
         self::assertSame(3600, $claims['expires_at'] - $claims['issued_at']);
         self::assertSame($request['device_id'], $claims['device_id']);
+        $grant = app(SignedTokenVerifier::class)->verify($response['setup_grant'], purpose: StandaloneV2Enrollment::GRANT_PURPOSE);
+        self::assertSame($response['setup_grant_id'], $grant['grant_id']);
+        self::assertSame(hash('sha256', $response['entitlement_token']), $grant['entitlement_sha256']);
+        self::assertNull($response['setup_confirmation']);
         $this->assertDatabaseCount('license_activations', 1);
         $this->assertDatabaseCount('license_device_keys', 1);
         $this->postJson($completePath, $complete)->assertUnauthorized();
@@ -101,7 +106,8 @@ final class StandaloneDeviceActivationApiTest extends TestCase
             ...$request,
             'challenge_token' => $retry['challenge_token'],
             'signature' => base64_encode(sodium_crypto_sign_detached($retry['signing_payload'], sodium_crypto_sign_secretkey($device))),
-        ])->assertOk()->assertJsonPath('data.activation_id', $response['activation_id']);
+        ])->assertOk()->assertJsonPath('data.activation_id', $response['activation_id'])
+            ->assertJsonPath('data.setup_grant_id', $response['setup_grant_id']);
         $this->assertDatabaseCount('license_activations', 1);
         $this->assertDatabaseCount('license_device_keys', 1);
 
@@ -119,6 +125,38 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         $this->postJson($refreshComplete, $proof)->assertUnauthorized();
         $this->assertDatabaseCount('license_activations', 1);
         $this->assertDatabaseCount('license_device_keys', 1);
+
+        $confirmPath = '/api/v2/desktop/activation/setup/confirm';
+        $databaseId = '33333333-3333-4333-8333-333333333333';
+        $confirm = [
+            ...$refreshInput, 'grant_id' => $response['setup_grant_id'], 'database_id' => $databaseId,
+            'signature' => base64_encode(sodium_crypto_sign_detached(
+                StandaloneV2Enrollment::confirmationPayload($response['entitlement_token'], $response['setup_grant_id'], $databaseId),
+                sodium_crypto_sign_secretkey($device),
+            )),
+        ];
+        $this->postJson($confirmPath, array_replace($confirm, ['signature' => base64_encode(str_repeat('x', 64))]))->assertUnauthorized();
+        self::assertNull(DB::connection('central')->table(StandaloneV2Enrollment::TABLE)->value('database_id'));
+        $confirmation = $this->postJson($confirmPath, $confirm)->assertOk()->assertJsonPath('data.setup_grant', null)->json('data.setup_confirmation');
+        $confirmed = app(SignedTokenVerifier::class)->verify($confirmation, purpose: StandaloneV2Enrollment::CONFIRMATION_PURPOSE);
+        self::assertSame($databaseId, $confirmed['database_id']);
+        $this->postJson($confirmPath, $confirm)->assertOk()->assertJsonPath('data.setup_grant_id', $response['setup_grant_id']);
+        $differentDatabase = '44444444-4444-4444-8444-444444444444';
+        $this->postJson($confirmPath, array_replace($confirm, [
+            'database_id' => $differentDatabase,
+            'signature' => base64_encode(sodium_crypto_sign_detached(
+                StandaloneV2Enrollment::confirmationPayload($response['entitlement_token'], $response['setup_grant_id'], $differentDatabase),
+                sodium_crypto_sign_secretkey($device),
+            )),
+        ]))->assertUnauthorized();
+        self::assertSame($databaseId, DB::connection('central')->table(StandaloneV2Enrollment::TABLE)->value('database_id'));
+        $newChallenge = $this->postJson($refreshPath, $refreshInput)->assertOk()->json('data');
+        $this->postJson($refreshComplete, [
+            ...$refreshInput,
+            'challenge_token' => $newChallenge['challenge_token'],
+            'signature' => base64_encode(sodium_crypto_sign_detached($newChallenge['signing_payload'], sodium_crypto_sign_secretkey($device))),
+        ])->assertOk()->assertJsonPath('data.setup_grant', null)->assertJsonPath('data.setup_grant_id', $response['setup_grant_id']);
+        $this->assertDatabaseCount(StandaloneV2Enrollment::TABLE, 1);
 
         $tenant->run(fn () => DB::connection('tenant')->table('tenant_entitlement_rehearsal_holds')->update(['released_confirmation_id' => null]));
         $this->postJson($challengePath, $request)->assertUnauthorized();
