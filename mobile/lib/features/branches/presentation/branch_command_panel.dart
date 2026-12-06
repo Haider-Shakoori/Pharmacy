@@ -246,9 +246,10 @@ class _BranchCommandPanelState extends State<BranchCommandPanel> {
   )??false;
 
   Future<void> _send({bool retry=false}) async {
-    if(_locked)return;
+    if(_locked || (retry && _pending?['can_retry'] != true)) return;
     final changed=_pending?['revision_changed']==true;
-    final confirmed=await _confirm(retry?
+    final confirmed=await _confirm(retry && changed ?
+      t('Branch authority has changed. Confirm the original request is still correct before retrying.','دسترسی شعبه تغییر کرده است. پیش از ارسال دوباره، صحت درخواست اصلی را تایید کنید.','د څانګې واک بدل شوی. له بیا استولو مخکې اصلي غوښتنه تایید کړئ.') : retry?
       t('Retry the original saved request without changing its key or data.','درخواست اصلی را بدون تغییر دوباره ارسال کنید.','اصلي غوښتنه پرته له بدلون بیا واستوئ.'):
       t('Review the selected branch, quantities and financial amounts before posting.','شعبه، مقدار و مبالغ را قبل از ثبت بررسی کنید.','له ثبت مخکې څانګه، مقدار او مالي مبلغ وګورئ.'));
     if(!mounted||!confirmed||_locked)return;
@@ -297,7 +298,11 @@ class _BranchCommandPanelState extends State<BranchCommandPanel> {
         if(_pending!=null)...[
           Text(t('An original request is retained. Do not recreate it.','درخواست اصلی حفظ شده است. آن را دوباره ایجاد نکنید.','اصلي غوښتنه ساتل شوې ده. بیا یې مه جوړوئ.')),
           Text(_pending!['key'].toString(),style:Theme.of(context).textTheme.bodySmall),
-          OutlinedButton(onPressed:_locked?null:()=>_send(retry:true),child:Text(t('Review and retry original','بررسی و ارسال دوباره درخواست اصلی','اصلي غوښتنه وګورئ او بیا واستوئ'))),
+          if (_pending!['can_retry'] == true) ...[
+            for (final field in ['branch', 'location', 'amount', 'quantity', 'line_count'])
+              if (_pending![field] != null) Text('${field == 'branch' ? t('Branch','شعبه','څانګه') : field == 'location' ? t('Location','موقعیت','ځای') : field == 'amount' ? t('Amount','مبلغ','مبلغ') : field == 'quantity' ? t('Quantity','مقدار','مقدار') : t('Lines','اقلام','توکي')}: ${_pending![field]}'),
+          ] else Text(t('Original authority is unavailable. Contact an administrator; the original key is retained.','دسترسی اصلی موجود نیست. با مدیر تماس بگیرید؛ کلید اصلی حفظ شده است.','اصلي واک نشته. له مدیر سره اړیکه ونیسئ؛ اصلي کیلي ساتل شوې ده.')),
+          OutlinedButton(onPressed:_locked || _pending!['can_retry'] != true ? null:()=>_send(retry:true),child:Text(t('Review and retry original','بررسی و ارسال دوباره درخواست اصلی','اصلي غوښتنه وګورئ او بیا واستوئ'))),
         ]else if(_ready)...[
           DropdownButtonFormField<MobileBranchCommandType>(key:ValueKey((_type,_form)),initialValue:type,
             isExpanded:true,decoration:InputDecoration(labelText:t('Operation','عملیات','عملیات')),
