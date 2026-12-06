@@ -248,6 +248,32 @@ class DesktopBranchAdjustmentSyncTest extends TestCase
         });
     }
 
+    public function test_exact_batch_identity_requires_current_location_and_returns_no_operational_fields(): void
+    {
+        [$main, $batch, $otherBatch, , $access, $revision] = $this->fixture();
+        $base = '/api/v1/desktop/branches/'.$main->branch_id.'/locations/'.$main->id.'/inventory-batches/';
+        $headers = ['X-Darmaltoon-Branch-Scope' => $revision];
+        $target = $base.$batch->id.'/identity';
+
+        config(['pharmacy.branch_management.desktop_read_models' => true]);
+        $this->withToken($access)->getJson($target, $headers)->assertNotFound();
+        config(['pharmacy.branch_management.desktop_adjustment_sync' => true]);
+        $this->getJson($target, ['X-Darmaltoon-Branch-Scope' => str_repeat('0', 64)])->assertForbidden();
+        $this->getJson($base.$otherBatch->id.'/identity', $headers)->assertNotFound();
+        $this->getJson($target, $headers)->assertOk()
+            ->assertExactJson(['data' => [
+                'protocol' => 'desktop_branch_batch_identity_v1',
+                'scope_revision' => $revision,
+                'branch_id' => $main->branch_id,
+                'stock_location_id' => $main->id,
+                'id' => $batch->id,
+            ]]);
+        $this->tenant->run(function () use ($batch): void {
+            $this->assertSame('10.0000', $batch->fresh()->available_quantity);
+            $this->assertSame(0, StockMovement::query()->count());
+        });
+    }
+
     private function fixture(): array
     {
         $main = app(InventoryProvisioner::class)->ensureDefaults($this->tenant);

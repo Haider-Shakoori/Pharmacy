@@ -53,6 +53,8 @@ Route::prefix('/v1/desktop')
         Route::get('/update/manifest', DesktopUpdateManifestController::class);
         Route::get('/sync/status', DesktopSyncStatusController::class);
         Route::get('/access/branch-scope', [BranchScopeController::class, 'desktop']);
+        Route::get('/branches/{branch}/locations/{location}/inventory-batches/{batch}/identity',
+            [DesktopBranchReadController::class, 'batchIdentity'])->whereUlid(['branch', 'location', 'batch']);
         Route::get('/branches/{branch}/financial-report', [DesktopBranchReadController::class, 'finances'])->whereUlid('branch');
         Route::get('/branches/{branch}/transfers', [DesktopBranchReadController::class, 'transfers'])->whereUlid('branch');
         Route::get('/branches/{branch}/transfers/{transfer}', [DesktopBranchReadController::class, 'transfer'])->whereUlid(['branch', 'transfer']);

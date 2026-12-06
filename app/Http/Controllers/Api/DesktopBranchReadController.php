@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\ProductBatch;
 use App\Models\StockLocation;
 use App\Models\User;
 use App\Services\Branches\BranchFinancialReport;
@@ -100,6 +101,36 @@ final class DesktopBranchReadController extends Controller
                         'quantity' => $line->quantity,
                         'received_quantity' => $line->received_quantity,
                     ])->all(),
+                ];
+            },
+        ));
+
+        return $this->response($result);
+    }
+
+    public function batchIdentity(Request $request, string $branch, string $location, string $batch,
+        DesktopAccessService $access, BranchScopeService $scopes): JsonResponse
+    {
+        abort_unless(config('pharmacy.branch_management.desktop_adjustment_sync') === true, 404);
+        $session = $this->session($request, $access);
+        $result = $session->tenant->run(fn (): array => DB::connection('tenant')->transaction(
+            function () use ($request, $branch, $location, $batch, $session, $scopes): array {
+                $scope = $this->current($request, $session, $branch, $scopes);
+                abort_unless(in_array('inventory.adjust', $scope['permissions'], true), 403);
+                abort_unless(in_array($location, $scope['location_ids'], true), 404);
+                $locationRow = StockLocation::query()->whereKey($location)->where('branch_id', $branch)
+                    ->where('is_active', true)->first(['id']);
+                abort_unless($locationRow !== null && $locationRow->id === $location, 404);
+                $identity = ProductBatch::query()->whereKey($batch)->where('branch_id', $branch)
+                    ->where('stock_location_id', $location)->first(['id']);
+                abort_unless($identity !== null && $identity->id === $batch, 404);
+
+                return [
+                    'protocol' => 'desktop_branch_batch_identity_v1',
+                    'scope_revision' => $scope['revision'],
+                    'branch_id' => $branch,
+                    'stock_location_id' => $location,
+                    'id' => $identity->id,
                 ];
             },
         ));
