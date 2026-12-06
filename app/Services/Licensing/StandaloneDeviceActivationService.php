@@ -48,7 +48,7 @@ final readonly class StandaloneDeviceActivationService
 
     public function challenge(string $licenseKey, string $deviceId, DevicePublicKey $key, string $mode = 'standalone'): array
     {
-        return $this->withSubject($licenseKey, $deviceId, $mode, function (License $license, PublishedLicenseEntitlement $active, CentralDeviceQuotaRuntime $quotas, CentralDeviceQuotaSubject $subject, Connection $central, ?object $reservation) use ($deviceId, $key, $mode): array {
+        return $this->withSubject($licenseKey, $deviceId, $key, $mode, function (License $license, PublishedLicenseEntitlement $active, CentralDeviceQuotaRuntime $quotas, CentralDeviceQuotaSubject $subject, Connection $central, ?object $reservation) use ($deviceId, $key, $mode): array {
             $now = CarbonImmutable::now()->getTimestamp();
             $this->requireCapacity($quotas, $central, $subject, $deviceId, $now);
             $existing = $this->existing($central, $license, $deviceId, $key, $reservation);
@@ -70,7 +70,8 @@ final readonly class StandaloneDeviceActivationService
                     'license_id' => $active->licenseId,
                     'license_version' => $active->licenseVersion,
                     'windows_key_version' => $reservation === null ? $license->windows_activation_key_version : (int) $reservation->activation_key_version,
-                    'allocation_id' => $reservation?->id,
+                    'allocation_id' => $mode === 'standalone' ? $reservation?->id : null,
+                    'connected_grant_id' => $mode === 'connected' ? $reservation?->id : null,
                     'entitlement_version' => $active->publishedVersion,
                     'challenge' => json_decode($challenge->signingPayload(), true, flags: JSON_THROW_ON_ERROR),
                     'issued_at' => $challenge->issuedAt,
@@ -86,14 +87,15 @@ final readonly class StandaloneDeviceActivationService
     {
         $envelope = $this->tokens->verify($challengeToken, purpose: self::CHALLENGE_PURPOSE);
 
-        $result = $this->withSubject($licenseKey, $deviceId, $mode, function (License $license, PublishedLicenseEntitlement $active, CentralDeviceQuotaRuntime $quotas, CentralDeviceQuotaSubject $subject, Connection $central, ?object $reservation) use ($deviceId, $key, $envelope, $signature, $mode): array {
+        $result = $this->withSubject($licenseKey, $deviceId, $key, $mode, function (License $license, PublishedLicenseEntitlement $active, CentralDeviceQuotaRuntime $quotas, CentralDeviceQuotaSubject $subject, Connection $central, ?object $reservation) use ($deviceId, $key, $envelope, $signature, $mode): array {
             $now = CarbonImmutable::now()->getTimestamp();
             foreach ([
                 'activation_mode' => $mode,
                 'license_id' => $active->licenseId,
                 'license_version' => $active->licenseVersion,
                 'windows_key_version' => $reservation === null ? $license->windows_activation_key_version : (int) $reservation->activation_key_version,
-                    'allocation_id' => $reservation?->id,
+                'allocation_id' => $mode === 'standalone' ? $reservation?->id : null,
+                'connected_grant_id' => $mode === 'connected' ? $reservation?->id : null,
                 'entitlement_version' => $active->publishedVersion,
             ] as $field => $expected) {
                 if (($envelope[$field] ?? null) !== $expected) {
@@ -145,7 +147,8 @@ final readonly class StandaloneDeviceActivationService
                     'registered_at_epoch' => $now,
                 ]);
                 if ($reservation !== null) {
-                    $updated = $central->table(StandaloneInstallationAllocation::TABLE)->where('id', $reservation->id)
+                    $table = $mode === 'connected' ? ConnectedWindowsActivationGrant::TABLE : StandaloneInstallationAllocation::TABLE;
+                    $updated = $central->table($table)->where('id', $reservation->id)
                         ->whereNull('activation_id')->whereNull('consumed_at_epoch')->update([
                             'activation_id' => $activationId, 'consumed_at_epoch' => $now,
                         ]);
@@ -183,9 +186,9 @@ final readonly class StandaloneDeviceActivationService
 
     public function refreshChallenge(string $entitlementToken, string $deviceId): array
     {
-        return $this->withEnrolledDevice($entitlementToken, $deviceId, function (PublishedLicenseEntitlement $active, Connection $central, object $activation, DevicePublicKey $key) use ($deviceId): array {
+        return $this->withEnrolledDevice($entitlementToken, $deviceId, function (PublishedLicenseEntitlement $active, Connection $central, object $activation, DevicePublicKey $key) use ($entitlementToken, $deviceId): array {
             $now = CarbonImmutable::now()->getTimestamp();
-            $context = new DeviceProofContext('refresh_entitlement', $active->tenantId, $activation->id, $deviceId, 'windows');
+            $context = $this->refreshContext($entitlementToken, $active, $activation, $deviceId);
             $challenge = DeviceKeyChallenge::issue($context, $key, $now);
             (new DatabaseDeviceChallengeStore($central, 'central'))->recordIssued($challenge, $now);
 
@@ -203,14 +206,14 @@ final readonly class StandaloneDeviceActivationService
                 'signing_payload' => $challenge->signingPayload(),
                 'expires_at' => $challenge->expiresAt,
             ];
-        });
+        }, allowEntitlementSuccessor: true);
     }
 
     public function refresh(string $entitlementToken, string $deviceId, string $challengeToken, string $signature): array
     {
         $envelope = $this->tokens->verify($challengeToken, purpose: self::REFRESH_PURPOSE);
 
-        return $this->withEnrolledDevice($entitlementToken, $deviceId, function (PublishedLicenseEntitlement $active, Connection $central, object $activation, DevicePublicKey $key) use ($deviceId, $envelope, $signature): array {
+        return $this->withEnrolledDevice($entitlementToken, $deviceId, function (PublishedLicenseEntitlement $active, Connection $central, object $activation, DevicePublicKey $key) use ($entitlementToken, $deviceId, $envelope, $signature): array {
             $now = CarbonImmutable::now()->getTimestamp();
             foreach ([
                 'license_id' => $active->licenseId,
@@ -222,7 +225,7 @@ final readonly class StandaloneDeviceActivationService
                 }
             }
             $stored = $envelope['challenge'];
-            $context = new DeviceProofContext('refresh_entitlement', $active->tenantId, $activation->id, $deviceId, 'windows');
+            $context = $this->refreshContext($entitlementToken, $active, $activation, $deviceId);
             $challenge = DeviceKeyChallenge::fromStorage(
                 $context, $stored['v'], $stored['challenge_id'], $stored['nonce'],
                 $stored['key_algorithm'], $stored['key_fingerprint'], $stored['issued_at'], $stored['expires_at'],
@@ -237,6 +240,12 @@ final readonly class StandaloneDeviceActivationService
             $claims = LicenseEntitlementClaims::forDevice($active, $activation->id, $deviceId, 'windows', $now, $key->fingerprint, $allocation);
 
             $token = $this->issuer->issue($claims);
+            if ($this->isStandalone($active)) {
+                $prior = $this->tokens->verify($entitlementToken, purpose: LicenseEntitlementClaims::PURPOSE, allowExpired: true);
+                if ($prior['entitlement_version'] < $active->publishedVersion) {
+                    $this->enrollment->rollForward($central, $prior, $claims, $now);
+                }
+            }
 
             return [
                 'activation_id' => $activation->id,
@@ -244,7 +253,7 @@ final readonly class StandaloneDeviceActivationService
                 'expires_at' => $claims->toArray()['expires_at'],
                 ...($this->isStandalone($active) ? $this->enrollment->state($central, $claims, $token, $now) : []),
             ];
-        });
+        }, allowEntitlementSuccessor: true);
     }
 
     public function confirmSetup(string $entitlementToken, string $deviceId, string $grantId, string $databaseId, string $signature): array
@@ -365,7 +374,21 @@ final readonly class StandaloneDeviceActivationService
         return $this->entitlements->verify($token, $active, $activation->id, $deviceId, 'windows', $now, $key->fingerprint);
     }
 
-    private function withEnrolledDevice(string $token, string $deviceId, Closure $operation): array
+    private function refreshContext(string $token, PublishedLicenseEntitlement $active, object $activation, string $deviceId): DeviceProofContext
+    {
+        if ($this->isStandalone($active)) {
+            $prior = $this->tokens->verify($token, purpose: LicenseEntitlementClaims::PURPOSE, allowExpired: true);
+            $digest = $prior['entitlement_version'] === $active->publishedVersion ? null
+                : hash('sha256', "darmaltoon.standalone-refresh.v1\0".$token);
+
+            return new DeviceProofContext('refresh_entitlement', $active->tenantId, $activation->id, $deviceId, 'windows', $digest);
+        }
+
+        return new DeviceProofContext('refresh_connected_entitlement', $active->tenantId, $activation->id, $deviceId, 'windows',
+            hash('sha256', "darmaltoon.connected-refresh.v1\0".$token));
+    }
+
+    private function withEnrolledDevice(string $token, string $deviceId, Closure $operation, bool $allowEntitlementSuccessor = false): array
     {
         // Expired entitlements identify a prior installation but never grant
         // operational access. Refresh additionally requires live server state
@@ -388,8 +411,14 @@ final readonly class StandaloneDeviceActivationService
         try {
             return $tenant->run(fn (): array => $this->authority->withCurrent(
                 $claims['tenant_id'], $claims['subscription_id'], $claims['license_id'], $claims['license_version'],
-                function (PublishedLicenseEntitlement $active, CentralDeviceQuotaRuntime $quotas, CentralDeviceQuotaSubject $subject, Connection $central) use ($claims, $deviceId, $operation): array {
-                    if ($claims['entitlement_version'] !== $active->publishedVersion
+                function (PublishedLicenseEntitlement $active, CentralDeviceQuotaRuntime $quotas, CentralDeviceQuotaSubject $subject, Connection $central) use ($claims, $deviceId, $operation, $allowEntitlementSuccessor): array {
+                    // An older signed entitlement may identify an enrolled
+                    // device only for proof-bound refresh, never to log in.
+                    $revision = $claims['entitlement_version'];
+                    $canRefreshSuccessor = $allowEntitlementSuccessor
+                        && $revision > 0 && $revision < $active->publishedVersion
+                        && is_int($claims['issued_at'] ?? null) && $claims['issued_at'] <= $active->publishedAt;
+                    if (($revision !== $active->publishedVersion && ! $canRefreshSuccessor)
                         || ! $this->allowsWindowsEnrollment($central, $active)
                         || ($claims['policy']['edition'] ?? null) !== $active->policy->edition->value
                         || ($claims['policy']['desktop_cloud_sync'] ?? null) !== $active->policy->allowsChannel(EntitlementChannel::DesktopCloudSync)) {
@@ -428,19 +457,31 @@ final readonly class StandaloneDeviceActivationService
         }
     }
 
-    private function withSubject(string $licenseKey, string $deviceId, string $mode, Closure $operation): array
+    private function withSubject(string $licenseKey, string $deviceId, DevicePublicKey $key, string $mode, Closure $operation): array
     {
         if (! in_array($mode, ['standalone', 'connected'], true)) {
             throw $this->denied();
         }
-        $hash = hash('sha256', trim($licenseKey));
-        $reserved = DB::connection('central')->table(StandaloneInstallationAllocation::TABLE)
-            ->where('activation_key_hash', $hash)->useWritePdo()->first();
-        if ($reserved !== null && $reserved->device_id !== $deviceId) {
+        $licenseKey = trim($licenseKey);
+        $hash = hash('sha256', $licenseKey);
+        $isGrant = str_starts_with($licenseKey, ConnectedWindowsActivationGrant::KEY_PREFIX);
+        if ($isGrant && ($mode !== 'connected' || ! ConnectedWindowsActivationGrant::enabled())) {
             throw $this->denied();
         }
-        $candidate = $reserved === null ? $this->keys->findForActivation($licenseKey, 'windows')
-            : License::query()->where('subscription_id', $reserved->subscription_id)->first();
+        $db = DB::connection('central');
+        $reserved = $mode === 'standalone' ? $db->table(StandaloneInstallationAllocation::TABLE)
+            ->where('activation_key_hash', $hash)->useWritePdo()->first() : null;
+        $grant = $isGrant ? $db->table(ConnectedWindowsActivationGrant::TABLE)
+            ->where('activation_key_hash', $hash)->useWritePdo()->first() : null;
+        if (($reserved !== null && $reserved->device_id !== $deviceId)
+            || ($isGrant && ($grant === null || $grant->device_id !== $deviceId))) {
+            throw $this->denied();
+        }
+        $candidate = match (true) {
+            $grant !== null => License::query()->find($grant->license_id),
+            $reserved !== null => License::query()->where('subscription_id', $reserved->subscription_id)->first(),
+            default => $this->keys->findForActivation($licenseKey, 'windows'),
+        };
         $subscription = $candidate?->subscription;
         $tenant = $subscription?->business?->tenant;
         if ($candidate === null || ! $tenant instanceof Tenant) {
@@ -451,19 +492,33 @@ final readonly class StandaloneDeviceActivationService
         try {
             return $tenant->run(fn (): array => $this->authority->withCurrent(
                 (string) $tenant->id, (string) $subscription->id, (string) $candidate->id, $candidate->version,
-                function (PublishedLicenseEntitlement $active, CentralDeviceQuotaRuntime $quotas, CentralDeviceQuotaSubject $subject, Connection $central) use ($licenseKey, $candidate, $operation, $deviceId, $reserved, $mode): array {
+                function (PublishedLicenseEntitlement $active, CentralDeviceQuotaRuntime $quotas, CentralDeviceQuotaSubject $subject, Connection $central) use ($hash, $key, $candidate, $operation, $deviceId, $reserved, $grant, $mode): array {
                     $license = License::query()->lockForUpdate()->findOrFail($candidate->id);
+                    if (($mode === 'standalone') !== $this->isStandalone($active)
+                        || ! $this->allowsWindowsEnrollment($central, $active)) {
+                        throw $this->denied();
+                    }
+
+                    if ($grant !== null) {
+                        $locked = $central->table(ConnectedWindowsActivationGrant::TABLE)
+                            ->where('id', $grant->id)->lockForUpdate()->first();
+                        if (! ConnectedWindowsActivationGrant::valid(
+                            $locked, $active, $deviceId, $key, $hash, CarbonImmutable::now()->getTimestamp(),
+                        )) {
+                            throw $this->denied();
+                        }
+
+                        return $operation($license, $active, $quotas, $subject, $central, $locked);
+                    }
                     $reservation = $central->table(StandaloneInstallationAllocation::TABLE)->where('subscription_id', $active->subscriptionId)
                         ->where('device_id', $deviceId)->lockForUpdate()->first();
                     if ($reserved !== null && ($reservation === null || $reservation->id !== $reserved->id)) {
                         throw $this->denied();
                     }
                     $explicit = $reservation !== null && $reservation->activation_key_hash !== null;
-                    $hash = $explicit ? $reservation->activation_key_hash : ($license->windows_activation_key_hash ?? $license->key_hash);
+                    $expectedHash = $explicit ? $reservation->activation_key_hash : ($license->windows_activation_key_hash ?? $license->key_hash);
                     if (($explicit !== ($reserved !== null)) || (! $explicit && $active->policy->toArray()['max_windows_devices'] !== 1)
-                        || ! is_string($hash) || ! hash_equals($hash, hash('sha256', trim($licenseKey)))
-                        || ($mode === 'standalone') !== $this->isStandalone($active)
-                        || ! $this->allowsWindowsEnrollment($central, $active)
+                        || ! is_string($expectedHash) || ! hash_equals($expectedHash, $hash)
                         || (! $this->isStandalone($active) && ($reservation !== null || $license->windows_activation_key_hash === null))) {
                         throw $this->denied();
                     }
@@ -494,11 +549,10 @@ final readonly class StandaloneDeviceActivationService
         }
 
         // No standalone grants or independent allocations in connected mode.
-        // Multi-device connected enrollment requires individually issued keys.
+        // withSubject separately requires an individual grant for multi-device enrollment.
         return config('license_standalone_activation.connected_windows_enabled') === true
             && in_array($active->policy->edition, [SubscriptionEdition::AllInOne, SubscriptionEdition::Custom], true)
             && $active->policy->allowsChannel(EntitlementChannel::DesktopCloudSync)
-            && $active->policy->toArray()['max_windows_devices'] === 1
             && ! $central->table(StandaloneInstallationAllocation::TABLE)
                 ->where('subscription_id', $active->subscriptionId)->useWritePdo()->exists();
     }

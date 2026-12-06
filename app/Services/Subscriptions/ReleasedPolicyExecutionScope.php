@@ -36,6 +36,16 @@ final class ReleasedPolicyExecutionScope
             && hash_equals($publication->tenantQuotaCandidate(), $quota);
     }
 
+    public function currentPublication(Connection $central, Connection $tenant, string $tenantId, ?string $subscriptionId = null): ?HostedEntitlementPublication
+    {
+        if (! $this->hasTenant($tenant, $tenantId) || $this->active[0] !== $central) {
+            return null;
+        }
+        $publication = $this->active[2];
+
+        return $subscriptionId === null || $publication->subscriptionId === $subscriptionId ? $publication : null;
+    }
+
     public function hasTenant(Connection $tenant, string $tenantId): bool
     {
         return $this->active !== null && $this->active[1] === $tenant

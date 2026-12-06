@@ -37,6 +37,11 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        \Illuminate\Support\Facades\Gate::define(
+            \App\Services\Subscriptions\HostedEntitlementSuccessorPublisher::ABILITY,
+            static fn (\App\Models\PlatformAdmin $actor): bool => config('entitlement_successors.enabled') === true
+                && in_array((string) $actor->getKey(), (array) config('entitlement_successors.admin_ids', []), true),
+        );
         RateLimiter::for('platform-login', function (Request $request): Limit {
             $email = Str::lower((string) $request->input('email'));
 

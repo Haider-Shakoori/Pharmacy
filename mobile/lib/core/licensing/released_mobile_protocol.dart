@@ -90,9 +90,15 @@ class ReleasedMobileProtocol {
     final envelope = await _signed(response['challenge_token'] as String, purpose);
     final payload = response['signing_payload'] as String;
     final challenge = jsonDecode(payload);
+    String? expectedRequestDigest;
+    if (current != null) {
+      final digest = await Sha256().hash(utf8.encode('darmaltoon.mobile-refresh.v1\u0000${current.accessToken}'));
+      expectedRequestDigest = digest.bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+    }
     if (challenge is! Map<String, dynamic> || jsonEncode(envelope['challenge']) != jsonEncode(challenge) ||
         challenge['domain'] != 'darmaltoon.device-proof' || challenge['intent'] != intent ||
         challenge['device_id'] != device || challenge['platform'] != platform ||
+        (challenge['request_digest'] != null && challenge['request_digest'] != expectedRequestDigest) ||
         challenge['key_algorithm'] != key.algorithm || challenge['key_fingerprint'] != await _fingerprint(key) ||
         challenge['issued_at'] != envelope['issued_at'] || challenge['expires_at'] != envelope['expires_at'] ||
         (envelope['issued_at'] as int) > _now + 60 || (envelope['expires_at'] as int) <= _now ||

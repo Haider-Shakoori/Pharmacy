@@ -161,6 +161,21 @@ final class TenantQuotaGuard
             throw new LogicException('Tenant quota state is not initialized.');
         }
 
+        if ($tenant->getSchemaBuilder()->hasTable(HostedEntitlementSuccessors::TENANT)
+            && $tenant->table(HostedEntitlementSuccessors::TENANT)->lockForUpdate()->first(['publication_id']) !== null) {
+            // Subsequent policy writes require the exact dual-store release
+            // scope; an older single-store quota cannot authorize them.
+            $context = $this->context ?? app(TenantContext::class);
+            $central = $this->database?->connection('central') ?? DB::connection('central');
+            $publication = $context->has() ? app(ReleasedPolicyExecutionScope::class)
+                ->currentPublication($central, $tenant, $context->id()) : null;
+            if ($publication === null) {
+                throw new LogicException('Protected quota writes require the current released successor scope.');
+            }
+
+            return $publication->tenantQuotaCandidate();
+        }
+
         $this->assertRolloutReleased($tenant, $row->active_quota_policy);
 
         return $row->active_quota_policy;
@@ -242,8 +257,14 @@ final class TenantQuotaGuard
             ->where('p.review_digest', $receipt->review_digest)
             ->where('r.review_digest', $receipt->review_digest)
             ->where('p.prior_active_revision', 0)
-            ->where('p.revision', $receipt->revision)
-            ->first(['p.effective_policy']);
+            ->where('p.revision', $receipt->revision);
+        if ($central->getSchemaBuilder()->hasTable(HostedEntitlementSuccessors::CENTRAL)) {
+            $pointer->whereNotExists(function ($query): void {
+                $query->selectRaw('1')->from(HostedEntitlementSuccessors::CENTRAL.' as successor')
+                    ->whereColumn('successor.subscription_id', 'p.subscription_id')->whereNotNull('successor.released_at_epoch');
+            });
+        }
+        $pointer = $pointer->first(['p.effective_policy']);
 
         $policy = $pointer === null ? null : (new EntitlementResolver)->resolveSubscription($pointer->effective_policy);
         if ($policy === null) {

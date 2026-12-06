@@ -128,19 +128,20 @@ final readonly class ReleasedMobileAccessService
         $claims = $this->tokens->verify($token, purpose: self::ACCESS, allowExpired: true);
 
         return $this->withSession($claims, $deviceId, function (PublishedLicenseEntitlement $active, Connection $db,
-            Tenant $tenant, LicenseActivation $activation, DevicePublicKey $key, User $user) use ($challengeToken, $signature): array {
+            Tenant $tenant, LicenseActivation $activation, DevicePublicKey $key, User $user) use ($challengeToken, $signature, $token): array {
             $now = now()->getTimestamp();
+            $requestDigest = hash('sha256', "darmaltoon.mobile-refresh.v1\0".$token);
             if ($challengeToken === null) {
                 return $this->challenge($db, $active, $key, 'refresh_entitlement', self::REFRESH,
                     $activation->id, $activation->device_id, $activation->platform, (int) $user->id, $now,
-                    (int) $activation->session_version);
+                    (int) $activation->session_version, $requestDigest);
             }
             $envelope = $this->tokens->verify($challengeToken, purpose: self::REFRESH);
             $this->consume($db, $active, $key, $envelope, 'refresh_entitlement', $activation->id, $activation->device_id,
-                $activation->platform, (int) $user->id, (string) $signature, $now, (int) $activation->session_version);
+                $activation->platform, (int) $user->id, (string) $signature, $now, (int) $activation->session_version, $requestDigest);
 
             return $this->issue($active, $tenant, $activation, $key, $user, $now, false);
-        });
+        }, refreshOnly: true);
     }
 
     public function authenticate(string $token): MobileAccessContext
@@ -178,7 +179,7 @@ final readonly class ReleasedMobileAccessService
             });
     }
 
-    private function withSession(array $claims, string $deviceId, Closure $operation): mixed
+    private function withSession(array $claims, string $deviceId, Closure $operation, bool $refreshOnly = false): mixed
     {
         foreach (['tenant_id', 'subscription_id', 'license_id', 'activation_id', 'device_id', 'platform', 'device_key_fingerprint'] as $field) {
             if (! is_string($claims[$field] ?? null) || $claims[$field] === '') {
@@ -200,10 +201,12 @@ final readonly class ReleasedMobileAccessService
 
         return $this->within($tenant, $claims['subscription_id'], $claims['license_id'], $claims['license_version'],
             $claims['platform'], $deviceId,
-            function (PublishedLicenseEntitlement $active, Connection $db) use ($claims, $tenant, $operation): mixed {
-                if ($claims['entitlement_version'] !== $active->publishedVersion ||
+            function (PublishedLicenseEntitlement $active, Connection $db) use ($claims, $tenant, $operation, $refreshOnly): mixed {
+                $olderRefreshIdentity = $refreshOnly && $claims['entitlement_version'] < $active->publishedVersion
+                    && $claims['issued_at'] <= $active->publishedAt;
+                if (! $olderRefreshIdentity && ($claims['entitlement_version'] !== $active->publishedVersion ||
                     $claims['issued_at'] < $active->publishedAt ||
-                    $claims['expires_at'] > $active->subscriptionExpiresAt) {
+                    $claims['expires_at'] > $active->subscriptionExpiresAt)) {
                     throw $this->denied();
                 }
                 $activation = LicenseActivation::query()->where('license_id', $active->licenseId)
@@ -274,9 +277,9 @@ final readonly class ReleasedMobileAccessService
     }
 
     private function challenge(Connection $db, PublishedLicenseEntitlement $active, DevicePublicKey $key, string $intent,
-        string $purpose, string $id, string $device, string $platform, int $user, int $now, int $session = 0): array
+        string $purpose, string $id, string $device, string $platform, int $user, int $now, int $session = 0, ?string $requestDigest = null): array
     {
-        $proof = DeviceKeyChallenge::issue(new DeviceProofContext($intent, $active->tenantId, $id, $device, $platform), $key, $now);
+        $proof = DeviceKeyChallenge::issue(new DeviceProofContext($intent, $active->tenantId, $id, $device, $platform, $requestDigest), $key, $now);
         (new DatabaseDeviceChallengeStore($db, 'central'))->recordIssued($proof, $now);
 
         return [
@@ -292,7 +295,7 @@ final readonly class ReleasedMobileAccessService
     }
 
     private function consume(Connection $db, PublishedLicenseEntitlement $active, DevicePublicKey $key, array $envelope,
-        string $intent, string $id, string $device, string $platform, int $user, string $signature, int $now, int $session = 0): void
+        string $intent, string $id, string $device, string $platform, int $user, string $signature, int $now, int $session = 0, ?string $requestDigest = null): void
     {
         foreach (['license_id' => $active->licenseId, 'license_version' => $active->licenseVersion,
             'entitlement_version' => $active->publishedVersion, 'user_id' => $user, 'session_version' => $session] as $field => $expected) {
@@ -301,7 +304,7 @@ final readonly class ReleasedMobileAccessService
             }
         }
         $stored = $envelope['challenge'];
-        $context = new DeviceProofContext($intent, $active->tenantId, $id, $device, $platform);
+        $context = new DeviceProofContext($intent, $active->tenantId, $id, $device, $platform, $requestDigest);
         $challenge = DeviceKeyChallenge::fromStorage($context, $stored['v'], $stored['challenge_id'], $stored['nonce'],
             $stored['key_algorithm'], $stored['key_fingerprint'], $stored['issued_at'], $stored['expires_at']);
         if (! (new DeviceKeyProofVerifier(new DatabaseDeviceChallengeStore($db, 'central')))

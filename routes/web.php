@@ -6,10 +6,12 @@ use App\Http\Controllers\Platform\Auth\LoginController as PlatformLoginControlle
 use App\Http\Controllers\Platform\DarmaltoonCommercialPaymentController;
 use App\Http\Controllers\Platform\DashboardController as PlatformDashboardController;
 use App\Http\Controllers\Platform\EntitlementConfigurationController;
+use App\Http\Controllers\Platform\HostedEntitlementSuccessorController;
 use App\Http\Controllers\Platform\LicenseController;
 use App\Http\Controllers\Platform\LicenseSecurityCenterController;
 use App\Http\Controllers\Platform\StandaloneAllocationController;
 use App\Http\Controllers\Platform\ReleasedDeviceSupportController;
+use App\Http\Controllers\Platform\ConnectedWindowsActivationGrantController;
 use App\Http\Controllers\Platform\PlanController;
 use App\Http\Controllers\Platform\SubscriptionController;
 use App\Http\Controllers\Platform\SubscriptionMonitoringController;
@@ -101,10 +103,16 @@ $platformRoutes = static function (): void {
         Route::get('/subscriptions/{tenant}/edit', [SubscriptionController::class, 'edit'])->name('subscriptions.edit');
         Route::put('/subscriptions/{tenant}', [SubscriptionController::class, 'update'])->name('subscriptions.update');
 
+        Route::get('/subscriptions/{tenant}/entitlements/review-successor', [HostedEntitlementSuccessorController::class, 'review'])
+            ->middleware('throttle:15,1')->name('entitlements.customers.review-successor');
+        Route::post('/subscriptions/{tenant}/entitlements/publish-successor', HostedEntitlementSuccessorController::class)
+            ->middleware('throttle:10,1')->name('entitlements.customers.publish-successor');
         Route::get('/licenses', [LicenseController::class, 'index'])->name('licenses.index');
         Route::get('/licenses/{subscription}', [LicenseController::class, 'show'])->name('licenses.show');
         Route::post('/license-security/subscriptions/{subscription}/activations/{activation}/revoke', [ReleasedDeviceSupportController::class, 'revoke'])
             ->middleware('throttle:10,1')->name('license-security.device-revoke');
+        Route::post('/license-security/subscriptions/{subscription}/connected-windows-grant', ConnectedWindowsActivationGrantController::class)
+            ->middleware('throttle:10,1')->name('license-security.connected-windows-grant');
         Route::get('/license-security/subscriptions/{subscription}/standalone-allocations', [StandaloneAllocationController::class, 'show'])
             ->name('license-security.standalone-allocations');
         Route::post('/license-security/subscriptions/{subscription}/standalone-allocation/replace', [StandaloneAllocationController::class, 'replace'])

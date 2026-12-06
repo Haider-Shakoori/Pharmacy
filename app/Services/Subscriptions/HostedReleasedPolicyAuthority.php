@@ -12,7 +12,7 @@ use InvalidArgumentException;
 use LogicException;
 
 /**
- * Initial-release authority. A caller must authenticate its subject first.
+ * Released-policy authority. A caller must authenticate its subject first.
  * Retains central and tenant locks while the callback performs central-only
  * work. No staged policy, missing hold or observation can grant rights.
  */
@@ -30,7 +30,7 @@ final readonly class HostedReleasedPolicyAuthority
      * @param  Closure(EntitlementPolicy, Connection, int): T  $operation
      * @return T
      */
-    public function withReleased(string $tenantId, string $subscriptionId, Closure $operation): mixed
+    public function withReleased(string $tenantId, string $subscriptionId, Closure $operation, ?HostedEntitlementPublication $retrySuccessor = null): mixed
     {
         $central = $this->database->connection('central');
         $tenant = $this->database->connection('tenant');
@@ -40,7 +40,7 @@ final readonly class HostedReleasedPolicyAuthority
             throw $this->unavailable();
         }
 
-        return $central->transaction(function () use ($central, $tenant, $tenantId, $subscriptionId, $operation): mixed {
+        return $central->transaction(function () use ($central, $tenant, $tenantId, $subscriptionId, $operation, $retrySuccessor): mixed {
             $businesses = $central->table('businesses')->where('tenant_id', $tenantId);
             (clone $businesses)->update(['id' => new Expression('id')]);
             $business = $this->one($businesses);
@@ -97,7 +97,7 @@ final readonly class HostedReleasedPolicyAuthority
                 throw $this->unavailable();
             }
 
-            return $tenant->transaction(function () use ($central, $tenant, $publication, $planDigest, $release, $approval, $operation, $releasedAt): mixed {
+            return $tenant->transaction(function () use ($central, $tenant, $publication, $planDigest, $release, $approval, $operation, $releasedAt, $retrySuccessor): mixed {
                 $mutex = $tenant->table(TenantQuotaGuard::TABLE)->where('id', 1);
                 (clone $mutex)->update(['id' => 1]);
                 $state = $this->one($mutex);
@@ -130,8 +130,9 @@ final readonly class HostedReleasedPolicyAuthority
                     throw $this->unavailable();
                 }
 
-                $result = app(ReleasedPolicyExecutionScope::class)->run($central, $tenant, $publication,
-                    fn () => $operation($publication->reviewedPolicy(), $central, (int) $releasedAt));
+                [$active, $activeReleasedAt] = app(HostedEntitlementSuccessors::class)->current($central, $tenant, $publication, (int) $releasedAt, $retrySuccessor);
+                $result = app(ReleasedPolicyExecutionScope::class)->run($central, $tenant, $active,
+                    fn () => $operation($active->reviewedPolicy(), $central, $activeReleasedAt));
                 if ($central->transactionLevel() !== 1 || $tenant->transactionLevel() !== 1
                     || ! $this->context->has() || $this->context->id() !== $publication->tenantId) {
                     throw $this->unavailable();

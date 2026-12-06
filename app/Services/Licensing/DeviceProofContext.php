@@ -14,14 +14,15 @@ final readonly class DeviceProofContext
         public string $platform,
         public ?string $requestDigest = null,
     ) {
-        if (! in_array($intent, ['register_device_key', 'refresh_entitlement', 'desktop_session_login'], true)
+        if (! in_array($intent, ['register_device_key', 'refresh_entitlement', 'desktop_session_login', 'refresh_connected_entitlement'], true)
             || ! in_array($platform, ['windows', 'android', 'ios'], true)) {
             throw new InvalidArgumentException('A supported device proof intent and platform are required.');
         }
 
-        if ($intent === 'desktop_session_login'
-            ? ($platform !== 'windows' || $requestDigest === null || preg_match('/\A[0-9a-f]{64}\z/', $requestDigest) !== 1)
-            : $requestDigest !== null) {
+        $windowsScope = in_array($intent, ['desktop_session_login', 'refresh_connected_entitlement'], true);
+        $leaseRefresh = $intent === 'refresh_entitlement';
+        if (($windowsScope && ($platform !== 'windows' || $requestDigest === null))
+            || ($requestDigest !== null && ((! $windowsScope && ! $leaseRefresh) || preg_match('/\A[0-9a-f]{64}\z/', $requestDigest) !== 1))) {
             throw new InvalidArgumentException('The device proof request scope does not match its intent.');
         }
 

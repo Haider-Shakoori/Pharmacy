@@ -42,6 +42,37 @@ final readonly class StandaloneV2Enrollment
         return $this->response($record, $payload, $token, $now);
     }
 
+    /** Advance an existing enrollment only after exact old-token device proof. */
+    public function rollForward(Connection $central, array $prior, LicenseEntitlementClaims $current, int $now): void
+    {
+        $next = $current->toArray();
+        foreach (['tenant_id', 'subscription_id', 'license_id', 'license_version', 'activation_id',
+            'device_id', 'device_key_fingerprint', 'offline_allocation'] as $identity) {
+            if (($prior[$identity] ?? null) !== ($next[$identity] ?? null)) {
+                throw $this->reject();
+            }
+        }
+        if (! is_int($prior['issued_at'] ?? null) || ! is_int($prior['entitlement_version'] ?? null)
+            || $prior['entitlement_version'] >= $next['entitlement_version']) {
+            throw $this->reject();
+        }
+        // The old token is used only to reconstruct its previous identity,
+        // never to grant an expired operational lease.
+        $previousScope = $this->scope($central, $prior, $prior['issued_at']);
+        $newScope = $this->scope($central, $next, $now);
+        $records = $central->table(self::TABLE)->where('activation_id', $next['activation_id']);
+        $record = (clone $records)->lockForUpdate()->first();
+        if ($record !== null && hash_equals($record->scope_sha256, $newScope)) {
+            $this->requireScope($record, $newScope);
+
+            return;
+        }
+        $this->requireScope($record, $previousScope);
+        if ($records->where('scope_sha256', $previousScope)->update(['scope_sha256' => $newScope]) !== 1) {
+            throw $this->reject();
+        }
+    }
+
     public function confirm(Connection $central, LicenseEntitlementClaims $claims, string $token, string $grantId, string $databaseId, DevicePublicKey $key, string $signature, int $now): array
     {
         $payload = $claims->toArray();
