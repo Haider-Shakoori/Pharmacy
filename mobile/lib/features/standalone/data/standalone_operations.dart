@@ -42,23 +42,66 @@ class StandaloneOperations {
     if (lines.isEmpty)
       throw const FormatException('At least one purchase line is required.');
     return db.transaction(() async {
-      final result = <String>[];
+      final result = <String>[], groupId = id();
+      if (await db
+              .customSelect(
+                'SELECT id FROM local_standalone_purchase_groups WHERE supplier_id=? AND number=?',
+                variables: [
+                  Variable<String>(supplier),
+                  Variable<String>(number),
+                ],
+              )
+              .getSingleOrNull() !=
+          null) {
+        throw StateError('Supplier receipt number already exists.');
+      }
+      var total = FixedDecimal.zero;
       for (var i = 0; i < lines.length; i++) {
         final line = lines[i];
-        result.add(
-          await receive(
-            medicine: line.medicine,
-            supplier: supplier,
-            location: location,
-            number: '$number-${i + 1}',
-            lot: line.lot,
-            quantity: line.quantity,
-            cost: line.cost,
-            price: line.price,
-            expiry: line.expiry,
-          ),
+        final invoice = await receive(
+          medicine: line.medicine,
+          supplier: supplier,
+          location: location,
+          number: '$number-${i + 1}',
+          lot: line.lot,
+          quantity: line.quantity,
+          cost: line.cost,
+          price: line.price,
+          expiry: line.expiry,
+        );
+        result.add(invoice);
+        final quantity = amount(line.quantity, positive: true);
+        final cost = amount(line.cost, positive: true);
+        final lineTotal = quantity.multiply(cost);
+        total += lineTotal;
+        await db.customStatement(
+          'INSERT INTO local_standalone_purchase_lines(id,group_id,invoice_id,medicine_id,lot,quantity,unit_cost,sale_price,expiry,line_total) VALUES(?,?,?,?,?,?,?,?,?,?)',
+          [
+            id(),
+            groupId,
+            invoice,
+            line.medicine,
+            line.lot,
+            quantity.toString(),
+            cost.toString(),
+            amount(line.price, positive: true).toString(),
+            line.expiry,
+            lineTotal.toString(),
+          ],
         );
       }
+      await db.customStatement(
+        'INSERT INTO local_standalone_purchase_groups(id,supplier_id,location_id,number,line_count,total,created_at) VALUES(?,?,?,?,?,?,?)',
+        [
+          groupId,
+          supplier,
+          location,
+          number,
+          lines.length,
+          total.toString(),
+          stamp(clock()),
+        ],
+      );
       return result;
     });
   }
