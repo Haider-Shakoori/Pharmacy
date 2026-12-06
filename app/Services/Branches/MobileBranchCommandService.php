@@ -5,6 +5,7 @@ namespace App\Services\Branches;
 use App\Models\GoodsReceipt;
 use App\Models\Medicine;
 use App\Models\ProductBatch;
+use App\Models\PurchaseInvoice;
 use App\Models\PurchaseOrder;
 use App\Models\Sale;
 use App\Models\SaleReturn;
@@ -12,6 +13,7 @@ use App\Models\StockLocation;
 use App\Models\StockMovement;
 use App\Models\Supplier;
 use App\Models\User;
+use App\Services\Accounting\OperationalAccountingService;
 use App\Services\DailyClosing\DailyClosingService;
 use App\Services\Inventory\InventoryAdjustmentService;
 use App\Services\Inventory\PostGoodsReceiptToInventory;
@@ -21,6 +23,7 @@ use App\Services\Sales\SaleReturnService;
 use App\Services\Sync\SyncAccessContext;
 use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
@@ -35,6 +38,7 @@ final class MobileBranchCommandService
         'mobile.branch.purchase.transition',
         'mobile.branch.receipt.capture',
         'mobile.branch.receipt.post',
+        'mobile.branch.invoice.post',
         'mobile.branch.inventory.adjust',
         'mobile.branch.sale.return',
     ];
@@ -46,6 +50,7 @@ final class MobileBranchCommandService
         private readonly InventoryAdjustmentService $adjustments,
         private readonly SaleReturnService $returns,
         private readonly DailyClosingService $closing,
+        private readonly OperationalAccountingService $accounting,
     ) {}
 
     public function execute(SyncAccessContext $session, array $scope, array $event): array
@@ -65,7 +70,7 @@ final class MobileBranchCommandService
                 $location = StockLocation::query()->where('is_active', true)
                     ->whereIn('branch_id', $scope['branch_ids'])->lockForUpdate()->findOrFail($identity['stock_location_id']);
                 $permission = match ($type) {
-                    'mobile.branch.purchase.create', 'mobile.branch.receipt.capture' => 'purchases.manage',
+                    'mobile.branch.purchase.create', 'mobile.branch.receipt.capture', 'mobile.branch.invoice.post' => 'purchases.manage',
                     'mobile.branch.purchase.transition' => ($payload['operation'] ?? null) === 'approve' ? 'purchases.approve' : 'purchases.manage',
                     'mobile.branch.receipt.post' => 'inventory.manage',
                     'mobile.branch.inventory.adjust' => 'inventory.adjust',
@@ -94,6 +99,7 @@ final class MobileBranchCommandService
                     'mobile.branch.purchase.transition' => $this->transitionPurchase($payload, $location, $user),
                     'mobile.branch.receipt.capture' => $this->capture($payload, $location, $user, $key),
                     'mobile.branch.receipt.post' => $this->postReceipt($payload, $location, $user),
+                    'mobile.branch.invoice.post' => $this->postInvoice($payload, $location, $user),
                     'mobile.branch.inventory.adjust' => $this->adjust($payload, $location, $user, $key),
                     'mobile.branch.sale.return' => $this->returnSale($payload, $location, $user, $key),
                 };
@@ -210,6 +216,69 @@ final class MobileBranchCommandService
             ->lockForUpdate()->findOrFail($data['goods_receipt_id']);
 
         return $this->poster->post($receipt, $location, $user->id)->id;
+    }
+
+    /** Only the existing one-order/one-receipt invoice contract is supported.
+     * Partial/multi-receipt billing requires an explicit allocation policy.
+     */
+    private function postInvoice(array $payload, StockLocation $location, User $user): string
+    {
+        $data = Validator::make($payload, [
+            'goods_receipt_id' => ['required', 'ulid'],
+            'supplier_invoice_number' => ['required', 'string', 'max:120'],
+            'invoice_date' => ['required', 'date_format:Y-m-d'],
+            'due_date' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:invoice_date'],
+            'notes' => ['nullable', 'string', 'max:2000'],
+            'expected_total' => ['required', 'numeric', 'decimal:0,4', 'gt:0'],
+        ])->validate();
+        $order = $this->order($payload, $location);
+        // Serialize supplier-invoice reference uniqueness among branch commands.
+        $supplier = Supplier::query()->lockForUpdate()->findOrFail($order->supplier_id);
+        $receipt = $order->receipts()->where('stock_location_id', $location->id)
+            ->where('supplier_id', $supplier->id)->where('status', 'posted')
+            ->whereNotNull('inventory_posted_at')->lockForUpdate()->findOrFail($data['goods_receipt_id']);
+        if ($order->status !== 'received' || $order->currency !== 'AFN'
+            || $order->receipts()->count() !== 1
+            || $order->invoices()->where('status', '!=', 'cancelled')->exists()
+            || ! BigDecimal::of($order->grand_total)->isEqualTo($data['expected_total'])
+            || $data['invoice_date'] !== $this->closing->businessDate()
+            || $this->closing->salesBlocked($location, $data['invoice_date'])) {
+            throw ValidationException::withMessages(['goods_receipt_id' => 'A fully received order with one posted receipt, unchanged total and an open business day is required.']);
+        }
+        $lines = $order->lines()->lockForUpdate()->get();
+        $received = $receipt->lines()->lockForUpdate()->get()->keyBy('purchase_order_line_id');
+        if ($lines->isEmpty() || $lines->count() !== $received->count()) {
+            throw ValidationException::withMessages(['goods_receipt_id' => 'Receipt lines do not match the full order.']);
+        }
+        foreach ($lines as $line) {
+            $receivedLine = $received->get($line->id);
+            if ($receivedLine === null || $receivedLine->medicine_id !== $line->medicine_id
+                || ! BigDecimal::of($line->ordered_quantity)->isEqualTo($receivedLine->received_quantity)
+                || ! BigDecimal::of($line->ordered_quantity)->isEqualTo($line->received_quantity)
+                || ! BigDecimal::of($line->unit_cost)->isEqualTo($receivedLine->unit_cost)) {
+                throw ValidationException::withMessages(['goods_receipt_id' => 'Received quantity or unit cost differs from the approved order.']);
+            }
+        }
+        $supplierNumber = trim($data['supplier_invoice_number']);
+        if ($supplierNumber === '' || PurchaseInvoice::query()->where('supplier_id', $supplier->id)
+            ->where('supplier_invoice_number', $supplierNumber)->exists()) {
+            throw ValidationException::withMessages(['supplier_invoice_number' => 'Supplier invoice reference is missing or already recorded.']);
+        }
+        $invoice = PurchaseInvoice::query()->create([
+            'supplier_id' => $supplier->id, 'purchase_order_id' => $order->id, 'goods_receipt_id' => $receipt->id,
+            'invoice_number' => 'PINV-'.now()->format('Ymd').'-'.Str::upper(Str::ulid()->toBase32()),
+            'supplier_invoice_number' => $supplierNumber,
+            'invoice_date' => $data['invoice_date'],
+            'due_date' => $data['due_date'] ?? Carbon::parse($data['invoice_date'])->addDays($supplier->payment_terms_days)->toDateString(),
+            'currency' => 'AFN', 'status' => 'open',
+            'subtotal' => $order->subtotal, 'discount_total' => $order->discount_total,
+            'landed_cost_total' => $order->landed_cost_total, 'grand_total' => $order->grand_total,
+            'paid_total' => '0', 'balance_due' => $order->grand_total,
+            'created_by' => $user->id, 'notes' => $data['notes'] ?? null,
+        ]);
+        $this->accounting->postPurchaseInvoice($invoice, $location->id);
+
+        return $invoice->id;
     }
 
     private function adjust(array $payload, StockLocation $location, User $user, string $key): string
