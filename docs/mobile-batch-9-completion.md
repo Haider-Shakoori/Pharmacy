@@ -26,6 +26,10 @@ Apply the new supplier_credit_notes tenant migration on staging before testing t
 
 Native mobile day closing uses the existing authoritative close service and idempotent request receipt. It rejects open shifts and pending local synchronization. The operator must ensure all other devices are synchronized; the server cannot inspect disconnected device queues.
 
+## Batch 9 final coding update
+
+Standalone recovery now has an authenticated encrypted backup envelope (PBKDF2 + AES-GCM), schema/version metadata and pharmacy/device identity binding; credentials and signing material are never exported. Supplier returns reduce the outstanding invoice first and record any excess as a refund entry while reversing inventory and posting a balanced journal atomically. These are coding-complete; physical device replacement authorization, native file-picker UX, LAN interoperability and full regression/build verification remain Batch 10 release gates.
+
 ## Verification boundary
 
 The isolated VPS automated tests exercise Laravel mobile, desktop API and pharmacy feature suites, Flutter analysis and unit/widget tests, including standalone local transactions, signed token routing, exact provenance and server idempotency. They are not physical Android/iOS/Windows cross-device acceptance tests. Before release, configure a test LAN server and a non-production tenant, provision the signed standalone license, then verify actual device switching, TLS, offline recovery, print/scan, pending-event replay, and concurrent web/desktop/mobile transactions. A production migration/deploy or app build must be separately authorized.
