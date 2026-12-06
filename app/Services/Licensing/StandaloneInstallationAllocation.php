@@ -1,0 +1,134 @@
+<?php
+
+namespace App\Services\Licensing;
+
+use App\Enums\SubscriptionEdition;
+use App\Models\PlatformAdmin;
+use Illuminate\Auth\AuthenticationException;
+use Illuminate\Database\Connection;
+use Illuminate\Support\Str;
+
+/**
+ * Independent installations cannot each consume the subscription's entire
+ * user/branch/LAN allowance. Reservations are durable even after revocation:
+ * a revoked offline installation might retain a valid cached lease and data.
+ * Recycling or transferring reservations requires a separate recovery workflow.
+ */
+final class StandaloneInstallationAllocation
+{
+    public const TABLE = 'standalone_installation_allocations';
+
+    public static function validate(array $policy, array $allocation): array
+    {
+        if (array_keys($allocation) !== ['id', 'max_active_users', 'max_branches', 'max_lan_terminals']
+            || ! is_string($allocation['id']) || ! Str::isUlid($allocation['id'])) {
+            throw new \InvalidArgumentException('Invalid standalone allocation.');
+        }
+        foreach (['max_active_users', 'max_branches', 'max_lan_terminals'] as $field) {
+            if (! is_int($allocation[$field]) || $allocation[$field] < ($field === 'max_active_users' ? 1 : 0)
+                || $allocation[$field] > $policy[$field]) {
+                throw new \InvalidArgumentException('Invalid standalone allocation allowance.');
+            }
+        }
+
+        return $allocation;
+    }
+
+    public function forDevice(Connection $db, PublishedLicenseEntitlement $active, string $deviceId, bool $createSingle = false): array
+    {
+        $policy = $this->policy($db, $active, $deviceId);
+        $rows = $db->table(self::TABLE)->where('subscription_id', $active->subscriptionId)->lockForUpdate()->get();
+        $existing = $rows->firstWhere('device_id', $deviceId);
+        if ($existing === null && $createSingle && $policy['max_windows_devices'] === 1 && $rows->isEmpty()) {
+            $id = (string) Str::ulid();
+            $db->table(self::TABLE)->insert([
+                'id' => $id, 'subscription_id' => $active->subscriptionId, 'device_id' => $deviceId,
+                'max_active_users' => $policy['max_active_users'], 'max_branches' => $policy['max_branches'],
+                'max_lan_terminals' => $policy['max_lan_terminals'], 'reserved_at_epoch' => now()->getTimestamp(),
+            ]);
+            $rows = $db->table(self::TABLE)->where('subscription_id', $active->subscriptionId)->lockForUpdate()->get();
+            $existing = $rows->firstWhere('device_id', $deviceId);
+        }
+        if ($existing === null) {
+            throw $this->denied();
+        }
+        $this->assertBudget($rows, $policy);
+
+        return self::validate($policy, $this->document($existing));
+    }
+
+    /** Call only inside HostedReleasedLicenseAuthority::withCurrent. */
+    public function reserve(Connection $db, PublishedLicenseEntitlement $active, string $deviceId,
+        int $users, int $branches, int $lan, PlatformAdmin $actor): array
+    {
+        $policy = $this->policy($db, $active, $deviceId);
+        $admin = PlatformAdmin::query()->lockForUpdate()->find($actor->getKey());
+        if ($admin === null || ! $admin->is_active || config('license_security.write_enabled') !== true
+            || config('entitlement_admin.enabled') !== true
+            || ! in_array((string) $admin->id, (array) config('license_security.write_admin_ids', []), true)) {
+            throw $this->denied();
+        }
+        $rows = $db->table(self::TABLE)->where('subscription_id', $active->subscriptionId)->lockForUpdate()->get();
+        $existing = $rows->firstWhere('device_id', $deviceId);
+        $allocation = self::validate($policy, [
+            'id' => $existing?->id ?? (string) Str::ulid(),
+            'max_active_users' => $users, 'max_branches' => $branches, 'max_lan_terminals' => $lan,
+        ]);
+        if ($existing !== null) {
+            if ($this->document($existing) !== $allocation) {
+                throw $this->denied();
+            }
+            $this->assertBudget($rows, $policy);
+
+            return $allocation;
+        }
+        $this->assertBudget($rows->concat([(object) $allocation]), $policy);
+        $db->table(self::TABLE)->insert([
+            ...$allocation, 'subscription_id' => $active->subscriptionId, 'device_id' => $deviceId,
+            'platform_admin_id' => $admin->id, 'reserved_at_epoch' => now()->getTimestamp(),
+        ]);
+        \App\Models\LicenseSupportAction::query()->create([
+            'license_id' => $active->licenseId, 'platform_admin_id' => $admin->id,
+            'action' => 'standalone_allocation_reserved',
+            'metadata' => ['allocation_id' => $allocation['id'], 'users' => $users, 'branches' => $branches, 'lan' => $lan],
+        ]);
+
+        return $allocation;
+    }
+
+    private function policy(Connection $db, PublishedLicenseEntitlement $active, string $deviceId): array
+    {
+        if ($db->getName() !== 'central' || $db->transactionLevel() !== 1
+            || $active->policy->edition !== SubscriptionEdition::DesktopOnly || ! Str::isUuid($deviceId)) {
+            throw $this->denied();
+        }
+
+        return $active->policy->toArray();
+    }
+
+    private function document(object $row): array
+    {
+        return ['id' => $row->id, 'max_active_users' => (int) $row->max_active_users,
+            'max_branches' => (int) $row->max_branches, 'max_lan_terminals' => (int) $row->max_lan_terminals];
+    }
+
+    private function assertBudget($rows, array $policy): void
+    {
+        if ($rows->count() > $policy['max_windows_devices']) {
+            throw $this->denied();
+        }
+        foreach (['max_active_users', 'max_branches', 'max_lan_terminals'] as $field) {
+            if ($rows->sum($field) > $policy[$field]) {
+                throw $this->denied();
+            }
+        }
+        foreach ($rows as $row) {
+            self::validate($policy, $this->document($row));
+        }
+    }
+
+    private function denied(): AuthenticationException
+    {
+        return new AuthenticationException('The standalone installation has no valid reserved capacity.');
+    }
+}

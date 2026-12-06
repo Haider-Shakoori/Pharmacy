@@ -36,6 +36,7 @@ final readonly class StandaloneDeviceActivationService
         private StandaloneV2Enrollment $enrollment,
         private ActiveLicenseEntitlementVerifier $entitlements,
         private DurableTrialHistory $trialHistory,
+        private StandaloneInstallationAllocation $allocations,
     ) {}
 
     public function challenge(string $licenseKey, string $deviceId, DevicePublicKey $key): array
@@ -44,6 +45,11 @@ final readonly class StandaloneDeviceActivationService
             $now = CarbonImmutable::now()->getTimestamp();
             $this->requireCapacity($quotas, $central, $subject, $deviceId, $now);
             $existing = $this->existing($central, $license, $deviceId, $key);
+            // Single-device reservations are created only after proof; multiple
+            // independent installations require pre-approved allocations.
+            if ($active->policy->toArray()['max_windows_devices'] !== 1 || $existing !== null) {
+                $this->allocations->forDevice($central, $active, $deviceId);
+            }
             $activationId = $existing?->id ?? (string) Str::ulid();
             $context = new DeviceProofContext('register_device_key', $active->tenantId, $activationId, $deviceId, 'windows');
             $challenge = DeviceKeyChallenge::issue($context, $key, $now);
@@ -107,6 +113,7 @@ final readonly class StandaloneDeviceActivationService
                 return ['trial_review_required' => true];
             }
 
+            $allocation = $this->allocations->forDevice($central, $active, $deviceId, createSingle: true);
             if ($existing === null) {
                 $activation = new LicenseActivation([
                     'license_id' => $license->id,
@@ -132,7 +139,7 @@ final readonly class StandaloneDeviceActivationService
                 $central->table('license_activations')->where('id', $activationId)->update(['last_seen_at' => CarbonImmutable::createFromTimestamp($now)]);
             }
 
-            $claims = LicenseEntitlementClaims::forDevice($active, $activationId, $deviceId, 'windows', $now, $key->fingerprint);
+            $claims = LicenseEntitlementClaims::forDevice($active, $activationId, $deviceId, 'windows', $now, $key->fingerprint, $allocation);
 
             $token = $this->issuer->issue($claims);
 
@@ -203,7 +210,8 @@ final readonly class StandaloneDeviceActivationService
             }
 
             $central->table('license_activations')->where('id', $activation->id)->update(['last_seen_at' => CarbonImmutable::createFromTimestamp($now)]);
-            $claims = LicenseEntitlementClaims::forDevice($active, $activation->id, $deviceId, 'windows', $now, $key->fingerprint);
+            $allocation = $this->allocations->forDevice($central, $active, $deviceId);
+            $claims = LicenseEntitlementClaims::forDevice($active, $activation->id, $deviceId, 'windows', $now, $key->fingerprint, $allocation);
 
             $token = $this->issuer->issue($claims);
 
@@ -220,7 +228,7 @@ final readonly class StandaloneDeviceActivationService
     {
         return $this->withEnrolledDevice($entitlementToken, $deviceId, function (PublishedLicenseEntitlement $active, Connection $central, object $activation, DevicePublicKey $key) use ($entitlementToken, $deviceId, $grantId, $databaseId, $signature): array {
             $now = CarbonImmutable::now()->getTimestamp();
-            $claims = $this->entitlements->verify($entitlementToken, $active, $activation->id, $deviceId, 'windows', $now, $key->fingerprint);
+            $claims = $this->entitlements->verify($entitlementToken, $active, $activation->id, $deviceId, 'windows', $now, $key->fingerprint, $this->allocations->forDevice($central, $active, $deviceId));
 
             return $this->enrollment->confirm($central, $claims, $entitlementToken, $grantId, $databaseId, $key, $signature, $now);
         });
@@ -272,6 +280,11 @@ final readonly class StandaloneDeviceActivationService
                     if (! hash_equals($record->fingerprint, $key->fingerprint)
                         || ! is_string($claims['device_key_fingerprint'] ?? null)
                         || ! hash_equals($key->fingerprint, $claims['device_key_fingerprint'])) {
+                        throw $this->denied();
+                    }
+
+                    $allocation = $this->allocations->forDevice($central, $active, $deviceId);
+                    if (($claims['offline_allocation'] ?? null) !== $allocation) {
                         throw $this->denied();
                     }
 

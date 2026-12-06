@@ -91,7 +91,7 @@ final readonly class StandaloneV2Enrollment
         return hash('sha256', json_encode([
             $payload['tenant_id'], $payload['subscription_id'], $payload['license_id'],
             $payload['license_version'], $payload['entitlement_version'], $payload['activation_id'],
-            $payload['device_id'], $payload['device_key_fingerprint'],
+            $payload['device_id'], $payload['device_key_fingerprint'], $payload['offline_allocation']['id'] ?? null,
         ], JSON_THROW_ON_ERROR));
     }
 

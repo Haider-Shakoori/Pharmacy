@@ -28,6 +28,7 @@ final readonly class LicenseEntitlementClaims
         string $platform,
         int $issuedAt,
         ?string $deviceKeyFingerprint = null,
+        ?array $offlineAllocation = null,
     ): self {
         PublishedLicenseEntitlement::requireIdentity($activationId);
         PublishedLicenseEntitlement::requireIdentity($deviceId);
@@ -46,6 +47,12 @@ final readonly class LicenseEntitlementClaims
         };
 
         $policy = $published->policy->toArray();
+        if ($offlineAllocation !== null) {
+            if ($platform !== 'windows' || $policy['edition'] !== 'desktop_only' || $deviceKeyFingerprint === null) {
+                throw new InvalidArgumentException('Offline allocation requires a proof-bound standalone installation.');
+            }
+            $offlineAllocation = StandaloneInstallationAllocation::validate($policy, $offlineAllocation);
+        }
         $channel = EntitlementChannel::tryFrom($platform);
         $platformAllowed = in_array($channel, [EntitlementChannel::Windows, EntitlementChannel::Android, EntitlementChannel::Ios], true)
             && $published->policy->allowsChannel($channel);
@@ -78,6 +85,7 @@ final readonly class LicenseEntitlementClaims
             'subscription_expires_at' => $published->subscriptionExpiresAt,
             'expires_at' => $issuedAt + $ttl,
             'policy' => $policy,
+            ...($offlineAllocation === null ? [] : ['offline_allocation' => $offlineAllocation]),
         ]);
     }
 
