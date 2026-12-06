@@ -26,6 +26,7 @@ class ReleasedMobileVerificationWorker {
   int? _lastAttempt;
   bool _lastSuccess = false;
   bool _busy = false;
+  bool _resumePending = false;
   bool _disposed = false;
 
   void resume() {
@@ -37,10 +38,17 @@ class ReleasedMobileVerificationWorker {
   void pause() {
     _timer?.cancel();
     _timer = null;
+    _resumePending = false;
   }
 
   Future<void> check({bool forceOnline = false}) async {
-    if (_busy || _disposed) return;
+    if (_disposed) return;
+    if (_busy) {
+      // A 60-second tick may be in flight when the app returns to foreground.
+      // Coalesce resume requests into one follow-up instead of dropping them.
+      _resumePending = _resumePending || forceOnline;
+      return;
+    }
     _busy = true;
     try {
       final registration = await repository.load();
@@ -86,6 +94,10 @@ class ReleasedMobileVerificationWorker {
       if (!_disposed) onChanged();
     } finally {
       _busy = false;
+      if (_resumePending && !_disposed) {
+        _resumePending = false;
+        unawaited(check(forceOnline: true));
+      }
     }
   }
 
