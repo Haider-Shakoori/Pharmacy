@@ -8,6 +8,7 @@ use App\Http\Controllers\Platform\DashboardController as PlatformDashboardContro
 use App\Http\Controllers\Platform\EntitlementConfigurationController;
 use App\Http\Controllers\Platform\LicenseController;
 use App\Http\Controllers\Platform\LicenseSecurityCenterController;
+use App\Http\Controllers\Platform\StandaloneAllocationController;
 use App\Http\Controllers\Platform\PlanController;
 use App\Http\Controllers\Platform\SubscriptionController;
 use App\Http\Controllers\Platform\SubscriptionMonitoringController;
@@ -101,6 +102,8 @@ $platformRoutes = static function (): void {
 
         Route::get('/licenses', [LicenseController::class, 'index'])->name('licenses.index');
         Route::get('/licenses/{subscription}', [LicenseController::class, 'show'])->name('licenses.show');
+        Route::post('/license-security/subscriptions/{subscription}/standalone-allocation', StandaloneAllocationController::class)
+            ->middleware('throttle:10,1')->name('license-security.standalone-allocation');
         Route::post('/licenses/{subscription}/regenerate', [LicenseController::class, 'regenerate'])->name('licenses.regenerate');
         Route::post('/licenses/{subscription}/revoke', [LicenseController::class, 'revoke'])->name('licenses.revoke');
         Route::post('/licenses/{subscription}/windows/reassign', [LicenseController::class, 'reassignWindows'])

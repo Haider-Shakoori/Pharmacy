@@ -96,6 +96,32 @@ final class StandaloneInstallationAllocation
         return $allocation;
     }
 
+    /** Issue or reissue only an unconsumed, explicitly reserved installation key.
+     * The plaintext is returned once; neither ledger nor audit stores it. */
+    public function issueKey(Connection $db, PublishedLicenseEntitlement $active, string $deviceId,
+        int $users, int $branches, int $lan, PlatformAdmin $actor): array
+    {
+        $allocation = $this->reserve($db, $active, $deviceId, $users, $branches, $lan, $actor);
+        $query = $db->table(self::TABLE)->where('id', $allocation['id']);
+        $row = (clone $query)->lockForUpdate()->first();
+        if ($row === null || $row->platform_admin_id === null || $row->activation_id !== null
+            || $row->consumed_at_epoch !== null || (int) $row->activation_key_version >= 2_147_483_647
+            || $db->table('license_activations')->where('license_id', $active->licenseId)
+                ->where('device_id', $deviceId)->lockForUpdate()->first() !== null) {
+            throw $this->denied();
+        }
+        $key = 'PHM-'.strtoupper(bin2hex(random_bytes(24)));
+        $version = (int) $row->activation_key_version + 1;
+        $query->update(['activation_key_hash' => hash('sha256', $key), 'activation_key_version' => $version]);
+        \App\Models\LicenseSupportAction::query()->create([
+            'license_id' => $active->licenseId, 'platform_admin_id' => $actor->id,
+            'action' => 'standalone_allocation_key_issued',
+            'metadata' => ['allocation_id' => $allocation['id'], 'key_version' => $version],
+        ]);
+
+        return ['allocation' => $allocation, 'activation_key' => $key];
+    }
+
     private function policy(Connection $db, PublishedLicenseEntitlement $active, string $deviceId): array
     {
         if ($db->getName() !== 'central' || $db->transactionLevel() !== 1

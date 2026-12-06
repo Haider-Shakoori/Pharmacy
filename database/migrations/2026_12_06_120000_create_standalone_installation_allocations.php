@@ -19,6 +19,11 @@ return new class extends Migration
             $table->unsignedInteger('max_lan_terminals');
             $table->ulid('platform_admin_id')->nullable();
             $table->unsignedBigInteger('reserved_at_epoch');
+            $table->char('activation_key_hash', 64)->nullable()->unique();
+            $table->unsignedInteger('activation_key_version')->default(0);
+            $table->ulid('activation_id')->nullable()->unique();
+            $table->unsignedBigInteger('consumed_at_epoch')->nullable();
+            $table->foreign('activation_id')->references('id')->on('license_activations')->restrictOnDelete();
             $table->unique(['subscription_id', 'device_id'], 'standalone_allocation_device_unique');
             $table->foreign('subscription_id')->references('id')->on('subscriptions')->restrictOnDelete();
         });
