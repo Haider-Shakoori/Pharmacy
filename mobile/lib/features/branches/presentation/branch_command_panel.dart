@@ -87,13 +87,14 @@ class _BranchCommandPanelState extends State<BranchCommandPanel> {
   Future<void> _loadPending() async {
     try {
       final pending = await widget.journal.pending();
-      if (mounted)
+      if (mounted) {
         setState(() {
           _pending = pending;
           _ready = true;
         });
+      }
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(
           () => _message = t(
             'Command authority unavailable.',
@@ -101,6 +102,7 @@ class _BranchCommandPanelState extends State<BranchCommandPanel> {
             'د عملیاتو اجازه نشته.',
           ),
         );
+      }
     }
   }
 
@@ -331,8 +333,9 @@ class _BranchCommandPanelState extends State<BranchCommandPanel> {
             setState(() {
               _lineId = id;
               final row = _sourceLines.where((r) => r['id'] == id).firstOrNull;
-              if (row != null && row['unit_cost'] != null)
+              if (row != null && row['unit_cost'] != null) {
                 _field('cost').text = row['unit_cost'].toString();
+              }
             });
           },
   );
@@ -341,8 +344,9 @@ class _BranchCommandPanelState extends State<BranchCommandPanel> {
     try {
       final type = _type!;
       final quantity = FixedDecimal.parse(_value('quantity'));
-      if (!quantity.isPositive)
+      if (!quantity.isPositive) {
         throw const FormatException('Invalid quantity.');
+      }
       final source =
           type == MobileBranchCommandType.captureReceipt ||
           type == MobileBranchCommandType.returnSale;
@@ -353,8 +357,9 @@ class _BranchCommandPanelState extends State<BranchCommandPanel> {
           : type == MobileBranchCommandType.returnSale
           ? 'sale_line_id'
           : 'medicine_id';
-      if (_lines.any((row) => row[identity] == id) || _lines.length >= 100)
+      if (_lines.any((row) => row[identity] == id) || _lines.length >= 100) {
         throw const FormatException('Duplicate line.');
+      }
       final line = <String, Object?>{identity: id};
       if (type == MobileBranchCommandType.createPurchase) {
         final cost = FixedDecimal.parse(_value('cost'));
@@ -401,8 +406,9 @@ class _BranchCommandPanelState extends State<BranchCommandPanel> {
     try {
       final amount = FixedDecimal.parse(_value('amount'));
       if (!amount.isPositive ||
-          _settlements.any((row) => row['method'] == _method))
+          _settlements.any((row) => row['method'] == _method)) {
         throw const FormatException('Invalid settlement.');
+      }
       setState(() {
         _settlements.add({
           'method': _method,
@@ -595,7 +601,7 @@ class _BranchCommandPanelState extends State<BranchCommandPanel> {
         );
       }
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(
           () => _message = t(
             'Not confirmed. Review the form or retry the retained request.',
@@ -603,6 +609,7 @@ class _BranchCommandPanelState extends State<BranchCommandPanel> {
             'تایید نه شوه. فورمه وګورئ یا ساتل شوې غوښتنه بیا واستوئ.',
           ),
         );
+      }
     } finally {
       if (mounted) {
         widget.onChanged();
@@ -630,8 +637,9 @@ class _BranchCommandPanelState extends State<BranchCommandPanel> {
     final postReceipt = type == MobileBranchCommandType.postReceipt;
     final transition = type == MobileBranchCommandType.transitionPurchase;
     final options = MobileBranchCommandType.values.where(_allowed).toList();
-    if (options.isEmpty && _pending == null && _ready)
+    if (options.isEmpty && _pending == null && _ready) {
       return const SizedBox.shrink();
+    }
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -1110,7 +1118,7 @@ class _ReferencePickerState extends State<_ReferencePicker> {
       if (!more) widget.onSelected(null);
       widget.onDay(result['business_date'] as String);
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(
           () => _error = t(
             'Could not load authorized records.',
@@ -1118,6 +1126,7 @@ class _ReferencePickerState extends State<_ReferencePicker> {
             'اجازه لرونکي معلومات ونه لوستل شول.',
           ),
         );
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -1135,8 +1144,9 @@ class _ReferencePickerState extends State<_ReferencePicker> {
       if (widget.details) {
         final result = await widget.load(widget.kind, id: id);
         final rows = (result['rows'] as List).cast<Map<String, dynamic>>();
-        if (rows.length != 1 || rows.single['id'] != id)
+        if (rows.length != 1 || rows.single['id'] != id) {
           throw const FormatException('Reference changed.');
+        }
         row = rows.single;
         if (!mounted) return;
         widget.onDay(result['business_date'] as String);

@@ -224,11 +224,13 @@ class MobileBranchCommandJournal {
         final grant = await grants.authorize();
         final key = await pendingKey(grant.scope.tenantId, grant.scope.userId);
         final raw = await store.read(key);
-        if (raw == null)
+        if (raw == null) {
           throw const MobileSyncException('No retained branch command.');
+        }
         final record = jsonDecode(raw);
-        if (record is! Map<String, dynamic>)
+        if (record is! Map<String, dynamic>) {
           throw const MobileSyncException('Invalid retained command.');
+        }
         return _send(key, record, allowScopeChange: allowScopeChange);
       });
 

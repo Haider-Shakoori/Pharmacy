@@ -385,8 +385,9 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
     final generation = _generation;
     try {
       final status = await _pos.syncStatus(branch);
-      if (!mounted || generation != _generation || _busy || _cart.isNotEmpty)
+      if (!mounted || generation != _generation || _busy || _cart.isNotEmpty) {
         return;
+      }
       if (status.pending > 0 && status.rejected == 0) {
         await _run((_) async {
           final result = await _pos.syncSales(branch);
@@ -727,7 +728,7 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
                     references: _reference,
                     disabled: _busy || _cart.isNotEmpty,
                     onChanged: () {
-                      if (mounted)
+                      if (mounted) {
                         setState(() {
                           _catalog = [];
                           _medicine = null;
@@ -736,6 +737,7 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
                           _transferRows = [];
                           _batch = null;
                         });
+                      }
                     },
                   ),
                 if (pos) ...[

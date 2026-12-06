@@ -136,8 +136,9 @@ class MobileBranchCommand {
     }
     _validate(type, payload);
     final encoded = jsonEncode(payload);
-    if (utf8.encode(encoded).length > 32768)
+    if (utf8.encode(encoded).length > 32768) {
       throw const FormatException('Branch command exceeds size limit.');
+    }
     return MobileBranchCommand._(type, branch, location, key, encoded);
   }
 
@@ -170,8 +171,9 @@ class MobileBranchCommand {
           !RegExp(
             r'^[0-9A-HJKMNP-TV-Z]{26}$',
             caseSensitive: false,
-          ).hasMatch(value))
+          ).hasMatch(value)) {
         invalid();
+      }
     }
 
     FixedDecimal decimal(
@@ -182,27 +184,33 @@ class MobileBranchCommand {
     }) {
       final value = (row ?? p)[key];
       if (value is! String ||
-          !RegExp(r'^-?\d{1,12}(?:\.\d{1,4})?$').hasMatch(value))
+          !RegExp(r'^-?\d{1,12}(?:\.\d{1,4})?$').hasMatch(value)) {
         invalid();
+      }
       final amount = FixedDecimal.parse(value);
-      if ((!zero && amount.isZero) || (!negative && amount.isNegative))
+      if ((!zero && amount.isZero) || (!negative && amount.isNegative)) {
         invalid();
+      }
       return amount;
     }
 
     void date(String key) {
       final value = p[key];
-      if (value is! String || !RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(value))
+      if (value is! String || !RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(value)) {
         invalid();
+      }
       final parsed = DateTime.tryParse(value);
-      if (parsed == null || parsed.toIso8601String().substring(0, 10) != value)
+      if (parsed == null ||
+          parsed.toIso8601String().substring(0, 10) != value) {
         invalid();
+      }
     }
 
     void reason() {
       final value = p['reason'];
-      if (value is! String || value.trim().isEmpty || value.length > 500)
+      if (value is! String || value.trim().isEmpty || value.length > 500) {
         invalid();
+      }
     }
 
     void lines(String key, void Function(Map<String, dynamic>) validate) {
@@ -245,8 +253,9 @@ class MobileBranchCommand {
         });
       case MobileBranchCommandType.transitionPurchase:
         id('purchase_order_id');
-        if (!{'submit', 'approve', 'cancel'}.contains(p['operation']))
+        if (!{'submit', 'approve', 'cancel'}.contains(p['operation'])) {
           invalid();
+        }
       case MobileBranchCommandType.captureReceipt:
         id('purchase_order_id');
         date('received_at');
@@ -262,8 +271,9 @@ class MobileBranchCommand {
         date('invoice_date');
         decimal('expected_total');
         final number = p['supplier_invoice_number'];
-        if (number is! String || number.trim().isEmpty || number.length > 120)
+        if (number is! String || number.trim().isEmpty || number.length > 120) {
           invalid();
+        }
       case MobileBranchCommandType.adjustInventory:
         id('batch_id');
         date('business_date');
@@ -277,8 +287,9 @@ class MobileBranchCommand {
               'wastage',
               'found_stock',
               'other',
-            }.contains(p['reason_code']))
+            }.contains(p['reason_code'])) {
           invalid();
+        }
       case MobileBranchCommandType.returnSale:
         id('sale_id');
         date('business_date');
@@ -295,12 +306,14 @@ class MobileBranchCommand {
           decimal('quantity', row: row);
         });
         if (settlements('payments', {'cash', 'bank', 'mobile', 'credit'}) !=
-            decimal('expected_total'))
+            decimal('expected_total')) {
           invalid();
+        }
         final payments = p['payments'] as List;
         if (payments.any((row) => row is Map && row['method'] == 'credit') &&
-            p['customer_id'] == null)
+            p['customer_id'] == null) {
           invalid();
+        }
       case MobileBranchCommandType.customerPayment:
       case MobileBranchCommandType.supplierPayment:
         id('invoice_id');
@@ -312,8 +325,9 @@ class MobileBranchCommand {
             : {'cash', 'bank', 'hawala', 'other'};
         if (amount.compareTo(balance) > 0 ||
             p['currency'] != 'AFN' ||
-            !methods.contains(p['method']))
+            !methods.contains(p['method'])) {
           invalid();
+        }
       case MobileBranchCommandType.supplierCredit:
         id('invoice_id');
         id('supplier_id');
