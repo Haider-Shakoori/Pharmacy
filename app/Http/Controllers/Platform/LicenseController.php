@@ -10,6 +10,9 @@ use App\Services\Licensing\LicenseKeyService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
+use Illuminate\Support\Facades\DB;
+use App\Services\Licensing\LicenseMutationLock;
+use App\Services\Licensing\HostedLegacyActivationGuard;
 
 class LicenseController extends Controller
 {
@@ -98,10 +101,13 @@ class LicenseController extends Controller
         Subscription $subscription,
         LicenseActivation $activation,
     ): RedirectResponse {
-        $activation = $this->activationForSubscription(
-            $subscription,
-            $activation,
-        );
+        $central = DB::connection('central');
+        return $central->transaction(function () use ($central, $subscription, $activation): RedirectResponse {
+        $subscription = app(LicenseMutationLock::class)->subscription($central, (string) $subscription->id);
+        abort_unless(app(HostedLegacyActivationGuard::class)->allowsLocked($central, (string) $subscription->id),
+            409, 'Use scoped released-license support actions.');
+        $license = $subscription->license()->lockForUpdate()->firstOrFail();
+        $activation = LicenseActivation::query()->where('license_id', $license->id)->lockForUpdate()->findOrFail($activation->id);
 
         $previousUser = [
             'user_id' => $activation->current_user_id,
@@ -134,17 +140,20 @@ class LicenseController extends Controller
         return back()->with(
             'success',
             'The current desktop session was invalidated. The user must sign in again.',
-        );
+        );        });
     }
 
     public function revokeActivation(
         Subscription $subscription,
         LicenseActivation $activation,
     ): RedirectResponse {
-        $activation = $this->activationForSubscription(
-            $subscription,
-            $activation,
-        );
+        $central = DB::connection('central');
+        return $central->transaction(function () use ($central, $subscription, $activation): RedirectResponse {
+        $subscription = app(LicenseMutationLock::class)->subscription($central, (string) $subscription->id);
+        abort_unless(app(HostedLegacyActivationGuard::class)->allowsLocked($central, (string) $subscription->id),
+            409, 'Use scoped released-license support actions.');
+        $license = $subscription->license()->lockForUpdate()->firstOrFail();
+        $activation = LicenseActivation::query()->where('license_id', $license->id)->lockForUpdate()->findOrFail($activation->id);
 
         $activation->forceFill([
             'revoked_at' => now(),
@@ -172,7 +181,7 @@ class LicenseController extends Controller
         return back()->with(
             'success',
             'The device activation was revoked. A Windows device cannot be activated again until support reassigns the Windows license.',
-        );
+        );        });
     }
 
     private function activationForSubscription(
@@ -205,7 +214,13 @@ class LicenseController extends Controller
         Subscription $subscription,
         LicenseKeyService $keys,
     ): RedirectResponse {
-        $keys->revoke($subscription);
+        $central = DB::connection('central');
+        $central->transaction(function () use ($central, $subscription, $keys): void {
+            $current = app(LicenseMutationLock::class)->subscription($central, (string) $subscription->id);
+            abort_unless(app(HostedLegacyActivationGuard::class)->allowsLocked($central, (string) $current->id),
+                409, 'Use scoped released-license support actions.');
+            $keys->revoke($current);
+        });
 
         return back()->with('success', 'License and active device activations revoked.');
     }
