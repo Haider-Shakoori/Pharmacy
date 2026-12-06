@@ -105,6 +105,10 @@ $platformRoutes = static function (): void {
         Route::get('/licenses/{subscription}', [LicenseController::class, 'show'])->name('licenses.show');
         Route::post('/license-security/subscriptions/{subscription}/activations/{activation}/revoke', [ReleasedDeviceSupportController::class, 'revoke'])
             ->middleware('throttle:10,1')->name('license-security.device-revoke');
+        Route::get('/license-security/subscriptions/{subscription}/standalone-allocations', [StandaloneAllocationController::class, 'show'])
+            ->name('license-security.standalone-allocations');
+        Route::post('/license-security/subscriptions/{subscription}/standalone-allocation/replace', [StandaloneAllocationController::class, 'replace'])
+            ->middleware('throttle:10,1')->name('license-security.standalone-replace');
         Route::post('/license-security/subscriptions/{subscription}/standalone-allocation', StandaloneAllocationController::class)
             ->middleware('throttle:10,1')->name('license-security.standalone-allocation');
         Route::post('/licenses/{subscription}/regenerate', [LicenseController::class, 'regenerate'])->name('licenses.regenerate');

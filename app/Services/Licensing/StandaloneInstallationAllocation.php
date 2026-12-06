@@ -122,6 +122,56 @@ final class StandaloneInstallationAllocation
         return ['allocation' => $allocation, 'activation_key' => $key];
     }
 
+    /**
+     * A replacement may take a revoked installation's reserved capacity only
+     * after every possible prior v2 offline lease has expired. The old
+     * activation, enrollment and support history remain intact. This authorizes
+     * a new installation, not an existing-database credential reset.
+     */
+    public function replace(Connection $db, PublishedLicenseEntitlement $active, string $allocationId,
+        string $replacementDeviceId, PlatformAdmin $actor, string $reason): array
+    {
+        $policy = $this->policy($db, $active, $replacementDeviceId);
+        $admin = PlatformAdmin::query()->lockForUpdate()->find($actor->id);
+        if ($admin === null || ! $admin->is_active || config('license_security.write_enabled') !== true
+            || config('entitlement_admin.enabled') !== true
+            || ! in_array((string) $admin->id, (array) config('license_security.write_admin_ids', []), true)
+            || ! in_array($reason, ['device_lost', 'hardware_replacement', 'security_incident'], true)) {
+            throw $this->denied();
+        }
+        $rows = $db->table(self::TABLE)->where('subscription_id', $active->subscriptionId)->lockForUpdate()->get();
+        $row = $rows->firstWhere('id', $allocationId);
+        if ($row === null || $rows->firstWhere('device_id', $replacementDeviceId) !== null) {
+            throw $this->denied();
+        }
+        $this->assertBudget($rows, $policy);
+        $old = \App\Models\LicenseActivation::query()->where('license_id', $active->licenseId)
+            ->where('device_id', $row->device_id)->where('platform', 'windows')->lockForUpdate()->first();
+        if ($old === null || $old->revoked_at === null
+            || ($row->activation_id !== null && $row->activation_id !== $old->id)
+            || $old->revoked_at->getTimestamp() + 604800 > now()->getTimestamp()
+            || $db->table('license_activations')->where('license_id', $active->licenseId)
+                ->where('device_id', $replacementDeviceId)->lockForUpdate()->first() !== null) {
+            throw $this->denied();
+        }
+        // The old device is permanently revoked. The old allocation key
+        // hash is invalidated; new proof is required for the replacement.
+        $db->table(self::TABLE)->where('id', $row->id)->update([
+            'device_id' => $replacementDeviceId, 'platform_admin_id' => $admin->id,
+            'activation_id' => null, 'activation_key_hash' => null,
+            'consumed_at_epoch' => null, 'reserved_at_epoch' => now()->getTimestamp(),
+        ]);
+        \App\Models\LicenseSupportAction::query()->create([
+            'license_id' => $active->licenseId, 'license_activation_id' => $old->id,
+            'platform_admin_id' => $admin->id, 'action' => 'standalone_allocation_transferred',
+            'metadata' => ['allocation_id' => $row->id, 'reason_code' => $reason,
+                'new_device_id' => $replacementDeviceId],
+        ]);
+
+        return $this->issueKey($db, $active, $replacementDeviceId, (int) $row->max_active_users,
+            (int) $row->max_branches, (int) $row->max_lan_terminals, $admin);
+    }
+
     private function policy(Connection $db, PublishedLicenseEntitlement $active, string $deviceId): array
     {
         if ($db->getName() !== 'central' || $db->transactionLevel() !== 1
