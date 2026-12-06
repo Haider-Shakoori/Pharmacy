@@ -134,7 +134,7 @@ final readonly class HostedCentralWriteHoldRehearsal
                 || $reservation->plan_digest !== $approval->planDigest || (string) $reservation->epoch !== '1'
                 || $reservation->review_digest !== $publication->digest
                 || $reservation->approval_reference_id !== $approval->auditReference
-                || ($confirmation !== null && ! $allowExistingConfirmation)) {
+                || ($confirmation !== null && $allowExistingConfirmation === false)) {
                 throw new LogicException('A current, held initial approval is required for tenant promotion.');
             }
 
