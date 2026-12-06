@@ -45,7 +45,9 @@ class TrialProvisioner
                 ]);
             }
 
-            $now = CarbonImmutable::now('UTC');
+            // Eloquent stores naive datetime values in the application timezone.
+            // Retain the same UTC instant when persisting the trial window.
+            $now = CarbonImmutable::now('UTC')->setTimezone(config('app.timezone'));
             if (! $this->history->allowEvidence($db, (string) $tenant->id, 'registration_alias', strtolower(trim($business->slug)), $now->getTimestamp())) {
                 return null;
             }
