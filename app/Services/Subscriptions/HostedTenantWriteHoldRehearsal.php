@@ -238,12 +238,12 @@ final readonly class HostedTenantWriteHoldRehearsal
         return $central->withCurrentInitialHold(
             $publication,
             $serverNow,
-            function (HostedRolloutApproval $approval, Connection $centralDb, ?object $confirmation) use ($tenant, $tenantId, $publication, $tenantFirst): string {
+            function (HostedRolloutApproval $approval, Connection $centralDb, ?object $confirmation) use ($tenant, $tenantId, $publication, $tenantFirst, $serverNow): string {
                 if ($confirmation === null) {
                     throw new LogicException('Release requires a committed Platform confirmation.');
                 }
 
-                return $tenant->transaction(function () use ($tenant, $tenantId, $publication, $tenantFirst, $approval, $centralDb, $confirmation): string {
+                return $tenant->transaction(function () use ($tenant, $tenantId, $publication, $tenantFirst, $approval, $centralDb, $confirmation, $serverNow): string {
                     [$current, $receipt, $quota] = $this->lockHeldProjection($tenant, $tenantId, $publication, $approval);
                     $release = $receipt->confirmation_id;
                     if ($receipt->observed_state !== 'effective' || ! is_string($release)
@@ -273,12 +273,22 @@ final readonly class HostedTenantWriteHoldRehearsal
                         throw new LogicException('Central writers must wait for the exact recorded tenant release.');
                     }
                     $centralHold = $centralDb->table(HostedCentralWriteHoldRehearsal::TABLE)->where('subscription_id', $publication->subscriptionId);
-                    $centralRelease = (clone $centralHold)->lockForUpdate()->value('released_confirmation_id');
-                    if ($centralRelease !== null && $centralRelease !== $release) {
+                    $centralRecord = (clone $centralHold)->lockForUpdate()->first();
+                    $centralRelease = $centralRecord?->released_confirmation_id;
+                    $releasedAt = $centralRecord?->released_at_epoch;
+                    if ($centralRecord === null || ($centralRelease !== null && $centralRelease !== $release)
+                        || ($centralRelease === null && $releasedAt !== null)
+                        || ($centralRelease !== null && ($releasedAt === null
+                            || (int) $releasedAt < $approval->approvedAt->getTimestamp()
+                            || (int) $releasedAt >= $approval->expiresAt->getTimestamp()
+                            || (int) $releasedAt > $serverNow->getTimestamp()))) {
                         throw new LogicException('The recorded central release conflicts.');
                     }
                     if ($centralRelease === null
-                        && $centralHold->whereNull('released_confirmation_id')->update(['released_confirmation_id' => $release]) !== 1) {
+                        && $centralHold->whereNull('released_confirmation_id')->whereNull('released_at_epoch')->update([
+                            'released_confirmation_id' => $release,
+                            'released_at_epoch' => $serverNow->getTimestamp(),
+                        ]) !== 1) {
                         throw new LogicException('The central hold changed during release.');
                     }
 
