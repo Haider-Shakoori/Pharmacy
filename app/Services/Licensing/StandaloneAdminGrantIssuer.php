@@ -14,12 +14,20 @@ use Illuminate\Support\Str;
  */
 final readonly class StandaloneAdminGrantIssuer
 {
+    public const PURPOSE = 'standalone_admin_bootstrap';
+
     public function __construct(
         private SignedTokenVerifier $leases,
         private OfflineLeaseSigner $signer,
     ) {}
 
     public function issue(PublishedLicenseEntitlement $active, string $lease, string $activation, string $device, int $now): string
+    {
+        return $this->signer->sign($this->claimsFor($active, $lease, $activation, $device, $now));
+    }
+
+    /** @internal Shared with the non-routed enrollment ledger. */
+    public function claimsFor(PublishedLicenseEntitlement $active, string $lease, string $activation, string $device, int $now): array
     {
         if (strlen($lease) > 8192 || $active->policy->edition !== SubscriptionEdition::DesktopOnly
             || ! $active->policy->allowsChannel(EntitlementChannel::Windows)
@@ -66,9 +74,9 @@ final readonly class StandaloneAdminGrantIssuer
             }
         }
 
-        return $this->signer->sign([
+        return [
             'v' => 1,
-            'purpose' => 'standalone_admin_bootstrap',
+            'purpose' => self::PURPOSE,
             'edition' => SubscriptionEdition::DesktopOnly->value,
             'platform' => 'windows',
             'desktop_cloud_sync' => false,
@@ -82,7 +90,7 @@ final readonly class StandaloneAdminGrantIssuer
             'lease_sha256' => hash('sha256', $lease),
             'issued_at' => $now,
             'expires_at' => $until,
-        ]);
+        ];
     }
 
     private function reject(): AuthenticationException
