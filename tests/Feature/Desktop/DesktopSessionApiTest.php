@@ -16,6 +16,7 @@ use App\Services\Inventory\InventoryProvisioner;
 use App\Services\Licensing\LicenseKeyService;
 use App\Services\Licensing\SignedTokenVerifier;
 use App\Support\Tenancy\TenantContext;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
@@ -251,6 +252,40 @@ class DesktopSessionApiTest extends TestCase
         $this->withToken($access)->getJson($route, ['X-Darmaltoon-Activation-Lease' => $access])->assertUnauthorized();
         $login('owner@example.test');
         $this->withToken($access)->getJson($route, ['X-Darmaltoon-Activation-Lease' => $lease])->assertUnauthorized();
+    }
+
+    public function test_branch_grant_expires_while_the_windows_license_lease_remains_valid(): void
+    {
+        app(InventoryProvisioner::class)->ensureDefaults($this->tenant);
+        app(RbacProvisioner::class)->provisionOwner($this->tenant, 'Owner', 'owner@example.test', 'secret-password');
+        config(['pharmacy.branch_management.desktop_offline_grants' => true]);
+
+        $device = '11111111-1111-4111-8111-111111111111';
+        $lease = $this->activateWindows($device);
+        $access = $this->withToken($lease)->postJson('/api/v1/desktop/session/login', [
+            'device_id' => $device,
+            'email' => 'owner@example.test',
+            'password' => 'secret-password',
+        ])->assertOk()->json('data.access_token');
+        $grant = $this->withToken($access)->getJson('/api/v1/desktop/access/branch-scope', [
+            'X-Darmaltoon-Activation-Lease' => $lease,
+        ])->assertOk()->assertJsonPath('data.offline_authorized', true)->json('data.offline_grant');
+
+        $verifier = app(SignedTokenVerifier::class);
+        $claims = $verifier->verify($grant, purpose: 'desktop_branch_offline');
+        $leaseClaims = $verifier->verify($lease, purpose: 'offline_lease');
+        $this->assertGreaterThan($claims['expires_at'], $leaseClaims['expires_at']);
+
+        $this->travelTo(now()->setTimestamp($claims['expires_at'] - 1), function () use ($verifier, $grant, $claims): void {
+            $this->assertSame($claims, $verifier->verify($grant, purpose: 'desktop_branch_offline'));
+        });
+
+        $this->travelTo(now()->setTimestamp($claims['expires_at']), function () use ($verifier, $grant, $lease, $leaseClaims): void {
+            $this->assertSame($leaseClaims, $verifier->verify($lease, purpose: 'offline_lease'));
+            $this->expectException(AuthenticationException::class);
+            $this->expectExceptionMessage('has expired');
+            $verifier->verify($grant, purpose: 'desktop_branch_offline');
+        });
     }
 
     public function test_branch_read_models_require_explicit_preview_and_exact_current_scope(): void
