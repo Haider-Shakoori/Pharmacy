@@ -8,12 +8,14 @@ use App\Enums\SubscriptionStatus;
 use App\Models\License;
 use App\Models\LicenseActivation;
 use App\Models\Tenant;
+use App\Models\User;
 use App\Services\Subscriptions\DurableTrialHistory;
 use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use LogicException;
 
@@ -25,6 +27,10 @@ use LogicException;
 final readonly class StandaloneDeviceActivationService
 {
     private const CHALLENGE_PURPOSE = 'standalone_device_activation_challenge';
+
+    private const SESSION_CHALLENGE_PURPOSE = 'connected_windows_session_challenge';
+
+    public const SESSION_PURPOSE = 'connected_windows_session';
 
     private const REFRESH_PURPOSE = 'standalone_device_refresh_challenge';
 
@@ -250,6 +256,111 @@ final readonly class StandaloneDeviceActivationService
 
             return $this->enrollment->confirm($central, $claims, $entitlementToken, $grantId, $databaseId, $key, $signature, $now);
         });
+    }
+
+    public function sessionChallenge(string $token, string $deviceId, string $email): array
+    {
+        return $this->withEnrolledDevice($token, $deviceId, function (PublishedLicenseEntitlement $active, Connection $central, object $activation, DevicePublicKey $key) use ($token, $deviceId, $email): array {
+            $now = CarbonImmutable::now()->getTimestamp();
+            $this->requireConnectedSessionLease($token, $active, $activation, $deviceId, $key, $now);
+            $context = $this->sessionProofContext($token, $active, $activation, $deviceId, $email);
+            $challenge = DeviceKeyChallenge::issue($context, $key, $now);
+            (new DatabaseDeviceChallengeStore($central, 'central'))->recordIssued($challenge, $now);
+
+            return [
+                'challenge_token' => $this->signer->sign([
+                    'v' => 1,
+                    'purpose' => self::SESSION_CHALLENGE_PURPOSE,
+                    'challenge' => json_decode($challenge->signingPayload(), true, flags: JSON_THROW_ON_ERROR),
+                    'issued_at' => $challenge->issuedAt,
+                    'expires_at' => $challenge->expiresAt,
+                ]),
+                'signing_payload' => $challenge->signingPayload(),
+                'expires_at' => $challenge->expiresAt,
+            ];
+        });
+    }
+
+    public function signIn(string $token, string $deviceId, string $email, string $password, string $challengeToken, string $signature): array
+    {
+        $envelope = $this->tokens->verify($challengeToken, purpose: self::SESSION_CHALLENGE_PURPOSE);
+        $result = $this->withEnrolledDevice($token, $deviceId, function (PublishedLicenseEntitlement $active, Connection $central, object $activation, DevicePublicKey $key) use ($token, $deviceId, $email, $password, $envelope, $signature): array {
+            $now = CarbonImmutable::now()->getTimestamp();
+            $lease = $this->requireConnectedSessionLease($token, $active, $activation, $deviceId, $key, $now);
+            $context = $this->sessionProofContext($token, $active, $activation, $deviceId, $email);
+            $stored = $envelope['challenge'];
+            $challenge = DeviceKeyChallenge::fromStorage(
+                $context, $stored['v'], $stored['challenge_id'], $stored['nonce'],
+                $stored['key_algorithm'], $stored['key_fingerprint'], $stored['issued_at'], $stored['expires_at'],
+            );
+            if (! (new DeviceKeyProofVerifier(new DatabaseDeviceChallengeStore($central, 'central')))
+                ->verifyAndConsume($challenge, $context, $key, $signature, $now)) {
+                throw $this->denied();
+            }
+
+            $user = User::query()->where('is_active', true)
+                ->whereRaw('LOWER(email) = ?', [Str::lower(trim($email))])->lockForUpdate()->first();
+            if ($user === null || ! Hash::check($password, $user->password)) {
+                // Commit the consumed challenge even when the credentials fail.
+                return [];
+            }
+
+            $user->load('roles.permissions');
+            $now = CarbonImmutable::now()->getTimestamp();
+            $expiresAt = min($now + 900, $lease->toArray()['expires_at']);
+            if ($expiresAt <= $now) {
+                return [];
+            }
+
+            return [
+                'access_token' => $this->signer->sign([
+                    'v' => 1,
+                    'purpose' => self::SESSION_PURPOSE,
+                    'tenant_id' => $active->tenantId,
+                    'subscription_id' => $active->subscriptionId,
+                    'license_id' => $active->licenseId,
+                    'license_version' => $active->licenseVersion,
+                    'entitlement_version' => $active->publishedVersion,
+                    'activation_id' => $activation->id,
+                    'device_id' => $deviceId,
+                    'device_key_fingerprint' => $key->fingerprint,
+                    'session_version' => max(1, (int) $activation->session_version),
+                    'user_id' => (int) $user->id,
+                    'issued_at' => $now,
+                    'expires_at' => $expiresAt,
+                ]),
+                'access_expires_at' => CarbonImmutable::createFromTimestamp($expiresAt)->toIso8601String(),
+                'user' => [
+                    'id' => $user->id,
+                    'name' => $user->name,
+                    'email' => $user->email,
+                    'roles' => $user->roles->pluck('code')->unique()->sort()->values()->all(),
+                    'permissions' => $user->roles->flatMap(fn ($role) => $role->permissions->pluck('code'))->unique()->sort()->values()->all(),
+                ],
+            ];
+        });
+
+        if ($result === []) {
+            throw $this->denied();
+        }
+
+        return $result;
+    }
+
+    private function sessionProofContext(string $token, PublishedLicenseEntitlement $active, object $activation, string $deviceId, string $email): DeviceProofContext
+    {
+        $digest = hash('sha256', "darmaltoon.connected-session.v1\0".hash('sha256', $token)."\0".Str::lower(trim($email)));
+
+        return new DeviceProofContext('desktop_session_login', $active->tenantId, $activation->id, $deviceId, 'windows', $digest);
+    }
+
+    private function requireConnectedSessionLease(string $token, PublishedLicenseEntitlement $active, object $activation, string $deviceId, DevicePublicKey $key, int $now): LicenseEntitlementClaims
+    {
+        if ($this->isStandalone($active)) {
+            throw $this->denied();
+        }
+
+        return $this->entitlements->verify($token, $active, $activation->id, $deviceId, 'windows', $now, $key->fingerprint);
     }
 
     private function withEnrolledDevice(string $token, string $deviceId, Closure $operation): array

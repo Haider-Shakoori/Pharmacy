@@ -421,7 +421,7 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         });
     }
 
-        public function test_connected_windows_activation_is_independently_gated_and_never_grants_standalone_setup(): void
+    public function test_connected_windows_activation_is_independently_gated_and_never_grants_standalone_setup(): void
     {
         // This protocol requires genuinely committed state, not the outer
         // RefreshDatabase transaction. Use a fresh disposable SQLite database.
@@ -499,8 +499,39 @@ final class StandaloneDeviceActivationApiTest extends TestCase
             'signature' => base64_encode(sodium_crypto_sign_detached($renewal['signing_payload'], sodium_crypto_sign_secretkey($device))),
         ])->assertOk()->assertJsonMissingPath('data.setup_grant')
             ->assertJsonPath('data.activation_id', $result['activation_id']);
+        $owner = $tenant->run(fn () => User::query()->create([
+            'name' => 'Fixture Owner', 'email' => 'desktop-owner@fixture.test',
+            'password' => 'fixture-password', 'is_active' => true,
+        ]));
+        $sessionInput = [...$refreshInput, 'email' => $owner->email];
+        $sessionChallengePath = '/api/v2/desktop/session/challenge';
+        $sessionLoginPath = '/api/v2/desktop/session/login';
+        $sessionChallenge = fn () => $this->postJson($sessionChallengePath, $sessionInput)->assertOk()->json('data');
+        $signForLogin = fn (array $challenge): array => [
+            ...$sessionInput,
+            'password' => 'fixture-password',
+            'challenge_token' => $challenge['challenge_token'],
+            'signature' => base64_encode(sodium_crypto_sign_detached($challenge['signing_payload'], sodium_crypto_sign_secretkey($device))),
+        ];
+        $sessionProof = $signForLogin($sessionChallenge());
+        $this->postJson($sessionLoginPath, array_replace($sessionProof, ['email' => 'different@fixture.test']))->assertUnauthorized();
+        $session = $this->postJson($sessionLoginPath, $sessionProof)->assertOk()->json('data');
+        $access = app(SignedTokenVerifier::class)->verify($session['access_token'], 'connected_windows_session');
+        self::assertSame($result['activation_id'], $access['activation_id']);
+        self::assertSame($claims['device_key_fingerprint'], $access['device_key_fingerprint']);
+        self::assertSame((int) $owner->id, $access['user_id']);
+        self::assertLessThanOrEqual(900, $access['expires_at'] - $access['issued_at']);
+        self::assertLessThanOrEqual($claims['expires_at'], $access['expires_at']);
+        $this->postJson($sessionLoginPath, $sessionProof)->assertUnauthorized();
+        $this->getJson('/api/v1/desktop/sync/status', ['Authorization' => 'Bearer '.$session['access_token']])->assertUnauthorized();
+
+        $failedCredentials = $signForLogin($sessionChallenge());
+        $this->postJson($sessionLoginPath, array_replace($failedCredentials, ['password' => 'wrong']))->assertUnauthorized();
+        $this->postJson($sessionLoginPath, $failedCredentials)->assertUnauthorized();
+
         config(['license_standalone_activation.connected_windows_enabled' => false]);
         $this->postJson($refreshPath, $refreshInput)->assertUnauthorized();
+        $this->postJson($sessionChallengePath, $sessionInput)->assertNotFound();
     }
 
     private function release(Tenant $tenant, Subscription $subscription, ?EntitlementPolicy $policy = null): void

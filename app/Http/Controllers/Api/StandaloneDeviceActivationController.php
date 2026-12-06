@@ -87,6 +87,42 @@ final class StandaloneDeviceActivationController extends Controller
         )])->header('Cache-Control', 'no-store');
     }
 
+    public function sessionChallenge(Request $request, StandaloneDeviceActivationService $activation): JsonResponse
+    {
+        $this->requireConnectedSessions();
+        $input = $request->validate([...$this->refreshRules(), 'email' => ['required', 'email', 'max:254']]);
+
+        return response()->json(['data' => $activation->sessionChallenge(
+            $input['entitlement_token'], $input['device_id'], $input['email'],
+        )])->header('Cache-Control', 'no-store');
+    }
+
+    public function signIn(Request $request, StandaloneDeviceActivationService $activation): JsonResponse
+    {
+        $this->requireConnectedSessions();
+        $input = $request->validate([
+            ...$this->refreshRules(),
+            'email' => ['required', 'email', 'max:254'],
+            'password' => ['required', 'string', 'max:200'],
+            'challenge_token' => ['required', 'string', 'max:8192'],
+            'signature' => ['required', 'string', 'max:100'],
+        ]);
+        $signature = base64_decode($input['signature'], true);
+        if ($signature === false || base64_encode($signature) !== $input['signature'] || strlen($signature) > 72) {
+            throw ValidationException::withMessages(['signature' => 'Invalid device signature encoding.']);
+        }
+
+        return response()->json(['data' => $activation->signIn(
+            $input['entitlement_token'], $input['device_id'], $input['email'], $input['password'], $input['challenge_token'], $signature,
+        )])->header('Cache-Control', 'no-store');
+    }
+
+    private function requireConnectedSessions(): void
+    {
+        abort_unless(config('license_standalone_activation.enabled') === true
+            && config('license_standalone_activation.connected_windows_enabled') === true, 404);
+    }
+
     private function refreshRules(): array
     {
         return [
