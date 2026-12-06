@@ -74,6 +74,9 @@ final readonly class HostedReleasedPolicyAuthority
             $releasedAt = $hold->released_at_epoch;
             if ((! is_int($releasedAt) && ! is_string($releasedAt))
                 || preg_match('/\A[1-9][0-9]{0,11}\z/', (string) $releasedAt) !== 1
+                || preg_match('/\A[1-9][0-9]{0,11}\z/', (string) $approval->approved_at_epoch) !== 1
+                || preg_match('/\A[1-9][0-9]{0,11}\z/', (string) $approval->expires_at_epoch) !== 1
+                || (int) $approval->expires_at_epoch - (int) $approval->approved_at_epoch > 86_400
                 || (int) $releasedAt < (int) $approval->approved_at_epoch
                 || (int) $releasedAt >= (int) $approval->expires_at_epoch
                 || $approval->tenant_id !== $tenantId || $approval->subscription_id !== $subscriptionId
@@ -109,6 +112,8 @@ final readonly class HostedReleasedPolicyAuthority
                     || (string) $fence->epoch !== '1' || (string) $fence->central_epoch !== '1'
                     || $hold->plan_digest !== $planDigest || $fence->plan_digest !== $planDigest
                     || $fence->approval_reference_id !== $approval->approval_reference_id
+                    || $fence->approved_utc !== $approval->approved_at_epoch.'.000000'
+                    || $fence->expires_utc !== $approval->expires_at_epoch.'.000000'
                     || $hold->released_confirmation_id !== $release || $receipt->confirmation_id !== $release
                     || $receipt->observed_state !== 'effective' || $receipt->quota_document !== $quota
                     || $fence->quota_digest !== hash('sha256', $quota)
