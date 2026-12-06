@@ -351,7 +351,7 @@ class MobileSyncApiTest extends TestCase
         $this->getJson($referencePath.'sales?location='.$refs['foreign_location'])->assertForbidden();
 
         $this->tenant->run(function () use ($refs): void {
-            Customer::findOrFail($refs['customer'])->update(['credit_limit' => '100']);
+            Customer::findOrFail($refs['customer'])->update(['credit_limit' => '300']);
             app(PharmacySettings::class)->record($this->tenant)->update(['sales_policy' => ['allow_credit_sales' => true]]);
         });
         $online = $command('mobile.branch.sale.checkout', [
