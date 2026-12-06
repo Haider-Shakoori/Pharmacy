@@ -8,6 +8,7 @@ use App\Services\Subscriptions\HostedCentralRolloutReservation;
 use App\Services\Subscriptions\HostedCentralRolloutReservationReceipt;
 use App\Services\Subscriptions\HostedCentralWriteHoldRehearsal;
 use App\Services\Subscriptions\HostedEntitlementPublication;
+use App\Services\Subscriptions\HostedReleasedPolicyAuthority;
 use App\Services\Subscriptions\HostedRolloutApproval;
 use App\Services\Subscriptions\HostedRolloutApprovalLedger;
 use App\Services\Subscriptions\HostedRolloutHoldReadback;
@@ -174,6 +175,16 @@ final class HostedCentralRolloutReservationTest extends TestCase
         $centralHold = new HostedCentralWriteHoldRehearsal($db, $ledger);
         $tenantHold = new HostedTenantWriteHoldRehearsal($context, $db);
         $readback = new HostedRolloutHoldReadback($db, $context);
+        $authority = new HostedReleasedPolicyAuthority($db, $context, new EntitlementResolver);
+        $assertAuthorityHeld = static function () use ($authority): void {
+            try {
+                $authority->withReleased(self::TENANT, self::SUBSCRIPTION, fn () => self::fail('Unreleased policy must not authorize a callback.'));
+                self::fail('A fully released policy is required.');
+            } catch (LogicException $exception) {
+                self::assertStringContainsString('fully released matching publication', $exception->getMessage());
+            }
+        };
+        $assertAuthorityHeld();
         $tenant->getSchemaBuilder()->create('users', function (Blueprint $table): void {
             $table->string('id')->primary();
             $table->boolean('is_active');
@@ -229,6 +240,7 @@ final class HostedCentralRolloutReservationTest extends TestCase
 
         $tenantHold->hold($tenantReservation, $now);
         $assertQuotaHeld();
+        $assertAuthorityHeld();
         self::assertSame(HostedRolloutHoldReadbackState::BothRecorded, $readback->compare($pending));
         foreach ([
             fn () => $centralHold->write(self::TENANT, self::SUBSCRIPTION, fn () => self::fail('The central callback must not run.')),
@@ -318,6 +330,7 @@ final class HostedCentralRolloutReservationTest extends TestCase
         self::assertSame($confirmation, $tenantHold->releaseTenantInitial($centralHold, $pending, $now));
         self::assertSame($confirmation, $tenantHold->releaseTenantInitial($centralHold, $pending, $now));
         $assertQuotaHeld();
+        $assertAuthorityHeld();
         self::assertTrue($tenantHold->write(fn (Connection $db): bool => $db->table('rehearsal_writes')->insert(['id' => 1])));
         try {
             $centralHold->write(self::TENANT, self::SUBSCRIPTION, fn () => self::fail('Central still has not recorded release.'));
@@ -329,12 +342,21 @@ final class HostedCentralRolloutReservationTest extends TestCase
         self::assertSame($confirmation, $tenantHold->releaseCentralInitial($centralHold, $pending, $now));
         self::assertSame($confirmation, $tenantHold->releaseCentralInitial($centralHold, $pending, $now));
         self::assertSame('owner', $createUser('owner'));
+        $authorized = $authority->withReleased(self::TENANT, self::SUBSCRIPTION, function (EntitlementPolicy $policy, Connection $connection) use ($central, $tenant): array {
+            self::assertSame($central, $connection);
+            self::assertSame(1, $central->transactionLevel());
+            self::assertSame(1, $tenant->transactionLevel());
+
+            return $policy->toArray();
+        });
+        self::assertSame($pending->reviewedPolicy()->toArray(), $authorized);
         self::assertSame(1, $centralHold->write(self::TENANT, self::SUBSCRIPTION, fn (Connection $db): int => $db
             ->table('subscriptions')->where('id', self::SUBSCRIPTION)->update(['fixture_writes' => 1])));
         self::assertSame(1, $tenant->table('rehearsal_writes')->count());
 
         $receipts->update(['confirmation_id' => '01J00000000000000000000007']);
         $assertQuotaHeld();
+        $assertAuthorityHeld();
         $receipts->update(['confirmation_id' => $confirmation]);
         $confirmations->update(['review_digest' => str_repeat('f', 64)]);
         $assertQuotaHeld();
@@ -357,6 +379,7 @@ final class HostedCentralRolloutReservationTest extends TestCase
         // Loss of the local hold must not silently reclassify an effective receipt as legacy.
         $tenant->table(HostedTenantWriteHoldRehearsal::TABLE)->delete();
         $assertQuotaHeld();
+        $assertAuthorityHeld();
         self::assertSame(1, $tenant->table('users')->count());
 
         self::assertSame(0, $central->transactionLevel());
