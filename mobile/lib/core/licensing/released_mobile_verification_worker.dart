@@ -25,6 +25,8 @@ class ReleasedMobileVerificationWorker {
   final ReleasedMobileProtocol _protocol;
   final Stopwatch _elapsed = Stopwatch()..start();
   Timer? _timer;
+  static const _branchRefreshSeconds = 600;
+  static const _branchRetrySeconds = 60;
   String? _lastIdentity;
   int? _lastAttempt;
   bool _lastSuccess = false;
@@ -72,11 +74,16 @@ class ReleasedMobileVerificationWorker {
           '/' +
           (registration.deviceId ?? '');
       final stamp = _elapsed.elapsed.inSeconds;
+      // Branch permissions have a maximum lifetime of 15 minutes, so
+      // refresh them sooner than the ordinary licensing entitlement.
+      final interval = registration.branchAuthority != null
+          ? (_lastSuccess ? _branchRefreshSeconds : _branchRetrySeconds)
+          : (_lastSuccess ? 21600 : 300);
       final due =
           forceOnline ||
           identity != _lastIdentity ||
           _lastAttempt == null ||
-          stamp - _lastAttempt! >= (_lastSuccess ? 21600 : 300);
+          stamp - _lastAttempt! >= interval;
       _lastIdentity = identity;
       try {
         final claims = await _protocol.verifyRegistration(
@@ -110,7 +117,7 @@ class ReleasedMobileVerificationWorker {
         }
       } on Object {
         // Protocol persists authoritative denial; temporary network failure
-        // cannot extend the signed cached lease. Next retry is five minutes.
+        // cannot extend the signed cached lease. Branch sessions retry sooner.
         if (!_disposed) onChanged();
       }
     } on Object {
