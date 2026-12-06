@@ -120,7 +120,7 @@ final readonly class StandaloneDeviceActivationService
                 $central->table('license_activations')->where('id', $activationId)->update(['last_seen_at' => CarbonImmutable::createFromTimestamp($now)]);
             }
 
-            $claims = LicenseEntitlementClaims::forDevice($active, $activationId, $deviceId, 'windows', $now);
+            $claims = LicenseEntitlementClaims::forDevice($active, $activationId, $deviceId, 'windows', $now, $key->fingerprint);
 
             return [
                 'activation_id' => $activationId,
@@ -182,7 +182,7 @@ final readonly class StandaloneDeviceActivationService
             }
 
             $central->table('license_activations')->where('id', $activation->id)->update(['last_seen_at' => CarbonImmutable::createFromTimestamp($now)]);
-            $claims = LicenseEntitlementClaims::forDevice($active, $activation->id, $deviceId, 'windows', $now);
+            $claims = LicenseEntitlementClaims::forDevice($active, $activation->id, $deviceId, 'windows', $now, $key->fingerprint);
 
             return [
                 'activation_id' => $activation->id,
@@ -235,7 +235,9 @@ final readonly class StandaloneDeviceActivationService
                         throw $this->denied();
                     }
                     $key = DevicePublicKey::fromTransport($record->algorithm, $record->public_key);
-                    if (! hash_equals($record->fingerprint, $key->fingerprint)) {
+                    if (! hash_equals($record->fingerprint, $key->fingerprint)
+                        || ! is_string($claims['device_key_fingerprint'] ?? null)
+                        || ! hash_equals($key->fingerprint, $claims['device_key_fingerprint'])) {
                         throw $this->denied();
                     }
 
