@@ -70,6 +70,11 @@ final class BranchSyncGateway
 
                             continue;
                         }
+                        if (in_array($event['event_type'], MobileBranchCommandService::TYPES, true)) {
+                            $results[] = app(MobileBranchCommandService::class)->execute($freshSession, $scope, $event);
+
+                            continue;
+                        }
                         $code = app(BranchScopedMobileMutation::class)->rejection($freshSession, $scope, $event);
                         if ($code !== null) {
                             $results[] = $this->defer($key, $code, 'The original transaction requires authorized exact branch references and current permissions.');

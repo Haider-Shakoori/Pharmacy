@@ -97,6 +97,7 @@ class GoodsReceiptController extends Controller
             $receipt = GoodsReceipt::query()->create([
                 'purchase_order_id' => $purchaseOrder->id,
                 'supplier_id' => $purchaseOrder->supplier_id,
+                'stock_location_id' => $purchaseOrder->stock_location_id,
                 'receipt_number' => 'GRN-'.now()->format('Ymd').'-'.Str::upper(Str::ulid()->toBase32()),
                 'status' => 'pending_inventory',
                 'received_at' => $data['received_at'],

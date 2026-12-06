@@ -37,6 +37,9 @@ class MobileGoodsReceiptService
         return DB::transaction(function () use ($user, $payload, $key): GoodsReceipt {
             // Serialize receipts against the order to avoid concurrent over-receiving.
             $order = PurchaseOrder::query()->lockForUpdate()->findOrFail($payload['purchase_order_id']);
+            if ($order->stock_location_id !== null && ($payload['stock_location_id'] ?? null) !== $order->stock_location_id) {
+                throw ValidationException::withMessages(['stock_location_id' => 'Receipt must use its purchase order location.']);
+            }
             $existing = GoodsReceipt::query()->where('idempotency_key', $key)->first();
             if ($existing) {
                 if ($existing->purchase_order_id !== $order->id) {
@@ -95,6 +98,7 @@ class MobileGoodsReceiptService
             $receipt = GoodsReceipt::query()->create([
                 'purchase_order_id' => $order->id,
                 'supplier_id' => $order->supplier_id,
+                'stock_location_id' => $order->stock_location_id,
                 'receipt_number' => 'GRN-'.now()->format('Ymd').'-'.Str::upper(Str::ulid()->toBase32()),
                 'status' => 'pending_inventory',
                 'received_at' => $payload['received_at'],
