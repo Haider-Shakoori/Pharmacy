@@ -2,10 +2,18 @@
 
 namespace Tests\Feature\Platform;
 
+use App\Models\Business;
 use App\Models\EntitlementConfigurationAudit;
+use App\Models\License;
+use App\Models\LicenseActivation;
+use App\Models\LicenseSupportAction;
+use App\Models\Plan;
 use App\Models\PlatformAdmin;
+use App\Models\Subscription;
+use App\Models\Tenant;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Pagination\Paginator;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -78,6 +86,98 @@ class LicenseSecurityCenterTest extends TestCase
         $this->get(route('platform.license-security.index', ['page' => 2]))->assertOk()
             ->assertViewHas('audits', fn (Paginator $audits): bool => $audits->count() === 1 && ! $audits->hasMorePages());
         $this->get(route('platform.license-security.index', ['page' => 1001]))->assertNotFound();
+    }
+
+    public function test_device_and_allocation_overview_aggregates_without_exposing_private_metadata(): void
+    {
+        $this->withoutVite();
+        $admin = $this->admin();
+        config([
+            'entitlement_admin.enabled' => true,
+            'license_security.read_enabled' => true,
+            'license_security.read_admin_ids' => [$admin->id],
+            'license_trial_review.enabled' => true,
+        ]);
+
+        $tenant = Tenant::query()->create(['status' => 'active', 'provisioning_status' => 'application_ready']);
+        $business = Business::query()->create([
+            'tenant_id' => $tenant->id,
+            'pharmacy_name' => 'private-fixture-pharmacy',
+            'slug' => 'private-fixture-pharmacy',
+            'owner_email' => 'private-owner@example.test',
+        ]);
+        $plan = Plan::query()->create([
+            'name' => 'Fixture', 'code' => 'SECURITY-FIXTURE', 'price' => 1000, 'billing_period' => 'monthly',
+            'max_android_devices' => 0, 'max_windows_devices' => 0, 'max_branches' => 1,
+            'offline_grace_days' => 0, 'features' => [], 'is_active' => true, 'sort_order' => 1,
+        ]);
+        $subscription = Subscription::query()->create([
+            'business_id' => $business->id, 'plan_id' => $plan->id, 'status' => 'active',
+            'starts_at' => now()->subDay(), 'ends_at' => now()->addMonth(),
+        ]);
+        $license = License::query()->create([
+            'subscription_id' => $subscription->id, 'key_hash' => hash('sha256', 'fixture-key'),
+            'key_hint' => 'private-key-hint', 'status' => 'active', 'generated_at' => now(),
+        ]);
+        $windowsId = (string) Str::uuid();
+        $windowsActivation = LicenseActivation::query()->create([
+            'license_id' => $license->id, 'device_id' => $windowsId, 'platform' => 'windows',
+            'device_name' => 'private-device-name', 'activated_at' => now()->subDays(2),
+        ]);
+        LicenseActivation::query()->create([
+            'license_id' => $license->id, 'device_id' => (string) Str::uuid(), 'platform' => 'ios',
+            'activated_at' => now()->subDays(3), 'revoked_at' => now(),
+        ]);
+        LicenseActivation::query()->create([
+            'license_id' => $license->id, 'device_id' => (string) Str::uuid(), 'platform' => 'private-unknown-platform',
+            'activated_at' => now(),
+        ]);
+        $central = DB::connection('central');
+        $central->table('license_device_keys')->insert([
+            'activation_id' => $windowsActivation->id, 'algorithm' => 'ecdsa-p256',
+            'fingerprint' => hash('sha256', 'fixture-public-key'), 'public_key' => 'private-fixture-key-material',
+            'registered_at_epoch' => now()->getTimestamp(),
+        ]);
+        $central->table('standalone_installation_allocations')->insert([
+            'id' => (string) Str::ulid(), 'subscription_id' => $subscription->id, 'device_id' => $windowsId,
+            'max_active_users' => 4, 'max_branches' => 2, 'max_lan_terminals' => 3,
+            'reserved_at_epoch' => now()->getTimestamp(),
+        ]);
+        $central->table('license_trial_history')->insert([
+            'tenant_id' => $tenant->id, 'subscription_id' => $subscription->id,
+            'started_epoch' => now()->subDay()->getTimestamp(), 'ends_epoch' => now()->addDays(6)->getTimestamp(),
+        ]);
+        $central->table('license_trial_reviews')->insert([
+            'id' => (string) Str::ulid(), 'tenant_id' => $tenant->id, 'kind' => 'registration_alias',
+            'digest' => hash('sha256', 'private-trial-evidence'), 'status' => 'pending', 'created_epoch' => now()->getTimestamp(),
+        ]);
+        foreach (['device_revoked', 'private-unknown-action'] as $action) {
+            LicenseSupportAction::query()->create([
+                'license_id' => $license->id, 'platform_admin_id' => $admin->id, 'action' => $action,
+                'metadata' => ['private' => 'private-audit-secret'],
+            ]);
+        }
+
+        $route = route('platform.license-security.index');
+        $this->actingAs($admin, 'platform')->get($route)->assertOk()
+            ->assertViewHas('devicePlatforms', [
+                'windows' => ['active' => 1, 'revoked' => 0, 'enrolled' => 1],
+                'android' => ['active' => 0, 'revoked' => 0, 'enrolled' => 0],
+                'ios' => ['active' => 0, 'revoked' => 1, 'enrolled' => 0],
+                'other' => ['active' => 1, 'revoked' => 0, 'enrolled' => 0],
+            ])
+            ->assertViewHas('allocationSummary', ['installations' => 1, 'users' => 4, 'branches' => 2, 'lan' => 3])
+            ->assertViewHas('trialSummary', static fn ($value): bool => $value === null)->assertDontSee(__('license_security.trial_reviews'))
+            ->assertSee(__('license_security.action_device_revoked'))
+            ->assertDontSee($windowsId)->assertDontSee('private-fixture-key-material')->assertDontSee('private-key-hint')
+            ->assertDontSee('private-device-name')->assertDontSee('private-unknown-platform')
+            ->assertDontSee('private-audit-secret')->assertDontSee('private-unknown-action')
+            ->assertDontSee('private-owner@example.test')->assertDontSee('private-fixture-pharmacy');
+
+        config(['license_trial_review.admin_ids' => [$admin->id]]);
+        $this->get($route)->assertOk()
+            ->assertViewHas('trialSummary', ['trials_recorded' => 1, 'trials_pending_review' => 1])
+            ->assertSee(__('license_security.trials_pending_review'));
     }
 
     private function admin(): PlatformAdmin

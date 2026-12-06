@@ -21,7 +21,13 @@ final class LicenseSecurityCenterController extends Controller
         $page = $request->integer('page', 1);
         abort_if($page < 1 || $page > LicenseSecuritySummary::MAX_PAGE, 404);
 
-        return response()->view('platform.license-security.index', $summary->read($page))
+        $canReviewTrials = config('license_trial_review.enabled') === true
+            && in_array((string) $admin->getKey(), (array) config('license_trial_review.admin_ids', []), true);
+
+        return response()->view('platform.license-security.index', [
+            ...$summary->read($page, $canReviewTrials),
+            'canReviewTrials' => $canReviewTrials,
+        ])
             ->header('Cache-Control', 'private, no-store');
     }
 }
