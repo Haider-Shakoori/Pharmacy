@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Services\Branches\BranchScopeService;
+use App\Services\Branches\DesktopBranchOfflineGrant;
 use App\Services\Desktop\DesktopAccessService;
 use App\Services\Mobile\MobileAccessService;
 use Illuminate\Http\JsonResponse;
@@ -23,7 +24,7 @@ final class BranchScopeController extends Controller
         return $this->preview($scope->forSession($access->authenticate($request)));
     }
 
-    public function desktop(Request $request, DesktopAccessService $access, BranchScopeService $scope): JsonResponse
+    public function desktop(Request $request, DesktopAccessService $access, BranchScopeService $scope, DesktopBranchOfflineGrant $offline): JsonResponse
     {
         $session = $access->authenticate($request);
         if (! (bool) ($session->tenant->business?->desktop_cloud_sync_enabled ?? true)) {
@@ -31,6 +32,11 @@ final class BranchScopeController extends Controller
                 'message' => 'Live server synchronization is disabled by the platform.',
                 'code' => 'desktop_sync_disabled',
             ], 409);
+        }
+
+        $lease = $request->header('X-Darmaltoon-Activation-Lease');
+        if (config('pharmacy.branch_management.desktop_offline_grants') === true && is_string($lease) && $lease !== '') {
+            return $this->preview($offline->issue($session, (string) $request->bearerToken(), $lease));
         }
 
         return $this->preview($scope->forSession($session));

@@ -7,6 +7,8 @@ use App\Models\Subscription;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\Access\RbacProvisioner;
+use App\Services\Branches\BranchAssignmentService;
+use App\Services\Inventory\InventoryProvisioner;
 use App\Services\Licensing\LicenseKeyService;
 use App\Services\Licensing\SignedTokenVerifier;
 use App\Support\Tenancy\TenantContext;
@@ -200,6 +202,50 @@ class DesktopSessionApiTest extends TestCase
 
         $this->assertContains('inventory.adjust', $refresh->json('data.user.permissions'));
         $this->assertNotContains('pos.sell', $refresh->json('data.user.permissions'));
+    }
+
+    public function test_branch_grant_is_opt_in_and_bound_to_the_exact_login_lease_and_current_assignment(): void
+    {
+        $main = app(InventoryProvisioner::class)->ensureDefaults($this->tenant);
+        $owner = app(RbacProvisioner::class)->provisionOwner($this->tenant, 'Owner', 'owner@example.test', 'secret-password');
+        $user = $this->tenant->run(function () use ($main, $owner): User {
+            $cashier = User::query()->create(['name' => 'Cashier', 'email' => 'cashier@example.test',
+                'password' => Hash::make('secret-password'), 'is_active' => true]);
+            app(BranchAssignmentService::class)->saveDraft($owner, $cashier, 'assigned', [$main->branch_id]);
+
+            return $cashier;
+        });
+
+        $deviceId = '11111111-1111-4111-8111-111111111111';
+        $lease = $this->activateWindows($deviceId);
+        $login = fn (string $email): string => $this->withToken($lease)
+            ->postJson('/api/v1/desktop/session/login', [
+                'device_id' => $deviceId, 'email' => $email, 'password' => 'secret-password',
+            ])->assertOk()->json('data.access_token');
+        $access = $login('cashier@example.test');
+        $route = '/api/v1/desktop/access/branch-scope';
+
+        $this->withToken($access)->getJson($route, ['X-Darmaltoon-Activation-Lease' => $lease])
+            ->assertOk()->assertJsonPath('data.offline_authorized', false)->assertJsonMissingPath('data.offline_grant');
+        config(['pharmacy.branch_management.desktop_offline_grants' => true]);
+        $this->withToken($access)->getJson($route)
+            ->assertOk()->assertJsonPath('data.offline_authorized', false)->assertJsonMissingPath('data.offline_grant');
+
+        $first = $this->withToken($access)->getJson($route, ['X-Darmaltoon-Activation-Lease' => $lease])
+            ->assertOk()->assertJsonPath('data.offline_authorized', true);
+        $claims = app(SignedTokenVerifier::class)->verify($first->json('data.offline_grant'), purpose: 'desktop_branch_offline');
+        $this->assertSame((string) $user->id, $claims['user_id']);
+        $this->assertSame($deviceId, $claims['device_id']);
+        $this->assertSame(hash('sha256', $access), $claims['session_sha256']);
+        $this->assertSame(hash('sha256', $lease), $claims['activation_lease_sha256']);
+        $this->assertSame([$main->branch_id], $claims['branch_ids']);
+        $this->assertSame([['id' => $main->id, 'branch_id' => $main->branch_id]], $claims['locations']);
+        $this->assertSame($first->json('data.revision'), $claims['revision']);
+        $this->assertLessThanOrEqual(900, $claims['expires_at'] - $claims['issued_at']);
+
+        $this->withToken($access)->getJson($route, ['X-Darmaltoon-Activation-Lease' => $access])->assertUnauthorized();
+        $login('owner@example.test');
+        $this->withToken($access)->getJson($route, ['X-Darmaltoon-Activation-Lease' => $lease])->assertUnauthorized();
     }
 
     private function activateWindows(string $deviceId): string
