@@ -110,10 +110,33 @@ class MobileBranchCommandJournal {
        record['command'] is! Map<String,dynamic>) {
       throw const MobileSyncException('Invalid retained branch command.');
     }
-    // Return metadata only, not payloads which may contain foreign branch references.
-    final command=record['command'] as Map<String,dynamic>;
-    return {'type':command['type'],'key':command['key'],'status':record['status'],
-      'revision_changed':record['revision']!=grant.scope.revision};
+    final rawCommand=record['command'] as Map<String,dynamic>;
+    final summary=<String,dynamic>{
+      'type':rawCommand['type'],'key':rawCommand['key'],'status':record['status'],
+      'revision_changed':record['revision']!=grant.scope.revision,
+      'can_retry':false,
+    };
+    if(record['activation']!=grant.scope.activationId || record['device']!=grant.deviceId) {
+      return summary;
+    }
+    try {
+      final command=MobileBranchCommand.fromRecord(rawCommand,grant.scope);
+      final payload=command.details;
+      summary.addAll({
+        'can_retry':true,
+        'branch':grant.scope.branches[command.branch],
+        'location':grant.scope.locations[command.location]?.name,
+        if(payload['amount']!=null)'amount':payload['amount'],
+        if(payload['expected_total']!=null)'amount':payload['expected_total'],
+        if(payload['quantity']!=null)'quantity':payload['quantity'],
+        if(payload['quantity_delta']!=null)'quantity':payload['quantity_delta'],
+        if(payload['lines'] is List)'line_count':(payload['lines'] as List).length,
+      });
+    } catch (_) {
+      // Retain the original key but never display or transmit details of a
+      // command whose original branch/permissions are no longer authorized.
+    }
+    return summary;
   }
 
   Future<SyncPushResult> submit({
