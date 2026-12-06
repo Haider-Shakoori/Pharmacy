@@ -342,14 +342,18 @@ final class HostedCentralRolloutReservationTest extends TestCase
         self::assertSame($confirmation, $tenantHold->releaseCentralInitial($centralHold, $pending, $now));
         self::assertSame($confirmation, $tenantHold->releaseCentralInitial($centralHold, $pending, $now));
         self::assertSame('owner', $createUser('owner'));
-        $authorized = $authority->withReleased(self::TENANT, self::SUBSCRIPTION, function (EntitlementPolicy $policy, Connection $connection) use ($central, $tenant): array {
+        $authorized = $authority->withReleased(self::TENANT, self::SUBSCRIPTION, function (EntitlementPolicy $policy, Connection $connection, int $releasedAt) use ($central, $tenant, $now): array {
             self::assertSame($central, $connection);
+            self::assertSame($now->getTimestamp(), $releasedAt);
             self::assertSame(1, $central->transactionLevel());
             self::assertSame(1, $tenant->transactionLevel());
 
             return $policy->toArray();
         });
         self::assertSame($pending->reviewedPolicy()->toArray(), $authorized);
+        $central->table(HostedCentralWriteHoldRehearsal::TABLE)->update(['released_at_epoch' => null]);
+        $assertAuthorityHeld();
+        $central->table(HostedCentralWriteHoldRehearsal::TABLE)->update(['released_at_epoch' => $now->getTimestamp()]);
         self::assertSame(1, $centralHold->write(self::TENANT, self::SUBSCRIPTION, fn (Connection $db): int => $db
             ->table('subscriptions')->where('id', self::SUBSCRIPTION)->update(['fixture_writes' => 1])));
         self::assertSame(1, $tenant->table('rehearsal_writes')->count());
@@ -446,6 +450,7 @@ final class HostedCentralRolloutReservationTest extends TestCase
                 '2026_12_05_161000_create_hosted_rollout_approvals',
                 '2026_12_05_183000_create_hosted_central_rehearsal_holds',
                 '2026_12_06_092000_add_release_to_central_rollout_rehearsal',
+                '2026_12_06_100000_add_release_time_to_central_rollout',
             ] as $file) {
                 $migration = require __DIR__.'/../../database/migrations/'.$file.'.php';
                 $migration->up();
