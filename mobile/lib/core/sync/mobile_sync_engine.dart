@@ -1,3 +1,4 @@
+import 'package:businessos_pharmacy/core/sync/native_sync_lock.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_repository.dart';
@@ -11,12 +12,13 @@ import 'package:businessos_pharmacy/core/sync/mobile_sync_transport.dart';
 import 'package:businessos_pharmacy/core/sync/sync_models.dart';
 
 class MobileSyncEngine {
-  const MobileSyncEngine({
+  MobileSyncEngine({
     required this.registrationRepository,
     required this.profileRepository,
     required this.routeResolver,
     required this.transport,
     required this.repository,
+    this.executionBudget,
     this.requireBranchScope = const bool.fromEnvironment(
       'DARMALTOON_BRANCH_PREVIEW',
     ),
@@ -28,6 +30,8 @@ class MobileSyncEngine {
   final MobileSyncTransport transport;
   final MobileSyncRepository repository;
   final bool requireBranchScope;
+  final Duration? executionBudget;
+  Stopwatch? _elapsed;
 
   static bool _running = false;
   static bool get isRunning => _running;
@@ -40,7 +44,7 @@ class MobileSyncEngine {
     }
     _running = true;
     try {
-      return await action();
+      return await NativeSyncLock.run(action);
     } finally {
       _running = false;
     }
@@ -52,7 +56,8 @@ class MobileSyncEngine {
     }
     _running = true;
     try {
-      return await _run();
+      _elapsed = Stopwatch()..start();
+      return await NativeSyncLock.run(_run);
     } finally {
       _running = false;
     }
@@ -65,8 +70,15 @@ class MobileSyncEngine {
       (a.deviceId == null || a.deviceId == b.deviceId);
 
   Future<void> _assertCurrent(MobileRegistration expected) async {
+    if (executionBudget != null && _elapsed!.elapsed >= executionBudget!) {
+      throw const MobileSyncException(
+        'Synchronization paused; pending work will resume.',
+      );
+    }
     final latest = await registrationRepository.load();
-    if (latest == null || !_sameIdentity(expected, latest)) {
+    if (latest == null ||
+        !_sameIdentity(expected, latest) ||
+        latest.accessToken != expected.accessToken) {
       throw const MobileSyncException(
         'Device registration changed during synchronization.',
       );
@@ -81,6 +93,11 @@ class MobileSyncEngine {
       );
     }
 
+    if (current.branchAuthority != null) {
+      throw const MobileSyncException(
+        'Use the isolated branch workspace to synchronize. Pending transactions were retained.',
+      );
+    }
     if (current.standalone) {
       throw const MobileSyncException(
         "Standalone records are local and cannot be synchronized to another authority.",

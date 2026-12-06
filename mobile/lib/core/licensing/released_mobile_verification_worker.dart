@@ -1,3 +1,5 @@
+import 'package:businessos_pharmacy/core/sync/native_sync_lock.dart';
+
 import 'dart:async';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration_repository.dart';
@@ -48,6 +50,14 @@ class ReleasedMobileVerificationWorker {
   }
 
   Future<void> check({bool forceOnline = false}) async {
+    try {
+      await NativeSyncLock.run(() => _check(forceOnline: forceOnline));
+    } on SyncLockBusy {
+      // The active foreground/background sync refreshes its own authority.
+    }
+  }
+
+  Future<void> _check({bool forceOnline = false}) async {
     if (_disposed) return;
     if (_busy) {
       // A 60-second tick may be in flight when the app returns to foreground.

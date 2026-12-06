@@ -1,3 +1,6 @@
+import 'package:businessos_pharmacy/core/branches/branch_command_policy.dart';
+import 'package:businessos_pharmacy/core/branches/branch_stream_policy.dart';
+
 import 'dart:async';
 import 'dart:convert';
 
@@ -70,13 +73,7 @@ class HttpMobileSyncTransport
     int limit = 100,
   }) async {
     if (!scope.matches(registration) ||
-        !{
-          'branches',
-          'medicines',
-          'stock_locations',
-          'inventory',
-          'branch_transfers',
-        }.contains(stream) ||
+        !BranchStreamPolicy.allowed(stream, scope.permissions) ||
         limit < 1 ||
         limit > 250 ||
         (cursor != null && !_validBranchCursor(stream, cursor))) {
@@ -163,6 +160,59 @@ class HttpMobileSyncTransport
       );
     }
     return results;
+  }
+
+  Future<SyncPushResult> pushBranchCommand({
+    required MobileRegistration registration,
+    required MobileBranchScope scope,
+    required String branchId,
+    required SyncOutboxEvent event,
+  }) async {
+    final location =
+        event.payload[event.eventType == 'mobile.supplier.credit_note'
+            ? 'location_id'
+            : 'stock_location_id'];
+    if (!registration.releasedProtocol ||
+        !scope.matches(registration) ||
+        !scope.hasCurrentPermissions(registration) ||
+        !BranchCommandPolicy.allowed(
+          event.eventType,
+          event.payload,
+          scope.permissions,
+        ) ||
+        !scope.locationsFor(branchId).contains(location) ||
+        event.payload['actor_id'] != registration.userId ||
+        event.payload['idempotency_key'] != event.idempotencyKey) {
+      throw const MobileSyncException('Branch command permission denied.');
+    }
+    final data = await _request(
+      method: 'POST',
+      uri: ReleasedMobileProtocol.endpoint.uri.resolve(
+        '/api/v1/mobile/sync/push',
+      ),
+      registration: registration,
+      branchRevision: scope.revision,
+      body: {
+        'events': [event.toApi()],
+      },
+    );
+    final raw = data['results'];
+    if (raw is! List ||
+        raw.length != 1 ||
+        raw.single is! Map<String, dynamic>) {
+      throw const MobileSyncException(
+        'Invalid branch command acknowledgement.',
+      );
+    }
+    final result = SyncPushResult.fromJson(raw.single as Map<String, dynamic>);
+    if (result.idempotencyKey != event.idempotencyKey ||
+        result.accepted &&
+            (result.serverId == null || result.serverId!.isEmpty)) {
+      throw const MobileSyncException(
+        'Invalid branch command acknowledgement.',
+      );
+    }
+    return result;
   }
 
   Future<Map<String, dynamic>> branchFinancialReport({

@@ -1,3 +1,5 @@
+import 'package:businessos_pharmacy/core/sync/background_sync.dart';
+
 import 'dart:async';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
@@ -83,6 +85,7 @@ class _ForegroundSyncState extends ConsumerState<ForegroundSync>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _active = state == AppLifecycleState.resumed;
     if (_active) {
+      unawaited(BackgroundSync.registrationChanged());
       _lastAttempt = null;
       _lastSuccess = null;
       unawaited(_attempt());
@@ -186,6 +189,7 @@ class _ForegroundSyncState extends ConsumerState<ForegroundSync>
   @override
   Widget build(BuildContext context) {
     ref.listen(mobileRegistrationProvider, (previous, next) {
+      unawaited(BackgroundSync.registrationChanged());
       if (previous?.value?.activationId != next.value?.activationId &&
           next.value != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {

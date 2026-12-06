@@ -1,3 +1,5 @@
+import 'package:businessos_pharmacy/core/sync/native_sync_lock.dart';
+
 import 'dart:async';
 import 'dart:convert';
 
@@ -6,6 +8,10 @@ import 'package:businessos_pharmacy/core/storage/secure_store.dart';
 
 class MobileRegistrationRepository {
   const MobileRegistrationRepository(this._store);
+
+  // The app installs a scheduler hook. Headless engines still validate the
+  // secure registration independently and never rely on this notification.
+  static Future<void> Function()? onChanged;
 
   static const String _storageKey = 'pharmacy.mobile.registration.v1';
 
@@ -43,7 +49,13 @@ class MobileRegistrationRepository {
     return (() async {
       try {
         if (previous != null) await previous;
-        return await operation();
+        final result = await NativeSyncLock.run(
+          operation,
+          domain: 'registration',
+        );
+        final notify = onChanged;
+        if (notify != null) await notify();
+        return result;
       } finally {
         if (identical(_tail, done.future)) _tail = null;
         done.complete();
