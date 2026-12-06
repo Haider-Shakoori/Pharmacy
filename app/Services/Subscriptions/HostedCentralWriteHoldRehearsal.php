@@ -107,8 +107,7 @@ final readonly class HostedCentralWriteHoldRehearsal
         DateTimeImmutable $serverNow,
         Closure $advance,
         bool $allowExistingConfirmation = false,
-    ): string
-    {
+    ): string {
         $db = $this->freshCentral();
 
         return $db->transaction(function () use ($db, $publication, $serverNow, $advance, $allowExistingConfirmation): string {
