@@ -80,6 +80,10 @@ class ReleasedMobileVerificationWorker {
         // cannot extend the signed cached lease. Next retry is five minutes.
         if (!_disposed) onChanged();
       }
+    } on Object {
+      // Secure-store failures cannot create new authority or extend a lease.
+      // Avoid unhandled lifecycle timer errors, including during shutdown.
+      if (!_disposed) onChanged();
     } finally {
       _busy = false;
     }

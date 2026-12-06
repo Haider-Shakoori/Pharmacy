@@ -3,6 +3,10 @@
 namespace Tests\Feature\Licensing;
 
 use App\Models\Plan;
+use App\Models\PlatformAdmin;
+use App\Services\Licensing\HostedReleasedLicenseAuthority;
+use App\Services\Licensing\ReleasedDeviceSupport;
+use App\Services\Licensing\StandaloneInstallationAllocation;
 use App\Models\Subscription;
 use App\Models\Tenant;
 use App\Models\User;
@@ -193,6 +197,50 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         $this->withToken($old)->getJson('/api/v1/desktop/sync/status')->assertUnauthorized();
         $this->withToken($old)->getJson('/api/v1/desktop/access')->assertUnauthorized();
         $this->withoutHeader('Authorization');
+
+        $admin = PlatformAdmin::query()->create([
+            'name' => 'Fixture support', 'email' => 'fixture-support@example.test',
+            'password' => 'fixture-password', 'is_active' => true,
+        ]);
+        config(['entitlement_admin.enabled' => true, 'license_security.write_enabled' => true,
+            'license_security.write_admin_ids' => [$admin->id]]);
+        $replacement = '77777777-7777-4777-8777-777777777777';
+        $replace = fn () => $tenant->run(fn () => app(HostedReleasedLicenseAuthority::class)->withCurrent(
+            (string) $tenant->id, (string) $subscription->id, (string) $subscription->license->id,
+            $subscription->license->version,
+            fn ($active, $quotas, $subject, $central) => app(StandaloneInstallationAllocation::class)->replace(
+                $central, $active, $allocation['id'], $replacement, $admin, 'hardware_replacement',
+            ),
+        ));
+        app(ReleasedDeviceSupport::class)->revoke($subscription, $response['activation_id'], $admin, 'hardware_replacement');
+        try {
+            $replace();
+            self::fail('A revoked installation still occupies its offline capacity.');
+        } catch (\Illuminate\Auth\AuthenticationException) {
+            self::assertSame($request['device_id'], DB::connection('central')->table(StandaloneInstallationAllocation::TABLE)->value('device_id'));
+        }
+        $this->travel(8)->days();
+        $new = $replace();
+        self::assertSame($allocation, $new['allocation']);
+        self::assertSame($replacement, DB::connection('central')->table(StandaloneInstallationAllocation::TABLE)->value('device_id'));
+        self::assertNotSame($new['activation_key'], DB::connection('central')->table(StandaloneInstallationAllocation::TABLE)->value('activation_key_hash'));
+        $this->assertDatabaseCount('license_activations', 1);
+        $this->assertDatabaseCount(StandaloneV2Enrollment::TABLE, 1);
+        self::assertSame($databaseId, DB::connection('central')->table(StandaloneV2Enrollment::TABLE)->value('database_id'));
+        $this->postJson($refreshPath, $refreshInput)->assertUnauthorized();
+        $replacementRequest = array_replace($request, [
+            'license_key' => $new['activation_key'], 'device_id' => $replacement,
+            'public_key' => base64_encode(sodium_crypto_sign_publickey($other)),
+        ]);
+        $replacementChallenge = $this->postJson($challengePath, $replacementRequest)->assertOk()->json('data');
+        $this->postJson($completePath, [...$replacementRequest,
+            'challenge_token' => $replacementChallenge['challenge_token'],
+            'signature' => base64_encode(sodium_crypto_sign_detached($replacementChallenge['signing_payload'], sodium_crypto_sign_secretkey($other))),
+        ])->assertOk();
+        $this->assertDatabaseCount('license_activations', 2);
+        $this->assertDatabaseCount(StandaloneInstallationAllocation::TABLE, 1);
+        $this->travelBack();
+
         $this->onTenantDomain($tenant);
         $this->get('https://'.$this->tenantHost($tenant).'/login')->assertForbidden();
         $this->post('https://'.$this->tenantHost($tenant).'/login', [
@@ -315,7 +363,65 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         $this->get('https://'.$this->tenantHost($tenant).'/login')->assertForbidden();
     }
 
-    private function release(Tenant $tenant, Subscription $subscription, ?EntitlementPolicy $policy = null): void
+    public function test_released_web_mutations_share_quota_and_roll_back_rejected_responses(): void
+    {
+        self::assertTrue(app()->environment('testing'));
+        config(['database.connections.central.driver' => 'sqlite', 'database.connections.central.database' => ':memory:',
+            'database.connections.central.url' => null]);
+        DB::purge('central');
+        self::assertSame(':memory:', DB::connection('central')->getDatabaseName());
+        $this->artisan('migrate:fresh', ['--database' => 'central', '--force' => true])->assertExitCode(0);
+        $tenant = $this->createTenant(['slug' => 'web-quota-release-fixture']);
+        $plan = Plan::query()->create([
+            'name' => 'Web fixture', 'code' => 'WEB-FIXTURE', 'price' => 1000, 'billing_period' => 'monthly',
+            'max_android_devices' => 0, 'max_windows_devices' => 0, 'max_branches' => 1,
+            'offline_grace_days' => 0, 'features' => [], 'is_active' => true, 'sort_order' => 1,
+        ]);
+        $subscription = Subscription::query()->create(['business_id' => $tenant->business->id, 'plan_id' => $plan->id,
+            'status' => 'active', 'starts_at' => now()->subDay(), 'ends_at' => now()->addMonth(), 'auto_renew' => false]);
+        app(LicenseKeyService::class)->rotate($subscription);
+        app(RbacProvisioner::class)->provisionOwner($tenant, 'Owner', 'web-owner@example.test', 'fixture-password');
+        $this->release($tenant, $subscription, EntitlementPolicy::fromArray([
+            'schema_version' => 1, 'entitlement_version' => 1, 'edition' => 'web_only',
+            'web' => true, 'desktop' => false, 'mobile' => false, 'desktop_cloud_sync' => false,
+            'max_active_users' => 2, 'max_branches' => 1, 'max_windows_devices' => 0,
+            'max_lan_terminals' => 0, 'max_android_devices' => 0, 'max_ios_devices' => 0,
+            'offline_verification_seconds' => 0, 'features' => [],
+        ]));
+        config(['license_channel_access.enabled' => true, 'tenant_quotas.enabled' => false]);
+        $tenant->run(function (): void {
+            $access = app(\App\Services\Licensing\HostedChannelAccess::class);
+            $users = app(\App\Services\Subscriptions\HostedUserQuotaWriter::class);
+            $role = \App\Models\Role::query()->where('code', 'cashier')->firstOrFail();
+            $create = fn ($email) => $users->create([
+                'name' => 'Fixture', 'email' => $email, 'password' => 'fixture-password', 'is_active' => true,
+            ], [$role->id]);
+            $response = $access->mutateWeb(function () use ($create) {
+                $create('rollback@example.test');
+                return response('Rejected', 409);
+            });
+            self::assertSame(409, $response->getStatusCode());
+            self::assertSame(1, User::query()->count());
+            $access->mutateWeb(function () use ($create) {
+                $create('cashier@example.test');
+                return response('Saved');
+            });
+            self::assertSame(2, User::query()->count());
+            try {
+                $access->mutateWeb(function () use ($create) {
+                    $create('over-quota@example.test');
+                    return response('Saved');
+                });
+                self::fail('The released quota must apply even if the legacy quota flag is off.');
+            } catch (\Illuminate\Validation\ValidationException) {
+                self::assertSame(2, User::query()->count());
+            }
+            self::assertSame(0, DB::connection('central')->transactionLevel());
+            self::assertSame(0, DB::connection('tenant')->transactionLevel());
+        });
+    }
+
+        private function release(Tenant $tenant, Subscription $subscription, ?EntitlementPolicy $policy = null): void
     {
         $policy ??= EntitlementPolicy::fromArray([
             'schema_version' => 1, 'entitlement_version' => 1, 'edition' => 'desktop_only',
