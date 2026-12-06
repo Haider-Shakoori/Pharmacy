@@ -7,6 +7,7 @@ use App\Models\LicenseActivation;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\Licensing\OfflineLeaseSigner;
+use App\Services\Licensing\HostedChannelAccess;
 use App\Services\Licensing\SignedTokenVerifier;
 use App\Services\Settings\PharmacySettings;
 use App\Services\Subscriptions\SubscriptionHealthService;
@@ -21,6 +22,7 @@ class MobileAccessService
         private readonly OfflineLeaseSigner $signer,
         private readonly SubscriptionHealthService $health,
         private readonly PharmacySettings $settings,
+        private readonly HostedChannelAccess $channels,
     ) {}
 
     public function authenticate(
@@ -80,6 +82,8 @@ class MobileAccessService
                 'The pharmacy subscription is not operational: '.$health->value.'.',
             );
         }
+
+        $this->channels->requireLegacyBearer($tenant, (string) $subscription->id);
 
         $userSnapshot = $tenant->run(function () use ($payload): ?array {
             $user = User::query()
@@ -151,6 +155,7 @@ class MobileAccessService
             throw new AuthenticationException('The mobile access token no longer matches an active subscription.');
         }
 
+        $this->channels->requireLegacyBearer($context->tenant, (string) $subscription->id);
         $plan = $subscription->plan;
         $health = $this->health->forSubscription($subscription);
 

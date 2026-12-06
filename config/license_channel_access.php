@@ -1,6 +1,7 @@
 <?php
 
 return [
-    // Remain off until trusted evidence providers and the route order are validated.
+    // Global web/legacy bearer admission rollout remains off until acceptance.
+    // Enabling standalone v2 also activates these anti-fallback checks.
     'enabled' => false,
 ];

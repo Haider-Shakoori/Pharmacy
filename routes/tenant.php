@@ -33,6 +33,7 @@ use App\Http\Controllers\Pharmacy\SupplierPaymentController;
 use App\Http\Controllers\Pharmacy\UserController as PharmacyUserController;
 use App\Http\Controllers\Platform\PharmacyAccessSetupController;
 use App\Http\Middleware\SetTenantRouteDefaults;
+use App\Http\Middleware\RequirePharmacyWebChannel;
 use Illuminate\Support\Facades\Route;
 use Stancl\Tenancy\Middleware\InitializeTenancyByDomain;
 use Stancl\Tenancy\Middleware\PreventAccessFromCentralDomains;
@@ -47,9 +48,9 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
         ->middleware(['signed', 'throttle:10,1'])->name('access.setup');
     Route::post('/set-password', [PharmacyAccessSetupController::class, 'update'])
         ->middleware(['signed', 'throttle:5,1'])->name('access.update');
-    Route::get('/login', [PharmacyLoginController::class, 'create'])->name('login');
+    Route::get('/login', [PharmacyLoginController::class, 'create'])->middleware(RequirePharmacyWebChannel::class)->name('login');
     Route::post('/login', [PharmacyLoginController::class, 'store'])
-        ->middleware('throttle:pharmacy-login')
+        ->middleware(['throttle:pharmacy-login', RequirePharmacyWebChannel::class])
         ->name('login.store');
 
     Route::get('/locale/{locale}', function (string $locale) {
@@ -62,7 +63,7 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
     Route::middleware(['tenant.preferences', 'auth:web'])->group(function (): void {
         Route::post('/logout', [PharmacyLoginController::class, 'destroy'])->name('logout');
 
-        Route::middleware('subscription.operational')->group(function (): void {
+        Route::middleware([RequirePharmacyWebChannel::class, 'subscription.operational'])->group(function (): void {
             Route::get('/', PharmacyDashboardController::class)
                 ->middleware('permission:dashboard.view')
                 ->name('dashboard');

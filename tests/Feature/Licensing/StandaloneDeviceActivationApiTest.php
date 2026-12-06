@@ -5,6 +5,8 @@ namespace Tests\Feature\Licensing;
 use App\Models\Plan;
 use App\Models\Subscription;
 use App\Models\Tenant;
+use App\Models\User;
+use App\Services\Licensing\OfflineLeaseSigner;
 use App\Services\Licensing\LicenseKeyService;
 use App\Services\Licensing\SignedTokenVerifier;
 use App\Services\Licensing\StandaloneV2Enrollment;
@@ -161,6 +163,33 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         $tenant->run(fn () => DB::connection('tenant')->table('tenant_entitlement_rehearsal_holds')->update(['released_confirmation_id' => null]));
         $this->postJson($challengePath, $request)->assertUnauthorized();
         $this->postJson($refreshPath, $refreshInput)->assertUnauthorized();
+
+        // Restore the fixture release and exercise actual legacy bearer and
+        // browser entry points. Neither may bypass Desktop Only.
+        $tenant->run(function () use ($tenant): void {
+            $db = DB::connection('tenant');
+            $confirmation = $db->table('tenant_entitlement_publication_receipts')->value('confirmation_id');
+            $db->table('tenant_entitlement_rehearsal_holds')->update(['released_confirmation_id' => $confirmation]);
+        });
+        $owner = $tenant->run(fn () => User::query()->create([
+            'name' => 'Fixture Owner', 'email' => 'owner@fixture.test', 'password' => 'fixture-password',
+            'is_active' => true,
+        ]));
+        $now = now()->getTimestamp();
+        $old = app(OfflineLeaseSigner::class)->sign([
+            'v' => 1, 'purpose' => 'desktop_access', 'tenant_id' => $tenant->id,
+            'activation_id' => $response['activation_id'], 'device_id' => $request['device_id'],
+            'user_id' => $owner->id, 'session_version' => 1,
+            'issued_at' => $now, 'expires_at' => $now + 600,
+        ]);
+        $this->withToken($old)->getJson('/api/v1/desktop/sync/status')->assertUnauthorized();
+        $this->withToken($old)->getJson('/api/v1/desktop/access')->assertUnauthorized();
+        $this->withoutHeader('Authorization');
+        $this->onTenantDomain($tenant);
+        $this->get('https://'.$this->tenantHost($tenant).'/login')->assertForbidden();
+        $this->post('https://'.$this->tenantHost($tenant).'/login', [
+            'email' => $owner->email, 'password' => 'fixture-password',
+        ])->assertForbidden();
     }
 
     private function release(Tenant $tenant, Subscription $subscription): void
