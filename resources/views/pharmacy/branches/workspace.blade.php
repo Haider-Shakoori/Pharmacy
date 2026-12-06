@@ -17,6 +17,7 @@
         @foreach($locations as $location)<div class="rounded-xl border bg-white p-4"><strong>{{ $location->name }}</strong><p class="text-sm text-slate-500">{{ $location->code }}</p></div>@endforeach
     </div>
     <div class="flex flex-wrap gap-3">
+        @if(auth()->user()->hasPermission('reports.view'))<a class="rounded-xl border px-4 py-2" href="{{ route('pharmacy.branches.reports.index') }}">{{ __('branches.financial_reports') }}</a>@endif
         @if(auth()->user()->hasAnyPermission(\App\Services\Branches\BranchTransferService::PERMISSIONS))<a class="rounded-xl border px-4 py-2" href="{{ route('pharmacy.transfers.index') }}">{{ __('branches.transfers') }}</a>@endif
         @if(auth()->user()->hasPermission('pos.sell'))<a class="rounded-xl bg-blue-700 px-4 py-2 text-white" href="{{ route('pharmacy.pos.index') }}">{{ __('pharmacy.nav.pos') }}</a><a class="rounded-xl border px-4 py-2" href="{{ route('pharmacy.pos.invoices') }}">{{ __('branches.invoices') }}</a>@endif
         @if(auth()->user()->hasPermission('inventory.manage'))<a class="rounded-xl border px-4 py-2" href="{{ route('pharmacy.inventory.index') }}">{{ __('pharmacy.nav.inventory') }}</a>@endif

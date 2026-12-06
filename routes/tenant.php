@@ -10,6 +10,7 @@ use App\Http\Controllers\Pharmacy\AlertController;
 use App\Http\Controllers\Pharmacy\AlertHistoryController;
 use App\Http\Controllers\Pharmacy\Auth\LoginController as PharmacyLoginController;
 use App\Http\Controllers\Pharmacy\BatchStatusController;
+use App\Http\Controllers\Pharmacy\BranchReportController;
 use App\Http\Controllers\Pharmacy\BranchTransferController;
 use App\Http\Controllers\Pharmacy\BranchWorkspaceController;
 use App\Http\Controllers\Pharmacy\CustomerController;
@@ -70,6 +71,8 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
             Route::get('/branches/transfers', [BranchTransferController::class, 'index'])->name('transfers.index');
             Route::post('/branches/transfers', [BranchTransferController::class, 'store'])->name('transfers.store');
             Route::post('/branches/transfers/{transfer}/{action}', [BranchTransferController::class, 'transition'])->whereIn('action', ['approve', 'cancel', 'dispatch', 'receive'])->name('transfers.transition');
+            Route::get('/branches/reports', [BranchReportController::class, 'index'])->middleware('permission:reports.view')->name('branches.reports.index');
+            Route::get('/branches/reports/export', [BranchReportController::class, 'export'])->middleware('permission:reports.view')->name('branches.reports.export');
             Route::get('/branches/workspace', [BranchWorkspaceController::class, 'index'])->name('branches.workspace');
             Route::post('/branches/select', [BranchWorkspaceController::class, 'select'])->name('branches.select');
             Route::post('/users/{user}/branch-draft', [BranchWorkspaceController::class, 'draft'])->middleware('permission:users.manage')->name('branches.draft');
