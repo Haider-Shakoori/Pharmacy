@@ -8,6 +8,7 @@ use Illuminate\Database\Connection;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\Query\Expression;
+use InvalidArgumentException;
 use LogicException;
 
 /**
@@ -48,15 +49,23 @@ final readonly class HostedReleasedPolicyAuthority
             $hold = $this->one($central->table(HostedCentralWriteHoldRehearsal::TABLE)->where('subscription_id', $subscriptionId));
             $pointer = $this->one($central->table('hosted_effective_publication_confirmations')->where('subscription_id', $subscriptionId));
             $reservation = $this->one($central->table('hosted_central_rollout_reservations')->where('subscription_id', $subscriptionId));
-            $policy = $this->resolver->resolveSubscription($pointer->effective_policy);
+            try {
+                $policy = $this->resolver->resolveSubscription($pointer->effective_policy);
+            } catch (InvalidArgumentException) {
+                throw $this->unavailable();
+            }
             $release = $pointer->confirmation_id;
             if ($policy === null || ! is_string($release) || preg_match('/\A[0-9A-HJKMNP-TV-Z]{26}\z/i', $release) !== 1
                 || (string) $pointer->prior_active_revision !== '0' || $hold->released_confirmation_id !== $release) {
                 throw $this->unavailable();
             }
-            $publication = HostedEntitlementPublication::request(
-                $pointer->publication_id, $tenantId, $subscriptionId, 0, $policy, $pointer->review_digest,
-            );
+            try {
+                $publication = HostedEntitlementPublication::request(
+                    $pointer->publication_id, $tenantId, $subscriptionId, 0, $policy, $pointer->review_digest,
+                );
+            } catch (InvalidArgumentException) {
+                throw $this->unavailable();
+            }
             $planDigest = (new HostedRolloutPlanner($publication, null))->digest();
             foreach ([$hold, $pointer, $reservation] as $row) {
                 if ($row->tenant_id !== $tenantId || $row->subscription_id !== $subscriptionId
