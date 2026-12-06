@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
+import 'package:businessos_pharmacy/core/branches/mobile_branch_command_journal.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_branch_grant_store.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_branch_pos_workspace.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_branch_read_workspace.dart';
@@ -12,6 +13,7 @@ import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
 import 'package:businessos_pharmacy/core/sync/mobile_sync_transport.dart';
 import 'package:businessos_pharmacy/core/sync/sync_models.dart';
+import 'package:businessos_pharmacy/features/branches/presentation/branch_command_panel.dart';
 import 'package:businessos_pharmacy/features/medicines/presentation/medicine_ui_strings.dart';
 import 'package:businessos_pharmacy/features/pos/domain/offline_pos_models.dart';
 import 'package:flutter/material.dart';
@@ -89,6 +91,9 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
   late final MobileBranchPosWorkspace _pos;
   late final MobileBranchReadWorkspace _reads;
   late final MobileBranchTransferJournal _transfers;
+  late final MobileBranchCommandJournal _commands;
+  bool _foreground = true;
+  int _syncTicks = 0;
   final _query = TextEditingController();
   final _qty = TextEditingController(text: '1');
   final _prescription = TextEditingController();
@@ -138,10 +143,15 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
       },
     );
     _transfers = MobileBranchTransferJournal(_grants, repo, store, _transport);
+    _commands = MobileBranchCommandJournal.cloud(grants: _grants, registrations: repo, store: store, transport: _transport);
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
       final grant = _grant;
-      if (grant != null && !DateTime.now().toUtc().isBefore(grant.expiresAt))
+      if (grant != null && !DateTime.now().toUtc().isBefore(grant.expiresAt)) {
         _lock();
+      } else if (++_syncTicks >= 45) {
+        _syncTicks = 0;
+        if (_foreground) unawaited(_autoSync());
+      }
     });
     unawaited(_load());
   }
@@ -159,7 +169,8 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (_foreground) {
       unawaited(_load());
     } else {
       _lock();
@@ -345,6 +356,52 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
           : _grant!.scope.locationsFor(branch);
       _location = locations.length == 1 ? locations.single : null;
     });
+  }
+
+  Future<void> _autoSync() async {
+    final branch = _branch, grant = _grant;
+    if (!mounted || !_foreground || _busy || _cart.isNotEmpty ||
+        branch == null || grant == null || !grant.scope.permissions.contains('pos.sell')) return;
+    final generation = _generation;
+    try {
+      final status = await _pos.syncStatus(branch);
+      if (!mounted || generation != _generation || _busy || _cart.isNotEmpty) return;
+      if (status.pending > 0 && status.rejected == 0) {
+        await _run((_) async {
+          final result = await _pos.syncSales(branch);
+          if (result.pending == 0 && result.rejected == 0 && generation == _generation && _foreground) {
+            await _pos.prepare(branch);
+            if (mounted && generation == _generation) await _search();
+          }
+        });
+      }
+    } catch (_) {
+      // The outbox retains the original key and backoff. No background
+      // task may bypass an expired grant or an explicit reconciliation gate.
+    }
+  }
+
+  Future<Map<String,dynamic>> _reference(String kind,{String? id,String? after,String? query}) async {
+    final original = _grant;
+    final branch = _branch, location = _location;
+    final generation = _generation;
+    if(original==null || branch==null || location==null || !_foreground) {
+      throw const MobileSyncException('No active branch workspace.');
+    }
+    final grant=await _grants.authorize();
+    final registration=await ref.read(mobileRegistrationRepositoryProvider).load();
+    if(registration==null || !grant.scope.matches(registration) ||
+        grant.scope.revision!=original.scope.revision || grant.issuedAt!=original.issuedAt) {
+      throw const MobileSyncException('Branch authority changed.');
+    }
+    final result=await _transport.branchReferences(registration:registration,scope:grant.scope,
+      branchId:branch,locationId:location,kind:kind,id:id,after:after,query:query);
+    final fresh=await _grants.authorize();
+    if(!mounted || generation!=_generation || fresh.scope.revision!=grant.scope.revision ||
+        fresh.issuedAt!=grant.issuedAt || !_foreground) {
+      throw const MobileSyncException('Branch reference authority changed.');
+    }
+    return result;
   }
 
   Future<void> _sync() => _run((grant) async {
@@ -599,6 +656,8 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
                           _batch = null;
                         }),
                 ),
+                if (location != null && const bool.fromEnvironment('DARMALTOON_BRANCH_EXTENDED'))
+                  BranchCommandPanel(key:ValueKey((branch,location,scope.revision,grant!.issuedAt)),scope:scope,branch:branch,location:location,journal:_commands,references:_reference,disabled:_busy||_cart.isNotEmpty,onChanged:(){if(mounted)setState((){_catalog=[];_medicine=null;_report=null;_stockRows=[];_transferRows=[];_batch=null;});}),
                 if (pos) ...[
                   const Divider(),
                   Text(
