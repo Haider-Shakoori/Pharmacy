@@ -19,6 +19,7 @@ use App\Services\Inventory\InventoryAdjustmentService;
 use App\Services\Inventory\PostGoodsReceiptToInventory;
 use App\Services\Mobile\MobileGoodsReceiptService;
 use App\Services\Purchasing\PurchaseTotalsCalculator;
+use App\Services\Sales\PosSaleService;
 use App\Services\Sales\SaleReturnService;
 use App\Services\Sync\SyncAccessContext;
 use Brick\Math\BigDecimal;
@@ -41,6 +42,7 @@ final class MobileBranchCommandService
         'mobile.branch.invoice.post',
         'mobile.branch.inventory.adjust',
         'mobile.branch.sale.return',
+        'mobile.branch.sale.checkout',
     ];
 
     public function __construct(
@@ -51,6 +53,7 @@ final class MobileBranchCommandService
         private readonly SaleReturnService $returns,
         private readonly DailyClosingService $closing,
         private readonly OperationalAccountingService $accounting,
+        private readonly PosSaleService $pos,
     ) {}
 
     public function execute(SyncAccessContext $session, array $scope, array $event): array
@@ -75,6 +78,7 @@ final class MobileBranchCommandService
                     'mobile.branch.receipt.post' => 'inventory.manage',
                     'mobile.branch.inventory.adjust' => 'inventory.adjust',
                     'mobile.branch.sale.return' => 'returns.manage',
+                    'mobile.branch.sale.checkout' => 'pos.sell',
                     default => null,
                 };
                 abort_unless($permission !== null && in_array($permission, $scope['permissions'], true), 403);
@@ -102,6 +106,7 @@ final class MobileBranchCommandService
                     'mobile.branch.invoice.post' => $this->postInvoice($payload, $location, $user),
                     'mobile.branch.inventory.adjust' => $this->adjust($payload, $location, $user, $key),
                     'mobile.branch.sale.return' => $this->returnSale($payload, $location, $user, $key),
+                    'mobile.branch.sale.checkout' => $this->checkout($payload, $location, $user, $key),
                 };
                 (clone $journal)->where('idempotency_key', $key)->update(['server_id' => $id, 'updated_at' => now()]);
 
@@ -304,6 +309,41 @@ final class MobileBranchCommandService
         abort_if(StockMovement::query()->where('idempotency_key', $key)->exists(), 409);
 
         return $this->adjustments->post($batch, (string) $delta, $data['reason_code'], $data['reason'], $user->id, $key)->id;
+    }
+
+    /** Online credit and non-cash checkout uses live stock, price and credit policy. */
+    private function checkout(array $payload, StockLocation $location, User $user, string $key): string
+    {
+        $data = Validator::make($payload, [
+            'customer_id' => ['nullable', 'ulid'],
+            'business_date' => ['required', 'date_format:Y-m-d'],
+            'expected_total' => ['required', 'numeric', 'decimal:0,4', 'gt:0'],
+            'prescription_reference' => ['nullable', 'string', 'max:160'],
+            'lines' => ['required', 'array', 'min:1', 'max:100'],
+            'lines.*.medicine_id' => ['required', 'ulid', 'distinct:strict'],
+            'lines.*.quantity' => ['required', 'numeric', 'decimal:0,4', 'gt:0'],
+            'payments' => ['required', 'array', 'min:1', 'max:4'],
+            'payments.*.method' => ['required', 'distinct:strict', Rule::in(['cash', 'bank', 'mobile', 'credit'])],
+            'payments.*.amount' => ['required', 'numeric', 'decimal:0,4', 'gt:0'],
+            'payments.*.reference' => ['nullable', 'string', 'max:160'],
+        ])->validate();
+        $total = collect($data['payments'])->reduce(fn (BigDecimal $sum, array $payment) => $sum->plus($payment['amount']), BigDecimal::zero());
+        if ($data['business_date'] !== $this->closing->businessDate()
+            || ! $total->isEqualTo($data['expected_total'])
+            || (collect($data['payments'])->contains('method', 'credit') && empty($data['customer_id']))) {
+            throw ValidationException::withMessages(['payments' => 'Review the current business date, exact payment total and selected customer.']);
+        }
+        abort_if(Sale::query()->where('idempotency_key', $key)->exists(), 409);
+        $sale = $this->pos->checkout($user, [
+            ...$data, 'stock_location_id' => $location->id, 'idempotency_key' => $key,
+            '_strict_branch_scope' => true, '_allow_inactive_references' => false,
+        ]);
+        if (! BigDecimal::of($sale->grand_total)->isEqualTo($data['expected_total'])
+            || ! BigDecimal::of($sale->change_total)->isZero()) {
+            throw ValidationException::withMessages(['expected_total' => 'The server-calculated sale total changed; review before retrying.']);
+        }
+
+        return $sale->id;
     }
 
     private function returnSale(array $payload, StockLocation $location, User $user, string $key): string
