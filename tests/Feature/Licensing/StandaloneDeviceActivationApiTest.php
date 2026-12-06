@@ -98,8 +98,24 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         $this->assertDatabaseCount('license_activations', 1);
         $this->assertDatabaseCount('license_device_keys', 1);
 
+        $refreshInput = ['entitlement_token' => $response['entitlement_token'], 'device_id' => $request['device_id']];
+        $refreshPath = '/api/v2/desktop/activation/refresh/challenge';
+        $refreshComplete = '/api/v2/desktop/activation/refresh/complete';
+        $refresh = $this->postJson($refreshPath, $refreshInput)->assertOk()->json('data');
+        $proof = [
+            ...$refreshInput,
+            'challenge_token' => $refresh['challenge_token'],
+            'signature' => base64_encode(sodium_crypto_sign_detached($refresh['signing_payload'], sodium_crypto_sign_secretkey($device))),
+        ];
+        $this->postJson($refreshComplete, array_replace($proof, ['signature' => base64_encode(str_repeat('x', 64))]))->assertUnauthorized();
+        $this->postJson($refreshComplete, $proof)->assertOk()->assertJsonPath('data.activation_id', $response['activation_id']);
+        $this->postJson($refreshComplete, $proof)->assertUnauthorized();
+        $this->assertDatabaseCount('license_activations', 1);
+        $this->assertDatabaseCount('license_device_keys', 1);
+
         $tenant->run(fn () => DB::connection('tenant')->table('tenant_entitlement_rehearsal_holds')->update(['released_confirmation_id' => null]));
         $this->postJson($challengePath, $request)->assertUnauthorized();
+        $this->postJson($refreshPath, $refreshInput)->assertUnauthorized();
     }
 
     private function release(Tenant $tenant, Subscription $subscription): void
