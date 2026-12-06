@@ -11,6 +11,7 @@ enum MobileBranchCommandType {
   transitionPurchase('mobile.branch.purchase.transition'),
   captureReceipt('mobile.branch.receipt.capture'),
   postReceipt('mobile.branch.receipt.post'),
+  postInvoice('mobile.branch.invoice.post'),
   adjustInventory('mobile.branch.inventory.adjust'),
   returnSale('mobile.branch.sale.return'),
   customerPayment('mobile.customer.payment'),
@@ -26,15 +27,15 @@ enum MobileBranchCommandType {
         orElse: () => throw const FormatException('Unsupported branch command.'));
 
   Set<String> requiredPermissions(Map<String, dynamic> payload) => switch (this) {
-    createPurchase || captureReceipt => {'purchases.manage'},
-    transitionPurchase => payload['operation'] == 'approve'
+    MobileBranchCommandType.createPurchase || MobileBranchCommandType.captureReceipt || MobileBranchCommandType.postInvoice => {'purchases.manage'},
+    MobileBranchCommandType.transitionPurchase => payload['operation'] == 'approve'
         ? {'purchases.approve'} : {'purchases.manage'},
-    postReceipt => {'inventory.manage'},
-    adjustInventory || expiredWriteOff => {'inventory.adjust'},
-    returnSale => {'returns.manage'},
-    customerPayment => {'customers.manage', 'pos.sell'},
-    supplierPayment => {'purchases.manage', 'purchases.pay'},
-    supplierCredit => {'inventory.adjust', 'purchases.manage', 'accounting.manage'},
+    MobileBranchCommandType.postReceipt => {'inventory.manage'},
+    MobileBranchCommandType.adjustInventory || MobileBranchCommandType.expiredWriteOff => {'inventory.adjust'},
+    MobileBranchCommandType.returnSale => {'returns.manage'},
+    MobileBranchCommandType.customerPayment => {'customers.manage', 'pos.sell'},
+    MobileBranchCommandType.supplierPayment => {'purchases.manage', 'purchases.pay'},
+    MobileBranchCommandType.supplierCredit => {'inventory.adjust', 'purchases.manage', 'accounting.manage'},
   };
 
   String get locationField => this == supplierCredit ? 'location_id' : 'stock_location_id';
@@ -138,6 +139,10 @@ class MobileBranchCommand {
         lines('purchase_order_line_id',(row){decimal('received_quantity',row:row);decimal('unit_cost',row:row,zero:true);});
       case MobileBranchCommandType.postReceipt:
         id('goods_receipt_id');
+      case MobileBranchCommandType.postInvoice:
+        id('purchase_order_id');id('goods_receipt_id');date('invoice_date');decimal('expected_total');
+        final number=p['supplier_invoice_number'];
+        if(number is! String || number.trim().isEmpty || number.length>120) invalid();
       case MobileBranchCommandType.adjustInventory:
         id('batch_id');date('business_date');reason();
         final qty=decimal('expected_quantity',zero:true);
