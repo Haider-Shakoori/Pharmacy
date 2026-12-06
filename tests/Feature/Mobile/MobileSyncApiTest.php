@@ -290,6 +290,38 @@ class MobileSyncApiTest extends TestCase
         $receiptPost = $command('mobile.branch.receipt.post', ['goods_receipt_id' => $receiptId]);
         $post($receiptPost)->assertJsonPath('data.results.0.server_id', $receiptId);
         $post($receiptPost)->assertJsonPath('data.results.0.server_id', $receiptId);
+        $invoiceCommand = $command('mobile.branch.invoice.post', [
+            'purchase_order_id' => $orderId,
+            'goods_receipt_id' => $receiptId,
+            'supplier_invoice_number' => 'BRANCH-INV-001',
+            'invoice_date' => $refs['day'],
+            'expected_total' => '40',
+        ]);
+        $foreignInvoice = $invoiceCommand;
+        $foreignInvoice['payload']['stock_location_id'] = $refs['foreign_location'];
+        $post($foreignInvoice)->assertJsonPath('data.results.0.status', 'rejected');
+        $staleInvoice = $invoiceCommand;
+        $staleInvoice['payload']['expected_total'] = '41';
+        $post($staleInvoice)->assertJsonPath('data.results.0.status', 'rejected');
+        $invoiceId = $post($invoiceCommand)->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $post($invoiceCommand)->assertJsonPath('data.results.0.server_id', $invoiceId);
+        $duplicateInvoice = $command('mobile.branch.invoice.post', [
+            'purchase_order_id' => $orderId,
+            'goods_receipt_id' => $receiptId,
+            'supplier_invoice_number' => 'BRANCH-INV-002',
+            'invoice_date' => $refs['day'],
+            'expected_total' => '40',
+        ]);
+        $post($duplicateInvoice)->assertJsonPath('data.results.0.status', 'rejected');
+        $this->tenant->run(function () use ($refs, $receiptId, $invoiceId): void {
+            $invoice = \App\Models\PurchaseInvoice::findOrFail($invoiceId);
+            $this->assertSame($receiptId, $invoice->goods_receipt_id);
+            $this->assertSame('40.0000', $invoice->balance_due);
+            $this->assertSame(1, \App\Models\PurchaseInvoice::where('goods_receipt_id', $receiptId)->count());
+            $journal = \App\Models\JournalEntry::where('idempotency_key', 'accounting:purchase-invoice:'.$invoiceId)->sole();
+            $this->assertSame([$refs['location']], $journal->lines()->pluck('stock_location_id')->unique()->values()->all());
+        });
+
         $batch = $this->tenant->run(fn () => ProductBatch::where('goods_receipt_id', $receiptId)->sole()->id);
         $adjust = $command('mobile.branch.inventory.adjust', ['batch_id' => $batch, 'expected_quantity' => '10',
             'quantity_delta' => '-2', 'reason_code' => 'count_correction', 'reason' => 'Count corrected', 'business_date' => $refs['day']]);
