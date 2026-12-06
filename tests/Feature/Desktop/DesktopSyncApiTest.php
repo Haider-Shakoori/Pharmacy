@@ -3,6 +3,7 @@
 namespace Tests\Feature\Desktop;
 
 use App\Models\Branch;
+use App\Models\BranchStockTransfer;
 use App\Models\Customer;
 use App\Models\Medicine;
 use App\Models\Plan;
@@ -13,6 +14,7 @@ use App\Models\Subscription;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\Access\RbacProvisioner;
+use App\Services\Branches\BranchTransferService;
 use App\Services\Inventory\StockMovementService;
 use App\Services\Licensing\LicenseKeyService;
 use App\Services\Licensing\OfflineLeaseSigner;
@@ -157,6 +159,49 @@ class DesktopSyncApiTest extends TestCase
         $this->getJson($pull.'supplier_payments')->assertStatus(409)->assertJsonPath('code', 'branch_stream_not_supported');
         $event = ['idempotency_key' => 'desktop-branch:1', 'event_type' => 'inventory.adjusted', 'payload' => ['stock_location_code' => 'MAIN']];
         $this->postJson('/api/v1/desktop/sync/push', ['events' => [$event]])->assertOk()->assertJsonPath('data.results.0.code', 'branch_event_not_supported')->assertJsonPath('data.results.0.retryable', true);
+    }
+
+    public function test_branch_transfer_stream_only_exposes_authorized_transfers(): void
+    {
+        $this->freezeTime();
+        $ids = $this->tenant->run(function (): array {
+            $source = StockLocation::query()->where('code', 'MAIN')->sole();
+            $locations = [$source];
+            foreach (['B2', 'B3'] as $code) {
+                $branch = Branch::query()->create(['code' => $code, 'name' => $code, 'is_active' => true]);
+                $locations[] = $branch->locations()->create(['code' => 'MAIN', 'name' => $code.' stock', 'kind' => 'store', 'is_active' => true]);
+            }
+            $batch = ProductBatch::query()->where('stock_location_id', $source->id)->sole();
+            $service = app(BranchTransferService::class);
+            $transfer = $service->request($this->userId, ['source_location_id' => $source->id, 'destination_location_id' => $locations[1]->id, 'lines' => [['source_batch_id' => $batch->id, 'quantity' => '2']]], 'sync-transfer');
+            $service->transition($this->userId, $transfer->id, 'approve', 'sync-approve');
+            $service->transition($this->userId, $transfer->id, 'dispatch', 'sync-dispatch');
+            $user = User::query()->findOrFail($this->userId);
+            $user->forceFill(['branch_access_mode' => 'assigned'])->save();
+            $user->branches()->sync([$locations[1]->branch_id]);
+
+            return [$transfer->id, $locations[2]->branch_id];
+        });
+        $this->withToken($this->accessToken)->getJson('/api/v1/desktop/sync/pull/branch_transfers')->assertStatus(409);
+        $scope = $this->getJson('/api/v1/desktop/access/branch-scope')->assertOk()->json('data.revision');
+        $page = $this->withHeader('X-Darmaltoon-Branch-Scope', $scope)->getJson('/api/v1/desktop/sync/pull/branch_transfers')
+            ->assertOk()->assertJsonCount(1, 'data.data')->assertJsonPath('data.data.0.id', $ids[0])
+            ->assertJsonPath('data.data.0.lines.0.in_transit_quantity', '2.0000');
+        $cursor = $page->json('data.next_cursor');
+        $this->assertStringStartsWith('bt1.', $cursor);
+        $this->tenant->run(function () use ($ids): void {
+            $transfer = BranchStockTransfer::query()->with('lines')->findOrFail($ids[0]);
+            app(BranchTransferService::class)->transition($this->userId, $transfer->id, 'receive', 'sync-receive', [['line_id' => $transfer->lines->sole()->id, 'quantity' => '1']]);
+        });
+        $next = $this->getJson('/api/v1/desktop/sync/pull/branch_transfers?cursor='.urlencode($cursor))->assertOk()
+            ->assertJsonCount(1, 'data.data')->assertJsonPath('data.data.0.status', 'partially_received')
+            ->assertJsonPath('data.data.0.lines.0.in_transit_quantity', '1.0000');
+        $this->getJson('/api/v1/desktop/sync/pull/branch_transfers?cursor='.urlencode($next->json('data.next_cursor')))->assertOk()->assertJsonCount(0, 'data.data');
+        $this->getJson('/api/v1/desktop/sync/pull/inventory?cursor='.urlencode($cursor))->assertUnprocessable();
+
+        $this->tenant->run(fn () => User::query()->findOrFail($this->userId)->branches()->sync([$ids[1]]));
+        $scope = $this->getJson('/api/v1/desktop/access/branch-scope')->assertOk()->json('data.revision');
+        $this->withHeader('X-Darmaltoon-Branch-Scope', $scope)->getJson('/api/v1/desktop/sync/pull/branch_transfers')->assertOk()->assertJsonCount(0, 'data.data');
     }
 
     public function test_platform_can_disable_desktop_cloud_sync_without_disabling_local_session(): void

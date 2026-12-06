@@ -123,6 +123,7 @@ final class BranchSyncGateway
     {
         $permissions = match ($stream) {
             'branches', 'stock_locations' => [],
+            'branch_transfers' => BranchTransferService::PERMISSIONS,
             'medicines', 'inventory' => ['pos.sell', 'inventory.manage', 'medicines.manage', 'purchases.manage'],
             'customers' => ['pos.sell', 'customers.manage'],
             'suppliers' => ['purchases.manage', 'purchases.pay'],
@@ -148,6 +149,7 @@ final class BranchSyncGateway
             'inventory' => $query->whereIn('stock_location_id', $scope['location_ids'])
                 ->whereIn('branch_id', $scope['branch_ids']),
             'sales', 'inventory_adjustments', 'cashier_shifts', 'daily_closings', 'expenses' => $query->whereIn('stock_location_id', $scope['location_ids']),
+            'branch_transfers' => $query->where(fn ($q) => $q->whereIn('source_location_id', $scope['location_ids'])->orWhereIn('destination_location_id', $scope['location_ids'])),
             'medicines', 'customers', 'suppliers' => $query,
             default => throw new \LogicException('No branch synchronization policy for stream.'),
         };

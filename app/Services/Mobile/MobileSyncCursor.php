@@ -63,6 +63,26 @@ class MobileSyncCursor
         return $binding === null ? $encoded : 'bs1.'.$encoded.'.'.$this->signature($binding, $encoded);
     }
 
+    public function decodeTransferSequence(?string $cursor, string $binding): int
+    {
+        if ($cursor === null || $cursor === '') {
+            return 0;
+        }
+        $parts = explode('.', $cursor);
+        if (count($parts) !== 3 || $parts[0] !== 'bt1'
+            || ! preg_match('/^[1-9][0-9]{0,17}$/D', $parts[1])
+            || ! hash_equals($this->signature('transfer-sequence:'.$binding, $parts[1]), $parts[2])) {
+            throw $this->invalid();
+        }
+
+        return (int) $parts[1];
+    }
+
+    public function encodeTransferSequence(int $sequence, string $binding): string
+    {
+        return 'bt1.'.$sequence.'.'.$this->signature('transfer-sequence:'.$binding, (string) $sequence);
+    }
+
     private function signature(string $binding, string $encoded): string
     {
         $key = (string) config('app.key');
