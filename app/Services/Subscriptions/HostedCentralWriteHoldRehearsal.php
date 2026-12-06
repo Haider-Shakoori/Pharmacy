@@ -83,7 +83,8 @@ final readonly class HostedCentralWriteHoldRehearsal
 
         return $db->transaction(function () use ($db, $tenantId, $subscriptionId, $mutation): mixed {
             $this->lockScope($db, $tenantId, $subscriptionId);
-            if ($db->table(self::TABLE)->where('subscription_id', $subscriptionId)->lockForUpdate()->first(['subscription_id']) !== null) {
+            $hold = $db->table(self::TABLE)->where('subscription_id', $subscriptionId)->lockForUpdate()->first();
+            if ($hold !== null && $this->hasExactRelease($db, $hold, $tenantId, $subscriptionId) === false) {
                 throw new LogicException('Protected central writes are blocked while the rollout is held.');
             }
 
@@ -139,6 +140,37 @@ final readonly class HostedCentralWriteHoldRehearsal
 
             return $advance($approval, $db, $confirmation);
         });
+    }
+
+    private function hasExactRelease(Connection $db, object $hold, string $tenantId, string $subscriptionId): bool
+    {
+        $release = $hold->released_confirmation_id ?? null;
+        if (! is_string($release) || $hold->tenant_id !== $tenantId
+            || preg_match('/\A[0-9A-HJKMNP-TV-Z]{26}\z/i', $release) !== 1) {
+            return false;
+        }
+
+        $confirmation = $db->table('hosted_effective_publication_confirmations')->where('subscription_id', $subscriptionId)
+            ->lockForUpdate()->first();
+        $reservation = $db->table('hosted_central_rollout_reservations')->where('subscription_id', $subscriptionId)
+            ->lockForUpdate()->first(['tenant_id', 'publication_id', 'plan_digest', 'review_digest']);
+        if ($reservation === null || $confirmation === null) {
+            return false;
+        }
+
+        if ($confirmation->tenant_id !== $tenantId || $confirmation->publication_id !== $hold->publication_id
+            || $confirmation->confirmation_id !== $release || $reservation->tenant_id !== $tenantId
+            || $reservation->publication_id !== $hold->publication_id || $reservation->plan_digest !== $hold->plan_digest
+            || $reservation->review_digest !== $confirmation->review_digest || (string) $confirmation->prior_active_revision !== '0') {
+            return false;
+        }
+
+        $policy = (new EntitlementResolver)->resolveSubscription($confirmation->effective_policy);
+
+        return $policy !== null && (string) $policy->toArray()['entitlement_version'] === (string) $confirmation->revision
+            && hash_equals($reservation->review_digest, HostedEntitlementPublication::reviewDigest(
+                $confirmation->publication_id, $tenantId, $subscriptionId, 0, $policy,
+            ));
     }
 
     private function freshCentral(): Connection

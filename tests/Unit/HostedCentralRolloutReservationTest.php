@@ -273,6 +273,55 @@ final class HostedCentralRolloutReservationTest extends TestCase
         } catch (LogicException) {
             self::assertSame($confirmation, (clone $confirmations)->value('confirmation_id'));
         }
+        try {
+            $tenantHold->releaseTenantInitial($centralHold, $pending, $now);
+            self::fail('Release cannot use a mismatched tenant confirmation.');
+        } catch (LogicException) {
+            self::assertNull($tenant->table(HostedTenantWriteHoldRehearsal::TABLE)->value('released_confirmation_id'));
+        }
+
+        $receipts->update(['confirmation_id' => $confirmation]);
+        try {
+            $tenantHold->releaseCentralInitial($centralHold, $pending, $now);
+            self::fail('The central hold cannot release ahead of tenant.');
+        } catch (LogicException) {
+            self::assertNull($central->table(HostedCentralWriteHoldRehearsal::TABLE)->value('released_confirmation_id'));
+        }
+
+        $tenant->getSchemaBuilder()->create('rehearsal_writes', function (Blueprint $table): void {
+            $table->integer('id')->primary();
+        });
+        self::assertSame($confirmation, $tenantHold->releaseTenantInitial($centralHold, $pending, $now));
+        self::assertSame($confirmation, $tenantHold->releaseTenantInitial($centralHold, $pending, $now));
+        self::assertTrue($tenantHold->write(fn (Connection $db): bool => $db->table('rehearsal_writes')->insert(['id' => 1])));
+        try {
+            $centralHold->write(self::TENANT, self::SUBSCRIPTION, fn () => self::fail('Central still has not recorded release.'));
+            self::fail('Central writes must remain held.');
+        } catch (LogicException $exception) {
+            self::assertStringContainsString('while the rollout is held', $exception->getMessage());
+        }
+
+        self::assertSame($confirmation, $tenantHold->releaseCentralInitial($centralHold, $pending, $now));
+        self::assertSame($confirmation, $tenantHold->releaseCentralInitial($centralHold, $pending, $now));
+        self::assertSame(1, $centralHold->write(self::TENANT, self::SUBSCRIPTION, fn (Connection $db): int => $db
+            ->table('subscriptions')->where('id', self::SUBSCRIPTION)->update(['fixture_writes' => 1])));
+        self::assertSame(1, $tenant->table('rehearsal_writes')->count());
+
+        $receipts->update(['confirmation_id' => '01J00000000000000000000007']);
+        try {
+            $tenantHold->write(fn () => self::fail('A drifted receipt must re-close the tenant guard.'));
+            self::fail('Tenant writes must not use a stale release.');
+        } catch (LogicException $exception) {
+            self::assertStringContainsString('while the rollout is held', $exception->getMessage());
+        }
+        $confirmations->update(['review_digest' => str_repeat('f', 64)]);
+        try {
+            $centralHold->write(self::TENANT, self::SUBSCRIPTION, fn () => self::fail('A drifted policy must re-close the central guard.'));
+            self::fail('Central writes must not use a stale release.');
+        } catch (LogicException $exception) {
+            self::assertStringContainsString('while the rollout is held', $exception->getMessage());
+        }
+
         self::assertSame(0, $central->transactionLevel());
         self::assertSame(0, $tenant->transactionLevel());
     }
@@ -336,6 +385,7 @@ final class HostedCentralRolloutReservationTest extends TestCase
                 '2026_12_05_152000_create_hosted_effective_publication_confirmations',
                 '2026_12_05_161000_create_hosted_rollout_approvals',
                 '2026_12_05_183000_create_hosted_central_rehearsal_holds',
+                '2026_12_06_092000_add_release_to_central_rollout_rehearsal',
             ] as $file) {
                 $migration = require __DIR__.'/../../database/migrations/'.$file.'.php';
                 $migration->up();
@@ -345,6 +395,7 @@ final class HostedCentralRolloutReservationTest extends TestCase
                 '2026_12_05_152100_create_tenant_entitlement_publication_receipts',
                 '2026_12_05_181000_create_tenant_entitlement_rollout_fences',
                 '2026_12_05_182000_create_tenant_entitlement_rehearsal_holds',
+                '2026_12_06_092000_add_release_to_tenant_rollout_rehearsal',
             ] as $file) {
                 $migration = require __DIR__.'/../../database/migrations/tenant/'.$file.'.php';
                 $migration->up();
