@@ -31,7 +31,7 @@ final readonly class HostedUserQuotaWriter
             return $user;
         };
 
-        if (! config('tenant_quotas.enabled', false)) {
+        if (! $this->quotaEnabled()) {
             return $save();
         }
 
@@ -56,7 +56,7 @@ final readonly class HostedUserQuotaWriter
             $this->syncRoles($record, $roleIds, $touchAfterRoles);
         };
 
-        if (! config('tenant_quotas.enabled', false)) {
+        if (! $this->quotaEnabled()) {
             $save();
 
             return;
@@ -76,6 +76,12 @@ final readonly class HostedUserQuotaWriter
         } catch (TenantQuotaCapacityExceeded $exception) {
             throw ValidationException::withMessages(['is_active' => $exception->getMessage()]);
         }
+    }
+
+    private function quotaEnabled(): bool
+    {
+        return config('tenant_quotas.enabled', false) || ($this->tenants->has()
+            && app(ReleasedPolicyExecutionScope::class)->hasTenant(DB::connection('tenant'), $this->tenants->id()));
     }
 
     private function tenantConnection(): Connection

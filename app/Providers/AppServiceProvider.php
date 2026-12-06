@@ -20,6 +20,7 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->singleton(TenantContext::class);
+        $this->app->scoped(\App\Services\Subscriptions\ReleasedPolicyExecutionScope::class);
 
         $driver = (string) config('pharmacy.provisioning.driver', 'local');
 

@@ -130,7 +130,8 @@ final readonly class HostedReleasedPolicyAuthority
                     throw $this->unavailable();
                 }
 
-                $result = $operation($publication->reviewedPolicy(), $central, (int) $releasedAt);
+                $result = app(ReleasedPolicyExecutionScope::class)->run($central, $tenant, $publication,
+                    fn () => $operation($publication->reviewedPolicy(), $central, (int) $releasedAt));
                 if ($central->transactionLevel() !== 1 || $tenant->transactionLevel() !== 1
                     || ! $this->context->has() || $this->context->id() !== $publication->tenantId) {
                     throw $this->unavailable();

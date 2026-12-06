@@ -30,6 +30,10 @@ final readonly class RequirePharmacyWebChannel
         abort_if($decision === ChannelPolicyDecision::Deny, 403,
             'This subscription does not authorize the pharmacy web application.');
 
+        if (! $request->isMethodSafe() && $request->user('web') !== null && ! $request->routeIs('pharmacy.login.store')) {
+            return $this->access->mutateWeb(fn (): Response => $next($request));
+        }
+
         return $next($request);
     }
 }

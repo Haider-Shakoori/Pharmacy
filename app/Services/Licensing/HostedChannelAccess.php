@@ -14,6 +14,8 @@ use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Connection;
 use Illuminate\Database\DatabaseManager;
 use LogicException;
+use Closure;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Live admission boundary, not a transaction-level mutation fence.
@@ -96,6 +98,59 @@ final readonly class HostedChannelAccess
         }
         if (! $allowed) {
             throw new AuthenticationException('The application requires current released-policy authentication.');
+        }
+    }
+
+    /**
+     * Released web mutations retain the business, subscription, publication,
+     * tenant mutex and license locks until the tenant transaction commits.
+     * Legacy admission is deliberately unchanged until its separate rollout.
+     */
+    public function mutateWeb(Closure $operation): Response
+    {
+        if (! $this->context->has()) {
+            abort(403);
+        }
+        $tenantId = $this->context->id();
+        $central = $this->database->connection('central');
+        $id = (string) $central->table('subscriptions')
+            ->join('businesses', 'businesses.id', '=', 'subscriptions.business_id')
+            ->where('businesses.tenant_id', $tenantId)->useWritePdo()->sole(['subscriptions.id'])->id;
+        if ($this->isLegacy($id, $tenantId)) {
+            return $operation();
+        }
+
+        try {
+            return $this->released->withReleased($tenantId, $id,
+                function (EntitlementPolicy $policy, Connection $db, int $releasedAt) use ($id, $operation): Response {
+                    $subscription = Subscription::query()->with('business.tenant')->lockForUpdate()->find($id);
+                    $license = $subscription?->license()->lockForUpdate()->first();
+                    if ($subscription === null || $license === null || ! $policy->toArray()['web']) {
+                        abort(403, 'The current subscription does not authorize the web application.');
+                    }
+                    $subscription->setRelation('license', $license);
+                    if (! $this->health->forSubscription($subscription)->isOperational() || $releasedAt > now()->getTimestamp()) {
+                        abort(403, 'The subscription is not operational.');
+                    }
+                    $expiry = $subscription->status === \App\Enums\SubscriptionStatus::Trial
+                        ? $subscription->trial_ends_at : $subscription->ends_at;
+                    if ($expiry === null || ! $expiry->isFuture()) {
+                        abort(403, 'The subscription is not operational.');
+                    }
+                    $response = $operation();
+                    // Laravel can render an exception as a redirect or error response
+                    // inside its routing pipeline. Do not commit the failed operation.
+                    if ($response->getStatusCode() >= 400 || isset($response->exception)) {
+                        throw new RejectedWebMutation($response);
+                    }
+                    if (! $expiry->isFuture()) {
+                        abort(403, 'The subscription expired before the operation completed.');
+                    }
+
+                    return $response;
+                });
+        } catch (RejectedWebMutation $rejected) {
+            return $rejected->response;
         }
     }
 

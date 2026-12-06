@@ -215,6 +215,9 @@ final class TenantQuotaGuard
         }
 
         $central = $this->database?->connection('central') ?? DB::connection('central');
+        if (app(ReleasedPolicyExecutionScope::class)->matches($central, $tenant, $hold->tenant_id, $receipt->subscription_id, $receipt->quota_document)) {
+            return;
+        }
         if ($central->getName() !== 'central' || $central->transactionLevel() !== 0) {
             throw new LogicException('Protected quota writes require fresh central release evidence.');
         }

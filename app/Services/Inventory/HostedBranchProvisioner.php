@@ -6,6 +6,9 @@ use App\Models\Branch;
 use App\Models\StockLocation;
 use App\Services\Subscriptions\TenantQuotaCapacityExceeded;
 use App\Services\Subscriptions\TenantQuotaGuard;
+use App\Services\Subscriptions\ReleasedPolicyExecutionScope;
+use Closure;
+use LogicException;
 use App\Services\Subscriptions\TenantQuotaResource;
 use App\Support\Tenancy\TenantContext;
 use Illuminate\Database\Connection;
@@ -29,18 +32,19 @@ final class HostedBranchProvisioner
             'is_active' => true,
         ];
 
-        if (! config('tenant_quotas.enabled', false)) {
+        if (! config('tenant_quotas.enabled', false) && ! app(ReleasedPolicyExecutionScope::class)
+            ->hasTenant($this->connection(), $this->tenantContext->id())) {
             return Branch::query()->create($attributes);
         }
 
         $tenant = $this->connection();
 
-        return $tenant->transaction(fn (): Branch => $this->quotas->create(
+        return $this->within($tenant, fn (): Branch => $this->quotas->create(
             $tenant,
             TenantQuotaResource::Branch,
             true,
             fn (): Branch => $this->branches($tenant)->create($attributes),
-        ), attempts: 3);
+        ));
     }
 
     /**
@@ -53,11 +57,11 @@ final class HostedBranchProvisioner
 
         $existing = $this->branches($tenant)->where('code', self::MAIN)->first();
         if ($existing !== null) {
-            return $tenant->transaction(fn (): StockLocation => $this->mainStockFor($tenant, $existing), attempts: 3);
+            return $this->within($tenant, fn (): StockLocation => $this->mainStockFor($tenant, $existing));
         }
 
         try {
-            return $tenant->transaction(function () use ($tenant): StockLocation {
+            return $this->within($tenant, function () use ($tenant): StockLocation {
                 $branch = $this->quotas->create(
                     $tenant,
                     TenantQuotaResource::Branch,
@@ -69,7 +73,7 @@ final class HostedBranchProvisioner
                 );
 
                 return $this->mainStockFor($tenant, $branch);
-            }, attempts: 3);
+            });
         } catch (TenantQuotaCapacityExceeded $exception) {
             // A concurrent provisioner may already have committed the exact
             // MAIN branch. Reuse it without increasing active occupancy.
@@ -78,8 +82,17 @@ final class HostedBranchProvisioner
                 throw $exception;
             }
 
-            return $tenant->transaction(fn (): StockLocation => $this->mainStockFor($tenant, $existing), attempts: 3);
+            return $this->within($tenant, fn (): StockLocation => $this->mainStockFor($tenant, $existing));
         }
+    }
+
+    private function within(Connection $tenant, Closure $operation): mixed
+    {
+        return match ($tenant->transactionLevel()) {
+            0 => $tenant->transaction($operation, attempts: 3),
+            1 => $operation(),
+            default => throw new LogicException('Branch changes require the outer quota transaction.'),
+        };
     }
 
     private function connection(): Connection
