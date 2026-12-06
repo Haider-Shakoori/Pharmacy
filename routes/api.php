@@ -39,6 +39,8 @@ Route::middleware('api.payload')->group(function (): void {
         ->middleware('throttle:license-activation');
     Route::post('/v2/desktop/activation/refresh/complete', [StandaloneDeviceActivationController::class, 'refresh'])
         ->middleware('throttle:license-activation');
+    Route::post('/v2/desktop/activation/setup/confirm', [StandaloneDeviceActivationController::class, 'confirmSetup'])
+        ->middleware('throttle:license-activation');
 
     Route::post('/v1/license/activate', LicenseActivationController::class)
         ->middleware('throttle:license-activation');
