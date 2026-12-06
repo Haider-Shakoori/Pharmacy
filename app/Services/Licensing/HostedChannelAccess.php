@@ -18,7 +18,7 @@ use Closure;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Live admission boundary, not a transaction-level mutation fence.
+ * Live admission and released web transaction boundary.
  * No projected snapshot or client claim is sufficient for access.
  */
 final readonly class HostedChannelAccess
@@ -104,7 +104,7 @@ final readonly class HostedChannelAccess
     /**
      * Released web mutations retain the business, subscription, publication,
      * tenant mutex and license locks until the tenant transaction commits.
-     * Legacy admission is deliberately unchanged until its separate rollout.
+     * Legacy requests also retain the initial-publication fence while writing.
      */
     public function mutateWeb(Closure $operation): Response
     {
@@ -116,11 +116,11 @@ final readonly class HostedChannelAccess
         $id = (string) $central->table('subscriptions')
             ->join('businesses', 'businesses.id', '=', 'subscriptions.business_id')
             ->where('businesses.tenant_id', $tenantId)->useWritePdo()->sole(['subscriptions.id'])->id;
-        if ($this->isLegacy($id, $tenantId)) {
-            return $operation();
-        }
-
         try {
+            $legacy = $this->isLegacy($id, $tenantId, $operation);
+            if ($legacy instanceof Response) {
+                return $legacy;
+            }
             return $this->released->withReleased($tenantId, $id,
                 function (EntitlementPolicy $policy, Connection $db, int $releasedAt) use ($id, $operation): Response {
                     $subscription = Subscription::query()->with('business.tenant')->lockForUpdate()->find($id);
@@ -154,7 +154,7 @@ final readonly class HostedChannelAccess
         }
     }
 
-    private function isLegacy(string $subscriptionId, string $tenantId): bool
+    private function isLegacy(string $subscriptionId, string $tenantId, ?Closure $operation = null): bool|Response
     {
         if (! $this->context->has() || $this->context->id() !== $tenantId) {
             return false;
@@ -164,7 +164,7 @@ final readonly class HostedChannelAccess
         if ($central === $local || $local->getName() !== 'tenant') {
             return false;
         }
-        return $central->transaction(function () use ($central, $local, $tenantId, $subscriptionId): bool {
+        return $central->transaction(function () use ($central, $local, $tenantId, $subscriptionId, $operation): bool|Response {
             if (! $this->legacy->allowsLocked($central, $subscriptionId)
                 || ! $central->table('subscriptions')->join('businesses', 'businesses.id', '=', 'subscriptions.business_id')
                     ->where('subscriptions.id', $subscriptionId)->where('businesses.tenant_id', $tenantId)
@@ -173,12 +173,32 @@ final readonly class HostedChannelAccess
             }
             // A missing central marker must not turn an effective local
             // publication back into an unlicensed legacy session.
-            return $local->transaction(function () use ($local): bool {
-                $state = $local->table(TenantQuotaGuard::TABLE)->where('id', 1)->lockForUpdate()->first();
-                return $state !== null && $state->active_quota_policy === null
+            return $local->transaction(function () use ($local, $operation, $subscriptionId): bool|Response {
+                $mutex = $local->table(TenantQuotaGuard::TABLE)->where('id', 1);
+                (clone $mutex)->update(['id' => 1]);
+                $state = $mutex->lockForUpdate()->first();
+                $legacy = $state !== null && $state->active_quota_policy === null
                     && ! $local->table(HostedTenantWriteHoldRehearsal::TABLE)->lockForUpdate()->first()
                     && ! $local->table('tenant_entitlement_publication_receipts')
                         ->where('observed_state', 'effective')->lockForUpdate()->first();
+                if (! $legacy || $operation === null) {
+                    return $legacy;
+                }
+                $subscription = Subscription::query()->with('business.tenant')->lockForUpdate()->find($subscriptionId);
+                $license = $subscription?->license()->lockForUpdate()->first();
+                if ($subscription === null || $license === null) {
+                    abort(403);
+                }
+                $subscription->setRelation('license', $license);
+                if (! $this->health->forSubscription($subscription)->isOperational()) {
+                    abort(403);
+                }
+                $response = $operation();
+                if ($response->getStatusCode() >= 400 || isset($response->exception)) {
+                    throw new RejectedWebMutation($response);
+                }
+
+                return $response;
             });
         });
     }

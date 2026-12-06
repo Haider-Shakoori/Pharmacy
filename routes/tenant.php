@@ -141,6 +141,7 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
                 Route::get('/inventory', [InventoryController::class, 'index'])->name('inventory.index');
                 Route::get('/inventory/locations', [InventoryLocationController::class, 'index'])->name('inventory.locations');
                 Route::post('/inventory/branches', [InventoryLocationController::class, 'storeBranch'])->name('inventory.branches.store');
+                Route::patch('/inventory/branches/{branch}/status', [InventoryLocationController::class, 'branchStatus'])->name('inventory.branches.status');
                 Route::post('/inventory/locations', [InventoryLocationController::class, 'storeLocation'])->name('inventory.locations.store');
                 Route::get('/inventory/batches/{productBatch}', [InventoryController::class, 'show'])->name('inventory.show');
                 Route::post('/goods-receipts/{goodsReceipt}/post-inventory', GoodsReceiptInventoryController::class)->name('inventory.receipts.post');

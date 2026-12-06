@@ -47,6 +47,36 @@ final class HostedBranchProvisioner
         ));
     }
 
+    public function setActive(Branch $branch, bool $active): void
+    {
+        $tenant = $this->connection();
+        $this->within($tenant, function () use ($tenant, $branch, $active): void {
+            $this->quotas->transition($tenant, TenantQuotaResource::Branch, $branch->getKey(), $active,
+                function () use ($tenant, $branch, $active): void {
+                    $current = $this->branches($tenant)->lockForUpdate()->findOrFail($branch->getKey());
+                    if ($current->is_active === $active) {
+                        return;
+                    }
+                    if (! $active && ($current->is_default || $current->code === self::MAIN
+                        || $tenant->table('product_batches')->where('branch_id', $current->id)
+                            ->where('available_quantity', '<>', 0)->lockForUpdate()->first(['id']) !== null)) {
+                        throw \Illuminate\Validation\ValidationException::withMessages([
+                            'branch' => 'The main branch or a branch with stock cannot be deactivated.',
+                        ]);
+                    }
+                    $current->update(['is_active' => $active]);
+                    $locations = StockLocation::on($tenant->getName())->where('branch_id', $current->id);
+                    if ($active) {
+                        // A previously inactive location stays inactive unless
+                        // explicitly reopened. MAIN is the standard exception.
+                        $locations->where('code', self::MAIN)->update(['is_active' => true]);
+                    } else {
+                        $locations->update(['is_active' => false]);
+                    }
+                });
+        });
+    }
+
     /**
      * An existing MAIN remains even if policy capacity was reduced. Only
      * adding a new active branch consumes capacity.

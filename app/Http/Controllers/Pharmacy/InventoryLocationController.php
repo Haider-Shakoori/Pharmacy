@@ -10,6 +10,8 @@ use App\Models\StockLocation;
 use App\Services\Inventory\HostedBranchProvisioner;
 use App\Services\Subscriptions\TenantQuotaCapacityExceeded;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
@@ -35,13 +37,33 @@ class InventoryLocationController extends Controller
         return back()->with('success', 'Branch created.');
     }
 
+    public function branchStatus(Request $request, Branch $branch, HostedBranchProvisioner $provisioner): RedirectResponse
+    {
+        abort_unless(config('tenant_quotas.enabled') === true ||
+            app(\App\Services\Subscriptions\ReleasedPolicyExecutionScope::class)
+                ->hasTenant(DB::connection('tenant'), app(\App\Support\Tenancy\TenantContext::class)->id()), 404);
+        $input = $request->validate(['is_active' => ['required', 'boolean'], 'confirm' => ['required', 'accepted']]);
+        try {
+            $provisioner->setActive($branch, (bool) $input['is_active']);
+        } catch (TenantQuotaCapacityExceeded) {
+            throw ValidationException::withMessages(['branch' => 'The active branch allowance is exhausted.']);
+        }
+
+        return back()->with('success', 'Branch status updated. Existing records were retained.');
+    }
+
     public function storeLocation(StoreStockLocationRequest $request): RedirectResponse
     {
-        StockLocation::query()->create([
-            ...$request->validated(),
-            'is_default' => false,
-            'is_active' => true,
-        ]);
+        $input = $request->validated();
+        DB::connection('tenant')->transaction(function () use ($input): void {
+            $branch = Branch::query()->lockForUpdate()->findOrFail($input['branch_id']);
+            if (! $branch->is_active) {
+                throw ValidationException::withMessages(['branch_id' => 'Select an active branch.']);
+            }
+            StockLocation::query()->create([
+                ...$input, 'is_default' => false, 'is_active' => true,
+            ]);
+        });
 
         return back()->with('success', 'Stock location created.');
     }
