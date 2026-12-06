@@ -19,6 +19,8 @@ use App\Services\Subscriptions\HostedTenantFenceReceipt;
 use App\Services\Subscriptions\HostedTenantFenceReservation;
 use App\Services\Subscriptions\HostedTenantShadowInstaller;
 use App\Services\Subscriptions\HostedTenantWriteHoldRehearsal;
+use App\Services\Subscriptions\TenantQuotaGuard;
+use App\Services\Subscriptions\TenantQuotaResource;
 use App\Support\Tenancy\TenantContext;
 use DateTimeImmutable;
 use Illuminate\Container\Container;
@@ -172,6 +174,27 @@ final class HostedCentralRolloutReservationTest extends TestCase
         $centralHold = new HostedCentralWriteHoldRehearsal($db, $ledger);
         $tenantHold = new HostedTenantWriteHoldRehearsal($context, $db);
         $readback = new HostedRolloutHoldReadback($db, $context);
+        $tenant->getSchemaBuilder()->create('users', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->boolean('is_active');
+        });
+        $quota = new TenantQuotaGuard($db, $context);
+        $createUser = fn (string $id): string => $tenant->transaction(fn (): string => $quota->create(
+            $tenant, TenantQuotaResource::User, true, static function (Connection $connection) use ($id): string {
+                $connection->table('users')->insert(['id' => $id, 'is_active' => true]);
+
+                return $id;
+            },
+        ));
+        $assertQuotaHeld = static function () use ($tenant, $createUser): void {
+            try {
+                $createUser('blocked');
+                self::fail('A real quota mutation must not use a partly released or drifted rollout.');
+            } catch (LogicException $exception) {
+                self::assertStringContainsString('fully released rollout', $exception->getMessage());
+            }
+            self::assertFalse($tenant->table('users')->where('id', 'blocked')->exists());
+        };
 
         $ledger->recordInitial($pending, $approval, '01J00000000000000000000006', $now);
         $verified = $ledger->findInitial($pending, $now);
@@ -205,6 +228,7 @@ final class HostedCentralRolloutReservationTest extends TestCase
         }
 
         $tenantHold->hold($tenantReservation, $now);
+        $assertQuotaHeld();
         self::assertSame(HostedRolloutHoldReadbackState::BothRecorded, $readback->compare($pending));
         foreach ([
             fn () => $centralHold->write(self::TENANT, self::SUBSCRIPTION, fn () => self::fail('The central callback must not run.')),
@@ -293,6 +317,7 @@ final class HostedCentralRolloutReservationTest extends TestCase
         });
         self::assertSame($confirmation, $tenantHold->releaseTenantInitial($centralHold, $pending, $now));
         self::assertSame($confirmation, $tenantHold->releaseTenantInitial($centralHold, $pending, $now));
+        $assertQuotaHeld();
         self::assertTrue($tenantHold->write(fn (Connection $db): bool => $db->table('rehearsal_writes')->insert(['id' => 1])));
         try {
             $centralHold->write(self::TENANT, self::SUBSCRIPTION, fn () => self::fail('Central still has not recorded release.'));
@@ -303,10 +328,17 @@ final class HostedCentralRolloutReservationTest extends TestCase
 
         self::assertSame($confirmation, $tenantHold->releaseCentralInitial($centralHold, $pending, $now));
         self::assertSame($confirmation, $tenantHold->releaseCentralInitial($centralHold, $pending, $now));
+        self::assertSame('owner', $createUser('owner'));
         self::assertSame(1, $centralHold->write(self::TENANT, self::SUBSCRIPTION, fn (Connection $db): int => $db
             ->table('subscriptions')->where('id', self::SUBSCRIPTION)->update(['fixture_writes' => 1])));
         self::assertSame(1, $tenant->table('rehearsal_writes')->count());
 
+        $receipts->update(['confirmation_id' => '01J00000000000000000000007']);
+        $assertQuotaHeld();
+        $receipts->update(['confirmation_id' => $confirmation]);
+        $confirmations->update(['review_digest' => str_repeat('f', 64)]);
+        $assertQuotaHeld();
+        $confirmations->update(['review_digest' => $pending->digest]);
         $receipts->update(['confirmation_id' => '01J00000000000000000000007']);
         try {
             $tenantHold->write(fn () => self::fail('A drifted receipt must re-close the tenant guard.'));
