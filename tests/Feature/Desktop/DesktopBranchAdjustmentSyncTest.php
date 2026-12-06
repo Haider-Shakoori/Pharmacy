@@ -14,6 +14,7 @@ use App\Services\Access\RbacProvisioner;
 use App\Services\Inventory\InventoryAdjustmentService;
 use App\Services\Inventory\InventoryProvisioner;
 use App\Services\Licensing\LicenseKeyService;
+use App\Services\Licensing\SignedTokenVerifier;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -82,7 +83,8 @@ class DesktopBranchAdjustmentSyncTest extends TestCase
         ];
 
         $this->withToken($access)->postJson($route, ['events' => [$event]], $headers)->assertOk()
-            ->assertJsonPath('data.results.0.code', 'branch_event_not_supported');
+            ->assertJsonPath('data.results.0.code', 'branch_event_not_supported')
+            ->assertJsonMissingPath('data.results.0.acceptance_receipt');
         config(['pharmacy.branch_management.desktop_adjustment_sync' => true]);
         $this->postJson($route, $legacyLooking)->assertOk()
             ->assertJsonPath('data.results.0.code', 'branch_protocol_required');
@@ -90,6 +92,17 @@ class DesktopBranchAdjustmentSyncTest extends TestCase
             ->assertJsonPath('data.results.0.code', 'branch_adjustment_identity_required');
         $this->postJson($route, ['events' => [$event]], ['X-Darmaltoon-Branch-Scope' => str_repeat('0', 64)])
             ->assertConflict()->assertJsonPath('code', 'branch_scope_changed');
+
+        $invalidProofInputs = $event;
+        unset($invalidProofInputs['payload']['original_payload_sha256']);
+        $this->postJson($route, ['events' => [$invalidProofInputs]], $headers)->assertOk()
+            ->assertJsonPath('data.results.0.code', 'branch_adjustment_identity_required')
+            ->assertJsonMissingPath('data.results.0.acceptance_receipt');
+        $invalidProofInputs = $event;
+        $invalidProofInputs['payload']['database_instance_id'] = '00000000-0000-0000-0000-000000000000';
+        $this->postJson($route, ['events' => [$invalidProofInputs]], $headers)->assertOk()
+            ->assertJsonPath('data.results.0.code', 'branch_adjustment_identity_required')
+            ->assertJsonMissingPath('data.results.0.acceptance_receipt');
 
         $wrongBatch = $event;
         $wrongBatch['payload']['server_product_batch_id'] = $otherBatch->id;
@@ -111,10 +124,51 @@ class DesktopBranchAdjustmentSyncTest extends TestCase
             ->assertJsonPath('data.results.0.status', 'accepted');
         $id = $response->json('data.results.0.server_id');
         $this->assertNotEmpty($id);
+        $acceptanceId = $response->json('data.results.0.acceptance_id');
+        $this->assertMatchesRegularExpression('/\A[a-f0-9]{64}\z/', $acceptanceId);
+        $verifier = app(SignedTokenVerifier::class);
+        $firstReceipt = $response->json('data.results.0.acceptance_receipt');
+        $claims = $verifier->verify($firstReceipt, purpose: 'desktop_branch_adjustment_acceptance');
+        $sessionClaims = $verifier->verify($access, purpose: 'desktop_access');
+        $this->assertSame(1, $claims['v']);
+        $this->assertSame(1, $claims['schema_version']);
+        $this->assertSame($acceptanceId, $claims['acceptance_id']);
+        $this->assertSame($revision, $claims['scope_revision']);
+        $this->assertSame($id, $claims['server_id']);
+        $this->assertSame((string) $actor, $claims['user_id']);
+        $this->assertSame($sessionClaims['activation_id'], $claims['activation_id']);
+        $this->assertSame($sessionClaims['device_id'], $claims['device_id']);
+        $this->assertSame('windows', $claims['platform']);
+        foreach (['tenant_id', 'database_instance_id', 'branch_id', 'stock_location_id', 'server_product_batch_id',
+            'idempotency_key', 'local_id', 'original_payload_sha256'] as $field) {
+            $this->assertSame($event['payload'][$field], $claims[$field]);
+        }
+        $this->assertSame(300, $claims['expires_at'] - $claims['issued_at']);
+        $this->assertArrayNotHasKey('reason', $claims);
+        $this->assertArrayNotHasKey('quantity_delta', $claims);
+        $this->assertArrayNotHasKey('payload', $claims);
+
         $equivalent = $event;
         $equivalent['payload']['quantity_delta'] = '-2';
-        $this->postJson($route, ['events' => [$equivalent]], $headers)->assertOk()
-            ->assertJsonPath('data.results.0.server_id', $id);
+        $equivalent['payload']['original_payload_sha256'] = strtolower($equivalent['payload']['original_payload_sha256']);
+        $this->travel(5)->seconds();
+        $retryResponse = $this->postJson($route, ['events' => [$equivalent]], $headers)->assertOk()
+            ->assertJsonPath('data.results.0.server_id', $id)
+            ->assertJsonPath('data.results.0.acceptance_id', $acceptanceId);
+        $retryReceipt = $retryResponse->json('data.results.0.acceptance_receipt');
+        $retryClaims = $verifier->verify($retryReceipt, purpose: 'desktop_branch_adjustment_acceptance');
+        $this->assertNotSame($firstReceipt, $retryReceipt);
+        $this->assertGreaterThan($claims['expires_at'], $retryClaims['expires_at']);
+        $this->assertSame($claims['acceptance_id'], $retryClaims['acceptance_id']);
+
+        foreach (['database_instance_id' => 'f8532f25-04eb-46fc-9ef1-74dd632fc380',
+            'original_payload_sha256' => str_repeat('F', 64)] as $field => $differentValue) {
+            $different = $event;
+            $different['payload'][$field] = $differentValue;
+            $this->postJson($route, ['events' => [$different]], $headers)->assertOk()
+                ->assertJsonPath('data.results.0.code', 'branch_idempotency_conflict')
+                ->assertJsonMissingPath('data.results.0.acceptance_receipt');
+        }
         $changed = $event;
         $changed['payload']['reason'] = 'Different stock correction';
         $this->postJson($route, ['events' => [$changed]], $headers)->assertOk()
@@ -144,7 +198,8 @@ class DesktopBranchAdjustmentSyncTest extends TestCase
             ['X-Darmaltoon-Branch-Scope' => $revision])->assertOk()
             ->assertJsonPath('data.results.0.status', 'rejected')
             ->assertJsonPath('data.results.0.code', 'branch_idempotency_conflict')
-            ->assertJsonPath('data.results.0.requires_reconciliation', true);
+            ->assertJsonPath('data.results.0.requires_reconciliation', true)
+            ->assertJsonMissingPath('data.results.0.acceptance_receipt');
         $this->tenant->run(function () use ($batch): void {
             $movement = StockMovement::query()->sole();
             $this->assertArrayNotHasKey('desktop_branch_request_sha256', $movement->metadata);
@@ -193,6 +248,8 @@ class DesktopBranchAdjustmentSyncTest extends TestCase
                 'tenant_id' => (string) $this->tenant->id, 'actor_user_id' => (string) $actor,
                 'branch_id' => $location->branch_id, 'stock_location_id' => $location->id,
                 'server_product_batch_id' => $batch->id, 'idempotency_key' => $key, 'local_id' => $local,
+                'database_instance_id' => 'b6cfe086-2c92-4776-b4e2-dac91169206d',
+                'original_payload_sha256' => strtoupper(hash('sha256', 'Synthetic pending adjustment '.$local)),
                 'quantity_delta' => '-2.0000', 'reason_code' => 'correction', 'reason' => 'Synthetic stock correction',
             ],
         ];
