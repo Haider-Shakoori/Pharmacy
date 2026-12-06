@@ -354,6 +354,11 @@ final class HostedCentralRolloutReservationTest extends TestCase
             self::assertStringContainsString('while the rollout is held', $exception->getMessage());
         }
 
+        // Loss of the local hold must not silently reclassify an effective receipt as legacy.
+        $tenant->table(HostedTenantWriteHoldRehearsal::TABLE)->delete();
+        $assertQuotaHeld();
+        self::assertSame(1, $tenant->table('users')->count());
+
         self::assertSame(0, $central->transactionLevel());
         self::assertSame(0, $tenant->transactionLevel());
     }
