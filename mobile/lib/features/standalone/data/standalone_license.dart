@@ -18,6 +18,7 @@ class StandaloneLicense {
     String deviceId, {
     DateTime? now,
     bool allowExpired = false,
+    bool allowReplacement = false,
   }) async {
     try {
       if (publicKey.isEmpty || token.length > 8192) {
@@ -42,11 +43,20 @@ class StandaloneLicense {
         throw const FormatException('Invalid license signature.');
       }
       final claims = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+      final purpose = claims['purpose'];
       if (claims['v'] != 1 ||
-          claims['purpose'] != 'mobile_standalone' ||
+          (purpose != 'mobile_standalone' &&
+              !(allowReplacement &&
+                  purpose == 'mobile_standalone_replacement')) ||
           claims['device_id'] != deviceId ||
           !['active', 'trial'].contains(claims['subscription_status'])) {
         throw const FormatException('License is not valid for this device.');
+      }
+      if (purpose == 'mobile_standalone_replacement' &&
+          (claims['replaces_device_id'] is! String ||
+              (claims['replaces_device_id'] as String).trim().isEmpty ||
+              claims['revoked_old_device'] != true)) {
+        throw const FormatException('Replacement authorization is incomplete.');
       }
       final issued = claims['issued_at'];
       final expires = claims['expires_at'];
