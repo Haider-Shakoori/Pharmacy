@@ -34,11 +34,12 @@ class MobileSyncPushService
         SyncAccessContext $context,
         array $events,
         bool $strictBranchScope = false,
+        bool $branchNoCredit = false,
     ): array {
         $results = [];
 
         foreach ($events as $event) {
-            $results[] = $this->pushEvent($context, $event, $strictBranchScope);
+            $results[] = $this->pushEvent($context, $event, $strictBranchScope, $branchNoCredit);
         }
 
         return $results;
@@ -67,6 +68,7 @@ class MobileSyncPushService
         SyncAccessContext $context,
         array $event,
         bool $strictBranchScope,
+        bool $branchNoCredit = false,
     ): array {
         $idempotencyKey = (string) ($event['idempotency_key'] ?? '');
         $eventType = (string) ($event['event_type'] ?? '');
@@ -243,6 +245,7 @@ class MobileSyncPushService
                 $payload,
                 $idempotencyKey,
                 $strictBranchScope,
+                $branchNoCredit,
             ): array {
                 $user = User::query()
                     ->whereKey($context->userId)
@@ -256,6 +259,7 @@ class MobileSyncPushService
                     'customer_id' => $resolved['customer_id'],
                     '_allow_inactive_references' => ! $strictBranchScope,
                     '_strict_branch_scope' => $strictBranchScope,
+                    '_branch_no_credit' => $branchNoCredit,
                     'idempotency_key' => $idempotencyKey,
                     'notes' => 'Synced from an offline pharmacy client.',
                     'prescription_reference' => $payload['prescription_reference'] ?? null,
