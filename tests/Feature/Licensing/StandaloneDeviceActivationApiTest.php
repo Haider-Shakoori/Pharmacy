@@ -89,6 +89,12 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         self::assertFalse($claims['policy']['desktop_cloud_sync']);
         self::assertSame(3600, $claims['expires_at'] - $claims['issued_at']);
         self::assertSame($request['device_id'], $claims['device_id']);
+        $allocation = $claims['offline_allocation'];
+        self::assertSame($claims['policy']['max_active_users'], $allocation['max_active_users']);
+        self::assertSame($claims['policy']['max_branches'], $allocation['max_branches']);
+        self::assertSame($claims['policy']['max_lan_terminals'], $allocation['max_lan_terminals']);
+        $this->assertDatabaseCount('standalone_installation_allocations', 1);
+        self::assertSame($allocation['id'], DB::connection('central')->table('standalone_installation_allocations')->value('id'));
         $grant = app(SignedTokenVerifier::class)->verify($response['setup_grant'], purpose: StandaloneV2Enrollment::GRANT_PURPOSE);
         self::assertSame($response['setup_grant_id'], $grant['grant_id']);
         self::assertSame(hash('sha256', $response['entitlement_token']), $grant['entitlement_sha256']);
@@ -284,6 +290,9 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         self::assertSame('ios', app(SignedTokenVerifier::class)->verify($iosRegistered['offline_lease']['token'], 'license_entitlements')['platform']);
         $this->assertDatabaseCount('license_device_keys', 2);
         $this->withToken($registered['access_token'])->getJson('/api/v1/mobile/sync/pull/medicines')->assertOk();
+        $this->withToken($registered['access_token'])->postJson('/api/v1/mobile/sync/push', [
+            'events' => [['idempotency_key' => 'unsupported-fixture', 'event_type' => 'unsupported.fixture', 'payload' => []]],
+        ])->assertOk()->assertJsonPath('data.results.0.status', 'rejected');
         $this->withToken($iosRegistered['access_token'])->getJson('/api/v1/mobile/sync/pull/medicines')->assertOk();
         $this->withToken($registered['access_token'])->postJson('/api/v1/mobile/session/refresh')->assertUnauthorized();
         $refreshInput = ['device_id' => $input['device_id']];
@@ -298,6 +307,9 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         $this->withToken($refreshed['access_token'])->getJson('/api/v1/mobile/sync/pull/medicines')->assertOk();
         $tenant->run(fn () => User::query()->where('email', $input['email'])->update(['is_active' => false]));
         $this->getJson('/api/v1/mobile/sync/pull/medicines')->assertUnauthorized();
+        $this->postJson('/api/v1/mobile/sync/push', [
+            'events' => [['idempotency_key' => 'inactive-fixture', 'event_type' => 'unsupported.fixture', 'payload' => []]],
+        ])->assertUnauthorized();
         $this->withoutHeader('Authorization');
         $this->onTenantDomain($tenant);
         $this->get('https://'.$this->tenantHost($tenant).'/login')->assertForbidden();
