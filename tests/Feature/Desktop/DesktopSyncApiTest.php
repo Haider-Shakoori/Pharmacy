@@ -583,6 +583,87 @@ class DesktopSyncApiTest extends TestCase
             ->assertUnauthorized();
     }
 
+    public function test_original_desktop_sale_can_reconcile_once_after_branch_access_is_restored(): void
+    {
+        $references = $this->tenant->run(function (): array {
+            return [
+                'medicine_id' => Medicine::query()
+                    ->where('medicine_code', 'DESKTOP-SYNC-001')
+                    ->value('id'),
+                'location_id' => StockLocation::query()
+                    ->where('code', 'MAIN')
+                    ->value('id'),
+            ];
+        });
+
+        $event = [
+            'idempotency_key' => 'sale:desktop-branch-reconcile:completed',
+            'event_type' => 'sale.completed',
+            'payload' => [
+                'v' => 1,
+                'local_id' => 'desktop-branch-reconcile',
+                'idempotency_key' => 'sale:desktop-branch-reconcile:completed',
+                'stock_location_id' => $references['location_id'],
+                'customer_id' => null,
+                'cashier_user_id' => (string) $this->userId,
+                'business_date' => today()->toDateString(),
+                'currency' => 'AFN',
+                'lines' => [[
+                    'medicine_id' => $references['medicine_id'],
+                    'quantity' => '2.0000',
+                    'unit_price' => '10.0000',
+                    'discount_amount' => '0.0000',
+                ]],
+                'payments' => [[
+                    'method' => 'cash',
+                    'amount' => '20.0000',
+                ]],
+            ],
+        ];
+
+        [$originalBranch, $alternateBranch] = $this->tenant->run(function () use ($references): array {
+            $original = StockLocation::query()->findOrFail($references['location_id']);
+            $alternate = Branch::query()->create(['code' => 'ALT', 'name' => 'Alternate', 'is_active' => true]);
+            $alternate->locations()->create(['code' => 'MAIN', 'name' => 'Alternate Stock', 'kind' => 'store', 'is_active' => true]);
+            User::query()->findOrFail($this->userId)->forceFill(['branch_access_mode' => 'assigned'])->save();
+
+            return [$original->branch_id, $alternate->id];
+        });
+        $assign = fn (string $branchId) => $this->tenant->run(fn () => User::query()->findOrFail($this->userId)->branches()->sync([$branchId]));
+        $readRevision = fn (): string => $this->withToken($this->accessToken)
+            ->getJson('/api/v1/desktop/access/branch-scope')->assertOk()->json('data.revision');
+        $submit = fn (string $revision) => $this->withToken($this->accessToken)
+            ->withHeader('X-Darmaltoon-Branch-Scope', $revision)
+            ->postJson('/api/v1/desktop/sync/push', ['events' => [$event]]);
+
+        $assign($originalBranch);
+        $previousRevision = $readRevision();
+        $assign($alternateBranch);
+        $submit($previousRevision)->assertStatus(409)->assertJsonPath('code', 'branch_scope_changed');
+        $submit($readRevision())->assertOk()
+            ->assertJsonPath('data.results.0.idempotency_key', $event['idempotency_key'])
+            ->assertJsonPath('data.results.0.code', 'branch_location_denied')
+            ->assertJsonPath('data.results.0.requires_reconciliation', true);
+        $this->tenant->run(fn () => $this->assertSame(0, Sale::query()->where('idempotency_key', $event['idempotency_key'])->count()));
+
+        $assign($originalBranch);
+        $restoredRevision = $readRevision();
+        $posted = $submit($restoredRevision)->assertOk()
+            ->assertJsonPath('data.results.0.status', 'accepted')
+            ->json('data.results.0.server_id');
+        $this->assertNotEmpty($posted);
+        $submit($restoredRevision)->assertOk()
+            ->assertJsonPath('data.results.0.status', 'accepted')
+            ->assertJsonPath('data.results.0.server_id', $posted);
+        $this->tenant->run(function () use ($event, $references, $posted): void {
+            $sale = Sale::query()->where('idempotency_key', $event['idempotency_key'])->sole();
+            $this->assertSame($posted, $sale->id);
+            $this->assertSame($references['location_id'], $sale->stock_location_id);
+            $this->assertSame($this->userId, (int) $sale->created_by);
+            $this->assertSame('18.0000', (string) ProductBatch::query()->where('stock_location_id', $references['location_id'])->sole()->available_quantity);
+        });
+    }
+
     public function test_desktop_sale_push_is_idempotent(): void
     {
         $references = $this->tenant->run(function (): array {
