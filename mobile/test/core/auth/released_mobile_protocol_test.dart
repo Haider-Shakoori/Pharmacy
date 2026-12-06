@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:convert';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
@@ -9,6 +10,17 @@ import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:businessos_pharmacy/core/branches/mobile_branch_session.dart';
+import 'package:businessos_pharmacy/core/branches/mobile_branch_transfer_queue.dart';
+import 'package:businessos_pharmacy/core/branches/mobile_branch_sales_workspace.dart';
+import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
+import 'package:businessos_pharmacy/core/database/local_database_scope.dart';
+import 'package:businessos_pharmacy/core/sync/mobile_sync_transport.dart';
+import 'package:businessos_pharmacy/core/sync/sync_models.dart';
+import 'package:businessos_pharmacy/features/pos/domain/offline_pos_models.dart';
+import 'package:drift/native.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 class _Store implements SecureStore {
   final values = <String, String>{};
@@ -84,7 +96,7 @@ void main() {
         'purpose': 'released_mobile_access',
         'user_id': 7,
         'session_version': 2,
-        'permissions': ['pos.sell'],
+        'permissions': ['pos.sell', 'transfers.dispatch'],
         'expires_at': now + 900,
       });
       final lease = await sign({
@@ -108,7 +120,7 @@ void main() {
         'purpose': 'released_mobile_offline_session',
         'user_id': 7,
         'session_version': 2,
-        'permissions': ['pos.sell'],
+        'permissions': ['pos.sell', 'transfers.dispatch'],
         'entitlement_sha256': _hex(
           (await Sha256().hash(utf8.encode(lease))).bytes,
         ),
@@ -116,7 +128,7 @@ void main() {
       });
       MobileRegistration registration({
         String user = '7',
-        List<String> permissions = const ['pos.sell'],
+        List<String> permissions = const ['pos.sell', 'transfers.dispatch'],
         String? offlineSession,
       }) => MobileRegistration(
         tenantId: 'tenant-a',
@@ -191,14 +203,18 @@ void main() {
         'revision': revision,
         'enforcement': 'preview_only',
         'offline_authorized': false,
-        'permissions': ['pos.sell'],
-        'branch_ids': ['b'],
-        'location_ids': ['loc'],
+        'permissions': ['pos.sell', 'transfers.dispatch'],
+        'branch_ids': ['01J00000000000000000000001'],
+        'location_ids': ['01J00000000000000000000002'],
         'branches': [
-          {'id': 'b', 'name': 'Branch'},
+          {'id': '01J00000000000000000000001', 'name': 'Branch'},
         ],
         'locations': [
-          {'id': 'loc', 'branch_id': 'b', 'name': 'Stock'},
+          {
+            'id': '01J00000000000000000000002',
+            'branch_id': '01J00000000000000000000001',
+            'name': 'Stock',
+          },
         ],
       };
       final claims = <String, Object?>{
@@ -209,11 +225,14 @@ void main() {
         'session_version': 2,
         'mode': 'assigned',
         'revision': revision,
-        'branch_ids': ['b'],
-        'location_ids': ['loc'],
-        'permissions': ['pos.sell'],
+        'branch_ids': ['01J00000000000000000000001'],
+        'location_ids': ['01J00000000000000000000002'],
+        'permissions': ['pos.sell', 'transfers.dispatch'],
         'locations': [
-          {'id': 'loc', 'branch_id': 'b'},
+          {
+            'id': '01J00000000000000000000002',
+            'branch_id': '01J00000000000000000000001',
+          },
         ],
         'session_sha256': _hex(
           (await Sha256().hash(utf8.encode(access))).bytes,
@@ -247,6 +266,201 @@ void main() {
       );
       await grants.installCurrentReleased();
       expect((await grants.authorize()).scope.revision, revision);
+      const branch = '01J00000000000000000000001';
+      const location = '01J00000000000000000000002';
+      final dir = await Directory.systemTemp.createTemp(
+        'released-branch-sales-',
+      );
+      addTearDown(() => dir.delete(recursive: true));
+      final stamp = clock.toIso8601String();
+      var pushes = 0;
+      String? actionKey;
+      var transferAttempts = 0;
+      var foreign = false;
+      final client = MockClient((request) async {
+        expect(request.headers['x-darmaltoon-branch-scope'], revision);
+        expect(request.url.host, 'darmaltoon.com');
+        if (request.url.path.endsWith('/dispatch')) {
+          transferAttempts++;
+          final key = jsonDecode(request.body)['action_key'] as String;
+          actionKey ??= key;
+          expect(key, actionKey);
+          if (transferAttempts == 1)
+            return http.Response(jsonEncode({'message': 'temporary'}), 503);
+          return http.Response(
+            jsonEncode({
+              'data': {
+                'id': '01J00000000000000000000003',
+                'status': 'in_transit',
+                'branch_id': branch,
+                'scope_revision': revision,
+              },
+            }),
+            200,
+          );
+        }
+        if (request.url.path.endsWith('/sync/push')) {
+          pushes++;
+          final event =
+              (jsonDecode(request.body)['events'] as List).single as Map;
+          expect(event['payload']['stock_location_id'], location);
+          return http.Response(
+            jsonEncode({
+              'data': {
+                'results': [
+                  {
+                    'idempotency_key': event['idempotency_key'],
+                    'status': 'accepted',
+                    'server_id': 'server-sale',
+                  },
+                ],
+              },
+            }),
+            200,
+          );
+        }
+        final stream = request.url.pathSegments.last;
+        final rows = switch (stream) {
+          'medicines' => [
+            {
+              'id': 'm',
+              'brand_name': 'Medicine',
+              'is_active': true,
+              'prescription_required': false,
+              'server_updated_at': stamp,
+            },
+          ],
+          'stock_locations' => [
+            {
+              'id': location,
+              'branch_id': branch,
+              'code': 'MAIN',
+              'name': 'Stock',
+              'is_active': true,
+              'server_updated_at': stamp,
+            },
+          ],
+          'inventory' => [
+            {
+              'id': 'batch',
+              'branch_id': branch,
+              'stock_location_id': foreign ? 'foreign' : location,
+              'medicine_id': 'm',
+              'batch_number': 'LOT',
+              'available_quantity': '10',
+              'sale_price': '5',
+              'purchase_cost': '2',
+              'server_updated_at': stamp,
+            },
+          ],
+          _ => <Map<String, dynamic>>[],
+        };
+        return http.Response(
+          jsonEncode({
+            'data': {
+              'scope_revision': revision,
+              'protocol': 'branch_sync_v1',
+              'stream': stream,
+              'data': rows,
+              'next_cursor': 'bs1.cGF5bG9hZA.$revision',
+              'has_more': false,
+            },
+          }),
+          200,
+        );
+      });
+      addTearDown(client.close);
+      final transport = HttpMobileSyncTransport(client);
+      PharmacyDatabase open(LocalDatabaseScope scope) => PharmacyDatabase(
+        NativeDatabase(File('${dir.path}/${scope.databaseName}.sqlite')),
+      );
+      final sessionWorkspace = MobileBranchSession(
+        grants: grants,
+        registrations: registrations,
+        transport: transport,
+        openDatabase: open,
+      );
+      await sessionWorkspace.initialize();
+      expect(await sessionWorkspace.selected(), branch);
+      await expectLater(
+        sessionWorkspace.select('foreign'),
+        throwsFormatException,
+      );
+      final salesWorkspace = MobileBranchSalesWorkspace(
+        grants: grants,
+        registrations: registrations,
+        storage: store,
+        transport: transport,
+        openDatabase: open,
+      );
+      final saleRequest = OfflinePosCheckoutRequest(
+        stockLocationId: location,
+        cashierUserId: valid.userId,
+        permissions: {'pos.sell'},
+        lines: [
+          const OfflinePosLineInput(
+            medicineId: 'm',
+            quantity: '1',
+            unitPrice: '5',
+          ),
+        ],
+        payments: [const OfflinePosPaymentInput(method: 'cash', amount: '5')],
+      );
+      await expectLater(
+        salesWorkspace.checkout(branch, saleRequest),
+        throwsA(isA<MobileSyncException>()),
+      );
+      await salesWorkspace.refreshStock(branch);
+      expect(
+        (await salesWorkspace.catalog(
+          branch,
+          location,
+        )).single.availableQuantity.compact,
+        '10',
+      );
+      final sale = await salesWorkspace.checkout(branch, saleRequest);
+      expect(sale.total.compact, '5');
+      expect(
+        (await salesWorkspace.catalog(
+          branch,
+          location,
+        )).single.availableQuantity.compact,
+        '9',
+      );
+      foreign = true;
+      await expectLater(
+        salesWorkspace.refreshStock(branch),
+        throwsA(isA<MobileSyncException>()),
+      );
+      foreign = false;
+      expect(
+        (await salesWorkspace.catalog(
+          branch,
+          location,
+        )).single.availableQuantity.compact,
+        '9',
+      );
+      expect(await salesWorkspace.reconcile(branch, includeLegacy: true), 1);
+      expect(pushes, 1);
+      expect(await salesWorkspace.reconcile(branch), 0);
+      final queue = MobileBranchTransferQueue(grants, sessionWorkspace, store);
+      await expectLater(
+        queue.submit(branch, 'dispatch', {
+          'lines': [],
+        }, transferId: '01J00000000000000000000003'),
+        throwsA(isA<MobileSyncException>()),
+      );
+      expect((await queue.pending())?['body']['action_key'], actionKey);
+      await expectLater(
+        queue.submit(branch, 'dispatch', {
+          'lines': [],
+        }, transferId: '01J00000000000000000000003'),
+        throwsA(isA<MobileSyncException>()),
+      );
+      expect((await queue.retry())['status'], 'in_transit');
+      expect(await queue.pending(), isNull);
+      expect(transferAttempts, 2);
+
       for (final change in [
         {'purpose': 'mobile_branch_offline'},
         {'session_version': 3},

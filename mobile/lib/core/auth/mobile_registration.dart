@@ -19,6 +19,7 @@ class MobileRegistration {
     this.releasedProtocol = false,
     this.offlineSessionToken,
     this.branchAuthority,
+    this.branchWorkspaceRequired = false,
     this.lanAccessToken,
     this.standalone = false,
     this.subscriptionExpiresAt,
@@ -62,6 +63,10 @@ class MobileRegistration {
           : DateTime.parse(lease['expires_at'].toString()),
       releasedProtocol: released,
       offlineSessionToken: lease['session_token']?.toString(),
+      branchWorkspaceRequired:
+          released &&
+          (data['branch_workspace_required'] == true ||
+              data['branch_authority'] != null),
       branchAuthority: released
           ? _branchAuthority(data['branch_authority'])
           : null,
@@ -149,6 +154,10 @@ class MobileRegistration {
           : _requiredString(json['lease_token'], 'lease_token'),
       releasedProtocol: json['released_protocol'] == true,
       offlineSessionToken: json['offline_session_token']?.toString(),
+      branchWorkspaceRequired:
+          json['released_protocol'] == true &&
+          (json['branch_workspace_required'] == true ||
+              json['branch_authority'] != null),
       branchAuthority: json['released_protocol'] == true
           ? _branchAuthority(json['branch_authority'])
           : null,
@@ -238,7 +247,12 @@ class MobileRegistration {
           'Released mobile session identity changed.',
         );
       }
-      return next;
+      return branchWorkspaceRequired && !next.branchWorkspaceRequired
+          ? MobileRegistration.fromJson({
+              ...next.toJson(),
+              'branch_workspace_required': true,
+            })
+          : next;
     }
     if (data['license_protocol'] == 2) {
       throw const FormatException(
@@ -408,6 +422,7 @@ class MobileRegistration {
   final bool releasedProtocol;
   final String? offlineSessionToken;
   final Map<String, dynamic>? branchAuthority;
+  final bool branchWorkspaceRequired;
 
   bool get accessExpired => !DateTime.now().isBefore(accessExpiresAt);
 
@@ -433,6 +448,8 @@ class MobileRegistration {
       'cloud_base_url': cloudBaseUrl,
       'released_protocol': releasedProtocol,
       'offline_session_token': offlineSessionToken,
+      if (releasedProtocol)
+        'branch_workspace_required': branchWorkspaceRequired,
       if (releasedProtocol && branchAuthority != null)
         'branch_authority': branchAuthority,
       'lan_access_token': lanAccessToken,

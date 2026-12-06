@@ -35,6 +35,8 @@ class MobileBranchReadWorkspace {
     'stock_locations',
     'inventory',
     'branch_transfers',
+    'medicines',
+    'sales',
   };
 
   Future<T> _exclusive<T>(Future<T> Function() action) async {
@@ -57,7 +59,8 @@ class MobileBranchReadWorkspace {
         a.activationId != b.activationId ||
         a.revision != b.revision ||
         expected.deviceId != current.deviceId ||
-        expected.issuedAt != current.issuedAt) {
+        expected.issuedAt != current.issuedAt ||
+        expected.token != current.token) {
       throw const MobileSyncException(
         'Branch authority changed. Refresh workspace.',
       );
@@ -72,12 +75,20 @@ class MobileBranchReadWorkspace {
     final permissions = grant.scope.permissions;
     final allowed = switch (stream) {
       'branches' || 'stock_locations' => true,
-      'inventory' => permissions.any(
+      'inventory' || 'medicines' => permissions.any(
         {
           'pos.sell',
           'inventory.manage',
           'medicines.manage',
           'purchases.manage',
+        }.contains,
+      ),
+      'sales' => permissions.any(
+        {
+          'pos.sell',
+          'returns.manage',
+          'reports.view',
+          'accounting.manage',
         }.contains,
       ),
       'branch_transfers' => permissions.any(
@@ -108,6 +119,8 @@ class MobileBranchReadWorkspace {
       'inventory' =>
         row['branch_id'] == branch &&
             locations.contains(row['stock_location_id']),
+      'medicines' => true,
+      'sales' => locations.contains(row['stock_location_id']),
       'branch_transfers' =>
         locations.contains(row['source_location_id']) ||
             locations.contains(row['destination_location_id']),

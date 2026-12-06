@@ -6,6 +6,7 @@ import 'package:businessos_pharmacy/core/localization/app_locale.dart';
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
 import 'package:businessos_pharmacy/core/theme/darmaltoon_widgets.dart';
 import 'package:businessos_pharmacy/features/medicines/presentation/medicine_ui_strings.dart';
+import 'package:businessos_pharmacy/features/branches/presentation/mobile_branch_workspace_page.dart';
 import 'package:businessos_pharmacy/features/registration/presentation/connected_login_page.dart';
 import 'package:businessos_pharmacy/features/standalone/data/standalone_credentials.dart';
 import 'package:businessos_pharmacy/features/standalone/data/standalone_ledger.dart';
@@ -136,7 +137,17 @@ class _StandaloneGateState extends ConsumerState<StandaloneGate>
       return ConnectedLoginGate(
         user: user,
         localeNotifier: widget.localeNotifier,
-        child: widget.child,
+        child:
+            user != null &&
+                user.releasedProtocol &&
+                (user.branchWorkspaceRequired ||
+                    user.branchAuthority != null ||
+                    const bool.fromEnvironment('DARMALTOON_BRANCH_WORKSPACE'))
+            ? MobileBranchWorkspacePage(
+                registration: user,
+                localeNotifier: widget.localeNotifier,
+              )
+            : widget.child,
       );
     }
     if (unlocked == user.leaseToken) {

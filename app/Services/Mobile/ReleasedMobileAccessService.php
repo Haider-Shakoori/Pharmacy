@@ -364,6 +364,7 @@ final readonly class ReleasedMobileAccessService
         return ['license_protocol' => 2, 'access_token' => $accessToken, 'access_expires_at' => now()->setTimestamp($end)->toIso8601String(),
             'activation_id' => $activation->id, 'device_id' => $activation->device_id, 'policy' => $policy,
             'offline_lease' => $offline, 'tenant_id' => $active->tenantId,
+            'branch_workspace_required' => config('pharmacy.branch_management.mobile_workspace') === true,
             ...($branchAuthority === null ? [] : ['branch_authority' => $branchAuthority]),
             'tenant' => ['id' => $active->tenantId, 'name' => $tenant->business->pharmacy_name,
                 'cloud_base_url' => 'https://darmaltoon.com'],

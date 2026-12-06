@@ -14,11 +14,13 @@ class VerifiedMobileBranchGrant {
     this.issuedAt,
     this.expiresAt,
     this.deviceId,
+    this.token,
   );
 
   final MobileBranchScope scope;
   final DateTime issuedAt, expiresAt;
   final String deviceId;
+  final String token;
 
   Future<LocalDatabaseScope> databaseScope(String branchId) async {
     if (!scope.branches.containsKey(branchId) ||
@@ -167,7 +169,13 @@ class MobileOfflineBranchGrantVerifier {
           now.isBefore(lastSeen) ||
           !now.isBefore(expiresAt))
         invalid();
-      return VerifiedMobileBranchGrant._(scope, issuedAt, expiresAt, deviceId);
+      return VerifiedMobileBranchGrant._(
+        scope,
+        issuedAt,
+        expiresAt,
+        deviceId,
+        token,
+      );
     } catch (_) {
       invalid();
     }

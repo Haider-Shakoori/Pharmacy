@@ -76,7 +76,10 @@ class ReleasedMobileVerificationWorker {
           forceOnline ||
           identity != _lastIdentity ||
           _lastAttempt == null ||
-          stamp - _lastAttempt! >= (_lastSuccess ? 21600 : 300);
+          stamp - _lastAttempt! >=
+              (_lastSuccess
+                  ? (registration.branchWorkspaceRequired ? 600 : 21600)
+                  : 300);
       _lastIdentity = identity;
       try {
         final claims = await _protocol.verifyRegistration(

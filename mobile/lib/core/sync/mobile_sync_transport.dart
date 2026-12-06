@@ -52,7 +52,9 @@ class HttpMobileSyncTransport
   Future<MobileBranchScope> branchScope({
     required MobileRegistration registration,
   }) async {
-    final origin = const RegisteredServerPolicy().requireCloud(registration);
+    final origin = registration.releasedProtocol
+        ? ReleasedMobileProtocol.endpoint.uri
+        : const RegisteredServerPolicy().requireCloud(registration);
     final data = await _request(
       method: 'GET',
       uri: origin.resolve('/api/v1/mobile/access/branch-scope'),
@@ -61,7 +63,7 @@ class HttpMobileSyncTransport
     return MobileBranchScope.fromJson(data, registration);
   }
 
-  /// Only for a separate online preview. Never materialize into the legacy DB.
+  /// Scope-bound read transport. Never materialize into the legacy DB.
   Future<SyncPullPage> pullBranchPreview({
     required MobileRegistration registration,
     required MobileBranchScope scope,
@@ -75,13 +77,17 @@ class HttpMobileSyncTransport
           'stock_locations',
           'inventory',
           'branch_transfers',
+          'medicines',
+          'sales',
         }.contains(stream) ||
         limit < 1 ||
         limit > 250 ||
         (cursor != null && !_validBranchCursor(stream, cursor))) {
       throw const MobileSyncException('Invalid branch preview request.');
     }
-    final origin = const RegisteredServerPolicy().requireCloud(registration);
+    final origin = registration.releasedProtocol
+        ? ReleasedMobileProtocol.endpoint.uri
+        : const RegisteredServerPolicy().requireCloud(registration);
     final data = await _request(
       method: 'GET',
       uri: origin
@@ -106,6 +112,168 @@ class HttpMobileSyncTransport
     }
     scope.assertPage(stream, page.data);
     return page;
+  }
+
+  Future<List<SyncPushResult>> pushBranchSales({
+    required MobileRegistration registration,
+    required MobileBranchScope scope,
+    required String branch,
+    required List<SyncOutboxEvent> events,
+  }) async {
+    _checkWorkspace(registration, scope, branch, 'pos.sell');
+    final locations = scope.locationsFor(branch);
+    if (events.isEmpty ||
+        events.length > 25 ||
+        events.map((e) => e.idempotencyKey).toSet().length != events.length ||
+        events.any(
+          (e) =>
+              e.eventType != 'sale.completed' ||
+              e.payload['idempotency_key'] != e.idempotencyKey ||
+              e.payload['cashier_user_id'].toString() != scope.userId ||
+              !locations.contains(e.payload['stock_location_id']),
+        )) {
+      throw const MobileSyncException(
+        'Sale is outside the selected branch or original cashier.',
+      );
+    }
+    final data = await _request(
+      method: 'POST',
+      uri: ReleasedMobileProtocol.endpoint.uri.resolve(
+        '/api/v1/mobile/sync/push',
+      ),
+      registration: registration,
+      branchRevision: scope.revision,
+      body: {'events': events.map((e) => e.toApi()).toList()},
+    );
+    final raw = data['results'];
+    if (raw is! List || raw.any((r) => r is! Map<String, dynamic>)) {
+      throw const MobileSyncException('Invalid branch acknowledgements.');
+    }
+    final results = raw
+        .map((r) => SyncPushResult.fromJson(r as Map<String, dynamic>))
+        .toList();
+    final keys = events.map((e) => e.idempotencyKey).toSet();
+    if (results.length != keys.length ||
+        results.map((r) => r.idempotencyKey).toSet().length != keys.length ||
+        results.any(
+          (r) =>
+              !keys.contains(r.idempotencyKey) ||
+              (r.accepted && r.serverId == null),
+        )) {
+      throw const MobileSyncException(
+        'Incomplete or invalid branch acknowledgements.',
+      );
+    }
+    return results;
+  }
+
+  void _checkWorkspace(
+    MobileRegistration registration,
+    MobileBranchScope scope,
+    String branch,
+    String permission,
+  ) {
+    if (!registration.releasedProtocol ||
+        !scope.matches(registration) ||
+        !scope.hasCurrentPermissions(registration) ||
+        !RegExp(
+          r'^[0-9A-HJKMNP-TV-Z]{26}$',
+          caseSensitive: false,
+        ).hasMatch(branch) ||
+        !scope.branches.containsKey(branch) ||
+        scope.locationsFor(branch).isEmpty ||
+        !scope.permissions.contains(permission)) {
+      throw const MobileSyncException('Branch workspace permission denied.');
+    }
+  }
+
+  Future<Map<String, dynamic>> branchFinancialReport({
+    required MobileRegistration registration,
+    required MobileBranchScope scope,
+    required String branch,
+    required String from,
+    required String to,
+  }) async {
+    _checkWorkspace(registration, scope, branch, 'reports.view');
+    final data = await _request(
+      method: 'GET',
+      uri: ReleasedMobileProtocol.endpoint.uri
+          .resolve('/api/v1/mobile/branches/$branch/financial-report')
+          .replace(queryParameters: {'from': from, 'to': to}),
+      registration: registration,
+      branchRevision: scope.revision,
+    );
+    if (data['branch_id'] != branch ||
+        data['scope_revision'] != scope.revision ||
+        data['from'] != from ||
+        data['to'] != to ||
+        data['total'] is! Map<String, dynamic> ||
+        data['rows'] is! List ||
+        (data['rows'] as List).any(
+          (row) => row is! Map || row['branch_id'] != branch,
+        )) {
+      throw const MobileSyncException('Invalid branch financial report.');
+    }
+    return data;
+  }
+
+  Future<Map<String, dynamic>> branchTransferCommand({
+    required MobileRegistration registration,
+    required MobileBranchScope scope,
+    required String branch,
+    required String action,
+    String? transfer,
+    required Map<String, Object?> body,
+  }) async {
+    if (!{
+          'request',
+          'approve',
+          'cancel',
+          'dispatch',
+          'receive',
+        }.contains(action) ||
+        (action == 'request' ? transfer != null : transfer == null) ||
+        (transfer != null &&
+            !RegExp(
+              r'^[0-9A-HJKMNP-TV-Z]{26}$',
+              caseSensitive: false,
+            ).hasMatch(transfer)) ||
+        body['action_key'] is! String ||
+        (body['action_key'] as String).trim().isEmpty) {
+      throw const MobileSyncException('Invalid branch transfer command.');
+    }
+    _checkWorkspace(
+      registration,
+      scope,
+      branch,
+      'transfers.${action == 'cancel' ? 'approve' : action}',
+    );
+    if (action == 'request' &&
+        (!scope.locationsFor(branch).contains(body['source_location_id']) ||
+            !scope.locations.containsKey(body['destination_location_id']))) {
+      throw const MobileSyncException(
+        'Transfer location outside branch scope.',
+      );
+    }
+    final path =
+        '/api/v1/mobile/branches/$branch/transfers${transfer == null ? '' : '/$transfer/$action'}';
+    final data = await _request(
+      method: 'POST',
+      uri: ReleasedMobileProtocol.endpoint.uri.resolve(path),
+      registration: registration,
+      branchRevision: scope.revision,
+      body: body,
+    );
+    if (data['branch_id'] != branch ||
+        data['scope_revision'] != scope.revision ||
+        data['id'] is! String ||
+        data['status'] is! String ||
+        (transfer != null && data['id'] != transfer)) {
+      throw const MobileSyncException(
+        'Invalid branch transfer response. Retry with the original action key.',
+      );
+    }
+    return data;
   }
 
   // The server authenticates the signature and scope binding. The client
@@ -251,7 +419,9 @@ class HttpMobileSyncTransport
     try {
       final cloud = RegisteredServerPolicy.sameOrigin(
         uri,
-        const RegisteredServerPolicy().requireCloud(registration),
+        registration.releasedProtocol
+            ? ReleasedMobileProtocol.endpoint.uri
+            : const RegisteredServerPolicy().requireCloud(registration),
       );
       var token = registration.accessToken;
       if (branchRevision != null && !cloud) {
