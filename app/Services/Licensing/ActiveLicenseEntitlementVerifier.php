@@ -21,6 +21,7 @@ final readonly class ActiveLicenseEntitlementVerifier
         string $deviceId,
         string $platform,
         int $trustedNow,
+        ?string $deviceKeyFingerprint = null,
     ): LicenseEntitlementClaims {
         if (strlen($token) > 8192 || $trustedNow < 1) {
             throw $this->reject();
@@ -34,7 +35,7 @@ final readonly class ActiveLicenseEntitlementVerifier
         }
 
         try {
-            $expected = LicenseEntitlementClaims::forDevice($active, $activationId, $deviceId, $platform, $issuedAt);
+            $expected = LicenseEntitlementClaims::forDevice($active, $activationId, $deviceId, $platform, $issuedAt, $deviceKeyFingerprint);
         } catch (InvalidArgumentException) {
             throw $this->reject();
         }
