@@ -147,7 +147,9 @@ final class BranchSyncGateway
             'customers' => ['pos.sell', 'customers.manage'],
             'suppliers' => ['purchases.manage', 'purchases.pay'],
             'sales' => ['pos.sell', 'returns.manage', 'reports.view', 'accounting.manage'],
-            'inventory_adjustments' => ['inventory.manage', 'inventory.adjust'],
+            'inventory_adjustments', 'stock_movements' => ['inventory.manage', 'inventory.adjust', 'reports.view'],
+            'goods_receipts', 'purchase_orders', 'purchase_invoices', 'supplier_payments' => ['purchases.manage', 'purchases.pay', 'accounting.manage', 'reports.view'],
+            'customer_settlements' => ['customers.manage', 'pos.sell', 'accounting.manage', 'reports.view'],
             'cashier_shifts', 'daily_closings' => ['daily_closing.perform', 'daily_closing.approve', 'accounting.manage', 'reports.view'],
             'expenses' => ['accounting.manage', 'reports.view'],
             default => null,
@@ -167,8 +169,14 @@ final class BranchSyncGateway
             'stock_locations' => $query->whereIn('id', $scope['location_ids']),
             'inventory' => $query->whereIn('stock_location_id', $scope['location_ids'])
                 ->whereIn('branch_id', $scope['branch_ids']),
-            'sales', 'inventory_adjustments', 'cashier_shifts', 'daily_closings', 'expenses' => $query->whereIn('stock_location_id', $scope['location_ids']),
+            'sales', 'inventory_adjustments', 'stock_movements', 'goods_receipts', 'purchase_orders', 'cashier_shifts', 'daily_closings', 'expenses' => $query->whereIn('stock_location_id', $scope['location_ids']),
             'branch_transfers' => $query->where(fn ($q) => $q->whereIn('source_location_id', $scope['location_ids'])->orWhereIn('destination_location_id', $scope['location_ids'])),
+            'customer_settlements' => $query->whereHas('sale', fn ($sale) => $sale->whereIn('stock_location_id', $scope['location_ids'])),
+            'purchase_invoices' => $query->whereHas('goodsReceipt', fn ($receipt) => $receipt->whereIn('stock_location_id', $scope['location_ids'])),
+            'supplier_payments' => $query->whereIn('stock_location_id', $scope['location_ids'])
+                ->whereHas('invoice.goodsReceipt', fn ($receipt) => $receipt->whereIn('stock_location_id', $scope['location_ids'])),
+            // Shared tenant directories are intentional; their financial
+            // documents above always require persisted branch ownership.
             'medicines', 'customers', 'suppliers' => $query,
             default => throw new \LogicException('No branch synchronization policy for stream.'),
         };

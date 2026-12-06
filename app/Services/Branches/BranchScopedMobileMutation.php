@@ -3,6 +3,7 @@
 namespace App\Services\Branches;
 
 use App\Models\GoodsReceipt;
+use App\Models\CashierShift;
 use App\Models\ProductBatch;
 use App\Models\PurchaseInvoice;
 use App\Models\Sale;
@@ -22,6 +23,7 @@ final class BranchScopedMobileMutation
         $payload = $event['payload'];
         $permissions = match ($type) {
             'mobile.inventory.write_off' => ['inventory.adjust'],
+            'mobile.cashier.shift' => ['daily_closing.perform'],
             'mobile.customer.payment' => ['customers.manage', 'pos.sell'],
             'mobile.supplier.payment' => ['purchases.manage', 'purchases.pay'],
             'mobile.supplier.credit_note' => ['inventory.adjust', 'purchases.manage', 'accounting.manage'],
@@ -44,6 +46,18 @@ final class BranchScopedMobileMutation
         $stock = StockLocation::query()->where('is_active', true)->lockForUpdate()->find($location);
         if ($stock === null || ! in_array($stock->branch_id, $scope['branch_ids'], true)) {
             return 'branch_location_denied';
+        }
+
+        if ($type === 'mobile.cashier.shift') {
+            if (($payload['operation'] ?? null) === 'close') {
+                $shift = CashierShift::query()->where('stock_location_id', $location)
+                    ->where('user_id', $session->userId)->lockForUpdate()->find($payload['shift_id'] ?? '');
+
+                return $shift !== null ? null : 'branch_reference_denied';
+            }
+
+            return in_array($payload['operation'] ?? null, ['open', 'finalize'], true)
+                ? null : 'branch_event_not_supported';
         }
 
         if ($type === 'mobile.inventory.write_off') {

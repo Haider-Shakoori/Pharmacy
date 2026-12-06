@@ -28,7 +28,7 @@ class MobileSyncPullController extends Controller
         $page = $access->mutate($request, function ($context) use ($request, $stream, $validated, $defaultPageSize, $sync): array {
         $required = match ($stream) {
             'sales', 'customer_settlements' => ['customers.manage', 'pos.sell', 'accounting.manage', 'reports.view'],
-            'purchase_invoices', 'supplier_payments' => ['purchases.manage', 'purchases.pay', 'accounting.manage', 'reports.view'],
+            'goods_receipts', 'purchase_invoices', 'supplier_payments' => ['purchases.manage', 'purchases.pay', 'accounting.manage', 'reports.view'],
             'cashier_shifts' => ['pos.sell', 'daily_closing.perform', 'daily_closing.approve'],
             'daily_closings' => ['daily_closing.perform', 'daily_closing.approve', 'accounting.manage'],
             'expenses' => ['accounting.manage', 'reports.view'],

@@ -1,3 +1,4 @@
+import 'package:businessos_pharmacy/core/branches/branch_stream_policy.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/sync/sync_models.dart';
 
@@ -119,6 +120,9 @@ class MobileBranchScope {
       permissions.containsAll(registration.permissions);
 
   void assertPage(String stream, List<Map<String, dynamic>> rows) {
+    if (!BranchStreamPolicy.allowed(stream, permissions)) {
+      throw const MobileSyncException('Branch stream permission denied.');
+    }
     for (final row in rows) {
       final id = row['id'];
       if (id is! String || id.trim().isEmpty) {
@@ -143,7 +147,9 @@ class MobileBranchScope {
         'branch_transfers' =>
           locations.containsKey(row['source_location_id']) ||
               locations.containsKey(row['destination_location_id']),
-        _ => false,
+        _ =>
+          BranchStreamPolicy.shared.contains(stream) ||
+              BranchStreamPolicy.located.contains(stream) && location != null,
       };
       if (!allowed) {
         throw const MobileSyncException(

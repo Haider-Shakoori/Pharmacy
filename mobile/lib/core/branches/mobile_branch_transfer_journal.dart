@@ -39,6 +39,12 @@ class MobileBranchTransferJournal {
   }
 
   Future<void> _assertSalesSettled(VerifiedMobileBranchGrant grant) async {
+    final commandDigest = await Sha256().hash(utf8.encode(jsonEncode([
+      'branch-command-v1', grant.scope.tenantId, grant.scope.userId,
+    ])));
+    if (await store.read('pharmacy.branch.command.${base64UrlEncode(commandDigest.bytes)}') != null) {
+      throw const MobileSyncException('Resolve the retained branch command before transferring stock.');
+    }
     final digest = await Sha256().hash(
       utf8.encode(
         jsonEncode([

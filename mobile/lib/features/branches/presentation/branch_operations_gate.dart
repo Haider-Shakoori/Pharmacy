@@ -1,3 +1,6 @@
+import 'package:businessos_pharmacy/core/branches/mobile_branch_command_journal.dart';
+import 'package:businessos_pharmacy/features/branches/presentation/branch_transactions_screen.dart';
+
 import 'dart:async';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
@@ -721,6 +724,39 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
                     ),
                   ),
                 ],
+                if (location != null)
+                  OutlinedButton(
+                    onPressed: enabled
+                        ? () async {
+                            await Navigator.of(context).push<void>(
+                              MaterialPageRoute(
+                                builder: (_) => BranchTransactionsScreen(
+                                  branch: branch,
+                                  location: location,
+                                  grants: _grants,
+                                  reads: _reads,
+                                  commands: MobileBranchCommandJournal(
+                                    _grants,
+                                    ref.read(
+                                      mobileRegistrationRepositoryProvider,
+                                    ),
+                                    ref.read(secureStoreProvider),
+                                    _transport,
+                                  ),
+                                ),
+                              ),
+                            );
+                            if (mounted) await _load();
+                          }
+                        : null,
+                    child: Text(
+                      t(
+                        'Purchases, payments and closing',
+                        'خرید، پرداخت و حساب روزانه',
+                        'پېرود، تادیې او ورځنی حساب',
+                      ),
+                    ),
+                  ),
                 if (scope.permissions.contains('reports.view')) ...[
                   const Divider(),
                   OutlinedButton(

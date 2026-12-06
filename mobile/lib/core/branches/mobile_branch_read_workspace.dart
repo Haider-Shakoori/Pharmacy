@@ -1,3 +1,6 @@
+import 'package:businessos_pharmacy/core/branches/branch_stream_policy.dart';
+import 'package:businessos_pharmacy/core/sync/native_sync_lock.dart';
+
 import 'dart:convert';
 
 import 'package:businessos_pharmacy/core/branches/mobile_branch_grant_store.dart';
@@ -30,18 +33,13 @@ class MobileBranchReadWorkspace {
   final BranchPageLoader loadPage;
   final BranchDatabaseOpener _openDatabase;
   static bool _busy = false;
-  static const streams = {
-    'branches',
-    'stock_locations',
-    'inventory',
-    'branch_transfers',
-  };
+  static final streams = BranchStreamPolicy.permissions.keys.toSet();
 
   Future<T> _exclusive<T>(Future<T> Function() action) async {
     if (_busy) throw const MobileSyncException('Branch workspace is busy.');
     _busy = true;
     try {
-      return await action();
+      return await NativeSyncLock.run(action);
     } finally {
       _busy = false;
     }
@@ -69,27 +67,7 @@ class MobileBranchReadWorkspace {
     if (!streams.contains(stream)) {
       throw const MobileSyncException('Unsupported branch workspace stream.');
     }
-    final permissions = grant.scope.permissions;
-    final allowed = switch (stream) {
-      'branches' || 'stock_locations' => true,
-      'inventory' => permissions.any(
-        {
-          'pos.sell',
-          'inventory.manage',
-          'medicines.manage',
-          'purchases.manage',
-        }.contains,
-      ),
-      'branch_transfers' => permissions.any(
-        {
-          'transfers.request',
-          'transfers.approve',
-          'transfers.dispatch',
-          'transfers.receive',
-        }.contains,
-      ),
-      _ => false,
-    };
+    final allowed = BranchStreamPolicy.allowed(stream, grant.scope.permissions);
     if (!allowed)
       throw const MobileSyncException('Branch stream permission denied.');
   }
@@ -111,7 +89,10 @@ class MobileBranchReadWorkspace {
       'branch_transfers' =>
         locations.contains(row['source_location_id']) ||
             locations.contains(row['destination_location_id']),
-      _ => false,
+      _ =>
+        BranchStreamPolicy.shared.contains(stream) ||
+            BranchStreamPolicy.located.contains(stream) &&
+                locations.contains(row['stock_location_id']),
     };
   }
 
@@ -187,6 +168,68 @@ class MobileBranchReadWorkspace {
           await db.close();
         }
       });
+
+  /// Complete authoritative snapshot: rows deleted or moved without a
+  /// tombstone disappear only after every page validates. Interrupted loads
+  /// leave the previous snapshot and checkpoint intact.
+  Future<void> refreshAll(String branch, String stream) => _exclusive(() async {
+    final grant = await grants.authorize();
+    _stream(grant, stream);
+    final rows = <String, Map<String, dynamic>>{};
+    final cursors = <String>{};
+    String? cursor;
+    var complete = false;
+    for (var pageNumber = 0; pageNumber < 100; pageNumber++) {
+      final page = await loadPage(grant, stream, cursor);
+      if (page.stream != stream ||
+          page.hasMore &&
+              (page.nextCursor == null || !cursors.add(page.nextCursor!))) {
+        throw const MobileSyncException('Invalid workspace checkpoint.');
+      }
+      grant.scope.assertPage(stream, page.data);
+      for (final row in page.data) {
+        if (rows.containsKey(row['id'])) {
+          throw const MobileSyncException('Duplicate branch record.');
+        }
+        rows[row['id'] as String] = row;
+      }
+      await _current(grant);
+      cursor = page.nextCursor;
+      if (!page.hasMore) {
+        complete = true;
+        break;
+      }
+    }
+    if (!complete)
+      throw const MobileSyncException(
+        'Snapshot is incomplete. Retry while online.',
+      );
+    final db = _openDatabase(await grant.databaseScope(branch));
+    try {
+      await db.transaction(() async {
+        await _current(grant);
+        final prefix = _prefix(stream);
+        await db.customStatement('DELETE FROM app_metadata WHERE key LIKE ?', [
+          '$prefix%',
+        ]);
+        for (final row in rows.values) {
+          if (_belongs(grant, branch, stream, row) &&
+              row['is_deleted'] != true) {
+            await _set(
+              db,
+              '$prefix'
+              'row:${row['id']}',
+              jsonEncode(row),
+            );
+          }
+        }
+        if (cursor != null) await _set(db, '${prefix}cursor', cursor);
+        await _current(grant);
+      });
+    } finally {
+      await db.close();
+    }
+  });
 
   Future<List<Map<String, dynamic>>> rows(
     String branch,

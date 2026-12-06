@@ -88,7 +88,7 @@ class SaleReturnService
 
                 $unitNet = BigDecimal::of($line->line_total)
                     ->dividedBy(BigDecimal::of($line->quantity), 8, RoundingMode::HalfUp);
-                $refundAmount = $unitNet->multipliedBy($quantity);
+                $refundAmount = $unitNet->multipliedBy($quantity)->toScale(4, RoundingMode::HalfUp);
 
                 $returnLine = SaleReturnLine::query()->create([
                     'sale_return_id' => $saleReturn->id,

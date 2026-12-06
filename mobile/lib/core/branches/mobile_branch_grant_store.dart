@@ -1,3 +1,5 @@
+import 'package:businessos_pharmacy/core/sync/native_sync_lock.dart';
+
 import 'dart:convert';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
@@ -32,7 +34,7 @@ class MobileBranchGrantStore {
     if (_busy) throw const FormatException('Branch authority is busy.');
     _busy = true;
     try {
-      return await action();
+      return await NativeSyncLock.run(action, domain: 'branch_grant');
     } finally {
       _busy = false;
     }

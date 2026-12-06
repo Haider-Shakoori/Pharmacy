@@ -1,3 +1,4 @@
+import 'package:businessos_pharmacy/core/sync/native_sync_lock.dart';
 import 'package:businessos_pharmacy/core/sync/sync_models.dart';
 
 /// Serializes staged POS and transfer changes within the app isolate.
@@ -8,7 +9,7 @@ class BranchOperationMutex {
       throw const MobileSyncException('Another branch operation is running.');
     _busy = true;
     try {
-      return await operation();
+      return await NativeSyncLock.run(operation);
     } finally {
       _busy = false;
     }

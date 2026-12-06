@@ -161,11 +161,26 @@ class MobileBranchPosWorkspace {
     return 'pharmacy.branch.transfer.${base64UrlEncode(digest.bytes)}';
   }
 
+  Future<String> _commandKey(VerifiedMobileBranchGrant grant) async {
+    final digest = await Sha256().hash(
+      utf8.encode(
+        jsonEncode([
+          'branch-command-v1',
+          grant.scope.tenantId,
+          grant.scope.userId,
+        ]),
+      ),
+    );
+    return 'pharmacy.branch.command.${base64UrlEncode(digest.bytes)}';
+  }
+
   Future<String> _stockEpoch(VerifiedMobileBranchGrant grant) async =>
-      await store.read('${await _transferKey(grant)}.stock_epoch') ?? 'initial';
+      '${await store.read('${await _transferKey(grant)}.stock_epoch') ?? 'initial'}:'
+      '${await store.read('${await _commandKey(grant)}.stock_epoch') ?? 'initial'}';
 
   Future<void> _assertNoTransfer(VerifiedMobileBranchGrant grant) async {
-    if (await store.read(await _transferKey(grant)) != null) {
+    if (await store.read(await _transferKey(grant)) != null ||
+        await store.read(await _commandKey(grant)) != null) {
       throw const MobileSyncException(
         'Resolve the original pending transfer before selling or refreshing stock.',
       );
@@ -428,12 +443,10 @@ class MobileBranchPosWorkspace {
   /// Reconcile original eligible cash sales without copying them to a new
   /// database, re-keying them, or touching unrelated events. Old receipts and
   /// rejected records remain in their original storage.
-  Future<int> reconcileRetainedSales(String branch) => _withBranch(branch, (
-    db,
-    scope,
-    grant,
-    registration,
-  ) async {
+  Future<int> reconcileRetainedSales(
+    String branch, {
+    int maxBatches = 20,
+  }) => _withBranch(branch, (db, scope, grant, registration) async {
     final names = await _journal(grant);
     final locations = grant.scope.locationsFor(branch);
     var accepted = 0;
@@ -479,7 +492,7 @@ class MobileBranchPosWorkspace {
           if (expected.databaseName != target.databaseName) continue;
         }
         final repo = MobileSyncRepository(original);
-        for (var i = 0; i < 20; i++) {
+        for (var i = 0; i < maxBatches; i++) {
           await _current(grant);
           final events = await _eligibleRetained(original, grant, locations);
           if (events.isEmpty) break;
@@ -587,15 +600,13 @@ class MobileBranchPosWorkspace {
     });
   }
 
-  Future<SyncStatusSnapshot> syncSales(String branch) => _withBranch(branch, (
-    db,
-    scope,
-    grant,
-    registration,
-  ) async {
+  Future<SyncStatusSnapshot> syncSales(
+    String branch, {
+    int maxBatches = 20,
+  }) => _withBranch(branch, (db, scope, grant, registration) async {
     final repo = MobileSyncRepository(db);
     final locations = grant.scope.locationsFor(branch);
-    for (var i = 0; i < 20; i++) {
+    for (var i = 0; i < maxBatches; i++) {
       await _current(grant);
       final events = await repo.pendingOutbox();
       if (events.isEmpty) break;

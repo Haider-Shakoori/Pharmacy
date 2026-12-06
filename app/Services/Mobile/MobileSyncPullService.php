@@ -9,6 +9,7 @@ use App\Models\Customer;
 use App\Models\CustomerSettlement;
 use App\Models\DailyClosing;
 use App\Models\Expense;
+use App\Models\GoodsReceipt;
 use App\Models\InventoryAdjustment;
 use App\Models\Medicine;
 use App\Models\Permission;
@@ -189,7 +190,7 @@ class MobileSyncPullService
                         'held_at', 'completed_at', 'created_at', 'updated_at',
                     ]),
                 'customer_settlements' => CustomerSettlement::query()
-                    ->with(['sale:id,customer_id','paymentJournal:id,source_id,source_type,source_event,status'])
+                    ->with(['sale:id,customer_id,stock_location_id','paymentJournal:id,source_id,source_type,source_event,status'])
                     ->select(['id','sale_id','method','amount','currency','business_date','paid_at','created_at','updated_at']),
                 'supplier_payments' => SupplierPayment::query()
                     ->with('paymentJournal:id,source_id,source_type,source_event,status')
@@ -199,6 +200,7 @@ class MobileSyncPullService
                         'idempotency_key', 'created_by', 'notes', 'created_at', 'updated_at',
                     ]),
                 'purchase_invoices' => PurchaseInvoice::query()
+                    ->with('goodsReceipt:id,stock_location_id')
                     ->select([
                         'id', 'supplier_id', 'purchase_order_id', 'goods_receipt_id',
                         'invoice_number', 'supplier_invoice_number', 'invoice_date', 'due_date',
@@ -206,10 +208,14 @@ class MobileSyncPullService
                         'grand_total', 'paid_total', 'balance_due', 'created_by', 'notes',
                         'created_at', 'updated_at',
                     ]),
+                'goods_receipts' => GoodsReceipt::query()->with('lines')->select([
+                    'id', 'purchase_order_id', 'supplier_id', 'stock_location_id', 'receipt_number',
+                    'status', 'received_at', 'inventory_posted_at', 'created_at', 'updated_at',
+                ]),
                 'purchase_orders' => PurchaseOrder::query()
                     ->with(['lines' => fn ($query) => $query->with('medicine:id,batch_tracking_required,expiry_tracking_required')])
                     ->select([
-                        'id', 'supplier_id', 'number', 'status', 'order_date',
+                        'id', 'supplier_id', 'stock_location_id', 'number', 'status', 'order_date',
                         'expected_date', 'currency', 'subtotal', 'discount_total',
                         'landed_cost_total', 'grand_total', 'notes', 'created_at',
                         'updated_at',
@@ -573,6 +579,7 @@ class MobileSyncPullService
                     'server_updated_at' => $row->updated_at->toISOString(),
                 ],
                 'customer_settlements' => [
+                    'stock_location_id' => $row->sale->stock_location_id,
                     'id' => (string) $row->id,
                     'sale_id' => (string) $row->sale_id,
                     'customer_id' => (string) $row->sale->customer_id,
@@ -604,6 +611,7 @@ class MobileSyncPullService
                     'server_updated_at' => $row->updated_at->toISOString(),
                 ],
                 'purchase_invoices' => [
+                    'stock_location_id' => $row->goodsReceipt?->stock_location_id,
                     'id' => $row->id,
                     'supplier_id' => $row->supplier_id,
                     'purchase_order_id' => $row->purchase_order_id,
@@ -626,7 +634,24 @@ class MobileSyncPullService
                     'server_created_at' => $row->created_at->toISOString(),
                     'server_updated_at' => $row->updated_at->toISOString(),
                 ],
+                'goods_receipts' => [
+                    'id' => $row->id, 'purchase_order_id' => $row->purchase_order_id,
+                    'supplier_id' => $row->supplier_id, 'stock_location_id' => $row->stock_location_id,
+                    'receipt_number' => $row->receipt_number, 'status' => $row->status,
+                    'received_at' => $row->received_at?->toISOString(),
+                    'inventory_posted_at' => $row->inventory_posted_at?->toISOString(),
+                    'lines' => $row->lines->map(fn ($line): array => [
+                        'id' => $line->id, 'purchase_order_line_id' => $line->purchase_order_line_id,
+                        'medicine_id' => $line->medicine_id, 'received_quantity' => (string) $line->received_quantity,
+                        'bonus_quantity' => (string) $line->bonus_quantity, 'batch_number' => $line->batch_number,
+                        'expires_at' => $line->expires_at?->toDateString(), 'unit_cost' => (string) $line->unit_cost,
+                        'sale_price' => (string) $line->sale_price,
+                    ])->all(),
+                    'is_deleted' => false, 'server_created_at' => $row->created_at->toISOString(),
+                    'server_updated_at' => $row->updated_at->toISOString(),
+                ],
                 'purchase_orders' => [
+                    'stock_location_id' => $row->stock_location_id,
                     'id' => $row->id,
                     'supplier_id' => $row->supplier_id,
                     'number' => $row->number,
