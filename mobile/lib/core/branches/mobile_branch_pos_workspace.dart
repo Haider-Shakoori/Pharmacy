@@ -589,6 +589,13 @@ class MobileBranchPosWorkspace {
     });
   }
 
+  Future<SyncStatusSnapshot> syncStatus(String branch) =>
+      _withBranch(branch,(db,scope,grant,registration) async {
+        final status = await MobileSyncRepository(db).status();
+        await _current(grant);
+        return status;
+      });
+
   Future<SyncStatusSnapshot> syncSales(String branch) => _withBranch(branch, (
     db,
     scope,
