@@ -160,7 +160,7 @@ final class HostedCentralRolloutReservationTest extends TestCase
         (new HostedRolloutHoldReadback($manager->getDatabaseManager(), $context))->compare($pending);
     }
 
-    public function test_staged_rollout_resumes_after_rejected_tenant_hold_without_activating_policy(): void
+    public function test_staged_rollout_resumes_and_promotes_only_while_both_fences_are_held(): void
     {
         [$adapter, $manager, $pending, $approval, , $now, $ledger] = $this->fixture();
         $db = $manager->getDatabaseManager();
@@ -197,6 +197,13 @@ final class HostedCentralRolloutReservationTest extends TestCase
             self::assertSame(HostedRolloutHoldReadbackState::CentralOnly, $readback->compare($pending));
         }
 
+        try {
+            $tenantHold->promoteInitial($centralHold, $pending, $now);
+            self::fail('A reservation without a tenant hold must not promote.');
+        } catch (LogicException) {
+            self::assertNull($tenant->table('tenant_quota_state')->value('active_quota_policy'));
+        }
+
         $tenantHold->hold($tenantReservation, $now);
         self::assertSame(HostedRolloutHoldReadbackState::BothRecorded, $readback->compare($pending));
         foreach ([
@@ -214,7 +221,33 @@ final class HostedCentralRolloutReservationTest extends TestCase
         self::assertSame(0, $central->table('hosted_effective_publication_confirmations')->count());
         self::assertSame('requested', $central->table('hosted_entitlement_publication_candidates')->value('state'));
         self::assertNull($tenant->table('tenant_quota_state')->value('active_quota_policy'));
-        self::assertSame('shadow', $tenant->table('tenant_entitlement_publication_receipts')->value('observed_state'));
+        $receipts = $tenant->table('tenant_entitlement_publication_receipts');
+        self::assertSame('shadow', (clone $receipts)->value('observed_state'));
+        foreach ([$verified->expiresAt, $now] as $at) {
+            if ($at === $now) {
+                $tenant->table('tenant_entitlement_rollout_fences')->update(['quota_digest' => str_repeat('0', 64)]);
+            }
+            try {
+                $tenantHold->promoteInitial($centralHold, $pending, $at);
+                self::fail('Expired or altered approval evidence must not promote.');
+            } catch (LogicException) {
+                self::assertNull($tenant->table('tenant_quota_state')->value('active_quota_policy'));
+                self::assertSame('shadow', (clone $receipts)->value('observed_state'));
+                self::assertNull((clone $receipts)->value('confirmation_id'));
+            }
+        }
+
+        $tenant->table('tenant_entitlement_rollout_fences')->update(['quota_digest' => hash('sha256', $pending->tenantQuotaCandidate())]);
+        $confirmation = $tenantHold->promoteInitial($centralHold, $pending, $now);
+        self::assertSame(26, strlen($confirmation));
+        self::assertSame($confirmation, $tenantHold->promoteInitial($centralHold, $pending, $now));
+        self::assertSame('effective', (clone $receipts)->value('observed_state'));
+        self::assertSame($confirmation, (clone $receipts)->value('confirmation_id'));
+        self::assertSame($pending->tenantQuotaCandidate(), $tenant->table('tenant_quota_state')->value('active_quota_policy'));
+        self::assertSame(0, $central->table('hosted_effective_publication_confirmations')->count());
+        self::assertSame(HostedRolloutHoldReadbackState::BothRecorded, $readback->compare($pending));
+        self::assertSame(0, $central->transactionLevel());
+        self::assertSame(0, $tenant->transactionLevel());
     }
 
     private function assertHoldRejected(

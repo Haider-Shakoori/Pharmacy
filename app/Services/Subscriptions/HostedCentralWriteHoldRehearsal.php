@@ -96,6 +96,46 @@ final readonly class HostedCentralWriteHoldRehearsal
         });
     }
 
+    /**
+     * The tenant promotion runs while central locks are held. Only the tenant
+     * projection may change; central confirmation is a separate durable step.
+     *
+     * @param  Closure(HostedRolloutApproval): string  $promote
+     */
+    public function withCurrentInitialHold(HostedEntitlementPublication $publication, DateTimeImmutable $serverNow, Closure $promote): string
+    {
+        $db = $this->freshCentral();
+
+        return $db->transaction(function () use ($db, $publication, $serverNow, $promote): string {
+            $this->lockScope($db, $publication->tenantId, $publication->subscriptionId);
+            $approval = $this->ledger->findInitialInTransaction($db, $publication, $serverNow);
+            $scope = [
+                'subscription_id' => $publication->subscriptionId,
+                'tenant_id' => $publication->tenantId,
+                'publication_id' => $publication->publicationId,
+            ];
+            $hold = $db->table(self::TABLE)->where('subscription_id', $publication->subscriptionId)->lockForUpdate()->first();
+            $reservation = $db->table('hosted_central_rollout_reservations')->where('subscription_id', $publication->subscriptionId)
+                ->lockForUpdate()->first();
+            foreach ($scope as $key => $value) {
+                if (($hold->{$key} ?? null) !== $value || ($reservation->{$key} ?? null) !== $value) {
+                    throw new LogicException('The exact central hold and reservation must remain in place.');
+                }
+            }
+
+            if ($approval === null || $hold->plan_digest !== $approval->planDigest
+                || $reservation->plan_digest !== $approval->planDigest || (string) $reservation->epoch !== '1'
+                || $reservation->review_digest !== $publication->digest
+                || $reservation->approval_reference_id !== $approval->auditReference
+                || $db->table('hosted_effective_publication_confirmations')->where('subscription_id', $publication->subscriptionId)
+                    ->lockForUpdate()->first(['subscription_id']) !== null) {
+                throw new LogicException('A current, held initial approval is required for tenant promotion.');
+            }
+
+            return $promote($approval);
+        });
+    }
+
     private function freshCentral(): Connection
     {
         $db = $this->database->connection('central');
