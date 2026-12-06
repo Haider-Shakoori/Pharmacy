@@ -137,6 +137,7 @@ final readonly class StandaloneDeviceActivationService
             throw $this->denied();
         }
 
+        $previousTenant = tenancy()->tenant;
         try {
             return $tenant->run(fn (): array => $this->authority->withCurrent(
                 (string) $tenant->id, (string) $subscription->id, (string) $candidate->id, $candidate->version,
@@ -156,6 +157,13 @@ final readonly class StandaloneDeviceActivationService
             ));
         } catch (LogicException|CentralDeviceQuotaUnavailable) {
             throw $this->denied();
+        } finally {
+            // Never retain an activation's tenant context after a failed request.
+            if ($previousTenant === null && tenancy()->initialized) {
+                tenancy()->end();
+            } elseif ($previousTenant !== null && tenancy()->tenant !== $previousTenant) {
+                tenancy()->initialize($previousTenant);
+            }
         }
     }
 
