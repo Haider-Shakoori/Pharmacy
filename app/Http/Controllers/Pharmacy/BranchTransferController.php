@@ -41,6 +41,6 @@ final class BranchTransferController extends Controller
         $data = $request->validate(['action_key' => ['required', 'string', 'max:100'], 'lines' => ['sometimes', 'array', 'max:100']]);
         $service->transition((int) $request->user()->id, $transfer, $action, $data['action_key'], $data['lines'] ?? []);
 
-        return redirect()->route('pharmacy.transfers.index')->with('success',__('branches.transfer_saved'));
+        return redirect()->route('pharmacy.transfers.index')->with('success', __('branches.transfer_saved'));
     }
 }

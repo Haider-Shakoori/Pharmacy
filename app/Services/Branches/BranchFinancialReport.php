@@ -121,6 +121,6 @@ final class BranchFinancialReport
 
     private function decimal(BigDecimal $value): string
     {
-        return (string) $value->toScale(4,RoundingMode::HalfUp);
+        return (string) $value->toScale(4, RoundingMode::HalfUp);
     }
 }

@@ -29,7 +29,7 @@ class BranchFinancialReportTest extends TestCase
         app(TrialProvisioner::class)->provision($tenant);
         $main = app(InventoryProvisioner::class)->ensureDefaults($tenant);
         $owner = app(RbacProvisioner::class)->provisionOwner($tenant, 'Owner', 'owner@example.test', 'password123');
-        [$other,$reader] = $tenant->run(function () use ($tenant, $main, $owner): array {
+        [$other, $reader] = $tenant->run(function () use ($tenant, $main, $owner): array {
             $other = Branch::query()->create(['code' => 'B2', 'name' => 'Hidden Branch', 'is_active' => true]);
             $destination = $other->locations()->create(['code' => 'MAIN', 'name' => 'Stock B', 'kind' => 'store', 'is_active' => true]);
             $roles = app(RbacProvisioner::class)->ensureForTenant($tenant);
@@ -89,7 +89,7 @@ class BranchFinancialReportTest extends TestCase
         $this->actingAs($reader)->get($url)->assertOk()->assertDontSee('Hidden Branch')->assertSee('50.0000');
         $this->getJson($url.'?branch_id='.$other->id)->assertForbidden();
         $this->getJson($url.'/export?branch_id='.$other->id)->assertForbidden();
-        $this->get($url.'/export')->assertOk()->assertHeader('content-type','text/csv; charset=UTF-8')->assertDontSee('Hidden Branch');
+        $this->get($url.'/export')->assertOk()->assertHeader('content-type', 'text/csv; charset=UTF-8')->assertDontSee('Hidden Branch');
         $this->getJson('/reports')->assertForbidden();
         $tenant->run(fn () => $reader->branches()->detach());
         $this->get($url)->assertOk()->assertDontSee('Hidden Branch')->assertDontSee('50.0000');
