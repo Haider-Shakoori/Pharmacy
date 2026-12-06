@@ -1,0 +1,342 @@
+<?php
+
+namespace App\Services\Mobile;
+
+use App\Enums\EntitlementChannel;
+use App\Enums\SubscriptionStatus;
+use App\Models\License;
+use App\Models\LicenseActivation;
+use App\Models\Tenant;
+use App\Models\User;
+use App\Services\Licensing\CentralDeviceQuotaRuntime;
+use App\Services\Licensing\CentralDeviceQuotaSubject;
+use App\Services\Licensing\DatabaseDeviceChallengeStore;
+use App\Services\Licensing\DeviceKeyChallenge;
+use App\Services\Licensing\DeviceKeyProofVerifier;
+use App\Services\Licensing\DeviceProofContext;
+use App\Services\Licensing\DevicePublicKey;
+use App\Services\Licensing\DeviceQuotaDecision;
+use App\Services\Licensing\HostedReleasedLicenseAuthority;
+use App\Services\Licensing\LicenseEntitlementClaims;
+use App\Services\Licensing\LicenseEntitlementIssuer;
+use App\Services\Licensing\LicenseKeyService;
+use App\Services\Licensing\OfflineLeaseSigner;
+use App\Services\Licensing\PublishedLicenseEntitlement;
+use App\Services\Licensing\SignedTokenVerifier;
+use App\Services\Settings\PharmacySettings;
+use App\Services\Subscriptions\DurableTrialHistory;
+use App\Support\Tenancy\TenantContext;
+use Closure;
+use Illuminate\Auth\AuthenticationException;
+use Illuminate\Database\Connection;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
+use LogicException;
+
+final readonly class ReleasedMobileAccessService
+{
+    public const ACCESS = 'released_mobile_access';
+    private const REGISTER = 'released_mobile_register_challenge';
+    private const REFRESH = 'released_mobile_refresh_challenge';
+
+    public function __construct(
+        private HostedReleasedLicenseAuthority $authority,
+        private LicenseKeyService $keys,
+        private SignedTokenVerifier $tokens,
+        private OfflineLeaseSigner $signer,
+        private LicenseEntitlementIssuer $issuer,
+        private TenantContext $tenancy,
+        private PharmacySettings $settings,
+        private DurableTrialHistory $trialHistory,
+    ) {}
+
+    public function registration(string $licenseKey, string $platform, string $deviceId,
+        DevicePublicKey $key, string $email, string $password, ?string $challengeToken = null,
+        ?string $signature = null): array
+    {
+        $this->enabled();
+        $candidate = $this->keys->findByPlainText($licenseKey);
+        $tenant = $candidate?->subscription?->business?->tenant;
+        if (! $tenant instanceof Tenant || ! $candidate instanceof License) {
+            throw $this->denied();
+        }
+
+        $result = $this->within($tenant, (string) $candidate->subscription_id, (string) $candidate->id,
+            (int) $candidate->version, $platform, $deviceId,
+            function (PublishedLicenseEntitlement $active, Connection $db) use ($licenseKey, $platform, $deviceId, $key, $email, $password, $challengeToken, $signature, $tenant): array {
+                $license = License::query()->lockForUpdate()->find($active->licenseId);
+                if ($license === null || ! hash_equals((string) $license->key_hash, hash('sha256', trim($licenseKey)))) {
+                    throw $this->denied();
+                }
+                $user = User::query()->whereRaw('LOWER(email) = ?', [Str::lower(trim($email))])
+                    ->where('is_active', true)->lockForUpdate()->first();
+                if ($user === null || ! Hash::check($password, $user->password)) {
+                    throw $this->denied();
+                }
+                $activation = LicenseActivation::query()->where('license_id', $active->licenseId)
+                    ->where('device_id', $deviceId)->lockForUpdate()->first();
+                if ($activation !== null) {
+                    $registered = $this->registered($db, $activation, $platform);
+                    if ($registered->algorithm !== $key->algorithm || ! hash_equals($registered->fingerprint, $key->fingerprint)) {
+                        throw $this->denied();
+                    }
+                }
+                $now = now()->getTimestamp();
+                if ($challengeToken === null) {
+                    $id = $activation?->id ?? (string) Str::ulid();
+                    return $this->challenge($db, $active, $key, 'register_device_key', self::REGISTER,
+                        $id, $deviceId, $platform, (int) $user->id, $now);
+                }
+
+                $envelope = $this->tokens->verify($challengeToken, purpose: self::REGISTER);
+                $id = $envelope['challenge']['activation_id'] ?? null;
+                if (! is_string($id) || ! Str::isUlid($id) || ($activation !== null && $activation->id !== $id)) {
+                    throw $this->denied();
+                }
+                $this->consume($db, $active, $key, $envelope, 'register_device_key',
+                    $id, $deviceId, $platform, (int) $user->id, (string) $signature, $now);
+                if ($active->status === SubscriptionStatus::Trial && config('license_trial_review.enabled') === true
+                    && ! $this->trialHistory->allowEvidence($db, $active->tenantId, 'verified_device_reuse', $key->fingerprint, $now)) {
+                    return ['trial_review_required' => true];
+                }
+                if ($activation === null) {
+                    $activation = new LicenseActivation([
+                        'license_id' => $active->licenseId, 'device_id' => $deviceId, 'platform' => $platform,
+                        'activated_at' => now(), 'last_seen_at' => now(), 'session_version' => 1,
+                    ]);
+                    $activation->id = $id;
+                    $activation->save();
+                    $db->table('license_device_keys')->insert([
+                        'activation_id' => $id, 'algorithm' => $key->algorithm, 'fingerprint' => $key->fingerprint,
+                        'public_key' => $key->transportMaterial(), 'registered_at_epoch' => $now,
+                    ]);
+                }
+                // Re-authentication by another user invalidates older sessions
+                // for this installation. It does not consume another slot.
+                return $this->issue($active, $tenant, $activation, $key, $user, $now, true);
+            });
+        if (isset($result['trial_review_required'])) {
+            throw $this->denied();
+        }
+
+        return $result;
+    }
+
+    public function refresh(string $token, string $deviceId, ?string $challengeToken = null, ?string $signature = null): array
+    {
+        $this->enabled();
+        $claims = $this->tokens->verify($token, purpose: self::ACCESS, allowExpired: true);
+
+        return $this->withSession($claims, $deviceId, function (PublishedLicenseEntitlement $active, Connection $db,
+            Tenant $tenant, LicenseActivation $activation, DevicePublicKey $key, User $user) use ($challengeToken, $signature): array {
+            $now = now()->getTimestamp();
+            if ($challengeToken === null) {
+                return $this->challenge($db, $active, $key, 'refresh_entitlement', self::REFRESH,
+                    $activation->id, $activation->device_id, $activation->platform, (int) $user->id, $now,
+                    (int) $activation->session_version);
+            }
+            $envelope = $this->tokens->verify($challengeToken, purpose: self::REFRESH);
+            $this->consume($db, $active, $key, $envelope, 'refresh_entitlement', $activation->id, $activation->device_id,
+                $activation->platform, (int) $user->id, (string) $signature, $now, (int) $activation->session_version);
+
+            return $this->issue($active, $tenant, $activation, $key, $user, $now, false);
+        });
+    }
+
+    public function authenticate(string $token): MobileAccessContext
+    {
+        $this->enabled();
+        $claims = $this->tokens->verify($token, purpose: self::ACCESS);
+
+        return $this->withSession($claims, (string) ($claims['device_id'] ?? ''),
+            function (PublishedLicenseEntitlement $active, Connection $db, Tenant $tenant,
+                LicenseActivation $activation, DevicePublicKey $key, User $user): MobileAccessContext {
+                $snapshot = $this->snapshot($user);
+                $activation->forceFill(['last_seen_at' => now()])->save();
+
+                return new MobileAccessContext($tenant, $activation, (int) $user->id, $snapshot, $snapshot['permissions']);
+            });
+    }
+
+    private function withSession(array $claims, string $deviceId, Closure $operation): mixed
+    {
+        foreach (['tenant_id', 'subscription_id', 'license_id', 'activation_id', 'device_id', 'platform', 'device_key_fingerprint'] as $field) {
+            if (! is_string($claims[$field] ?? null) || $claims[$field] === '') {
+                throw $this->denied();
+            }
+        }
+        foreach (['license_version', 'entitlement_version', 'user_id', 'session_version', 'issued_at', 'expires_at'] as $field) {
+            if (! is_int($claims[$field] ?? null) || $claims[$field] < 1) {
+                throw $this->denied();
+            }
+        }
+        if ($claims['device_id'] !== $deviceId || $claims['issued_at'] > now()->getTimestamp()) {
+            throw $this->denied();
+        }
+        $tenant = Tenant::query()->find($claims['tenant_id']);
+        if (! $tenant instanceof Tenant) {
+            throw $this->denied();
+        }
+
+        return $this->within($tenant, $claims['subscription_id'], $claims['license_id'], $claims['license_version'],
+            $claims['platform'], $deviceId,
+            function (PublishedLicenseEntitlement $active, Connection $db) use ($claims, $tenant, $operation): mixed {
+                if ($claims['entitlement_version'] !== $active->publishedVersion ||
+                    $claims['issued_at'] < $active->publishedAt ||
+                    $claims['expires_at'] > $active->subscriptionExpiresAt) {
+                    throw $this->denied();
+                }
+                $activation = LicenseActivation::query()->where('license_id', $active->licenseId)
+                    ->where('device_id', $claims['device_id'])->lockForUpdate()->find($claims['activation_id']);
+                if ($activation === null || (int) $activation->session_version !== $claims['session_version']
+                    || (int) $activation->current_user_id !== $claims['user_id']) {
+                    throw $this->denied();
+                }
+                $key = $this->registered($db, $activation, $claims['platform']);
+                if (! hash_equals($key->fingerprint, $claims['device_key_fingerprint'])) {
+                    throw $this->denied();
+                }
+                $user = User::query()->where('is_active', true)->lockForUpdate()->find($claims['user_id']);
+                if ($user === null) {
+                    throw $this->denied();
+                }
+
+                return $operation($active, $db, $tenant, $activation, $key, $user);
+            });
+    }
+
+    private function within(Tenant $tenant, string $subscriptionId, string $licenseId, int $version,
+        string $platform, string $deviceId, Closure $operation): mixed
+    {
+        $channel = match ($platform) {
+            'android' => EntitlementChannel::Android,
+            'ios' => EntitlementChannel::Ios,
+            default => throw $this->denied(),
+        };
+        $previous = $this->tenancy->has() ? $this->tenancy->tenant() : null;
+        try {
+            $callback = fn () => $this->authority->withCurrent((string) $tenant->id, $subscriptionId, $licenseId, $version,
+                function (PublishedLicenseEntitlement $active, CentralDeviceQuotaRuntime $quotas, CentralDeviceQuotaSubject $subject,
+                    Connection $db) use ($channel, $platform, $deviceId, $operation): mixed {
+                    if (! $active->policy->allowsChannel($channel)
+                        || $quotas->evaluateLocked($db, $subject, $deviceId, $platform, now()->getTimestamp()) !== DeviceQuotaDecision::Allowed) {
+                        throw $this->denied();
+                    }
+
+                    return $operation($active, $db);
+                });
+
+            return $previous?->id === $tenant->id ? $callback() : $this->tenancy->run($tenant, $callback);
+        } catch (LogicException|\App\Services\Licensing\CentralDeviceQuotaUnavailable) {
+            throw $this->denied();
+        } finally {
+            if ($this->tenancy->has() && $this->tenancy->id() !== $previous?->id) {
+                $this->tenancy->clear();
+            }
+            if ($previous !== null && ! $this->tenancy->has()) {
+                $this->tenancy->set($previous);
+            }
+        }
+    }
+
+    private function registered(Connection $db, LicenseActivation $activation, string $platform): DevicePublicKey
+    {
+        $row = $db->table('license_device_keys')->where('activation_id', $activation->id)->lockForUpdate()->first();
+        if ($row === null || $activation->revoked_at !== null || $activation->platform !== $platform) {
+            throw $this->denied();
+        }
+        $key = DevicePublicKey::fromTransport($row->algorithm, $row->public_key);
+        if (! hash_equals($row->fingerprint, $key->fingerprint)) {
+            throw $this->denied();
+        }
+
+        return $key;
+    }
+
+    private function challenge(Connection $db, PublishedLicenseEntitlement $active, DevicePublicKey $key, string $intent,
+        string $purpose, string $id, string $device, string $platform, int $user, int $now, int $session = 0): array
+    {
+        $proof = DeviceKeyChallenge::issue(new DeviceProofContext($intent, $active->tenantId, $id, $device, $platform), $key, $now);
+        (new DatabaseDeviceChallengeStore($db, 'central'))->recordIssued($proof, $now);
+
+        return [
+            'challenge_token' => $this->signer->sign([
+                'v' => 1, 'purpose' => $purpose, 'license_id' => $active->licenseId,
+                'license_version' => $active->licenseVersion, 'entitlement_version' => $active->publishedVersion,
+                'user_id' => $user, 'session_version' => $session,
+                'challenge' => json_decode($proof->signingPayload(), true, flags: JSON_THROW_ON_ERROR),
+                'issued_at' => $proof->issuedAt, 'expires_at' => $proof->expiresAt,
+            ]),
+            'signing_payload' => $proof->signingPayload(), 'expires_at' => $proof->expiresAt,
+        ];
+    }
+
+    private function consume(Connection $db, PublishedLicenseEntitlement $active, DevicePublicKey $key, array $envelope,
+        string $intent, string $id, string $device, string $platform, int $user, string $signature, int $now, int $session = 0): void
+    {
+        foreach (['license_id' => $active->licenseId, 'license_version' => $active->licenseVersion,
+            'entitlement_version' => $active->publishedVersion, 'user_id' => $user, 'session_version' => $session] as $field => $expected) {
+            if (($envelope[$field] ?? null) !== $expected) {
+                throw $this->denied();
+            }
+        }
+        $stored = $envelope['challenge'];
+        $context = new DeviceProofContext($intent, $active->tenantId, $id, $device, $platform);
+        $challenge = DeviceKeyChallenge::fromStorage($context, $stored['v'], $stored['challenge_id'], $stored['nonce'],
+            $stored['key_algorithm'], $stored['key_fingerprint'], $stored['issued_at'], $stored['expires_at']);
+        if (! (new DeviceKeyProofVerifier(new DatabaseDeviceChallengeStore($db, 'central')))
+            ->verifyAndConsume($challenge, $context, $key, $signature, $now)) {
+            throw $this->denied();
+        }
+    }
+
+    private function issue(PublishedLicenseEntitlement $active, Tenant $tenant, LicenseActivation $activation,
+        DevicePublicKey $key, User $user, int $now, bool $newSession): array
+    {
+        $version = max(1, (int) $activation->session_version + ($newSession ? 1 : 0));
+        // Short online access, independent of the signed offline entitlement.
+        $end = min($now + 900, $active->subscriptionExpiresAt);
+        $activation->forceFill(['session_version' => $version, 'current_user_id' => $user->id,
+            'last_seen_at' => now(), 'session_issued_at' => now(), 'session_expires_at' => now()->setTimestamp($end)])->save();
+        $payload = [
+            'v' => 1, 'purpose' => self::ACCESS, 'tenant_id' => $active->tenantId,
+            'subscription_id' => $active->subscriptionId, 'license_id' => $active->licenseId,
+            'license_version' => $active->licenseVersion, 'entitlement_version' => $active->publishedVersion,
+            'activation_id' => $activation->id, 'device_id' => $activation->device_id,
+            'platform' => $activation->platform, 'device_key_fingerprint' => $key->fingerprint,
+            'user_id' => (int) $user->id, 'session_version' => $version, 'issued_at' => $now, 'expires_at' => $end,
+        ];
+        $policy = $active->policy->toArray();
+        $offline = null;
+        if ($policy['offline_verification_seconds'] > 0) {
+            $claims = LicenseEntitlementClaims::forDevice($active, $activation->id, $activation->device_id,
+                $activation->platform, $now, $key->fingerprint);
+            $offline = ['token' => $this->issuer->issue($claims),
+                'expires_at' => now()->setTimestamp($claims->toArray()['expires_at'])->toIso8601String()];
+        }
+
+        return ['access_token' => $this->signer->sign($payload), 'access_expires_at' => now()->setTimestamp($end)->toIso8601String(),
+            'activation_id' => $activation->id, 'device_id' => $activation->device_id, 'policy' => $policy,
+            'offline_lease' => $offline, 'tenant_id' => $active->tenantId,
+            'user' => $this->snapshot($user), 'inventory_policy' => $this->settings->inventory($tenant)];
+    }
+
+    private function snapshot(User $user): array
+    {
+        $user->load('roles.permissions');
+
+        return ['id' => $user->id, 'name' => $user->name, 'email' => $user->email,
+            'roles' => $user->roles->pluck('code')->unique()->sort()->values()->all(),
+            'permissions' => $user->roles->flatMap(fn ($role) => $role->permissions->pluck('code'))->unique()->sort()->values()->all()];
+    }
+
+    private function enabled(): void
+    {
+        abort_unless(config('license_released_mobile.enabled') === true, 404);
+    }
+
+    private function denied(): AuthenticationException
+    {
+        return new AuthenticationException('The released mobile session is not authorized.');
+    }
+}

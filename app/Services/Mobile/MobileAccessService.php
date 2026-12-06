@@ -23,6 +23,7 @@ class MobileAccessService
         private readonly SubscriptionHealthService $health,
         private readonly PharmacySettings $settings,
         private readonly HostedChannelAccess $channels,
+        private readonly ReleasedMobileAccessService $released,
     ) {}
 
     public function authenticate(
@@ -35,11 +36,17 @@ class MobileAccessService
             throw new AuthenticationException('A mobile access token is required.');
         }
 
-        $payload = $this->tokens->verify(
-            $token,
-            purpose: 'mobile_access',
-            allowExpired: $allowExpired,
-        );
+        $payload = $this->tokens->verify($token, allowExpired: $allowExpired);
+        if (($payload['purpose'] ?? null) === ReleasedMobileAccessService::ACCESS) {
+            if ($allowExpired) {
+                throw new AuthenticationException('Use the released mobile device-proof refresh endpoint.');
+            }
+
+            return $this->released->authenticate($token);
+        }
+        if (($payload['purpose'] ?? null) !== 'mobile_access') {
+            throw new AuthenticationException('The mobile access token purpose is invalid.');
+        }
 
         foreach (['activation_id', 'tenant_id', 'device_id', 'user_id'] as $field) {
             if (! isset($payload[$field]) || (! is_string($payload[$field]) && ! is_int($payload[$field]))

@@ -21,7 +21,8 @@ final readonly class RequirePharmacyWebChannel
     public function handle(Request $request, Closure $next): Response
     {
         if (config('license_channel_access.enabled') !== true
-            && config('license_standalone_activation.enabled') !== true) {
+            && config('license_standalone_activation.enabled') !== true
+            && config('license_released_mobile.enabled') !== true) {
             return $next($request);
         }
 

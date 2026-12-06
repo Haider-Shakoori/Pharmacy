@@ -73,7 +73,8 @@ final readonly class HostedChannelAccess
     public function requireLegacyBearer(Tenant $tenant, string $subscriptionId): void
     {
         if (config('license_channel_access.enabled') !== true
-            && config('license_standalone_activation.enabled') !== true) {
+            && config('license_standalone_activation.enabled') !== true
+            && config('license_released_mobile.enabled') !== true) {
             return;
         }
 
