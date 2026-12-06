@@ -1,0 +1,146 @@
+<?php
+
+namespace Tests\Feature\Licensing;
+
+use App\Models\Plan;
+use App\Models\Subscription;
+use App\Models\Tenant;
+use App\Services\Licensing\LicenseKeyService;
+use App\Services\Licensing\SignedTokenVerifier;
+use App\Services\Subscriptions\EntitlementPolicy;
+use App\Services\Subscriptions\HostedCentralRolloutReservation;
+use App\Services\Subscriptions\HostedCentralWriteHoldRehearsal;
+use App\Services\Subscriptions\HostedEntitlementPublication;
+use App\Services\Subscriptions\HostedRolloutApproval;
+use App\Services\Subscriptions\HostedRolloutApprovalLedger;
+use App\Services\Subscriptions\HostedRolloutPhase;
+use App\Services\Subscriptions\HostedRolloutPlanner;
+use App\Services\Subscriptions\HostedRolloutStoreObservation;
+use App\Services\Subscriptions\HostedTenantFenceReservation;
+use App\Services\Subscriptions\HostedTenantShadowInstaller;
+use App\Services\Subscriptions\HostedTenantWriteHoldRehearsal;
+use DateTimeImmutable;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Tests\TestCase;
+
+final class StandaloneDeviceActivationApiTest extends TestCase
+{
+    public function test_opt_in_windows_activation_requires_current_release_and_proof_and_retries_without_duplicate_devices(): void
+    {
+        // This protocol requires genuinely committed state, not the outer
+        // RefreshDatabase transaction. Use a fresh disposable SQLite database.
+        self::assertSame(':memory:', config('database.connections.central.database'));
+        $this->artisan('migrate:fresh', ['--database' => 'central', '--force' => true])->assertExitCode(0);
+        $signing = sodium_crypto_sign_keypair();
+        config([
+            'pharmacy.license.signing_private_key' => base64_encode(sodium_crypto_sign_secretkey($signing)),
+            'pharmacy.license.signing_public_key' => base64_encode(sodium_crypto_sign_publickey($signing)),
+        ]);
+        $tenant = $this->createTenant(['slug' => 'standalone-fixture']);
+        $plan = Plan::query()->create([
+            'name' => 'Legacy plan', 'code' => 'LEGACY-FIXTURE', 'price' => 1000, 'billing_period' => 'monthly',
+            'max_android_devices' => 1, 'max_windows_devices' => 1, 'max_branches' => 1,
+            'offline_grace_days' => 7, 'features' => [], 'is_active' => true, 'sort_order' => 1,
+        ]);
+        $subscription = Subscription::query()->create([
+            'business_id' => $tenant->business->id, 'plan_id' => $plan->id, 'status' => 'active',
+            'starts_at' => now()->subDay(), 'ends_at' => now()->addMonth(), 'auto_renew' => false,
+        ]);
+        $key = app(LicenseKeyService::class)->rotate($subscription);
+        $device = sodium_crypto_sign_keypair();
+        $request = [
+            'license_key' => $key,
+            'device_id' => '11111111-1111-4111-8111-111111111111',
+            'key_algorithm' => 'ed25519',
+            'public_key' => base64_encode(sodium_crypto_sign_publickey($device)),
+        ];
+        $challengePath = '/api/v2/desktop/activation/challenge';
+        $completePath = '/api/v2/desktop/activation/complete';
+        $this->postJson($challengePath, $request)->assertNotFound();
+        config(['license_standalone_activation.enabled' => true]);
+        $this->postJson($challengePath, $request)->assertUnauthorized();
+        $this->release($tenant, $subscription);
+
+        $challenge = $this->postJson($challengePath, $request)->assertOk()->json('data');
+        $complete = [
+            ...$request,
+            'challenge_token' => $challenge['challenge_token'],
+            'signature' => base64_encode(sodium_crypto_sign_detached($challenge['signing_payload'], sodium_crypto_sign_secretkey($device))),
+        ];
+        $this->postJson($completePath, array_replace($complete, ['signature' => base64_encode(str_repeat('x', 64))]))->assertUnauthorized();
+        $this->assertDatabaseCount('license_activations', 0);
+        $this->assertDatabaseCount('license_device_keys', 0);
+        $response = $this->postJson($completePath, $complete)->assertOk()->json('data');
+        $claims = app(SignedTokenVerifier::class)->verify($response['entitlement_token'], purpose: 'license_entitlements');
+        self::assertSame('desktop_only', $claims['policy']['edition']);
+        self::assertFalse($claims['policy']['desktop_cloud_sync']);
+        self::assertSame(3600, $claims['expires_at'] - $claims['issued_at']);
+        self::assertSame($request['device_id'], $claims['device_id']);
+        $this->assertDatabaseCount('license_activations', 1);
+        $this->assertDatabaseCount('license_device_keys', 1);
+        $this->postJson($completePath, $complete)->assertUnauthorized();
+
+        $other = sodium_crypto_sign_keypair();
+        $this->postJson($challengePath, array_replace($request, [
+            'public_key' => base64_encode(sodium_crypto_sign_publickey($other)),
+        ]))->assertUnauthorized();
+        $this->postJson($challengePath, array_replace($request, [
+            'device_id' => '22222222-2222-4222-8222-222222222222',
+        ]))->assertUnauthorized();
+
+        $retry = $this->postJson($challengePath, $request)->assertOk()->json('data');
+        $this->postJson($completePath, [
+            ...$request,
+            'challenge_token' => $retry['challenge_token'],
+            'signature' => base64_encode(sodium_crypto_sign_detached($retry['signing_payload'], sodium_crypto_sign_secretkey($device))),
+        ])->assertOk()->assertJsonPath('data.activation_id', $response['activation_id']);
+        $this->assertDatabaseCount('license_activations', 1);
+        $this->assertDatabaseCount('license_device_keys', 1);
+
+        $tenant->run(fn () => DB::connection('tenant')->table('tenant_entitlement_rehearsal_holds')->update(['released_confirmation_id' => null]));
+        $this->postJson($challengePath, $request)->assertUnauthorized();
+    }
+
+    private function release(Tenant $tenant, Subscription $subscription): void
+    {
+        $policy = EntitlementPolicy::fromArray([
+            'schema_version' => 1, 'entitlement_version' => 1, 'edition' => 'desktop_only',
+            'web' => false, 'desktop' => true, 'mobile' => false, 'desktop_cloud_sync' => false,
+            'max_active_users' => 2, 'max_branches' => 1, 'max_windows_devices' => 1,
+            'max_lan_terminals' => 0, 'max_android_devices' => 0, 'max_ios_devices' => 0,
+            'offline_verification_seconds' => 3600, 'features' => [],
+        ]);
+        $id = (string) Str::ulid();
+        $reference = (string) Str::ulid();
+        $digest = HostedEntitlementPublication::reviewDigest($id, $tenant->id, $subscription->id, 0, $policy);
+        $publication = HostedEntitlementPublication::request($id, $tenant->id, $subscription->id, 0, $policy, $digest);
+        $central = DB::connection('central');
+        $central->table('subscriptions')->where('id', $subscription->id)->update(['entitlement_snapshot' => json_encode($policy->toArray(), JSON_THROW_ON_ERROR)]);
+        $central->table('hosted_entitlement_publication_candidates')->insert([
+            'id' => $id, 'tenant_id' => $tenant->id, 'subscription_id' => $subscription->id,
+            'prior_active_revision' => 0, 'revision' => 1, 'review_digest' => $digest,
+            'approval_reference_id' => $reference, 'state' => 'requested',
+            'pending_policy' => json_encode($policy->toArray(), JSON_THROW_ON_ERROR),
+        ]);
+        $now = new DateTimeImmutable('@'.now()->getTimestamp());
+        $approval = new HostedRolloutApproval((new HostedRolloutPlanner($publication, null))->digest(), $reference, $now, $now->modify('+1 hour'));
+        $ledger = app(HostedRolloutApprovalLedger::class);
+        $ledger->recordInitial($publication, $approval, (string) Str::ulid(), $now);
+        $tenant->run(function () use ($publication, $approval, $now): void {
+            app(HostedTenantShadowInstaller::class)->installInitial($publication, $approval, $now);
+            $shadow = new HostedRolloutStoreObservation(HostedRolloutPhase::ShadowInstalled, 0, 0, null, $publication->digest, hash('sha256', $publication->tenantQuotaCandidate()));
+            $reservation = app(HostedCentralRolloutReservation::class)->holdInitial($publication, $approval, $shadow, $now);
+            $centralHold = app(HostedCentralWriteHoldRehearsal::class);
+            $centralHold->hold($publication, $reservation, $now);
+            $evidence = new HostedRolloutStoreObservation(HostedRolloutPhase::Held, $reservation->epoch, 0, null, $reservation->publicationDigest);
+            $fence = app(HostedTenantFenceReservation::class)->reserveInitial($publication, $evidence, $shadow, $approval, $now, true);
+            $tenantHold = app(HostedTenantWriteHoldRehearsal::class);
+            $tenantHold->hold($fence, $now);
+            $tenantHold->promoteInitial($centralHold, $publication, $now);
+            $tenantHold->confirmInitial($centralHold, $publication, $now);
+            $tenantHold->releaseTenantInitial($centralHold, $publication, $now);
+            $tenantHold->releaseCentralInitial($centralHold, $publication, $now);
+        });
+    }
+}
