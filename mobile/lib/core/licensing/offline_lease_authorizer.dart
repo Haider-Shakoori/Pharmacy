@@ -36,6 +36,10 @@ class OfflineLeaseAuthorizer {
       );
     }
 
+    // A retained v2 enrollment marker must never authorize a restored v1 lease.
+    if (!registration.releasedProtocol && await secureStore.read('darmaltoon.released-mobile.enrolled.v2') != null) {
+      throw const OfflineLeaseException(OfflineLeaseFailure.invalid, 'The released mobile enrollment must be recovered.');
+    }
     final OfflineLeaseClaims claims = await verifier.verify(registration);
     final DateTime now = clock().toUtc();
     final int nowEpoch = now.millisecondsSinceEpoch ~/ 1000;

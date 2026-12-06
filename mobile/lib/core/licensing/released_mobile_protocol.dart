@@ -172,6 +172,9 @@ class ReleasedMobileProtocol {
     } on FormatException {
       await markDenied(current);
       rethrow;
+    } on TypeError {
+      await markDenied(current);
+      rethrow;
     }
   }
 
@@ -210,12 +213,14 @@ class ReleasedMobileProtocol {
     final platformLimit = platform == 'android' ? 'max_android_devices' : 'max_ios_devices';
     if (!belongs(entitlement) || !belongs(session) ||
         session['user_id'].toString() != value.userId || !permissionsMatch(session['permissions']) ||
+        session['session_version'] != access['session_version'] ||
         session['entitlement_sha256'] != _hex((await Sha256().hash(utf8.encode(value.leaseToken))).bytes) ||
         session['expires_at'] != entitlement['expires_at'] || session['issued_at'] != entitlement['issued_at'] ||
         !['license_id', 'license_version', 'subscription_id', 'entitlement_version'].every(
           (field) => access[field] == entitlement[field] && session[field] == entitlement[field]) ||
         policy is! Map || policy['schema_version'] != 1 ||
         policy['entitlement_version'] != entitlement['entitlement_version'] || policy['mobile'] != true ||
+        !['mobile_only', 'all_in_one', 'custom'].contains(policy['edition']) ||
         policy[platformLimit] is! int || (policy[platformLimit] as int) < 1 ||
         policy['offline_verification_seconds'] is! int || cap == 0 ||
         (entitlement['expires_at'] as int) - (entitlement['issued_at'] as int) >
