@@ -376,7 +376,9 @@ void main() {
         workspace.catalog('b', 'foreign', ''),
         throwsA(isA<MobileSyncException>()),
       );
+      expect(await workspace.pendingBranches(), isEmpty);
       final result = await workspace.checkout('b', request);
+      expect(await workspace.pendingBranches(), ['b']);
       await expectLater(
         workspace.prepare('b'),
         throwsA(isA<MobileSyncException>()),
@@ -396,6 +398,7 @@ void main() {
       await branchDb.close();
       badAck = false;
       expect((await workspace.syncSales('b')).pending, 0);
+      expect(await workspace.pendingBranches(), isEmpty);
       expect(sent, [result.idempotencyKey, result.idempotencyKey]);
       includeStock = false;
       await workspace.prepare('b');
@@ -443,6 +446,7 @@ void main() {
       });
       await registrations.save(renewed);
       await grants.installCurrentReleased();
+      expect(await workspace.pendingBranches(), isEmpty);
       await expectLater(
         workspace.checkout('b', request),
         throwsA(isA<MobileSyncException>()),

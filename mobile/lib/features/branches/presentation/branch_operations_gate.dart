@@ -377,32 +377,40 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
         !_foreground ||
         _busy ||
         _cart.isNotEmpty ||
-        branch == null ||
         grant == null ||
         !grant.scope.permissions.contains('pos.sell')) {
       return;
     }
     final generation = _generation;
+    bool active() =>
+        mounted &&
+        _foreground &&
+        generation == _generation &&
+        _cart.isEmpty;
     try {
-      final status = await _pos.syncStatus(branch);
-      if (!mounted || generation != _generation || _busy || _cart.isNotEmpty) {
-        return;
-      }
-      if (status.pending > 0 && status.rejected == 0) {
-        await _run((_) async {
-          final result = await _pos.syncSales(branch);
-          if (result.pending == 0 &&
-              result.rejected == 0 &&
-              generation == _generation &&
-              _foreground) {
-            await _pos.prepare(branch);
-            if (mounted && generation == _generation) await _search();
+      final dirty = await _pos.pendingBranches();
+      if (!active() || _busy || dirty.isEmpty) return;
+      // Give the active workspace priority; do not require one to be selected
+      // to recover already committed sales in a still-authorized branch.
+      if (branch != null && dirty.remove(branch)) dirty.insert(0, branch);
+      await _run((_) async {
+        for (final target in dirty) {
+          if (!active()) return;
+          final status = await _pos.syncStatus(target);
+          if (!active()) return;
+          if (status.rejected != 0) continue;
+          final result = await _pos.syncSales(target);
+          if (result.pending == 0 && result.rejected == 0 && active()) {
+            await _pos.prepare(target);
+            if (active() && target == branch) await _search();
           }
-        });
-      }
+          // Limit each tick to one network recovery attempt.
+          break;
+        }
+      });
     } catch (_) {
-      // The outbox retains the original key and backoff. No background
-      // task may bypass an expired grant or an explicit reconciliation gate.
+      // The outbox retains original keys and retry backoff. Older revisions,
+      // rejected records and revoked branches stay in explicit reconciliation.
     }
   }
 

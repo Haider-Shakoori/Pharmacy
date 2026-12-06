@@ -596,6 +596,22 @@ class MobileBranchPosWorkspace {
     });
   }
 
+  /// Find only current, authorized branch namespaces with retained outbox
+  /// work. Old revisions and removed branches require explicit reconciliation.
+  Future<List<String>> pendingBranches() => _exclusive(() async {
+    final grant = await grants.authorize();
+    await _registration(grant);
+    final dirty = await _journal(grant);
+    final branches = <String>[];
+    for (final branch in grant.scope.branches.keys) {
+      if (grant.scope.locationsFor(branch).isEmpty) continue;
+      final scope = await grant.databaseScope(branch);
+      if (dirty.contains(scope.databaseName)) branches.add(branch);
+    }
+    await _current(grant);
+    return branches..sort();
+  });
+
   Future<SyncStatusSnapshot> syncStatus(String branch) =>
       _withBranch(branch, (db, scope, grant, registration) async {
         final status = await MobileSyncRepository(db).status();
