@@ -208,6 +208,46 @@ class DesktopBranchAdjustmentSyncTest extends TestCase
         });
     }
 
+    public function test_adjustment_replay_during_location_revocation_does_not_release_a_receipt_or_change_stock(): void
+    {
+        [$main, $batch, $otherBatch, $actor, $access, $revision] = $this->fixture();
+        config(['pharmacy.branch_management.desktop_adjustment_sync' => true]);
+        $route = '/api/v1/desktop/sync/push';
+        $headers = ['X-Darmaltoon-Branch-Scope' => $revision];
+        $event = $this->event($main, $batch, $actor, '11111111-1111-4111-8111-111111111114');
+        $accepted = $this->withToken($access)->postJson($route, ['events' => [$event]], $headers)
+            ->assertOk()->assertJsonPath('data.results.0.status', 'accepted');
+        $acceptanceId = $accepted->json('data.results.0.acceptance_id');
+        $serverId = $accepted->json('data.results.0.server_id');
+
+        $this->tenant->run(fn () => $main->newQuery()->whereKey($main->id)->update(['is_active' => false]));
+        $restrictedRevision = $this->getJson('/api/v1/desktop/access/branch-scope')->assertOk()->json('data.revision');
+        $this->assertNotSame($revision, $restrictedRevision);
+        $this->postJson($route, ['events' => [$event]], $headers)->assertConflict()
+            ->assertJsonPath('code', 'branch_scope_changed')
+            ->assertJsonMissingPath('data.results.0.acceptance_receipt');
+        $this->postJson($route, ['events' => [$event]], ['X-Darmaltoon-Branch-Scope' => $restrictedRevision])
+            ->assertOk()->assertJsonPath('data.results.0.code', 'branch_location_denied')
+            ->assertJsonMissingPath('data.results.0.acceptance_id')
+            ->assertJsonMissingPath('data.results.0.acceptance_receipt');
+
+        $this->tenant->run(fn () => $main->newQuery()->whereKey($main->id)->update(['is_active' => true]));
+        $restoredRevision = $this->getJson('/api/v1/desktop/access/branch-scope')->assertOk()->json('data.revision');
+        $restored = $this->postJson($route, ['events' => [$event]], ['X-Darmaltoon-Branch-Scope' => $restoredRevision])
+            ->assertOk()->assertJsonPath('data.results.0.status', 'accepted')
+            ->assertJsonPath('data.results.0.acceptance_id', $acceptanceId)
+            ->assertJsonPath('data.results.0.server_id', $serverId);
+        $claims = app(SignedTokenVerifier::class)->verify($restored->json('data.results.0.acceptance_receipt'),
+            purpose: 'desktop_branch_adjustment_acceptance');
+        $this->assertSame($restoredRevision, $claims['scope_revision']);
+        $this->tenant->run(function () use ($batch, $otherBatch, $event): void {
+            $this->assertSame($event['idempotency_key'], StockMovement::query()->sole()->idempotency_key);
+            $this->assertSame(1, InventoryAdjustment::query()->count());
+            $this->assertSame('8.0000', $batch->fresh()->available_quantity);
+            $this->assertSame('10.0000', $otherBatch->fresh()->available_quantity);
+        });
+    }
+
     private function fixture(): array
     {
         $main = app(InventoryProvisioner::class)->ensureDefaults($this->tenant);
