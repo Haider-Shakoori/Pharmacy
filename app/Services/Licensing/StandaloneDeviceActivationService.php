@@ -1,0 +1,200 @@
+<?php
+
+namespace App\Services\Licensing;
+
+use App\Enums\EntitlementChannel;
+use App\Enums\SubscriptionEdition;
+use App\Models\License;
+use App\Models\LicenseActivation;
+use App\Models\Tenant;
+use Carbon\CarbonImmutable;
+use Closure;
+use Illuminate\Auth\AuthenticationException;
+use Illuminate\Database\Connection;
+use Illuminate\Support\Str;
+use LogicException;
+
+/**
+ * Explicit v2 Windows standalone activation. Legacy callers remain on their
+ * original API. The server issues a short-lived signed challenge and consumes
+ * it in the same transaction as device enrollment and entitlement issuance.
+ */
+final readonly class StandaloneDeviceActivationService
+{
+    private const CHALLENGE_PURPOSE = 'standalone_device_activation_challenge';
+
+    public function __construct(
+        private LicenseKeyService $keys,
+        private HostedReleasedLicenseAuthority $authority,
+        private OfflineLeaseSigner $signer,
+        private SignedTokenVerifier $tokens,
+        private LicenseEntitlementIssuer $issuer,
+    ) {}
+
+    public function challenge(string $licenseKey, string $deviceId, DevicePublicKey $key): array
+    {
+        return $this->withSubject($licenseKey, function (License $license, PublishedLicenseEntitlement $active, CentralDeviceQuotaRuntime $quotas, CentralDeviceQuotaSubject $subject, Connection $central) use ($deviceId, $key): array {
+            $now = CarbonImmutable::now()->getTimestamp();
+            $this->requireCapacity($quotas, $central, $subject, $deviceId, $now);
+            $existing = $this->existing($central, $license, $deviceId, $key);
+            $activationId = $existing?->id ?? (string) Str::ulid();
+            $context = new DeviceProofContext('register_device_key', $active->tenantId, $activationId, $deviceId, 'windows');
+            $challenge = DeviceKeyChallenge::issue($context, $key, $now);
+            (new DatabaseDeviceChallengeStore($central, 'central'))->recordIssued($challenge, $now);
+
+            return [
+                'challenge_token' => $this->signer->sign([
+                    'v' => 1,
+                    'purpose' => self::CHALLENGE_PURPOSE,
+                    'license_id' => $active->licenseId,
+                    'license_version' => $active->licenseVersion,
+                    'windows_key_version' => $license->windows_activation_key_version,
+                    'entitlement_version' => $active->publishedVersion,
+                    'challenge' => json_decode($challenge->signingPayload(), true, flags: JSON_THROW_ON_ERROR),
+                    'issued_at' => $challenge->issuedAt,
+                    'expires_at' => $challenge->expiresAt,
+                ]),
+                'signing_payload' => $challenge->signingPayload(),
+                'expires_at' => $challenge->expiresAt,
+            ];
+        });
+    }
+
+    public function activate(string $licenseKey, string $deviceId, DevicePublicKey $key, string $challengeToken, string $signature): array
+    {
+        $envelope = $this->tokens->verify($challengeToken, purpose: self::CHALLENGE_PURPOSE);
+
+        return $this->withSubject($licenseKey, function (License $license, PublishedLicenseEntitlement $active, CentralDeviceQuotaRuntime $quotas, CentralDeviceQuotaSubject $subject, Connection $central) use ($deviceId, $key, $envelope, $signature): array {
+            $now = CarbonImmutable::now()->getTimestamp();
+            foreach ([
+                'license_id' => $active->licenseId,
+                'license_version' => $active->licenseVersion,
+                'windows_key_version' => $license->windows_activation_key_version,
+                'entitlement_version' => $active->publishedVersion,
+            ] as $field => $expected) {
+                if (($envelope[$field] ?? null) !== $expected) {
+                    throw $this->denied();
+                }
+            }
+            $this->requireCapacity($quotas, $central, $subject, $deviceId, $now);
+            $existing = $this->existing($central, $license, $deviceId, $key);
+            $stored = $envelope['challenge'];
+            $activationId = $stored['activation_id'];
+            if ($existing !== null && $existing->id !== $activationId) {
+                throw $this->denied();
+            }
+            $context = new DeviceProofContext('register_device_key', $active->tenantId, $activationId, $deviceId, 'windows');
+            $challenge = DeviceKeyChallenge::fromStorage(
+                $context, $stored['v'], $stored['challenge_id'], $stored['nonce'],
+                $stored['key_algorithm'], $stored['key_fingerprint'], $stored['issued_at'], $stored['expires_at'],
+            );
+            $store = new DatabaseDeviceChallengeStore($central, 'central');
+            if (! (new DeviceKeyProofVerifier($store))->verifyAndConsume($challenge, $context, $key, $signature, $now)) {
+                throw $this->denied();
+            }
+
+            if ($existing === null) {
+                $activation = new LicenseActivation([
+                    'license_id' => $license->id,
+                    'device_id' => $deviceId,
+                    'platform' => 'windows',
+                    'activated_at' => CarbonImmutable::createFromTimestamp($now),
+                    'last_seen_at' => CarbonImmutable::createFromTimestamp($now),
+                ]);
+                $activation->id = $activationId;
+                $activation->save();
+                $central->table('license_device_keys')->insert([
+                    'activation_id' => $activationId,
+                    'algorithm' => $key->algorithm,
+                    'fingerprint' => $key->fingerprint,
+                    'public_key' => $key->transportMaterial(),
+                    'registered_at_epoch' => $now,
+                ]);
+                $license->forceFill([
+                    'windows_activation_key_consumed_at' => CarbonImmutable::createFromTimestamp($now),
+                    'windows_activation_id' => $activationId,
+                ])->save();
+            } else {
+                $central->table('license_activations')->where('id', $activationId)->update(['last_seen_at' => CarbonImmutable::createFromTimestamp($now)]);
+            }
+
+            $claims = LicenseEntitlementClaims::forDevice($active, $activationId, $deviceId, 'windows', $now);
+
+            return [
+                'activation_id' => $activationId,
+                'entitlement_token' => $this->issuer->issue($claims),
+                'expires_at' => $claims->toArray()['expires_at'],
+            ];
+        });
+    }
+
+    private function withSubject(string $licenseKey, Closure $operation): array
+    {
+        $candidate = $this->keys->findForActivation($licenseKey, 'windows');
+        $subscription = $candidate?->subscription;
+        $tenant = $subscription?->business?->tenant;
+        if ($candidate === null || ! $tenant instanceof Tenant) {
+            throw $this->denied();
+        }
+
+        try {
+            return $tenant->run(fn (): array => $this->authority->withCurrent(
+                (string) $tenant->id, (string) $subscription->id, (string) $candidate->id, $candidate->version,
+                function (PublishedLicenseEntitlement $active, CentralDeviceQuotaRuntime $quotas, CentralDeviceQuotaSubject $subject, Connection $central) use ($licenseKey, $candidate, $operation): array {
+                    $license = License::query()->lockForUpdate()->findOrFail($candidate->id);
+                    $hash = $license->windows_activation_key_hash ?? $license->key_hash;
+                    if (! is_string($hash) || ! hash_equals($hash, hash('sha256', trim($licenseKey)))
+                        || $active->policy->edition !== SubscriptionEdition::DesktopOnly
+                        || ! $active->policy->allowsChannel(EntitlementChannel::Windows)
+                        || $active->policy->allowsChannel(EntitlementChannel::DesktopCloudSync)
+                        || $active->policy->toArray()['offline_verification_seconds'] === 0) {
+                        throw $this->denied();
+                    }
+
+                    return $operation($license, $active, $quotas, $subject, $central);
+                },
+            ));
+        } catch (LogicException|CentralDeviceQuotaUnavailable) {
+            throw $this->denied();
+        }
+    }
+
+    private function requireCapacity(CentralDeviceQuotaRuntime $quotas, Connection $central, CentralDeviceQuotaSubject $subject, string $deviceId, int $now): void
+    {
+        if ($quotas->evaluateLocked($central, $subject, $deviceId, 'windows', $now) !== DeviceQuotaDecision::Allowed) {
+            throw $this->denied();
+        }
+    }
+
+    private function existing(Connection $central, License $license, string $deviceId, DevicePublicKey $key): ?object
+    {
+        $device = $central->table('license_activations')->where('license_id', $license->id)
+            ->where('device_id', $deviceId)->lockForUpdate()->first();
+        if ($device === null) {
+            if ($license->windows_activation_key_consumed_at !== null) {
+                throw $this->denied();
+            }
+
+            return null;
+        }
+
+        // Only a retry by the same enrolled key can use a consumed key.
+        // Legacy activations, revoked devices and key replacement require a
+        // separately authorized recovery path, never silent re-enrollment.
+        $registered = $central->table('license_device_keys')->where('activation_id', $device->id)->lockForUpdate()->first();
+        if ($device->platform !== 'windows' || $device->revoked_at !== null
+            || $license->windows_activation_key_consumed_at === null || $license->windows_activation_id !== $device->id
+            || $registered === null || $registered->algorithm !== $key->algorithm
+            || ! hash_equals($registered->fingerprint, $key->fingerprint)
+            || $registered->public_key !== $key->transportMaterial()) {
+            throw $this->denied();
+        }
+
+        return $device;
+    }
+
+    private function denied(): AuthenticationException
+    {
+        return new AuthenticationException('Standalone device activation is not authorized.');
+    }
+}
