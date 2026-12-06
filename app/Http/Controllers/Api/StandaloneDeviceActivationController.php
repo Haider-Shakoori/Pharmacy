@@ -68,6 +68,25 @@ final class StandaloneDeviceActivationController extends Controller
         )])->header('Cache-Control', 'no-store');
     }
 
+    public function confirmSetup(Request $request, StandaloneDeviceActivationService $activation): JsonResponse
+    {
+        abort_unless(config('license_standalone_activation.enabled') === true, 404);
+        $input = $request->validate([
+            ...$this->refreshRules(),
+            'grant_id' => ['required', 'ulid'],
+            'database_id' => ['required', 'uuid'],
+            'signature' => ['required', 'string', 'max:100'],
+        ]);
+        $signature = base64_decode($input['signature'], true);
+        if ($signature === false || base64_encode($signature) !== $input['signature'] || strlen($signature) > 72) {
+            throw ValidationException::withMessages(['signature' => 'Invalid device signature encoding.']);
+        }
+
+        return response()->json(['data' => $activation->confirmSetup(
+            $input['entitlement_token'], $input['device_id'], $input['grant_id'], $input['database_id'], $signature,
+        )])->header('Cache-Control', 'no-store');
+    }
+
     private function refreshRules(): array
     {
         return [
