@@ -149,6 +149,101 @@ class MobileSyncApiTest extends TestCase
         $this->accessToken = $registration->json('data.access_token');
     }
 
+    public function test_released_scoped_extended_transactions_require_exact_persisted_branch_references(): void
+    {
+        $refs = $this->tenant->run(function (): array {
+            $user = User::query()->where('email', 'mobile@sync.test')->sole();
+            $roles = app(RbacProvisioner::class)->ensureForTenant($this->tenant);
+            $user->roles()->sync([$roles['owner']->id]);
+            $batch = ProductBatch::query()->sole();
+            $batch->update(['expires_at' => today()->subDay()]);
+            $user->forceFill(['branch_access_mode' => 'assigned'])->save();
+            $user->branches()->sync([$batch->branch_id]);
+            $other = Branch::query()->create(['code' => 'OTHER-EXT', 'name' => 'Other branch', 'is_active' => true]);
+            $location = $other->locations()->create(['code' => 'MAIN', 'name' => 'Other stock', 'kind' => 'store', 'is_active' => true]);
+            $foreign = ProductBatch::query()->create([
+                'medicine_id' => $batch->medicine_id, 'branch_id' => $other->id, 'stock_location_id' => $location->id,
+                'batch_number' => 'EXT-OTHER', 'batch_key' => 'EXT-OTHER', 'expires_at' => today()->subDay(),
+                'status' => 'active', 'received_quantity' => 10, 'available_quantity' => 0, 'purchase_cost' => 4, 'sale_price' => 10,
+            ]);
+            app(StockMovementService::class)->record($foreign, '10', 'receipt', 'test', 'ext-seed', 'ext:seed', $user->id);
+            $customer = Customer::query()->sole();
+            $date = app(BusinessDateResolver::class)->resolve($this->tenant);
+            $sale = Sale::query()->create([
+                'sale_number' => 'EXT-LOCAL', 'stock_location_id' => $batch->stock_location_id, 'customer_id' => $customer->id,
+                'business_date' => $date, 'status' => 'completed', 'currency' => 'AFN', 'subtotal' => '100', 'grand_total' => '100',
+                'due_total' => '100', 'payment_status' => 'credit', 'created_by' => $user->id,
+            ]);
+            $foreignSale = Sale::query()->create([
+                'sale_number' => 'EXT-FOREIGN', 'stock_location_id' => $location->id, 'customer_id' => $customer->id,
+                'business_date' => $date, 'status' => 'completed', 'currency' => 'AFN', 'subtotal' => '100', 'grand_total' => '100',
+                'due_total' => '100', 'payment_status' => 'credit', 'created_by' => $user->id,
+            ]);
+
+            return ['user' => (string) $user->id, 'batch' => $batch->id, 'location' => $batch->stock_location_id,
+                'foreign_batch' => $foreign->id, 'foreign_location' => $location->id, 'sale' => $sale->id,
+                'foreign_sale' => $foreignSale->id, 'customer' => (string) $customer->id, 'day' => $date];
+        });
+        $revision = $this->withToken($this->accessToken)->getJson('/api/v1/mobile/access/branch-scope')->assertOk()->json('data.revision');
+        $this->withHeader('X-Darmaltoon-Branch-Scope', $revision);
+        $post = fn (array $event) => $this->postJson('/api/v1/mobile/sync/push', ['events' => [$event]])->assertOk();
+        $key = (string) Str::uuid();
+        $writeOff = ['event_type' => 'mobile.inventory.write_off', 'idempotency_key' => $key, 'payload' => [
+            'idempotency_key' => $key, 'actor_id' => $refs['user'], 'batch_id' => $refs['batch'],
+            'stock_location_id' => $refs['location'], 'quantity' => '20', 'reason' => 'Expired test stock',
+        ]];
+        $post($writeOff)->assertJsonPath('data.results.0.code', 'branch_event_not_supported');
+        config(['pharmacy.branch_management.mobile_extended_transactions' => true,
+            'pharmacy.branch_management.mobile_offline_grants' => true, 'pharmacy.branch_management.mobile_operations' => true]);
+        $post($writeOff)->assertJsonPath('data.results.0.code', 'branch_event_not_supported');
+
+        // Exercise the exact released-controller transaction boundary with a
+        // controlled authenticated session. Device-proof E2E is a separate gate.
+        $access = app(\App\Services\Mobile\MobileAccessService::class);
+        $request = \Illuminate\Http\Request::create('/');
+        $request->headers->set('Authorization', 'Bearer '.$this->accessToken);
+        $context = $access->authenticate($request);
+        $mock = \Mockery::mock(\App\Services\Mobile\MobileAccessService::class);
+        $mock->shouldReceive('usesReleasedProtocol')->andReturn(true);
+        $mock->shouldReceive('mutate')->andReturnUsing(fn ($request, $operation) => $context->tenant->run(
+            fn () => \Illuminate\Support\Facades\DB::connection('tenant')->transaction(fn () => $operation($context)),
+        ));
+        $this->app->instance(\App\Services\Mobile\MobileAccessService::class, $mock);
+        foreach (app('router')->getRoutes() as $route) {
+            $route->flushController();
+        }
+        $forged = $writeOff;
+        $forged['payload']['batch_id'] = $refs['foreign_batch'];
+        $post($forged)->assertJsonPath('data.results.0.code', 'branch_reference_denied')
+            ->assertJsonPath('data.results.0.requires_reconciliation', true);
+        $forged['payload']['stock_location_id'] = $refs['foreign_location'];
+        $post($forged)->assertJsonPath('data.results.0.code', 'branch_location_denied');
+        $wrongActor = $writeOff;
+        $wrongActor['payload']['actor_id'] = '999999';
+        $post($wrongActor)->assertJsonPath('data.results.0.code', 'branch_identity_mismatch');
+        $id = $post($writeOff)->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $post($writeOff)->assertJsonPath('data.results.0.server_id', $id);
+
+        $paymentKey = (string) Str::uuid();
+        $payment = ['event_type' => 'mobile.customer.payment', 'idempotency_key' => $paymentKey, 'payload' => [
+            'idempotency_key' => $paymentKey, 'actor_id' => $refs['user'], 'invoice_id' => $refs['sale'],
+            'party_id' => $refs['customer'], 'stock_location_id' => $refs['location'], 'business_date' => $refs['day'],
+            'currency' => 'AFN', 'amount' => '30', 'expected_balance' => '100', 'method' => 'cash',
+        ]];
+        $foreign = $payment;
+        $foreign['payload']['invoice_id'] = $refs['foreign_sale'];
+        $post($foreign)->assertJsonPath('data.results.0.code', 'branch_reference_denied');
+        $paymentId = $post($payment)->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $post($payment)->assertJsonPath('data.results.0.server_id', $paymentId);
+        $this->tenant->run(function () use ($refs): void {
+            $this->assertSame('0.0000', ProductBatch::findOrFail($refs['batch'])->available_quantity);
+            $this->assertSame('10.0000', ProductBatch::findOrFail($refs['foreign_batch'])->available_quantity);
+            $this->assertSame('70.0000', Sale::findOrFail($refs['sale'])->due_total);
+            $this->assertSame('100.0000', Sale::findOrFail($refs['foreign_sale'])->due_total);
+            $this->assertSame(1, CustomerSettlement::where('sale_id', $refs['sale'])->count());
+        });
+    }
+
     public function test_mobile_branch_operations_require_release_and_current_branch_authority(): void
     {
         $scope = $this->withToken($this->accessToken)->getJson('/api/v1/mobile/access/branch-scope')->assertOk()->json('data');

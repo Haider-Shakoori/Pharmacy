@@ -43,10 +43,10 @@ final class BranchSyncGateway
         });
     }
 
-    public function push(SyncAccessContext $session, array $events, ?string $revision): array
+    public function push(SyncAccessContext $session, array $events, ?string $revision, bool $releasedMobile = false): array
     {
-        return $this->withinTenant($session, function () use ($session, $events, $revision): array {
-            return DB::connection('tenant')->transaction(function () use ($session, $events, $revision): array {
+        return $this->withinTenant($session, function () use ($session, $events, $revision, $releasedMobile): array {
+            return DB::connection('tenant')->transaction(function () use ($session, $events, $revision, $releasedMobile): array {
                 $scope = $this->checkedScope($session, $revision);
                 if ($revision === null) {
                     return $this->pushes->push($session, $events);
@@ -63,7 +63,21 @@ final class BranchSyncGateway
                     // Do not infer branch ownership for legacy purchasing, adjustment,
                     // return, or global master-data mutations. Preserve them for review.
                     if ($event['event_type'] !== 'sale.completed') {
-                        $results[] = $this->defer($key, 'branch_event_not_supported', 'This event requires a branch-aware handler. Keep the original transaction for reconciliation.');
+                        if (! $releasedMobile || config('pharmacy.branch_management.mobile_extended_transactions') !== true
+                            || config('pharmacy.branch_management.mobile_offline_grants') !== true
+                            || config('pharmacy.branch_management.mobile_operations') !== true) {
+                            $results[] = $this->defer($key, 'branch_event_not_supported', 'This event requires a branch-aware handler. Keep the original transaction for reconciliation.');
+
+                            continue;
+                        }
+                        $code = app(BranchScopedMobileMutation::class)->rejection($freshSession, $scope, $event);
+                        if ($code !== null) {
+                            $results[] = $this->defer($key, $code, 'The original transaction requires authorized exact branch references and current permissions.');
+
+                            continue;
+                        }
+                        // The released controller rolls back rejected events, including partial writes.
+                        $results[] = $this->pushes->push($freshSession, [$event], strictBranchScope: true)[0];
 
                         continue;
                     }

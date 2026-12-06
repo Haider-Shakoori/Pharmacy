@@ -6,6 +6,7 @@ return [
         'desktop_offline_grants' => false,
         'mobile_offline_grants' => false,
         'mobile_operations' => false,
+        'mobile_extended_transactions' => false,
         'desktop_read_models' => false,
         'desktop_transfer_commands' => false,
     ],
