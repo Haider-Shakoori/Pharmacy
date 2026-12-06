@@ -77,6 +77,12 @@ final readonly class HostedEntitlementPublication
      * Exact bytes for a tenant SHADOW record. The current tenant guard must
      * not read that data until a separate explicit tenant-local promotion.
      */
+    /** The reviewed snapshot to persist, never a released authorization. */
+    public function reviewedPolicy(): EntitlementPolicy
+    {
+        return $this->policy;
+    }
+
     public function tenantQuotaCandidate(): string
     {
         if ($this->state === EntitlementPublicationState::Failed) {

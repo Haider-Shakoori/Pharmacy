@@ -129,38 +129,8 @@ final readonly class HostedTenantWriteHoldRehearsal
 
         return $central->withCurrentInitialHold($publication, $serverNow, function (HostedRolloutApproval $approval) use ($db, $tenantId, $publication): string {
             return $db->transaction(function () use ($db, $tenantId, $publication, $approval): string {
-                $current = $this->lockQuotaMutex($db);
-                $reservation = $this->lockOnly($db->table('tenant_entitlement_rollout_fences'));
-                $hold = $this->lockOnly($db->table(self::TABLE));
+                [$current, $receipt, $quota] = $this->lockHeldProjection($db, $tenantId, $publication, $approval);
                 $receipts = $db->table('tenant_entitlement_publication_receipts');
-                $receipt = $this->lockOnly(clone $receipts);
-                $quota = $publication->tenantQuotaCandidate();
-                foreach ([$reservation, $hold, $receipt] as $row) {
-                    if ($row->tenant_id !== $tenantId || $row->publication_id !== $publication->publicationId) {
-                        throw new LogicException('The exact tenant hold, reservation and receipt are required.');
-                    }
-                }
-
-                if ((string) $reservation->id !== '1' || (string) $reservation->epoch !== '1'
-                    || (string) $reservation->central_epoch !== '1' || (string) $hold->id !== '1'
-                    || $reservation->plan_digest !== $approval->planDigest || $hold->plan_digest !== $approval->planDigest
-                    || $reservation->approval_reference_id !== $approval->auditReference
-                    || $reservation->approved_utc !== $approval->approvedAt->format('U.u')
-                    || $reservation->expires_utc !== $approval->expiresAt->format('U.u')
-                    || ! hash_equals($reservation->quota_digest, hash('sha256', $quota))) {
-                    throw new LogicException('The held tenant reservation must match the current approval.');
-                }
-
-                foreach ([$reservation, $receipt] as $row) {
-                    if ($row->subscription_id !== $publication->subscriptionId || (string) $row->revision !== (string) $publication->revision
-                        || $row->review_digest !== $publication->digest) {
-                        throw new LogicException('The tenant publication version changed.');
-                    }
-                }
-
-                if ($receipt->quota_document !== $quota) {
-                    throw new LogicException('The held tenant quota document changed.');
-                }
 
                 if ($receipt->observed_state === 'effective'
                     && TenantActiveQuotaPolicy::fromStorage($current) == TenantActiveQuotaPolicy::fromStorage($quota)
@@ -185,6 +155,108 @@ final readonly class HostedTenantWriteHoldRehearsal
                 return $confirmation;
             });
         });
+    }
+
+    /**
+     * Record the authoritative acknowledgement of the exact held tenant
+     * projection, without releasing either store for protected operations.
+     */
+    public function confirmInitial(
+        HostedCentralWriteHoldRehearsal $central,
+        HostedEntitlementPublication $publication,
+        DateTimeImmutable $serverNow,
+    ): string {
+        [$db, $tenantId] = $this->freshTenant();
+        if ($tenantId !== $publication->tenantId || $publication->priorActiveRevision !== 0
+            || $publication->state !== EntitlementPublicationState::Requested) {
+            throw new LogicException('Confirmation requires the exact initial publication.');
+        }
+
+        return $central->withCurrentInitialHold(
+            $publication,
+            $serverNow,
+            function (HostedRolloutApproval $approval, Connection $centralDb, ?object $previous) use ($db, $tenantId, $publication): string {
+                return $db->transaction(function () use ($approval, $centralDb, $previous, $db, $tenantId, $publication): string {
+                    [$current, $receipt, $quota] = $this->lockHeldProjection($db, $tenantId, $publication, $approval);
+                    $confirmation = $receipt->confirmation_id;
+                    if ($receipt->observed_state !== 'effective'
+                        || TenantActiveQuotaPolicy::fromStorage($current) != TenantActiveQuotaPolicy::fromStorage($quota)
+                        || ! is_string($confirmation) || preg_match('/\A[0-9A-HJKMNP-TV-Z]{26}\z/i', $confirmation) !== 1) {
+                        throw new LogicException('The held tenant policy was not durably promoted.');
+                    }
+
+                    $identity = [
+                        'subscription_id' => $publication->subscriptionId,
+                        'tenant_id' => $tenantId,
+                        'publication_id' => $publication->publicationId,
+                        'confirmation_id' => $confirmation,
+                        'prior_active_revision' => $publication->priorActiveRevision,
+                        'revision' => $publication->revision,
+                        'review_digest' => $publication->digest,
+                    ];
+                    $policy = $publication->reviewedPolicy()->toArray();
+                    if ($previous !== null) {
+                        foreach ($identity as $key => $expected) {
+                            $actual = $previous->{$key};
+                            if (is_int($expected) ? (string) $actual !== (string) $expected : $actual !== $expected) {
+                                throw new LogicException('A conflicting central confirmation must not be overwritten.');
+                            }
+                        }
+                        $existing = (new EntitlementResolver)->resolveSubscription($previous->effective_policy);
+                        if ($existing === null || $existing->toArray() !== $policy) {
+                            throw new LogicException('The confirmed policy does not match the held tenant policy.');
+                        }
+
+                        return $confirmation;
+                    }
+
+                    $centralDb->table('hosted_effective_publication_confirmations')->insert($identity + [
+                        'effective_policy' => json_encode($policy, JSON_THROW_ON_ERROR),
+                    ]);
+
+                    return $confirmation;
+                });
+            },
+            allowExistingConfirmation: true,
+        );
+    }
+
+    /** @return array{?string, object, string} */
+    private function lockHeldProjection(Connection $db, string $tenantId, HostedEntitlementPublication $publication, HostedRolloutApproval $approval): array
+    {
+        $current = $this->lockQuotaMutex($db);
+        $reservation = $this->lockOnly($db->table('tenant_entitlement_rollout_fences'));
+        $hold = $this->lockOnly($db->table(self::TABLE));
+        $receipt = $this->lockOnly($db->table('tenant_entitlement_publication_receipts'));
+        $quota = $publication->tenantQuotaCandidate();
+        foreach ([$reservation, $hold, $receipt] as $row) {
+            if ($row->tenant_id !== $tenantId || $row->publication_id !== $publication->publicationId) {
+                throw new LogicException('The exact tenant hold, reservation and receipt are required.');
+            }
+        }
+
+        if ((string) $reservation->id !== '1' || (string) $reservation->epoch !== '1'
+            || (string) $reservation->central_epoch !== '1' || (string) $hold->id !== '1'
+            || $reservation->plan_digest !== $approval->planDigest || $hold->plan_digest !== $approval->planDigest
+            || $reservation->approval_reference_id !== $approval->auditReference
+            || $reservation->approved_utc !== $approval->approvedAt->format('U.u')
+            || $reservation->expires_utc !== $approval->expiresAt->format('U.u')
+            || ! hash_equals($reservation->quota_digest, hash('sha256', $quota))) {
+            throw new LogicException('The held tenant reservation must match the current approval.');
+        }
+
+        foreach ([$reservation, $receipt] as $row) {
+            if ($row->subscription_id !== $publication->subscriptionId || (string) $row->revision !== (string) $publication->revision
+                || $row->review_digest !== $publication->digest) {
+                throw new LogicException('The tenant publication version changed.');
+            }
+        }
+
+        if ($receipt->quota_document !== $quota) {
+            throw new LogicException('The held tenant quota document changed.');
+        }
+
+        return [$current, $receipt, $quota];
     }
 
     private function lockOnly(Builder $query): object

@@ -238,6 +238,13 @@ final class HostedCentralRolloutReservationTest extends TestCase
         }
 
         $tenant->table('tenant_entitlement_rollout_fences')->update(['quota_digest' => hash('sha256', $pending->tenantQuotaCandidate())]);
+        try {
+            $tenantHold->confirmInitial($centralHold, $pending, $now);
+            self::fail('Central confirmation before tenant promotion must not be recorded.');
+        } catch (LogicException) {
+            self::assertSame(0, $central->table('hosted_effective_publication_confirmations')->count());
+        }
+
         $confirmation = $tenantHold->promoteInitial($centralHold, $pending, $now);
         self::assertSame(26, strlen($confirmation));
         self::assertSame($confirmation, $tenantHold->promoteInitial($centralHold, $pending, $now));
@@ -246,6 +253,26 @@ final class HostedCentralRolloutReservationTest extends TestCase
         self::assertSame($pending->tenantQuotaCandidate(), $tenant->table('tenant_quota_state')->value('active_quota_policy'));
         self::assertSame(0, $central->table('hosted_effective_publication_confirmations')->count());
         self::assertSame(HostedRolloutHoldReadbackState::BothRecorded, $readback->compare($pending));
+        $confirmations = $central->table('hosted_effective_publication_confirmations');
+        self::assertSame($confirmation, $tenantHold->confirmInitial($centralHold, $pending, $now));
+        self::assertSame($confirmation, $tenantHold->confirmInitial($centralHold, $pending, $now));
+        self::assertSame(1, (clone $confirmations)->count());
+        self::assertSame($confirmation, (clone $confirmations)->value('confirmation_id'));
+        self::assertSame(HostedRolloutHoldReadbackState::BothRecorded, $readback->compare($pending));
+        try {
+            $centralHold->write(self::TENANT, self::SUBSCRIPTION, fn () => self::fail('Confirmation did not release the central hold.'));
+            self::fail('Confirmation must keep protected central writes held.');
+        } catch (LogicException $exception) {
+            self::assertStringContainsString('while the rollout is held', $exception->getMessage());
+        }
+
+        $receipts->update(['confirmation_id' => '01J00000000000000000000007']);
+        try {
+            $tenantHold->confirmInitial($centralHold, $pending, $now);
+            self::fail('A conflicting held receipt must not replace the confirmation.');
+        } catch (LogicException) {
+            self::assertSame($confirmation, (clone $confirmations)->value('confirmation_id'));
+        }
         self::assertSame(0, $central->transactionLevel());
         self::assertSame(0, $tenant->transactionLevel());
     }
@@ -291,9 +318,6 @@ final class HostedCentralRolloutReservationTest extends TestCase
             $table->integer('prior_active_revision');
             $table->text('pending_policy');
         });
-        $schema->create('hosted_effective_publication_confirmations', function (Blueprint $table): void {
-            $table->string('subscription_id')->primary();
-        });
         $schema->create('hosted_central_rollout_reservations', function (Blueprint $table): void {
             $table->string('subscription_id')->primary();
             foreach (['tenant_id', 'publication_id', 'review_digest', 'plan_digest', 'approval_reference_id'] as $field) {
@@ -309,6 +333,7 @@ final class HostedCentralRolloutReservationTest extends TestCase
         Schema::setFacadeApplication($app);
         try {
             foreach ([
+                '2026_12_05_152000_create_hosted_effective_publication_confirmations',
                 '2026_12_05_161000_create_hosted_rollout_approvals',
                 '2026_12_05_183000_create_hosted_central_rehearsal_holds',
             ] as $file) {
