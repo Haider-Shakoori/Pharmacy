@@ -1,0 +1,187 @@
+<?php
+
+namespace App\Services\Branches;
+
+use App\Models\Sale;
+use App\Services\Mobile\MobileAccessContext;
+use App\Services\Mobile\MobileSyncPullService;
+use App\Services\Mobile\MobileSyncPushService;
+use App\Services\Sync\SyncAccessContext;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\Exceptions\HttpResponseException;
+use Illuminate\Support\Facades\DB;
+
+final class BranchSyncGateway
+{
+    public function __construct(
+        private readonly BranchScopeService $scopes,
+        private readonly MobileSyncPullService $pulls,
+        private readonly MobileSyncPushService $pushes,
+    ) {}
+
+    public function pull(MobileAccessContext $session, string $stream, ?string $cursor, int $limit, ?string $revision): array
+    {
+        return $this->withinTenant($session, function () use ($session, $stream, $cursor, $limit, $revision): array {
+            return DB::connection('tenant')->transaction(function () use ($session, $stream, $cursor, $limit, $revision): array {
+                $scope = $this->checkedScope($session, $revision);
+                if ($revision === null) {
+                    return $this->pulls->pull($session, $stream, $cursor, $limit);
+                }
+
+                $this->assertStream($scope, $stream);
+                $binding = hash('sha256', json_encode([
+                    'branch_sync_v1', $scope['tenant_id'], $scope['user_id'],
+                    (string) $session->activation->id, $stream, $scope['revision'],
+                ], JSON_THROW_ON_ERROR));
+
+                return [
+                    ...$this->pulls->pull($session, $stream, $cursor, $limit, $scope, $binding),
+                    'scope_revision' => $scope['revision'],
+                    'protocol' => 'branch_sync_v1',
+                ];
+            });
+        });
+    }
+
+    public function push(SyncAccessContext $session, array $events, ?string $revision): array
+    {
+        return $this->withinTenant($session, function () use ($session, $events, $revision): array {
+            return DB::connection('tenant')->transaction(function () use ($session, $events, $revision): array {
+                $scope = $this->checkedScope($session, $revision);
+                if ($revision === null) {
+                    return $this->pushes->push($session, $events);
+                }
+
+                $freshSession = new SyncAccessContext(
+                    $session->tenant, $session->activation, $session->userId,
+                    $session->user, $scope['permissions'],
+                );
+                $results = [];
+                foreach ($events as $event) {
+                    $key = $event['idempotency_key'];
+                    $payload = $event['payload'];
+                    // Do not infer branch ownership for legacy purchasing, adjustment,
+                    // return, or global master-data mutations. Preserve them for review.
+                    if ($event['event_type'] !== 'sale.completed') {
+                        $results[] = $this->defer($key, 'branch_event_not_supported', 'This event requires a branch-aware handler. Keep the original transaction for reconciliation.');
+
+                        continue;
+                    }
+                    if (! in_array('pos.sell', $scope['permissions'], true)) {
+                        $results[] = $this->defer($key, 'branch_permission_denied', 'The current user cannot post sales.');
+
+                        continue;
+                    }
+                    $location = $payload['stock_location_id'] ?? null;
+                    if (! is_string($location) || ! in_array($location, $scope['location_ids'], true)) {
+                        $results[] = $this->defer($key, 'branch_location_denied', 'The original stock location is outside your current branch scope.');
+
+                        continue;
+                    }
+                    if (($payload['idempotency_key'] ?? null) !== $key
+                        || (string) ($payload['cashier_user_id'] ?? '') !== (string) $session->userId) {
+                        $results[] = $this->defer($key, 'branch_identity_mismatch', 'The original event identity or cashier does not match this session.');
+
+                        continue;
+                    }
+                    $existing = Sale::query()->where('idempotency_key', $key)->lockForUpdate()->first();
+                    if ($existing !== null && (
+                        (string) $existing->stock_location_id !== $location
+                        || (int) $existing->created_by !== $session->userId
+                        || $existing->status !== 'completed'
+                    )) {
+                        $results[] = $this->defer($key, 'branch_idempotency_conflict', 'The original transaction key cannot be reconciled with this branch and cashier.');
+
+                        continue;
+                    }
+                    // The existing sale writer must use the exact, authorized ID.
+                    // No fallback to a non-unique stock-location code.
+                    unset($payload['stock_location_code']);
+                    $event['payload'] = $payload;
+                    $results[] = $this->pushes->push($freshSession, [$event], strictBranchScope: true)[0];
+                }
+
+                return $results;
+            });
+        });
+    }
+
+    private function checkedScope(SyncAccessContext $session, ?string $revision): array
+    {
+        $scope = $this->scopes->forUser($session->userId);
+        if ($revision === null && $scope['mode'] !== 'all') {
+            $this->conflict('branch_protocol_required', 'Refresh branch access and use the branch-aware synchronization protocol.');
+        }
+        if ($revision !== null && ! hash_equals($scope['revision'], $revision)) {
+            $this->conflict('branch_scope_changed', 'Branch access changed. Refresh scope and restart scoped checkpoints; retain pending transactions.');
+        }
+
+        return $scope;
+    }
+
+    private function assertStream(array $scope, string $stream): void
+    {
+        $permissions = match ($stream) {
+            'branches', 'stock_locations' => [],
+            'medicines', 'inventory' => ['pos.sell', 'inventory.manage', 'medicines.manage', 'purchases.manage'],
+            'customers' => ['pos.sell', 'customers.manage'],
+            'suppliers' => ['purchases.manage', 'purchases.pay'],
+            'sales' => ['pos.sell', 'returns.manage', 'reports.view', 'accounting.manage'],
+            'inventory_adjustments' => ['inventory.manage', 'inventory.adjust'],
+            'cashier_shifts', 'daily_closings' => ['daily_closing.perform', 'daily_closing.approve', 'accounting.manage', 'reports.view'],
+            'expenses' => ['accounting.manage', 'reports.view'],
+            default => null,
+        };
+        if ($permissions === null) {
+            $this->conflict('branch_stream_not_supported', 'This stream has not yet been approved for branch-scoped synchronization.');
+        }
+        if ($permissions !== [] && array_intersect($permissions, $scope['permissions']) === []) {
+            $this->conflict('branch_stream_denied', 'The current user does not have permission to synchronize this stream.');
+        }
+    }
+
+    public static function filter(Builder $query, string $stream, array $scope): void
+    {
+        match ($stream) {
+            'branches' => $query->whereIn('id', $scope['branch_ids']),
+            'stock_locations' => $query->whereIn('id', $scope['location_ids']),
+            'inventory' => $query->whereIn('stock_location_id', $scope['location_ids'])
+                ->whereIn('branch_id', $scope['branch_ids']),
+            'sales', 'inventory_adjustments', 'cashier_shifts', 'daily_closings', 'expenses' => $query->whereIn('stock_location_id', $scope['location_ids']),
+            'medicines', 'customers', 'suppliers' => $query,
+            default => throw new \LogicException('No branch synchronization policy for stream.'),
+        };
+    }
+
+    private function defer(string $key, string $code, string $message): array
+    {
+        return [
+            'idempotency_key' => $key,
+            'status' => 'rejected',
+            'code' => $code,
+            'message' => $message,
+            'retryable' => true,
+            'requires_reconciliation' => true,
+        ];
+    }
+
+    private function conflict(string $code, string $message): never
+    {
+        throw new HttpResponseException(response()->json(['code' => $code, 'message' => $message], 409));
+    }
+
+    private function withinTenant(SyncAccessContext $session, callable $callback): mixed
+    {
+        $previous = tenant();
+        tenancy()->initialize($session->tenant);
+        try {
+            return $callback();
+        } finally {
+            if ($previous) {
+                tenancy()->initialize($previous);
+            } else {
+                tenancy()->end();
+            }
+        }
+    }
+}

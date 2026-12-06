@@ -136,6 +136,29 @@ class DesktopSyncApiTest extends TestCase
         $this->withToken($this->accessToken)->getJson($route)->assertStatus(409)->assertJsonPath('code', 'desktop_sync_disabled');
     }
 
+    public function test_desktop_scoped_sync_does_not_fall_back_to_unrestricted_legacy_streams(): void
+    {
+        $route = '/api/v1/desktop/access/branch-scope';
+        $pull = '/api/v1/desktop/sync/pull/';
+        $location = $this->tenant->run(function (): string {
+            $branch = Branch::query()->create(['code' => 'B2', 'name' => 'Second branch', 'is_active' => true]);
+            $location = $branch->locations()->create(['code' => 'MAIN', 'name' => 'Other main stock', 'kind' => 'store', 'is_active' => true]);
+            $user = User::query()->findOrFail($this->userId);
+            $user->forceFill(['branch_access_mode' => 'assigned'])->save();
+            $user->branches()->sync([$branch->id]);
+
+            return $location->id;
+        });
+        $this->withToken($this->accessToken)->getJson($pull.'stock_locations')->assertStatus(409)->assertJsonPath('code', 'branch_protocol_required');
+        $revision = $this->getJson($route)->assertOk()->json('data.revision');
+        $this->withHeader('X-Darmaltoon-Branch-Scope', $revision);
+        $this->getJson($pull.'stock_locations')->assertOk()->assertJsonCount(1, 'data.data')->assertJsonPath('data.data.0.id', $location);
+        $this->getJson($pull.'inventory')->assertOk()->assertJsonCount(0, 'data.data');
+        $this->getJson($pull.'supplier_payments')->assertStatus(409)->assertJsonPath('code', 'branch_stream_not_supported');
+        $event = ['idempotency_key' => 'desktop-branch:1', 'event_type' => 'inventory.adjusted', 'payload' => ['stock_location_code' => 'MAIN']];
+        $this->postJson('/api/v1/desktop/sync/push', ['events' => [$event]])->assertOk()->assertJsonPath('data.results.0.code', 'branch_event_not_supported')->assertJsonPath('data.results.0.retryable', true);
+    }
+
     public function test_platform_can_disable_desktop_cloud_sync_without_disabling_local_session(): void
     {
         $this->withToken($this->accessToken)

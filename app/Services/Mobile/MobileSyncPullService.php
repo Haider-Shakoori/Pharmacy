@@ -19,6 +19,7 @@ use App\Models\StockLocation;
 use App\Models\Supplier;
 use App\Models\SupplierPayment;
 use App\Models\User;
+use App\Services\Branches\BranchSyncGateway;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
@@ -34,8 +35,10 @@ class MobileSyncPullService
         string $stream,
         ?string $cursor,
         int $limit,
+        ?array $branchScope = null,
+        ?string $cursorBinding = null,
     ): array {
-        $decoded = $this->cursors->decode($cursor);
+        $decoded = $this->cursors->decode($cursor, $cursorBinding);
         $maxPageSize = (int) config('pharmacy.performance.sync_max_page_size', 250);
         $limit = max(1, min($limit, $maxPageSize));
 
@@ -44,6 +47,8 @@ class MobileSyncPullService
             $cursor,
             $decoded,
             $limit,
+            $branchScope,
+            $cursorBinding,
         ): array {
             $query = match ($stream) {
                 'branches' => Branch::query()->select([
@@ -238,6 +243,10 @@ class MobileSyncPullService
                 ]),
             };
 
+            if ($branchScope !== null) {
+                BranchSyncGateway::filter($query, $stream, $branchScope);
+            }
+
             $this->afterCursor(
                 $query,
                 $decoded['updated_at'],
@@ -259,7 +268,7 @@ class MobileSyncPullService
                 'data' => $this->map($stream, $page),
                 'next_cursor' => $last === null
                     ? $cursor
-                    : $this->cursors->encode($last),
+                    : $this->cursors->encode($last, $cursorBinding),
                 'has_more' => $hasMore,
             ];
         });

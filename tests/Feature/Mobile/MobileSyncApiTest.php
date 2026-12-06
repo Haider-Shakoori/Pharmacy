@@ -177,6 +177,86 @@ class MobileSyncApiTest extends TestCase
         $this->withToken($this->accessToken)->getJson($route)->assertUnauthorized();
     }
 
+    public function test_branch_sync_filters_inventory_binds_cursor_and_protects_pending_sales(): void
+    {
+        $scopeRoute = '/api/v1/mobile/access/branch-scope';
+        $pull = '/api/v1/mobile/sync/pull/';
+        $push = '/api/v1/mobile/sync/push';
+        $ids = $this->tenant->run(function (): array {
+            $user = User::query()->where('email', 'mobile@sync.test')->sole();
+            $first = StockLocation::query()->where('code', 'MAIN')->sole();
+            $branch = Branch::query()->create(['code' => 'B2', 'name' => 'Other branch', 'is_active' => true]);
+            $second = $branch->locations()->create(['code' => 'MAIN', 'name' => 'Other stock', 'is_active' => true, 'kind' => 'store']);
+            $medicine = Medicine::query()->where('medicine_code', 'SYNC-001')->sole();
+            $batch = ProductBatch::query()->create([
+                'medicine_id' => $medicine->id, 'branch_id' => $branch->id, 'stock_location_id' => $second->id,
+                'batch_number' => 'OTHER', 'batch_key' => 'OTHER', 'expires_at' => today()->addMonths(6),
+                'status' => 'active', 'received_quantity' => 20, 'available_quantity' => 0, 'purchase_cost' => 4, 'sale_price' => 10,
+            ]);
+            app(StockMovementService::class)->record($batch, '20', 'receipt', 'test', 'branch-seed', 'branch:seed', $user->id);
+            $user->forceFill(['branch_access_mode' => 'assigned'])->save();
+            $user->branches()->sync([$first->branch_id]);
+
+            return ['a' => $first->id, 'a_branch' => $first->branch_id, 'b' => $second->id, 'b_branch' => $branch->id, 'medicine' => $medicine->id, 'user' => (string) $user->id];
+        });
+        $this->withToken($this->accessToken)->getJson($pull.'inventory')->assertStatus(409)->assertJsonPath('code', 'branch_protocol_required');
+        $revision = $this->withToken($this->accessToken)->getJson($scopeRoute)->assertOk()->json('data.revision');
+        $this->withHeader('X-Darmaltoon-Branch-Scope', $revision);
+        $page = $this->getJson($pull.'inventory?limit=1')->assertOk()->assertJsonCount(1, 'data.data')
+            ->assertJsonPath('data.data.0.stock_location_id', $ids['a'])->assertJsonPath('data.scope_revision', $revision);
+        $cursor = $page->json('data.next_cursor');
+        $this->assertStringStartsWith('bs1.', $cursor);
+        $this->getJson($pull.'inventory?cursor='.urlencode($cursor))->assertOk()->assertJsonCount(0, 'data.data');
+        $this->getJson($pull.'stock_locations?cursor='.urlencode($cursor))->assertUnprocessable();
+        $this->getJson($pull.'inventory?cursor='.urlencode(substr($cursor, 0, -1).($cursor[-1] === '0' ? '1' : '0')))->assertUnprocessable();
+        $this->getJson($pull.'purchase_invoices')->assertStatus(409)->assertJsonPath('code', 'branch_stream_not_supported');
+        $this->getJson($pull.'users')->assertStatus(409);
+        $event = [
+            'idempotency_key' => 'sale:branch-safe:completed', 'event_type' => 'sale.completed',
+            'payload' => ['v' => 1, 'local_id' => 'branch-safe', 'idempotency_key' => 'sale:branch-safe:completed',
+                'stock_location_id' => $ids['b'], 'stock_location_code' => 'MAIN', 'cashier_user_id' => $ids['user'],
+                'lines' => [['medicine_id' => $ids['medicine'], 'quantity' => '2', 'unit_price' => '10']],
+                'payments' => [['method' => 'cash', 'amount' => '20']]],
+        ];
+        $this->postJson($push, ['events' => [$event]])->assertOk()
+            ->assertJsonPath('data.results.0.code', 'branch_location_denied')
+            ->assertJsonPath('data.results.0.retryable', true)
+            ->assertJsonPath('data.results.0.requires_reconciliation', true);
+        $codeOnly = $event;
+        unset($codeOnly['payload']['stock_location_id']);
+        $this->postJson($push, ['events' => [$codeOnly]])->assertJsonPath('data.results.0.code', 'branch_location_denied');
+        $unsupported = $event;
+        $unsupported['event_type'] = 'goods_receipt.create';
+        $this->postJson($push, ['events' => [$unsupported]])->assertJsonPath('data.results.0.code', 'branch_event_not_supported');
+        $this->tenant->run(function (): void {
+            $this->assertSame(0, Sale::query()->count());
+            $this->assertEquals(40, ProductBatch::query()->sum('available_quantity'));
+        });
+        $event['payload']['stock_location_id'] = $ids['a'];
+        $accepted = $this->postJson($push, ['events' => [$event]])->assertOk()->assertJsonPath('data.results.0.status', 'accepted');
+        $serverId = $accepted->json('data.results.0.server_id');
+        $this->postJson($push, ['events' => [$event]])->assertJsonPath('data.results.0.server_id', $serverId);
+        $this->tenant->run(function () use ($ids): void {
+            $this->assertSame(1, Sale::query()->count());
+            $this->assertEquals(18, ProductBatch::query()->where('stock_location_id', $ids['a'])->sum('available_quantity'));
+            $this->assertEquals(20, ProductBatch::query()->where('stock_location_id', $ids['b'])->sum('available_quantity'));
+            User::query()->findOrFail($ids['user'])->branches()->sync([$ids['b_branch']]);
+        });
+        $this->getJson($pull.'inventory?cursor='.urlencode($cursor))->assertStatus(409)->assertJsonPath('code', 'branch_scope_changed');
+        $this->postJson($push, ['events' => [$event]])->assertStatus(409)->assertJsonPath('code', 'branch_scope_changed');
+        $newRevision = $this->getJson($scopeRoute)->assertOk()->json('data.revision');
+        $this->withHeader('X-Darmaltoon-Branch-Scope', $newRevision);
+        $this->getJson($pull.'inventory?cursor='.urlencode($cursor))->assertUnprocessable();
+        $this->getJson($pull.'inventory')->assertJsonCount(1, 'data.data')->assertJsonPath('data.data.0.stock_location_id', $ids['b']);
+        $this->getJson($pull.'sales')->assertJsonCount(0, 'data.data');
+        $event['payload']['stock_location_id'] = $ids['b'];
+        $this->postJson($push, ['events' => [$event]])->assertJsonPath('data.results.0.code', 'branch_idempotency_conflict');
+        $this->tenant->run(function (): void {
+            $this->assertSame(1, Sale::query()->count());
+            $this->assertEquals(38, ProductBatch::query()->sum('available_quantity'));
+        });
+    }
+
     public function test_revoked_device_cannot_pull_or_refresh_with_existing_token(): void
     {
         $this->withToken($this->accessToken)

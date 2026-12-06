@@ -33,11 +33,12 @@ class MobileSyncPushService
     public function push(
         SyncAccessContext $context,
         array $events,
+        bool $strictBranchScope = false,
     ): array {
         $results = [];
 
         foreach ($events as $event) {
-            $results[] = $this->pushEvent($context, $event);
+            $results[] = $this->pushEvent($context, $event, $strictBranchScope);
         }
 
         return $results;
@@ -46,6 +47,7 @@ class MobileSyncPushService
     private function pushEvent(
         SyncAccessContext $context,
         array $event,
+        bool $strictBranchScope,
     ): array {
         $idempotencyKey = (string) ($event['idempotency_key'] ?? '');
         $eventType = (string) ($event['event_type'] ?? '');
@@ -123,6 +125,7 @@ class MobileSyncPushService
                 $context,
                 $payload,
                 $idempotencyKey,
+                $strictBranchScope,
             ): array {
                 $user = User::query()
                     ->whereKey($context->userId)
@@ -134,7 +137,8 @@ class MobileSyncPushService
                 $data = [
                     'stock_location_id' => $resolved['stock_location_id'],
                     'customer_id' => $resolved['customer_id'],
-                    '_allow_inactive_references' => true,
+                    '_allow_inactive_references' => ! $strictBranchScope,
+                    '_strict_branch_scope' => $strictBranchScope,
                     'idempotency_key' => $idempotencyKey,
                     'notes' => 'Synced from an offline pharmacy client.',
                     'prescription_reference' => $payload['prescription_reference'] ?? null,
