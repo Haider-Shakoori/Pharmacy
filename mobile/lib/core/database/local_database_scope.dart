@@ -73,6 +73,16 @@ class LocalDatabaseScope {
     return LocalDatabaseScope._('branch~$key');
   }
 
+  /// Reconciliation only: caller must first obtain the name from its
+  /// protected pending-workspace journal and validate the stored origin.
+  factory LocalDatabaseScope.retainedBranchNamespace(String name) {
+    const prefix = 'businessos_pharmacy_';
+    if (!RegExp(r'^businessos_pharmacy_branch~[a-f0-9]{64}$').hasMatch(name)) {
+      throw const FormatException('Invalid retained branch namespace.');
+    }
+    return LocalDatabaseScope._(name.substring(prefix.length));
+  }
+
   static const LocalDatabaseScope unbound = LocalDatabaseScope._('unbound');
 
   final String storageKey;

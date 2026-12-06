@@ -72,6 +72,7 @@ class HttpMobileSyncTransport
     if (!scope.matches(registration) ||
         !{
           'branches',
+          'medicines',
           'stock_locations',
           'inventory',
           'branch_transfers',
@@ -106,6 +107,165 @@ class HttpMobileSyncTransport
     }
     scope.assertPage(stream, page.data);
     return page;
+  }
+
+  Future<List<SyncPushResult>> pushBranchSales({
+    required MobileRegistration registration,
+    required MobileBranchScope scope,
+    required String branchId,
+    required List<SyncOutboxEvent> events,
+  }) async {
+    final locations = scope.locationsFor(branchId);
+    if (!registration.releasedProtocol ||
+        !scope.matches(registration) ||
+        !scope.hasCurrentPermissions(registration) ||
+        !scope.permissions.contains('pos.sell') ||
+        events.isEmpty ||
+        events.length > 25 ||
+        events.map((e) => e.idempotencyKey).toSet().length != events.length ||
+        events.any(
+          (event) =>
+              event.eventType != 'sale.completed' ||
+              event.payload['idempotency_key'] != event.idempotencyKey ||
+              event.payload['cashier_user_id'].toString() !=
+                  registration.userId ||
+              !locations.contains(event.payload['stock_location_id']),
+        )) {
+      throw const MobileSyncException('Invalid scoped sale batch.');
+    }
+    final data = await _request(
+      method: 'POST',
+      uri: ReleasedMobileProtocol.endpoint.uri.resolve(
+        '/api/v1/mobile/sync/push',
+      ),
+      registration: registration,
+      branchRevision: scope.revision,
+      body: {'events': events.map((e) => e.toApi()).toList()},
+    );
+    final raw = data['results'];
+    if (raw is! List || raw.any((item) => item is! Map<String, dynamic>)) {
+      throw const MobileSyncException('Invalid branch sale acknowledgements.');
+    }
+    final results = raw
+        .cast<Map<String, dynamic>>()
+        .map(SyncPushResult.fromJson)
+        .toList();
+    final keys = events.map((e) => e.idempotencyKey).toSet();
+    if (results.length != keys.length ||
+        results.map((e) => e.idempotencyKey).toSet().length != keys.length ||
+        results.any(
+          (e) =>
+              !keys.contains(e.idempotencyKey) ||
+              (e.accepted && e.serverId == null),
+        )) {
+      throw const MobileSyncException(
+        'Incomplete or unexpected branch sale acknowledgements.',
+      );
+    }
+    return results;
+  }
+
+  Future<Map<String, dynamic>> branchFinancialReport({
+    required MobileRegistration registration,
+    required MobileBranchScope scope,
+    required String branchId,
+    required String from,
+    required String to,
+  }) async {
+    if (!registration.releasedProtocol ||
+        !scope.matches(registration) ||
+        !scope.hasCurrentPermissions(registration) ||
+        !scope.permissions.contains('reports.view') ||
+        scope.locationsFor(branchId).isEmpty ||
+        !RegExp(
+          r'^[0-9A-HJKMNP-TV-Z]{26}$',
+          caseSensitive: false,
+        ).hasMatch(branchId)) {
+      throw const MobileSyncException(
+        'Branch financial report permission denied.',
+      );
+    }
+    final data = await _request(
+      method: 'GET',
+      uri: ReleasedMobileProtocol.endpoint.uri
+          .resolve('/api/v1/mobile/branches/$branchId/financial-report')
+          .replace(queryParameters: {'from': from, 'to': to}),
+      registration: registration,
+      branchRevision: scope.revision,
+    );
+    final rows = data['rows'];
+    if (data['branch_id'] != branchId ||
+        data['scope_revision'] != scope.revision ||
+        data['from'] != from ||
+        data['to'] != to ||
+        rows is! List ||
+        rows.length != 1 ||
+        rows.single is! Map ||
+        rows.single['branch_id'] != branchId ||
+        data['total'] is! Map<String, dynamic>) {
+      throw const MobileSyncException(
+        'Invalid branch financial report response.',
+      );
+    }
+    return data;
+  }
+
+  Future<Map<String, dynamic>> branchTransfer({
+    required MobileRegistration registration,
+    required MobileBranchScope scope,
+    required String branchId,
+    String? transferId,
+    String? action,
+    required Map<String, Object?> command,
+  }) async {
+    final selected = scope.locationsFor(branchId);
+    final idPattern = RegExp(r'^[0-9A-HJKMNP-TV-Z]{26}$', caseSensitive: false);
+    final permission = action == null
+        ? 'request'
+        : action == 'cancel'
+        ? 'approve'
+        : action;
+    if (!registration.releasedProtocol ||
+        !scope.matches(registration) ||
+        !scope.hasCurrentPermissions(registration) ||
+        !scope.permissions.contains('transfers.$permission') ||
+        selected.isEmpty ||
+        !idPattern.hasMatch(branchId) ||
+        (command['action_key'] is! String) ||
+        (command['action_key'] as String).isEmpty ||
+        (action == null &&
+            (transferId != null ||
+                !selected.contains(command['source_location_id']) ||
+                !scope.locations.containsKey(
+                  command['destination_location_id'],
+                ))) ||
+        (action != null &&
+            (!{'approve', 'cancel', 'dispatch', 'receive'}.contains(action) ||
+                transferId == null ||
+                !idPattern.hasMatch(transferId)))) {
+      throw const MobileSyncException('Branch transfer permission denied.');
+    }
+    final suffix = action == null ? '' : '/$transferId/$action';
+    final data = await _request(
+      method: 'POST',
+      uri: ReleasedMobileProtocol.endpoint.uri.resolve(
+        '/api/v1/mobile/branches/$branchId/transfers$suffix',
+      ),
+      registration: registration,
+      branchRevision: scope.revision,
+      body: command,
+    );
+    if (data['branch_id'] != branchId ||
+        data['scope_revision'] != scope.revision ||
+        data['id'] is! String ||
+        !idPattern.hasMatch(data['id'] as String) ||
+        (transferId != null && data['id'] != transferId) ||
+        data['status'] is! String) {
+      throw const MobileSyncException(
+        'Invalid branch transfer response; reconcile using the original action key.',
+      );
+    }
+    return data;
   }
 
   // The server authenticates the signature and scope binding. The client

@@ -73,5 +73,13 @@ class MobileRegistrationRepository {
     return true;
   });
 
+  Future<bool> saveIfAbsent(MobileRegistration registration) =>
+      _serialize(() async {
+        // A corrupt or unknown prior record is not an empty installation.
+        if (await _store.read(_storageKey) != null) return false;
+        await _store.write(_storageKey, jsonEncode(registration.toJson()));
+        return true;
+      });
+
   Future<void> clear() => _serialize(() => _store.delete(_storageKey));
 }

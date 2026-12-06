@@ -5,6 +5,9 @@ import 'package:businessos_pharmacy/core/auth/mobile_registration_client.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_repository.dart';
 import 'package:businessos_pharmacy/core/network/server_endpoint.dart';
+import 'package:businessos_pharmacy/core/device/device_identity_service.dart';
+import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
+import 'package:businessos_pharmacy/core/storage/secure_store.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// Existing connected installations may legitimately receive a different
@@ -60,7 +63,11 @@ class ConnectedReauthentication {
         'The saved registration changed. Please sign in again.',
       );
     }
-    await repository.save(fresh);
+    if (!await repository.replaceIfCurrent(latest, fresh)) {
+      throw const MobileRegistrationException(
+        'The saved registration changed. Please sign in again.',
+      );
+    }
     return fresh;
   }
 }
@@ -124,6 +131,91 @@ final connectedOnlineSignInProvider = Provider<ConnectedOnlineSignIn>((ref) {
       }
       await credentials.enrollAfterServerAuth(fresh, password);
       await repository.save(fresh);
+      await ref.read(connectedActivationRepositoryProvider).clear();
+      return fresh;
+    } finally {
+      client.close();
+    }
+  };
+});
+
+typedef ReleasedConnectedSignIn = Future<MobileRegistration> Function({
+  MobileRegistration? previous,
+  ConnectedActivation? activation,
+  required String license,
+  required String email,
+  required String password,
+});
+
+final releasedConnectedSignInProvider = Provider<ReleasedConnectedSignIn>((
+  ref,
+) {
+  return ({
+    previous,
+    activation,
+    required license,
+    required email,
+    required password,
+  }) async {
+    final repository = ref.read(mobileRegistrationRepositoryProvider);
+    final credentials = ref.read(connectedCredentialsProvider);
+    final protocol = ReleasedMobileProtocol(
+      store: ref.read(secureStoreProvider),
+    );
+    if (!await protocol.requiredForInstallation() &&
+        previous?.releasedProtocol != true) {
+      throw const MobileRegistrationException(
+        'Released enrollment is not enabled.',
+      );
+    }
+    final device = await ref.read(deviceIdentityServiceProvider).load();
+    final client = MobileRegistrationClient(releasedProtocol: protocol);
+    try {
+      // The device-proof protocol verifies the signed response with the build-pinned key.
+      final fresh = await client.register(
+        endpoint: ReleasedMobileProtocol.endpoint,
+        device: device,
+        licenseKey: license,
+        email: email,
+        password: password,
+      );
+      if (!fresh.releasedProtocol ||
+          fresh.standalone ||
+          fresh.deviceId != device.installationId ||
+          fresh.accessExpired ||
+          fresh.accessToken.isEmpty ||
+          fresh.activationId.isEmpty ||
+          (activation != null && fresh.tenantId != activation.tenantId)) {
+        throw const MobileRegistrationException(
+          'Released activation does not match the installation.',
+        );
+      }
+      if (previous != null) {
+        // Keep original device/activation binding: pending branch namespaces
+        // must remain recoverable, even when a license is renewed.
+        if (previous.releasedProtocol &&
+            (previous.activationId != fresh.activationId ||
+                previous.deviceId != fresh.deviceId)) {
+          throw const MobileRegistrationException(
+            'The released device binding changed. Retained records require reconciliation.',
+          );
+        }
+        return await ConnectedReauthentication(
+          repository,
+          credentials,
+        ).replaceAfterServerAuth(
+          previous: previous,
+          fresh: fresh,
+          requestedDeviceId: device.installationId,
+          password: password,
+        );
+      }
+      await credentials.enrollAfterServerAuth(fresh, password);
+      if (!await repository.saveIfAbsent(fresh)) {
+        throw const MobileRegistrationException(
+          'The saved registration changed. Please sign in again.',
+        );
+      }
       await ref.read(connectedActivationRepositoryProvider).clear();
       return fresh;
     } finally {

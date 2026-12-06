@@ -4,6 +4,8 @@ import 'package:businessos_pharmacy/core/auth/connected_reauthentication.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
 import 'package:businessos_pharmacy/core/localization/app_locale.dart';
+import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
+import 'package:businessos_pharmacy/core/storage/secure_store.dart';
 import 'package:businessos_pharmacy/core/theme/darmaltoon_widgets.dart';
 import 'package:businessos_pharmacy/features/medicines/presentation/medicine_ui_strings.dart';
 import 'package:businessos_pharmacy/features/standalone/presentation/standalone_activation_page.dart';
@@ -31,7 +33,7 @@ class _ConnectedLoginGateState extends ConsumerState<ConnectedLoginGate> {
       license = TextEditingController();
   ConnectedActivation? activation;
   String? unlocked, error;
-  bool busy = false, checked = false, online = false;
+  bool busy = false, checked = false, online = false, releasedRequired = false;
   int generation = 0;
   String t(String en, String fa, String ps) =>
       medicineText(context, en, fa, ps);
@@ -67,12 +69,18 @@ class _ConnectedLoginGateState extends ConsumerState<ConnectedLoginGate> {
       final pending = user == null
           ? await ref.read(connectedActivationRepositoryProvider).load()
           : null;
+      final released =
+          user?.releasedProtocol == true ||
+          await ReleasedMobileProtocol(store: ref.read(secureStoreProvider))
+              .requiredForInstallation();
       final mustOnline =
           user == null ||
+          (released && !user.releasedProtocol) ||
           !await ref.read(connectedCredentialsProvider).enrolled(user);
       if (mounted && attempt == generation) {
         setState(() {
           activation = pending;
+          releasedRequired = released;
           online = mustOnline;
           checked = true;
           error = null;
@@ -82,6 +90,7 @@ class _ConnectedLoginGateState extends ConsumerState<ConnectedLoginGate> {
       if (mounted && attempt == generation) {
         setState(() {
           online = true;
+          releasedRequired = true;
           checked = true;
           error = t(
             'Unable to read saved activation. Retry.',
@@ -132,7 +141,10 @@ class _ConnectedLoginGateState extends ConsumerState<ConnectedLoginGate> {
 
   Future<void> _login() async {
     final user = widget.user;
-    if (busy || !checked || (user == null && activation == null)) return;
+    if (busy ||
+        !checked ||
+        (user == null && activation == null && !releasedRequired))
+      return;
     setState(() {
       busy = true;
       error = null;
@@ -142,12 +154,26 @@ class _ConnectedLoginGateState extends ConsumerState<ConnectedLoginGate> {
         throw const FormatException('Enter your email and password.');
       }
       if (online || user == null) {
-        final fresh = await ref.read(connectedOnlineSignInProvider)(
-          previous: user,
-          activation: activation,
-          email: email.text,
-          password: password.text,
-        );
+        final MobileRegistration fresh;
+        if (releasedRequired) {
+          if (license.text.trim().isEmpty)
+            throw const FormatException('Enter your pharmacy license key.');
+          fresh = await ref.read(releasedConnectedSignInProvider)(
+            previous: user,
+            activation: activation,
+            license: license.text,
+            email: email.text,
+            password: password.text,
+          );
+          license.clear();
+        } else {
+          fresh = await ref.read(connectedOnlineSignInProvider)(
+            previous: user,
+            activation: activation,
+            email: email.text,
+            password: password.text,
+          );
+        }
         if (!mounted) return;
         setState(() => unlocked = ConnectedCredentials.identity(fresh));
         ref.invalidate(mobileRegistrationProvider);
@@ -192,7 +218,7 @@ class _ConnectedLoginGateState extends ConsumerState<ConnectedLoginGate> {
     if (user != null && unlocked == ConnectedCredentials.identity(user)) {
       return widget.child;
     }
-    final activated = user != null || activation != null;
+    final activated = user != null || activation != null || releasedRequired;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Darmaltoon'),
@@ -287,7 +313,7 @@ class _ConnectedLoginGateState extends ConsumerState<ConnectedLoginGate> {
               ),
             ] else ...[
               Text(
-                user?.tenantName ?? activation!.tenantName,
+                user?.tenantName ?? activation?.tenantName ?? 'Darmaltoon',
                 style: Theme.of(context).textTheme.headlineSmall,
               ),
               Text(
@@ -298,6 +324,18 @@ class _ConnectedLoginGateState extends ConsumerState<ConnectedLoginGate> {
                 ),
               ),
               const SizedBox(height: 20),
+              if (releasedRequired && online) ...[
+                TextField(
+                  key: const ValueKey('released-license'),
+                  controller: license,
+                  autocorrect: false,
+                  obscureText: true,
+                  decoration: InputDecoration(
+                    labelText: t('License key', 'کلید جواز', 'د جواز کیلي'),
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
               TextField(
                 key: const ValueKey('login-email'),
                 controller: email,

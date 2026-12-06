@@ -149,6 +149,49 @@ class MobileSyncApiTest extends TestCase
         $this->accessToken = $registration->json('data.access_token');
     }
 
+    public function test_mobile_branch_operations_require_release_and_current_branch_authority(): void
+    {
+        $scope = $this->withToken($this->accessToken)->getJson('/api/v1/mobile/access/branch-scope')->assertOk()->json('data');
+        $branch = $scope['branch_ids'][0];
+        $path = '/api/v1/mobile/branches/'.$branch.'/financial-report?from=2026-01-01&to=2026-01-31';
+        $this->withHeader('X-Darmaltoon-Branch-Scope', $scope['revision'])->getJson($path)->assertNotFound();
+        config(['pharmacy.branch_management.mobile_operations' => true]);
+        $this->getJson($path)->assertForbidden();
+
+        // Use the existing authenticated fixture to exercise the controller
+        // under an explicit released-authority adapter. Real device-proof
+        // enrollment/refresh and MySQL lock behavior are separate E2E gates.
+        $access = app(\App\Services\Mobile\MobileAccessService::class);
+        $request = \Illuminate\Http\Request::create('/');
+        $request->headers->set('Authorization', 'Bearer '.$this->accessToken);
+        $context = $access->authenticate($request);
+        $mock = \Mockery::mock(\App\Services\Mobile\MobileAccessService::class);
+        $mock->shouldReceive('usesReleasedProtocol')->andReturn(true);
+        $mock->shouldReceive('mutate')->andReturnUsing(fn ($request, $operation) => $context->tenant->run(
+            fn () => \Illuminate\Support\Facades\DB::connection('tenant')->transaction(fn () => $operation($context)),
+        ));
+        $this->app->instance(\App\Services\Mobile\MobileAccessService::class, $mock);
+        foreach (app('router')->getRoutes() as $route) {
+            $route->flushController();
+        }
+        $this->getJson($path)->assertForbidden();
+        $this->tenant->run(function (): void {
+            $owner = app(RbacProvisioner::class)->ensureForTenant($this->tenant)['owner'];
+            User::query()->where('email', 'mobile@sync.test')->sole()->roles()->sync([$owner->id]);
+        });
+        $fresh = $this->tenant->run(fn () => app(BranchScopeService::class)->forUser($context->userId));
+        $this->getJson($path)->assertForbidden();
+        $this->withHeader('X-Darmaltoon-Branch-Scope', $fresh['revision'])->getJson($path)->assertOk()
+            ->assertJsonPath('data.branch_id', $branch)->assertJsonPath('data.scope_revision', $fresh['revision'])
+            ->assertJsonCount(1, 'data.rows');
+        $foreign = (string) Str::ulid();
+        $this->getJson('/api/v1/mobile/branches/'.$foreign.'/financial-report?from=2026-01-01&to=2026-01-31')->assertForbidden();
+        $this->postJson('/api/v1/mobile/branches/'.$branch.'/transfers', [
+            'action_key' => 'branch:mobile:test', 'source_location_id' => $foreign,
+            'destination_location_id' => $fresh['location_ids'][0], 'lines' => [['source_batch_id' => $foreign, 'quantity' => '1']],
+        ])->assertForbidden();
+    }
+
     public function test_branch_scope_is_current_authenticated_and_preview_only(): void
     {
         $route = '/api/v1/mobile/access/branch-scope';

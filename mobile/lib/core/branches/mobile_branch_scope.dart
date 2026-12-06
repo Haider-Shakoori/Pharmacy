@@ -132,6 +132,14 @@ class MobileBranchScope {
               locations.containsKey(id),
         'inventory' =>
           location != null && location.branchId == row['branch_id'],
+        'medicines' => permissions.any(
+          {
+            'pos.sell',
+            'medicines.manage',
+            'inventory.manage',
+            'purchases.manage',
+          }.contains,
+        ),
         'branch_transfers' =>
           locations.containsKey(row['source_location_id']) ||
               locations.containsKey(row['destination_location_id']),

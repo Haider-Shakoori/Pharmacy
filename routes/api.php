@@ -14,6 +14,7 @@ use App\Http\Controllers\Api\DesktopSyncStatusController;
 use App\Http\Controllers\Api\DesktopUpdateManifestController;
 use App\Http\Controllers\Api\LicenseActivationController;
 use App\Http\Controllers\Api\MobileDeviceRegistrationController;
+use App\Http\Controllers\Api\MobileBranchOperationsController;
 use App\Http\Controllers\Api\MobileMedicineCreateController;
 use App\Http\Controllers\Api\MobileMedicineDuplicateCheckController;
 use App\Http\Controllers\Api\MobileSessionLoginController;
@@ -106,6 +107,10 @@ Route::prefix('/v1/mobile')
     ->group(function (): void {
         Route::post('/session/refresh', MobileSessionRefreshController::class);
         Route::get('/access/branch-scope', [BranchScopeController::class, 'mobile']);
+        Route::get('/branches/{branch}/financial-report', [MobileBranchOperationsController::class, 'finances'])->whereUlid('branch');
+        Route::post('/branches/{branch}/transfers', [MobileBranchOperationsController::class, 'store'])->whereUlid('branch');
+        Route::post('/branches/{branch}/transfers/{transfer}/{action}', [MobileBranchOperationsController::class, 'transition'])
+            ->whereUlid(['branch', 'transfer'])->whereIn('action', ['approve', 'cancel', 'dispatch', 'receive']);
         Route::post('/medicines/duplicate-check', MobileMedicineDuplicateCheckController::class);
         Route::post('/medicines', MobileMedicineCreateController::class);
         Route::post('/sync/push', MobileSyncPushController::class);
