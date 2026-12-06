@@ -2,6 +2,7 @@
 
 namespace App\Services\Subscriptions;
 
+use App\Support\Tenancy\TenantContext;
 use Closure;
 use Illuminate\Database\Connection;
 use Illuminate\Database\DatabaseManager;
@@ -17,7 +18,10 @@ final class TenantQuotaGuard
 
     private const STATE_ID = 1;
 
-    public function __construct(private readonly ?DatabaseManager $database = null) {}
+    public function __construct(
+        private readonly ?DatabaseManager $database = null,
+        private readonly ?TenantContext $context = null,
+    ) {}
 
     /**
      * Future callers must open one transaction on the selected tenant database
@@ -182,8 +186,10 @@ final class TenantQuotaGuard
         }
 
         $hold = $holds->first();
+        $context = $this->context ?? app(TenantContext::class);
         $release = $hold->released_confirmation_id ?? null;
-        if ($holds->count() !== 1 || (string) $hold->id !== '1' || ! is_string($release)
+        if ($holds->count() !== 1 || (string) $hold->id !== '1' || ! $context->has() || $context->id() !== $hold->tenant_id
+            || ! is_string($release)
             || preg_match('/\A[0-9A-HJKMNP-TV-Z]{26}\z/i', $release) !== 1 || $current === null) {
             throw new LogicException('Protected quota writes require the fully released rollout.');
         }
