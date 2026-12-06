@@ -1,0 +1,75 @@
+name: Batch 8 Extended Client Tests
+
+on:
+  push:
+    branches: [feature/batch8-mobile-extended-client]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: batch8-extended-client-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  flutter-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.5'
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: dart run build_runner build --delete-conflicting-outputs
+      - name: Run all Flutter tests
+        run: flutter test
+      - name: Static analysis
+        if: always()
+        run: flutter analyze
+      - name: Generate formatting candidate for review
+        if: always()
+        run: |
+          dart fix --apply
+          dart format lib test
+          git diff -- lib test > ../batch8-dart-format.patch
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dart-format-candidate
+          path: batch8-dart-format.patch
+  backend-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo_sqlite, sodium
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - run: |
+          cp .env.example .env
+          php artisan key:generate
+      - name: Run Laravel tests
+        run: php artisan test
+      - name: Verify PHP formatting
+        if: always()
+        run: vendor/bin/pint --test
+      - name: Generate formatting candidate for review
+        if: always()
+        run: |
+          vendor/bin/pint
+          git diff -- app config database routes tests > batch8-php-format.patch
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: php-format-candidate
+          path: batch8-php-format.patch
