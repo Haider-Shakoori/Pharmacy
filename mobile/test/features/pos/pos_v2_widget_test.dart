@@ -411,6 +411,31 @@ void main() {
           200,
         );
       }
+      if (path.endsWith('/access/branch-scope')) {
+        return http.Response(
+          jsonEncode({
+            'data': {
+              'schema_version': 1,
+              'tenant_id': user.tenantId,
+              'user_id': user.userId,
+              'mode': 'assigned',
+              'revision': List.filled(64, 'a').join(),
+              'enforcement': 'preview_only',
+              'offline_authorized': false,
+              'permissions': user.permissions,
+              'branch_ids': ['branch-a'],
+              'location_ids': ['main'],
+              'branches': [
+                {'id': 'branch-a', 'name': 'A'},
+              ],
+              'locations': [
+                {'id': 'main', 'branch_id': 'branch-a', 'name': 'Stock'},
+              ],
+            },
+          }),
+          200,
+        );
+      }
       if (path.endsWith('/sync/push')) {
         pushes++;
         final event =
@@ -469,6 +494,33 @@ void main() {
       );
     });
     addTearDown(client.close);
+    final gated = MobileSyncEngine(
+      registrationRepository: registrations,
+      profileRepository: ConnectionProfileRepository(
+        store,
+        defaultCloudUri: Uri.parse('https://darmaltoon.com'),
+      ),
+      routeResolver: ConnectionRouteResolver((_) async => true),
+      transport: HttpMobileSyncTransport(client),
+      repository: MobileSyncRepository(db),
+      requireBranchScope: true,
+    );
+    final before = await MobileSyncRepository(db).pendingOutbox();
+    expect(before.length, 1);
+    await expectLater(
+      gated.syncNow(),
+      throwsA(
+        predicate<Object>(
+          (error) => error.toString().contains('isolated local storage'),
+        ),
+      ),
+    );
+    expect(pushes, 0);
+    expect(pulled, isEmpty);
+    final after = await MobileSyncRepository(db).pendingOutbox();
+    expect(after.single.idempotencyKey, before.single.idempotencyKey);
+    expect(after.single.payload, before.single.payload);
+
     final engine = MobileSyncEngine(
       registrationRepository: registrations,
       profileRepository: ConnectionProfileRepository(
