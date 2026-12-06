@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'package:cryptography/cryptography.dart';
+
 class LocalDatabaseScope {
   const LocalDatabaseScope._(this.storageKey, {this.standalone = false});
 
@@ -37,6 +41,36 @@ class LocalDatabaseScope {
       throw const FormatException('Invalid standalone identity.');
     }
     return LocalDatabaseScope._(key, standalone: true);
+  }
+
+  /// Separate namespace; never reuse or rename a tenant-wide legacy database.
+  /// Call only after validating current branch authority.
+  static Future<LocalDatabaseScope> forBranch({
+    required String tenantId,
+    required String userId,
+    required String activationId,
+    required String deviceId,
+    required String branchId,
+    required String revision,
+  }) async {
+    final identity = [tenantId, userId, activationId, deviceId, branchId];
+    if (identity.any(
+          (id) =>
+              id.isEmpty ||
+              id.length > 200 ||
+              id.trim() != id ||
+              id.contains(RegExp(r'[\x00-\x1f\x7f]')),
+        ) ||
+        !RegExp(r'^[a-f0-9]{64}$').hasMatch(revision)) {
+      throw const FormatException('Invalid branch database identity.');
+    }
+    final digest = await Sha256().hash(
+      utf8.encode(jsonEncode(['branch-db-v1', ...identity, revision])),
+    );
+    final key = digest.bytes
+        .map((b) => b.toRadixString(16).padLeft(2, '0'))
+        .join();
+    return LocalDatabaseScope._('branch~$key');
   }
 
   static const LocalDatabaseScope unbound = LocalDatabaseScope._('unbound');
