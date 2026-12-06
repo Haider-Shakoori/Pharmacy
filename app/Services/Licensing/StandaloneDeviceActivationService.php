@@ -31,6 +31,8 @@ final readonly class StandaloneDeviceActivationService
         private OfflineLeaseSigner $signer,
         private SignedTokenVerifier $tokens,
         private LicenseEntitlementIssuer $issuer,
+        private StandaloneV2Enrollment $enrollment,
+        private ActiveLicenseEntitlementVerifier $entitlements,
     ) {}
 
     public function challenge(string $licenseKey, string $deviceId, DevicePublicKey $key): array
@@ -122,10 +124,13 @@ final readonly class StandaloneDeviceActivationService
 
             $claims = LicenseEntitlementClaims::forDevice($active, $activationId, $deviceId, 'windows', $now, $key->fingerprint);
 
+            $token = $this->issuer->issue($claims);
+
             return [
                 'activation_id' => $activationId,
-                'entitlement_token' => $this->issuer->issue($claims),
+                'entitlement_token' => $token,
                 'expires_at' => $claims->toArray()['expires_at'],
+                ...$this->enrollment->state($central, $claims, $token, $now),
             ];
         });
     }
@@ -184,11 +189,24 @@ final readonly class StandaloneDeviceActivationService
             $central->table('license_activations')->where('id', $activation->id)->update(['last_seen_at' => CarbonImmutable::createFromTimestamp($now)]);
             $claims = LicenseEntitlementClaims::forDevice($active, $activation->id, $deviceId, 'windows', $now, $key->fingerprint);
 
+            $token = $this->issuer->issue($claims);
+
             return [
                 'activation_id' => $activation->id,
-                'entitlement_token' => $this->issuer->issue($claims),
+                'entitlement_token' => $token,
                 'expires_at' => $claims->toArray()['expires_at'],
+                ...$this->enrollment->state($central, $claims, $token, $now),
             ];
+        });
+    }
+
+    public function confirmSetup(string $entitlementToken, string $deviceId, string $grantId, string $databaseId, string $signature): array
+    {
+        return $this->withEnrolledDevice($entitlementToken, $deviceId, function (PublishedLicenseEntitlement $active, Connection $central, object $activation, DevicePublicKey $key) use ($entitlementToken, $deviceId, $grantId, $databaseId, $signature): array {
+            $now = CarbonImmutable::now()->getTimestamp();
+            $claims = $this->entitlements->verify($entitlementToken, $active, $activation->id, $deviceId, 'windows', $now, $key->fingerprint);
+
+            return $this->enrollment->confirm($central, $claims, $entitlementToken, $grantId, $databaseId, $key, $signature, $now);
         });
     }
 
