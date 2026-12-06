@@ -8,7 +8,7 @@ import 'package:businessos_pharmacy/features/medicines/presentation/medicine_ui_
 import 'package:flutter/material.dart';
 
 typedef BranchReferenceLoader = Future<Map<String,dynamic>> Function(
-  String kind, {String? id, String? after, String? query},
+  String kind, {String? id, String? after, String? query}
 );
 
 /// Rendered only under a verified branch/location gate. Reference lists are
