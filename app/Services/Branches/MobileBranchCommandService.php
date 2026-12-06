@@ -2,6 +2,7 @@
 
 namespace App\Services\Branches;
 
+use App\Models\CustomerSettlement;
 use App\Models\GoodsReceipt;
 use App\Models\Medicine;
 use App\Models\ProductBatch;
@@ -9,6 +10,7 @@ use App\Models\PurchaseInvoice;
 use App\Models\PurchaseOrder;
 use App\Models\Sale;
 use App\Models\SaleReturn;
+use App\Models\SaleReturnRefund;
 use App\Models\StockLocation;
 use App\Models\StockMovement;
 use App\Models\Supplier;
@@ -355,18 +357,49 @@ final class MobileBranchCommandService
             'lines' => ['required', 'array', 'min:1', 'max:100'],
             'lines.*.sale_line_id' => ['required', 'ulid', 'distinct:strict'],
             'lines.*.quantity' => ['required', 'numeric', 'decimal:0,4', 'gt:0'],
-            'refunds' => ['required', 'array', 'size:1'],
-            'refunds.*.method' => ['required', Rule::in(['cash'])],
+            'expected_due' => ['nullable', 'numeric', 'decimal:0,4', 'min:0'],
+            'refunds' => ['required', 'array', 'min:1', 'max:4'],
+            'refunds.*.method' => ['required', 'distinct:strict', Rule::in(['cash', 'bank', 'mobile', 'credit'])],
             'refunds.*.amount' => ['required', 'numeric', 'decimal:0,4', 'gt:0'],
             'refunds.*.reference' => ['nullable', 'string', 'max:160'],
         ])->validate();
         $sale = Sale::query()->where('stock_location_id', $location->id)->where('status', 'completed')
             ->lockForUpdate()->findOrFail($data['sale_id']);
-        // Credit and mixed-payment refunds need a separate receivables policy.
+        $due = BigDecimal::of($sale->due_total);
+        $payments = $sale->payments()->lockForUpdate()->get();
         if ($data['business_date'] !== $this->closing->businessDate() || $sale->currency !== 'AFN'
-            || ! BigDecimal::of($sale->due_total)->isZero()
-            || $sale->payments()->where('method', '!=', 'cash')->exists()) {
-            throw ValidationException::withMessages(['sale_id' => 'Only settled cash sales are supported by this scoped return contract.']);
+            || (isset($data['expected_due']) && ! $due->isEqualTo($data['expected_due']))
+            || (! isset($data['expected_due']) && (! $due->isZero() || $payments->contains(fn ($payment) => $payment->method !== 'cash')))) {
+            throw ValidationException::withMessages(['sale_id' => 'The original outstanding balance or business date changed. Review the sale before returning it.']);
+        }
+        $settlements = CustomerSettlement::query()->where('sale_id', $sale->id)->lockForUpdate()->get();
+        $previous = SaleReturnRefund::query()->whereIn('sale_return_id',
+            SaleReturn::query()->where('sale_id', $sale->id)->where('status', 'completed')->select('id'))
+            ->lockForUpdate()->get();
+        $credit = BigDecimal::zero();
+        $totalRefund = BigDecimal::zero();
+        foreach ($data['refunds'] as $refund) {
+            $amount = BigDecimal::of($refund['amount']);
+            $method = $refund['method'];
+            $totalRefund = $totalRefund->plus($amount);
+            if ($method === 'credit') {
+                if ($sale->customer_id === null || $amount->isGreaterThan($due)) {
+                    throw ValidationException::withMessages(['refunds' => 'Credit refund exceeds the original outstanding receivable.']);
+                }
+                $credit = $credit->plus($amount);
+
+                continue;
+            }
+            $received = $payments->where('method', $method)->concat($settlements->where('method', $method))
+                ->reduce(fn (BigDecimal $sum, $payment) => $sum->plus($payment->amount), BigDecimal::zero());
+            if ($method === 'cash') {
+                $received = $received->minus($sale->change_total);
+            }
+            $priorRefund = $previous->where('method', $method)
+                ->reduce(fn (BigDecimal $sum, $refund) => $sum->plus($refund->amount), BigDecimal::zero());
+            if ($amount->isGreaterThan($received->minus($priorRefund))) {
+                throw ValidationException::withMessages(['refunds' => 'Refund exceeds previously collected funds in the selected method.']);
+            }
         }
         $lineIds = collect($data['lines'])->pluck('sale_line_id');
         $lines = $sale->lines()->whereIn('id', $lineIds)->lockForUpdate()->get();
@@ -378,12 +411,21 @@ final class MobileBranchCommandService
             }
         }
         $refunded = SaleReturn::query()->where('sale_id', $sale->id)->where('status', 'completed')->sum('refund_total');
-        if (BigDecimal::of($refunded)->plus($data['refunds'][0]['amount'])->isGreaterThan($sale->grand_total)) {
+        if (BigDecimal::of($refunded)->plus($totalRefund)->isGreaterThan($sale->grand_total)) {
             throw ValidationException::withMessages(['refunds' => 'Refund exceeds original sale amount.']);
         }
         abort_if(SaleReturn::query()->where('idempotency_key', $key)->exists(), 409);
 
-        return $this->returns->process($sale, $user, [...$data, 'idempotency_key' => $key])->id;
+        $return = $this->returns->process($sale, $user, [...$data, 'idempotency_key' => $key]);
+        if ($credit->isPositive()) {
+            $remaining = $due->minus($credit);
+            $sale->update([
+                'due_total' => (string) $remaining,
+                'payment_status' => $remaining->isZero() ? 'paid' : (BigDecimal::of($sale->paid_total)->isZero() ? 'credit' : 'partial'),
+            ]);
+        }
+
+        return $return->id;
     }
 
     private function accepted(string $key, string $id): array
