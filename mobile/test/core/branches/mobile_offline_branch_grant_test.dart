@@ -1,8 +1,13 @@
+import 'dart:io';
 import 'dart:convert';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_repository.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_branch_grant_store.dart';
+import 'package:businessos_pharmacy/core/branches/mobile_branch_read_workspace.dart';
+import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
+import 'package:businessos_pharmacy/core/sync/sync_models.dart';
+import 'package:drift/native.dart';
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_branch_scope.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_offline_branch_grant.dart';
@@ -309,6 +314,86 @@ void main() {
       );
       await expectLater(grants.authorize(), throwsFormatException);
       await expectLater(grants.invalidate(), throwsFormatException);
+    },
+  );
+  test(
+    'isolated workspace persists separate branch rows and atomic checkpoints',
+    () async {
+      final secure = MemoryStore();
+      final registrations = MobileRegistrationRepository(secure);
+      await secure.write('installation_id', 'device');
+      await registrations.save(registration);
+      final grants = MobileBranchGrantStore(
+        store: secure,
+        registrations: registrations,
+        clock: () => now,
+      );
+      await grants.installOnline(
+        token: await sign(claims),
+        previewScope: preview,
+      );
+      final directory = await Directory.systemTemp.createTemp(
+        'branch-workspace-test-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      var foreign = false;
+      var move = false;
+      var seenCursors = <String?>[];
+      final workspace = MobileBranchReadWorkspace(
+        grants: grants,
+        openDatabase: (scope) => PharmacyDatabase(
+          NativeDatabase(
+            File('${directory.path}/${scope.databaseName}.sqlite'),
+          ),
+        ),
+        loadPage: (grant, stream, cursor) async {
+          seenCursors.add(cursor);
+          return SyncPullPage(
+            stream: stream,
+            data: [
+              {
+                'id': 'a1',
+                'branch_id': move ? 'b' : 'a',
+                'stock_location_id': foreign ? 'foreign' : (move ? 'lb' : 'la'),
+              },
+              {'id': 'b1', 'branch_id': 'b', 'stock_location_id': 'lb'},
+            ],
+            nextCursor: cursor == null
+                ? 'bs1.cGF5bG9hZA.$revision'
+                : 'bs1.bmV4dA.$revision',
+            hasMore: false,
+          );
+        },
+      );
+      await workspace.refreshPage('a', 'inventory');
+      await workspace.refreshPage('b', 'inventory');
+      expect((await workspace.rows('a', 'inventory')).single['id'], 'a1');
+      expect((await workspace.rows('b', 'inventory')).single['id'], 'b1');
+      expect(seenCursors, [null, null]);
+      foreign = true;
+      await expectLater(
+        workspace.refreshPage('a', 'inventory'),
+        throwsA(isA<MobileSyncException>()),
+      );
+      expect((await workspace.rows('a', 'inventory')).single['id'], 'a1');
+      foreign = false;
+      move = true;
+      await workspace.refreshPage('a', 'inventory');
+      expect(seenCursors.last, 'bs1.cGF5bG9hZA.$revision');
+      expect(await workspace.rows('a', 'inventory'), isEmpty);
+      await expectLater(
+        workspace.rows('foreign', 'inventory'),
+        throwsFormatException,
+      );
+      await expectLater(
+        workspace.rows('a', 'branch_transfers'),
+        throwsA(isA<MobileSyncException>()),
+      );
+      await grants.invalidate();
+      await expectLater(
+        workspace.rows('a', 'inventory'),
+        throwsFormatException,
+      );
     },
   );
 }
