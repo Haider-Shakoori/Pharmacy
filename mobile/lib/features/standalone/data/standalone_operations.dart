@@ -673,7 +673,7 @@ class StandaloneOperations {
       await ledger.assertOpenDay(location, day);
       final row = await _one(
         """
-      SELECT f.supplier_id,f.due FROM local_finance_invoices f
+      SELECT f.supplier_id,f.total,f.paid,f.due FROM local_finance_invoices f
       JOIN local_return_provenance i ON i.kind='invoice' AND i.id=f.id
       JOIN local_return_provenance p ON p.kind='batch' AND p.id=? AND p.receipt_id=i.receipt_id AND p.supplier_id=i.supplier_id
       WHERE f.id=? AND f.is_deleted=0 AND f.currency='AFN' AND f.status<>'cancelled'
@@ -685,24 +685,43 @@ class StandaloneOperations {
             FixedDecimal.parse(b.read<String>('purchase_cost')),
           ),
           due = FixedDecimal.parse(row.read<String>('due'));
-      if (!credit.isPositive || credit.compareTo(due) > 0) {
-        throw StateError(
-          'Return exceeds unpaid balance; cash refund requires reconciliation.',
-        );
-      }
+      if (!credit.isPositive)
+        throw const FormatException('Return value rounds to zero.');
       await _deduct(b, qty, now);
       final key = id(),
           party = row.read<String>('supplier_id'),
-          remaining = due - credit;
+          total = FixedDecimal.parse(row.read<String>('total')),
+          paid = FixedDecimal.parse(row.read<String>('paid')),
+          unpaidApplied = credit.compareTo(due) > 0 ? due : credit,
+          refund = credit - unpaidApplied,
+          remaining = due - unpaidApplied,
+          revisedTotal = total - credit,
+          revisedPaid = paid.compareTo(revisedTotal) > 0 ? revisedTotal : paid;
       await db.customStatement(
-        'UPDATE local_finance_invoices SET due=?,status=?,server_updated_at=? WHERE id=?',
+        'UPDATE local_finance_invoices SET total=?,paid=?,due=?,status=?,server_updated_at=? WHERE id=?',
         [
+          revisedTotal.toString(),
+          revisedPaid.toString(),
           remaining.toString(),
           remaining.isZero ? 'paid' : 'partially_paid',
           stamp(now),
           invoice,
         ],
       );
+      if (refund.isPositive) {
+        await db.customStatement(
+          "INSERT INTO local_finance_supplier_payments(id,supplier_id,invoice_id,number,amount,currency,method,paid_at,is_deleted,server_updated_at) VALUES (?,?,?,?,?,'AFN','refund',?,0,?)",
+          [
+            id(),
+            party,
+            invoice,
+            'refund-$key',
+            (FixedDecimal.zero - refund).toString(),
+            stamp(now),
+            stamp(now),
+          ],
+        );
+      }
       await ledger.movement(
         batch: batch,
         medicine: b.read<String>('medicine_id'),
