@@ -1,0 +1,49 @@
+name: Batch 8 Formatting Diagnostics
+
+on:
+  push:
+    branches: [feature/batch8-mobile-licensing-integration]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  flutter-diagnostics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.5'
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: dart run build_runner build --delete-conflicting-outputs
+      - name: Generate candidate lint repair patch
+        run: |
+          dart fix --apply
+          dart format lib test
+          git diff -- lib test
+      - name: Validate candidate without bypassing lint checks
+        run: flutter analyze
+  php-diagnostics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo_sqlite, sodium
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Generate candidate PHP style patch
+        run: |
+          vendor/bin/pint
+          git diff -- app config database routes tests
+      - run: vendor/bin/pint --test
