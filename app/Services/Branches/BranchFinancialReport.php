@@ -19,11 +19,11 @@ final class BranchFinancialReport
 
     public function __construct(private readonly BranchAccessPolicy $policy, private readonly BranchInventoryValuation $valuation, private readonly TenantContext $tenant) {}
 
-    public function report(int $actorId, string $from, string $to, ?string $branchId = null): array
+    public function report(int $actorId, string $from, string $to, ?string $branchId = null, ?array $authorizedLocations = null): array
     {
         $this->tenant->tenant();
 
-        return DB::connection('tenant')->transaction(function () use ($actorId, $from, $to, $branchId): array {
+        return DB::connection('tenant')->transaction(function () use ($actorId, $from, $to, $branchId, $authorizedLocations): array {
             $actor = User::query()->whereKey($actorId)->where('is_active', true)->lockForUpdate()->firstOrFail();
             if (! $actor->hasPermission('reports.view') || ! in_array($actor->branch_access_mode, ['all', 'assigned'], true)) {
                 throw new AuthorizationException('Branch report access denied.');
@@ -40,10 +40,12 @@ final class BranchFinancialReport
             $rows = [];
             foreach ($selected as $branch) {
                 $locations = $wide ? StockLocation::query() : $this->policy->locations($actor);
-                $ids = $locations->where('branch_id', $branch->id)->pluck('id')->all();
+                $ids = $locations->where('branch_id', $branch->id)
+                    ->when($authorizedLocations !== null, fn ($q) => $q->whereIn('id', $authorizedLocations))
+                    ->pluck('id')->all();
                 $rows[] = ['branch_id' => $branch->id, 'branch_name' => $branch->name, 'kind' => 'branch', ...$this->metrics($ids, false, $from, $to)];
             }
-            if ($wide && $branchId === null) {
+            if ($wide && $branchId === null && $authorizedLocations === null) {
                 $rows[] = ['branch_id' => null, 'branch_name' => null, 'kind' => 'unallocated', ...$this->metrics([], true, $from, $to)];
             }
             $total = [];
@@ -56,7 +58,7 @@ final class BranchFinancialReport
             // Payable attribution is not reliable on the old purchase ledger.
             // Expose a pharmacy-wide balance only for an unrestricted consolidated report.
             $payables = null;
-            if ($wide && $branchId === null) {
+            if ($wide && $branchId === null && $authorizedLocations === null) {
                 $payables = BigDecimal::zero();
                 foreach (JournalLine::query()->with('account')->whereHas('account', fn ($q) => $q->where('system_key', 'accounts_payable'))->whereHas('entry', fn ($q) => $q->whereIn('status', ['posted', 'reversed'])->where('currency', 'AFN')->whereDate('business_date', '<=', $to))->lazyById(500) as $line) {
                     $payables = $payables->plus(BigDecimal::of($line->credit)->minus($line->debit));
@@ -64,7 +66,7 @@ final class BranchFinancialReport
                 $payables = $this->decimal($payables);
             }
 
-            return ['choices' => $choices, 'rows' => $rows, 'total' => $total, 'consolidated' => $wide && $branchId === null, 'payables' => $payables, 'from' => $from, 'to' => $to, 'branch_id' => $branchId];
+            return ['choices' => $choices, 'rows' => $rows, 'total' => $total, 'consolidated' => $wide && $branchId === null && $authorizedLocations === null, 'payables' => $payables, 'from' => $from, 'to' => $to, 'branch_id' => $branchId];
         });
     }
 

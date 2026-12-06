@@ -14,6 +14,7 @@ use App\Services\Licensing\SignedTokenVerifier;
 use App\Support\Tenancy\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class DesktopSessionApiTest extends TestCase
@@ -246,6 +247,33 @@ class DesktopSessionApiTest extends TestCase
         $this->withToken($access)->getJson($route, ['X-Darmaltoon-Activation-Lease' => $access])->assertUnauthorized();
         $login('owner@example.test');
         $this->withToken($access)->getJson($route, ['X-Darmaltoon-Activation-Lease' => $lease])->assertUnauthorized();
+    }
+
+    public function test_branch_read_models_require_explicit_preview_and_exact_current_scope(): void
+    {
+        $main = app(InventoryProvisioner::class)->ensureDefaults($this->tenant);
+        app(RbacProvisioner::class)->provisionOwner($this->tenant, 'Owner', 'owner@example.test', 'secret-password');
+        $device = '11111111-1111-4111-8111-111111111111';
+        $lease = $this->activateWindows($device);
+        $access = $this->withToken($lease)->postJson('/api/v1/desktop/session/login', [
+            'device_id' => $device,
+            'email' => 'owner@example.test',
+            'password' => 'secret-password',
+        ])->assertOk()->json('data.access_token');
+
+        $base = '/api/v1/desktop/branches/'.$main->branch_id;
+        $date = today()->toDateString();
+        $report = $base.'/financial-report?from='.$date.'&to='.$date;
+        $this->withToken($access)->getJson($report)->assertNotFound();
+        config(['pharmacy.branch_management.desktop_read_models' => true]);
+        $this->getJson($report)->assertForbidden();
+        $scope = $this->getJson('/api/v1/desktop/access/branch-scope')->assertOk()->json('data.revision');
+        $this->withHeader('X-Darmaltoon-Branch-Scope', $scope)->getJson($report)->assertOk()
+            ->assertJsonPath('data.branch_id', $main->branch_id)
+            ->assertJsonPath('data.scope_revision', $scope)
+            ->assertJsonCount(1, 'data.rows');
+        $this->getJson($base.'/transfers')->assertOk()->assertJsonCount(0, 'data.rows');
+        $this->getJson('/api/v1/desktop/branches/'.(string) Str::ulid().'/transfers')->assertForbidden();
     }
 
     private function activateWindows(string $deviceId): string

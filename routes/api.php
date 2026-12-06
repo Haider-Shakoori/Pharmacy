@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\BranchScopeController;
 use App\Http\Controllers\Api\DarmaltoonLaunchOfferController;
 use App\Http\Controllers\Api\DesktopAccessManagementController;
+use App\Http\Controllers\Api\DesktopBranchReadController;
 use App\Http\Controllers\Api\DesktopLicenseRefreshController;
 use App\Http\Controllers\Api\DesktopSessionLoginController;
 use App\Http\Controllers\Api\DesktopSessionRefreshController;
@@ -51,6 +52,8 @@ Route::prefix('/v1/desktop')
         Route::get('/update/manifest', DesktopUpdateManifestController::class);
         Route::get('/sync/status', DesktopSyncStatusController::class);
         Route::get('/access/branch-scope', [BranchScopeController::class, 'desktop']);
+        Route::get('/branches/{branch}/financial-report', [DesktopBranchReadController::class, 'finances'])->whereUlid('branch');
+        Route::get('/branches/{branch}/transfers', [DesktopBranchReadController::class, 'transfers'])->whereUlid('branch');
         Route::post('/sync/push', DesktopSyncPushController::class);
         Route::get('/sync/pull/{stream}', DesktopSyncPullController::class);
         Route::get('/access', [DesktopAccessManagementController::class, 'index']);
