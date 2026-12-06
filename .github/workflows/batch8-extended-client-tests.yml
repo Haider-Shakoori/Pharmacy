@@ -28,17 +28,18 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: dart run build_runner build --delete-conflicting-outputs
-      - name: Run all Flutter tests
-        run: flutter test
       - name: Static analysis
-        if: always()
         run: flutter analyze
+      - name: Run all Flutter tests
+        if: always()
+        run: flutter test
       - name: Generate formatting candidate for review
         if: always()
         run: |
           dart fix --apply
           dart format lib test
           git diff -- lib test > ../batch8-dart-format.patch
+          cat ../batch8-dart-format.patch
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -68,6 +69,7 @@ jobs:
         run: |
           vendor/bin/pint
           git diff -- app config database routes tests > batch8-php-format.patch
+          cat batch8-php-format.patch
       - uses: actions/upload-artifact@v4
         if: always()
         with:
