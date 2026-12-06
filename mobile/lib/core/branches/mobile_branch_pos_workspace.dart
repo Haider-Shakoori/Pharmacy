@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_repository.dart';
+import 'package:businessos_pharmacy/core/branches/mobile_branch_command_journal.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_branch_grant_store.dart';
 import 'package:businessos_pharmacy/core/branches/branch_operation_mutex.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_offline_branch_grant.dart';
@@ -165,6 +166,7 @@ class MobileBranchPosWorkspace {
       await store.read('${await _transferKey(grant)}.stock_epoch') ?? 'initial';
 
   Future<void> _assertNoTransfer(VerifiedMobileBranchGrant grant) async {
+    await MobileBranchCommandJournal.assertNoPending(store,grant.scope.tenantId,grant.scope.userId);
     if (await store.read(await _transferKey(grant)) != null) {
       throw const MobileSyncException(
         'Resolve the original pending transfer before selling or refreshing stock.',
