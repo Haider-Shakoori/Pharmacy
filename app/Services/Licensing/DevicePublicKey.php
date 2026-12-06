@@ -45,6 +45,27 @@ final readonly class DevicePublicKey
         return new self(self::ECDSA_P256, self::fingerprint(self::ECDSA_P256, $canonical), $canonical);
     }
 
+    public static function fromTransport(string $algorithm, string $material): self
+    {
+        if ($algorithm === self::ECDSA_P256) {
+            return self::ecdsaP256($material);
+        }
+        if ($algorithm !== self::ED25519 || strlen($material) !== 44) {
+            throw new InvalidArgumentException('Unsupported device public key.');
+        }
+        $decoded = base64_decode($material, true);
+        if ($decoded === false || base64_encode($decoded) !== $material) {
+            throw new InvalidArgumentException('Invalid device public key encoding.');
+        }
+
+        return self::ed25519($decoded);
+    }
+
+    public function transportMaterial(): string
+    {
+        return $this->algorithm === self::ED25519 ? base64_encode($this->material) : $this->material;
+    }
+
     public function verifies(string $payload, string $rawSignature): bool
     {
         return match ($this->algorithm) {
