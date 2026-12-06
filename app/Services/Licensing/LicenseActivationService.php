@@ -19,6 +19,7 @@ class LicenseActivationService
         private readonly OfflineLeaseSigner $signer,
         private readonly SignedTokenVerifier $tokens,
         private readonly SubscriptionHealthService $health,
+        private readonly HostedLegacyActivationGuard $legacyGuard,
     ) {}
 
     public function activate(
@@ -68,12 +69,26 @@ class LicenseActivationService
             throw ValidationException::withMessages(['platform' => 'The activation platform is invalid.']);
         }
 
-        return DB::transaction(function () use ($license, $deviceId, $deviceName, $appVersion, $deviceModel, $osVersion, $buildNumber, $platform): array {
+        $central = DB::connection('central');
+
+        return $central->transaction(function () use ($central, $license, $deviceId, $deviceName, $appVersion, $deviceModel, $osVersion, $buildNumber, $platform): array {
+            if (! $this->legacyGuard->allowsLocked($central, (string) $license->subscription_id)) {
+                throw ValidationException::withMessages(['license_key' => 'The subscription requires the released entitlement activation flow.']);
+            }
+
+            $expectedSubscription = $license->subscription_id;
+            $expectedVersion = $license->version;
+            $expectedWindowsKeyVersion = $license->windows_activation_key_version;
             /** @var License $license */
             $license = License::query()
                 ->with(['subscription.plan', 'subscription.business.tenant'])
                 ->lockForUpdate()
                 ->findOrFail($license->id);
+
+            if ($license->subscription_id !== $expectedSubscription || $license->version !== $expectedVersion
+                || ($platform === 'windows' && $license->windows_activation_key_version !== $expectedWindowsKeyVersion)) {
+                throw ValidationException::withMessages(['license_key' => 'The activation key changed. Please retry with the current key.']);
+            }
 
             $this->assertLicenseUsable($license);
 
@@ -202,12 +217,20 @@ class LicenseActivationService
             throw new AuthenticationException('The desktop activation lease does not belong to this Windows installation.');
         }
 
-        return DB::transaction(function () use ($payload, $deviceId, $deviceName, $appVersion, $deviceModel, $osVersion, $buildNumber): array {
+        $central = DB::connection('central');
+        $subject = License::query()->find($payload['license_id']);
+        if ($subject === null) {
+            throw new AuthenticationException('This desktop activation is no longer valid.');
+        }
+
+        return $central->transaction(function () use ($central, $subject, $payload, $deviceId, $deviceName, $appVersion, $deviceModel, $osVersion, $buildNumber): array {
+            if (! $this->legacyGuard->allowsLocked($central, (string) $subject->subscription_id)) {
+                throw new AuthenticationException('The subscription requires the released entitlement activation flow.');
+            }
+
+            $license = License::query()->with(['subscription.plan', 'subscription.business.tenant'])
+                ->lockForUpdate()->find($subject->id);
             $activation = LicenseActivation::query()
-                ->with([
-                    'license.subscription.plan',
-                    'license.subscription.business.tenant',
-                ])
                 ->lockForUpdate()
                 ->find($payload['activation_id']);
 
@@ -215,11 +238,12 @@ class LicenseActivationService
                 throw new AuthenticationException('This desktop activation is no longer valid.');
             }
 
-            $license = $activation->license;
             $subscription = $license?->subscription;
             $tenant = $subscription?->business?->tenant;
 
             if ($license === null ||
+                $license->subscription_id !== $subject->subscription_id ||
+                (string) $activation->license_id !== (string) $license->id ||
                 $subscription === null ||
                 $tenant === null ||
                 (string) $activation->device_id !== $deviceId ||
