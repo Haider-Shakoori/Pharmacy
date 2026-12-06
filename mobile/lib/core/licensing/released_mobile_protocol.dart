@@ -8,14 +8,16 @@ import 'package:businessos_pharmacy/core/network/server_endpoint.dart';
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:http/http.dart' as http;
+import 'package:flutter/services.dart';
 
-/// Development-only opt-in. This is a software key protected by platform
-/// secure storage, not a claim of hardware-backed/nonexportable attestation.
+/// Development-only opt-in. Native P-256 key providers prefer hardware-backed
+/// storage where available; previously enrolled software keys are never silently replaced.
 class ReleasedMobileProtocol {
-  ReleasedMobileProtocol({SecureStore? store, String? publicKey, String? platform})
+  ReleasedMobileProtocol({SecureStore? store, String? publicKey, String? platform, bool useNativeKey = true})
     : store = store ?? EncryptedSecureStore(),
       publicKey = publicKey ?? const String.fromEnvironment('DARMALTOON_LICENSE_PUBLIC_KEY'),
-      platform = platform ?? Platform.operatingSystem;
+      platform = platform ?? Platform.operatingSystem,
+      useNativeKey = useNativeKey;
 
   static const enabled = bool.fromEnvironment('DARMALTOON_RELEASED_MOBILE');
   static final endpoint = ServerEndpoint.fromInput('https://darmaltoon.com', ServerEndpointKind.cloud);
@@ -23,6 +25,7 @@ class ReleasedMobileProtocol {
   final SecureStore store;
   final String publicKey;
   final String platform;
+  final bool useNativeKey;
   final Ed25519 _algorithm = Ed25519();
 
   Future<bool> requiredForInstallation() async => enabled || await store.read(marker) != null;
@@ -30,12 +33,15 @@ class ReleasedMobileProtocol {
       'darmaltoon.released-mobile.denied.' + value.tenantId + '.' + value.activationId;
   Future<void> markDenied(MobileRegistration value) => store.write(_denialKey(value), '1');
 
-  Future<SimpleKeyPair> _key(String device, {required bool create}) async {
+  Future<_ProofKey> _key(String device, {required bool create}) async {
     if (!['android', 'ios'].contains(platform) || await store.read('installation_id') != device) {
       throw const FormatException('The installed mobile identity is unavailable.');
     }
     final name = 'darmaltoon.released-mobile.key.v2.' + device;
     String? saved = await store.read(name);
+    if (saved == null && useNativeKey) {
+      return _NativeProofKey.open(device, create: create && await store.read(marker) == null);
+    }
     if (saved == null) {
       if (!create || await store.read(marker) != null) {
         throw const FormatException('The enrolled device key is missing.');
@@ -47,16 +53,14 @@ class ReleasedMobileProtocol {
     }
     final seed = base64Decode(saved);
     if (seed.length != 32) throw const FormatException('Invalid device key.');
-    try { return await _algorithm.newKeyPairFromSeed(seed); }
+    try { return _SoftwareProofKey(await _algorithm.newKeyPairFromSeed(seed)); }
     finally { seed.fillRange(0, seed.length, 0); }
   }
 
   static String _hex(List<int> bytes) => bytes.map((x) => x.toRadixString(16).padLeft(2, '0')).join();
 
-  Future<String> _fingerprint(SimpleKeyPair key) async {
-    final pub = await key.extractPublicKey();
-    return _hex((await Sha256().hash([...utf8.encode('ed25519'), 0, ...pub.bytes])).bytes);
-  }
+  Future<String> _fingerprint(_ProofKey key) async =>
+      _hex((await Sha256().hash([...utf8.encode(key.algorithm), 0, ...await key.fingerprintMaterial()])).bytes);
 
   Future<Map<String, dynamic>> _signed(String token, String purpose) async {
     final parts = token.split('.');
@@ -81,7 +85,7 @@ class ReleasedMobileProtocol {
 
   int get _now => DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
 
-  Future<String> _prove(Map<String, dynamic> response, SimpleKeyPair key, String device,
+  Future<String> _prove(Map<String, dynamic> response, _ProofKey key, String device,
       String purpose, String intent, {MobileRegistration? current}) async {
     final envelope = await _signed(response['challenge_token'] as String, purpose);
     final payload = response['signing_payload'] as String;
@@ -89,7 +93,7 @@ class ReleasedMobileProtocol {
     if (challenge is! Map<String, dynamic> || jsonEncode(envelope['challenge']) != jsonEncode(challenge) ||
         challenge['domain'] != 'darmaltoon.device-proof' || challenge['intent'] != intent ||
         challenge['device_id'] != device || challenge['platform'] != platform ||
-        challenge['key_algorithm'] != 'ed25519' || challenge['key_fingerprint'] != await _fingerprint(key) ||
+        challenge['key_algorithm'] != key.algorithm || challenge['key_fingerprint'] != await _fingerprint(key) ||
         challenge['issued_at'] != envelope['issued_at'] || challenge['expires_at'] != envelope['expires_at'] ||
         (envelope['issued_at'] as int) > _now + 60 || (envelope['expires_at'] as int) <= _now ||
         (envelope['expires_at'] as int) - (envelope['issued_at'] as int) > 180 ||
@@ -97,7 +101,7 @@ class ReleasedMobileProtocol {
             challenge['activation_id'] != current.activationId || envelope['user_id'].toString() != current.userId))) {
       throw const FormatException('The signed device challenge does not match.');
     }
-    return base64Encode((await _algorithm.sign(utf8.encode(payload), keyPair: key)).bytes);
+    return key.sign(payload);
   }
 
   static bool isAuthority(Uri uri) => uri.scheme == 'https' && uri.host == 'darmaltoon.com' &&
@@ -132,10 +136,9 @@ class ReleasedMobileProtocol {
       throw const FormatException('Build-pinned signing authority is required.');
     }
     final key = await _key(device.installationId, create: true);
-    final pub = await key.extractPublicKey();
     final input = <String, Object?>{
       'license_key': license.trim(), 'platform': platform, 'device_id': device.installationId,
-      'key_algorithm': 'ed25519', 'public_key': base64Encode(pub.bytes),
+      'key_algorithm': key.algorithm, 'public_key': await key.publicMaterial(),
       'email': email.trim(), 'password': password,
     };
     // Store the marker before transmitting proof, including lost-response cases.
@@ -231,6 +234,74 @@ class ReleasedMobileProtocol {
       throw const FormatException('Invalid signed offline device or user allowance.');
     }
     return entitlement;
+  }
+}
+
+abstract interface class _ProofKey {
+  String get algorithm;
+  Future<String> publicMaterial();
+  Future<List<int>> fingerprintMaterial();
+  Future<String> sign(String payload);
+}
+
+class _SoftwareProofKey implements _ProofKey {
+  _SoftwareProofKey(this.key);
+  final SimpleKeyPair key;
+  @override
+  String get algorithm => 'ed25519';
+  @override
+  Future<List<int>> fingerprintMaterial() async => (await key.extractPublicKey()).bytes;
+  @override
+  Future<String> publicMaterial() async => base64Encode(await fingerprintMaterial());
+  @override
+  Future<String> sign(String payload) async =>
+      base64Encode((await Ed25519().sign(utf8.encode(payload), keyPair: key)).bytes);
+}
+
+class _NativeProofKey implements _ProofKey {
+  _NativeProofKey(this.device, this.pem);
+  static const _channel = MethodChannel('darmaltoon/device-key-v2');
+  final String device;
+  final String pem;
+
+  static Future<_NativeProofKey> open(String device, {required bool create}) async {
+    try {
+      final result = await _channel.invokeMapMethod<String, dynamic>('open', {
+        'device': device, 'create': create,
+      });
+      final spki = result?['spki'];
+      if (spki is! String || base64Decode(spki).length != 91) {
+        throw const FormatException('The native P-256 device key is invalid.');
+      }
+      final encoded = base64Encode(base64Decode(spki));
+      final lines = <String>[];
+      for (int i = 0; i < encoded.length; i += 64) {
+        lines.add(encoded.substring(i, min(i + 64, encoded.length)));
+      }
+      return _NativeProofKey(device,
+        '-----BEGIN PUBLIC KEY-----\n' + lines.join('\n') + '\n-----END PUBLIC KEY-----\n');
+    } on PlatformException {
+      throw const FormatException('The enrolled native device key is unavailable.');
+    } on MissingPluginException {
+      throw const FormatException('The platform does not provide released device-key support.');
+    }
+  }
+
+  @override
+  String get algorithm => 'ecdsa-p256-sha256';
+  @override
+  Future<String> publicMaterial() async => pem;
+  @override
+  Future<List<int>> fingerprintMaterial() async => utf8.encode(pem);
+  @override
+  Future<String> sign(String payload) async {
+    try {
+      final result = await _channel.invokeMethod<String>('sign', {'device': device, 'payload': payload});
+      if (result == null || base64Decode(result).length > 72) throw const FormatException('Invalid device signature.');
+      return result;
+    } on PlatformException {
+      throw const FormatException('The enrolled native device key cannot sign.');
+    }
   }
 }
 
