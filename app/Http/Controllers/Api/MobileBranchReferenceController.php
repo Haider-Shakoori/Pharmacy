@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Customer;
 use App\Models\GoodsReceipt;
 use App\Models\Medicine;
 use App\Models\ProductBatch;
@@ -41,7 +42,9 @@ final class MobileBranchReferenceController extends Controller
                 $revision = $request->header('X-Darmaltoon-Branch-Scope');
                 $permissions = $scope['permissions'];
                 $authorized = match ($kind) {
-                    'suppliers', 'medicines' => in_array('purchases.manage', $permissions, true),
+                    'suppliers' => in_array('purchases.manage', $permissions, true),
+                    'medicines' => array_intersect(['purchases.manage', 'pos.sell'], $permissions) !== [],
+                    'customers' => in_array('pos.sell', $permissions, true),
                     'orders' => array_intersect(['purchases.manage', 'purchases.approve', 'inventory.manage'], $permissions) !== [],
                     'receipts' => array_intersect(['purchases.manage', 'inventory.manage'], $permissions) !== [],
                     'invoices' => in_array('purchases.manage', $permissions, true),
@@ -71,7 +74,7 @@ final class MobileBranchReferenceController extends Controller
             $rows = $rows->take(50);
             $records = $rows->map(function ($row) use ($kind, $input): array {
                 $data = $row->toArray();
-                if (! in_array($kind, ['suppliers', 'medicines'], true)) {
+                if (! in_array($kind, ['suppliers', 'medicines', 'customers'], true)) {
                     $data['stock_location_id'] = $input['location'];
                 }
                 if (isset($input['id']) && in_array($kind, ['orders', 'sales'], true)) {
@@ -101,6 +104,7 @@ final class MobileBranchReferenceController extends Controller
     private function referenceQuery(string $kind, string $location, string $branch): array
     {
         return match ($kind) {
+            'customers' => [Customer::query()->where('is_active', true), ['id', 'name'], 'name'],
             'suppliers' => [Supplier::query()->where('is_active', true), ['id', 'name', 'code'], 'name'],
             'medicines' => [Medicine::query()->where('is_active', true), ['id', 'brand_name', 'strength'], 'brand_name'],
             'orders' => [PurchaseOrder::query()->where('stock_location_id', $location),
