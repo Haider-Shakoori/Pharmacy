@@ -1,11 +1,29 @@
 import 'dart:convert';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
+import 'package:businessos_pharmacy/core/auth/mobile_registration_repository.dart';
+import 'package:businessos_pharmacy/core/branches/mobile_branch_grant_store.dart';
+import 'package:businessos_pharmacy/core/storage/secure_store.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_branch_scope.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_offline_branch_grant.dart';
 import 'package:businessos_pharmacy/core/database/local_database_scope.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+class MemoryStore implements SecureStore {
+  final values = <String, String>{};
+  @override
+  Future<String?> read(String key) async => values[key];
+  @override
+  Future<void> write(String key, String value) async {
+    values[key] = value;
+  }
+
+  @override
+  Future<void> delete(String key) async {
+    values.remove(key);
+  }
+}
 
 void main() {
   final now = DateTime.utc(2026, 12, 6, 12);
@@ -15,6 +33,7 @@ void main() {
   late KeyPair key;
   late MobileRegistration registration;
   late MobileBranchScope scope;
+  late Map<String, dynamic> preview;
   late Map<String, dynamic> claims;
 
   String url(List<int> bytes) => base64UrlEncode(bytes).replaceAll('=', '');
@@ -56,7 +75,7 @@ void main() {
       userEmail: 'test@example.invalid',
       permissions: ['pos.sell'],
     );
-    scope = MobileBranchScope.fromJson({
+    preview = {
       'schema_version': 1,
       'tenant_id': 'tenant',
       'user_id': '1',
@@ -75,7 +94,8 @@ void main() {
         {'id': 'la', 'branch_id': 'a', 'name': 'A stock'},
         {'id': 'lb', 'branch_id': 'b', 'name': 'B stock'},
       ],
-    }, registration);
+    };
+    scope = MobileBranchScope.fromJson(preview, registration);
     claims = {
       'v': 1,
       'schema_version': 1,
@@ -226,6 +246,69 @@ void main() {
       );
       await expectLater(name(branch: ''), throwsFormatException);
       await expectLater(name(rev: 'bad'), throwsFormatException);
+    },
+  );
+  test('protected grant survives restart and rejects rollback and revocation replay', () async {
+    final secure = MemoryStore();
+    final registrations = MobileRegistrationRepository(secure);
+    await secure.write('installation_id', 'device');
+    await registrations.save(registration);
+    var time = now;
+    MobileBranchGrantStore open() => MobileBranchGrantStore(
+      store: secure,
+      registrations: registrations,
+      clock: () => time,
+    );
+    final token = await sign(claims);
+    await open().installOnline(token: token, previewScope: preview);
+    expect((await open().authorize()).scope.revision, revision);
+    time = now.add(const Duration(seconds: 30));
+    await open().authorize();
+    time = now.add(const Duration(seconds: 29));
+    await expectLater(open().authorize(), throwsFormatException);
+    time = now.add(const Duration(seconds: 31));
+    await open().invalidate();
+    await expectLater(open().authorize(), throwsFormatException);
+    await expectLater(
+      open().installOnline(token: token, previewScope: preview),
+      throwsFormatException,
+    );
+    time = now.add(const Duration(seconds: 32));
+    final newer = await sign({
+      ...claims,
+      'issued_at': epoch + 32,
+      'expires_at': epoch + 900,
+    });
+    await open().installOnline(token: newer, previewScope: preview);
+    await open().authorize();
+    await secure.write('installation_id', 'other-device');
+    await expectLater(open().authorize(), throwsFormatException);
+  });
+
+  test(
+    'missing or corrupt protected record and expired grant fail closed',
+    () async {
+      final secure = MemoryStore();
+      final registrations = MobileRegistrationRepository(secure);
+      await secure.write('installation_id', 'device');
+      await registrations.save(registration);
+      var time = now;
+      final grants = MobileBranchGrantStore(
+        store: secure,
+        registrations: registrations,
+        clock: () => time,
+      );
+      await expectLater(grants.authorize(), throwsFormatException);
+      final token = await sign(claims);
+      await grants.installOnline(token: token, previewScope: preview);
+      time = now.add(const Duration(minutes: 15));
+      await expectLater(grants.authorize(), throwsFormatException);
+      await secure.write(
+        MobileBranchGrantStore.storageKey,
+        '{"v":1,"seen_ms":0,"issued_ms":1}',
+      );
+      await expectLater(grants.authorize(), throwsFormatException);
+      await expectLater(grants.invalidate(), throwsFormatException);
     },
   );
 }
