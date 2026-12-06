@@ -30,7 +30,14 @@ final class StandaloneDeviceActivationApiTest extends TestCase
     {
         // This protocol requires genuinely committed state, not the outer
         // RefreshDatabase transaction. Use a fresh disposable SQLite database.
-        self::assertSame(':memory:', config('database.connections.central.database'));
+        self::assertTrue(app()->environment('testing'));
+        config([
+            'database.connections.central.driver' => 'sqlite',
+            'database.connections.central.database' => ':memory:',
+            'database.connections.central.url' => null,
+        ]);
+        DB::purge('central');
+        self::assertSame(':memory:', DB::connection('central')->getDatabaseName());
         $this->artisan('migrate:fresh', ['--database' => 'central', '--force' => true])->assertExitCode(0);
         $signing = sodium_crypto_sign_keypair();
         config([
