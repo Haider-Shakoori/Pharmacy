@@ -30,6 +30,39 @@ class StandaloneOperations {
     return s;
   }
 
+  /// Records a multi-line supplier receipt as one atomic local submission.
+  /// Each line receives a deterministic invoice suffix so legacy single-line
+  /// storage remains compatible while the caller gets the complete group.
+  Future<List<String>> receiveLines({
+    required String supplier,
+    required String location,
+    required String number,
+    required List<StandalonePurchaseLine> lines,
+  }) async {
+    if (lines.isEmpty)
+      throw const FormatException('At least one purchase line is required.');
+    return db.transaction(() async {
+      final result = <String>[];
+      for (var i = 0; i < lines.length; i++) {
+        final line = lines[i];
+        result.add(
+          await receive(
+            medicine: line.medicine,
+            supplier: supplier,
+            location: location,
+            number: '$number-${i + 1}',
+            lot: line.lot,
+            quantity: line.quantity,
+            cost: line.cost,
+            price: line.price,
+            expiry: line.expiry,
+          ),
+        );
+      }
+      return result;
+    });
+  }
+
   FixedDecimal amount(String raw, {bool positive = false}) {
     final value = FixedDecimal.parse(raw);
     if (value.isNegative ||
@@ -953,4 +986,21 @@ class StandaloneOperations {
     }
     return variance;
   });
+}
+
+class StandalonePurchaseLine {
+  const StandalonePurchaseLine({
+    required this.medicine,
+    required this.lot,
+    required this.quantity,
+    required this.cost,
+    required this.price,
+    required this.expiry,
+  });
+  final String medicine;
+  final String lot;
+  final String quantity;
+  final String cost;
+  final String price;
+  final String expiry;
 }
