@@ -16,6 +16,9 @@ class MobileSyncEngine {
     required this.routeResolver,
     required this.transport,
     required this.repository,
+    this.requireBranchScope = const bool.fromEnvironment(
+      'DARMALTOON_BRANCH_PREVIEW',
+    ),
   });
 
   final MobileRegistrationRepository registrationRepository;
@@ -23,6 +26,7 @@ class MobileSyncEngine {
   final ConnectionRouteResolver routeResolver;
   final MobileSyncTransport transport;
   final MobileSyncRepository repository;
+  final bool requireBranchScope;
 
   static bool _running = false;
   static bool get isRunning => _running;
@@ -127,6 +131,25 @@ class MobileSyncEngine {
     }
     await _assertCurrent(current);
     if (!delegated) await registrationRepository.save(registration);
+
+    if (requireBranchScope) {
+      // Staging gate: the existing tenant-wide cache must never receive an
+      // assigned user's branch-scoped records. Preserve the entire outbox.
+      final scopedTransport = transport;
+      if (delegated || scopedTransport is! MobileBranchScopeTransport) {
+        throw const MobileSyncException(
+          'Branch authorization must be checked on the cloud before synchronization.',
+        );
+      }
+      final scope = await (scopedTransport as MobileBranchScopeTransport)
+          .branchScope(registration: registration);
+      await _assertCurrent(registration);
+      if (scope.mode != 'all' || !scope.hasCurrentPermissions(registration)) {
+        throw const MobileSyncException(
+          'Branch access requires isolated local storage. Pending transactions were retained.',
+        );
+      }
+    }
 
     if (registration.supportsInvoicePayments) {
       await repository.upgradeLegacyPaymentRequests();

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
+import 'package:businessos_pharmacy/core/branches/mobile_branch_scope.dart';
 import 'package:businessos_pharmacy/core/network/lan_access_verifier.dart';
 import 'package:businessos_pharmacy/core/network/registered_server_policy.dart';
 import 'package:businessos_pharmacy/core/network/server_endpoint.dart';
@@ -30,7 +31,14 @@ abstract interface class MobileSyncTransport {
   });
 }
 
-class HttpMobileSyncTransport implements MobileSyncTransport {
+abstract interface class MobileBranchScopeTransport {
+  Future<MobileBranchScope> branchScope({
+    required MobileRegistration registration,
+  });
+}
+
+class HttpMobileSyncTransport
+    implements MobileSyncTransport, MobileBranchScopeTransport {
   HttpMobileSyncTransport(
     this._client, {
     this.timeout = const Duration(seconds: 20),
@@ -38,6 +46,79 @@ class HttpMobileSyncTransport implements MobileSyncTransport {
 
   final http.Client _client;
   final Duration timeout;
+
+  @override
+  Future<MobileBranchScope> branchScope({
+    required MobileRegistration registration,
+  }) async {
+    final origin = const RegisteredServerPolicy().requireCloud(registration);
+    final data = await _request(
+      method: 'GET',
+      uri: origin.resolve('/api/v1/mobile/access/branch-scope'),
+      registration: registration,
+    );
+    return MobileBranchScope.fromJson(data, registration);
+  }
+
+  /// Only for a separate online preview. Never materialize into the legacy DB.
+  Future<SyncPullPage> pullBranchPreview({
+    required MobileRegistration registration,
+    required MobileBranchScope scope,
+    required String stream,
+    String? cursor,
+    int limit = 100,
+  }) async {
+    if (!scope.matches(registration) ||
+        !{
+          'branches',
+          'stock_locations',
+          'inventory',
+          'branch_transfers',
+        }.contains(stream) ||
+        limit < 1 ||
+        limit > 250 ||
+        (cursor != null && !_validBranchCursor(stream, cursor))) {
+      throw const MobileSyncException('Invalid branch preview request.');
+    }
+    final origin = const RegisteredServerPolicy().requireCloud(registration);
+    final data = await _request(
+      method: 'GET',
+      uri: origin
+          .resolve('/api/v1/mobile/sync/pull/$stream')
+          .replace(queryParameters: {'limit': '$limit', 'cursor': ?cursor}),
+      registration: registration,
+      branchRevision: scope.revision,
+    );
+    if (data['scope_revision'] != scope.revision ||
+        data['protocol'] != 'branch_sync_v1') {
+      throw const MobileSyncException(
+        'Branch scope changed or was not acknowledged.',
+      );
+    }
+    final page = SyncPullPage.fromJson(data);
+    if (page.stream != stream ||
+        (page.nextCursor != null &&
+            !_validBranchCursor(stream, page.nextCursor!)) ||
+        (page.hasMore &&
+            (page.nextCursor == null || page.nextCursor == cursor))) {
+      throw const MobileSyncException('Invalid branch preview checkpoint.');
+    }
+    scope.assertPage(stream, page.data);
+    return page;
+  }
+
+  // The server authenticates the signature and scope binding. The client
+  // checks only the wire format; it does not possess the server HMAC key.
+  bool _validBranchCursor(String stream, String cursor) {
+    if (cursor.length > 1000) return false;
+    final parts = cursor.split('.');
+    if (parts.length != 3 || !RegExp(r'^[a-f0-9]{64}$').hasMatch(parts[2])) {
+      return false;
+    }
+    return stream == 'branch_transfers'
+        ? parts[0] == 'bt1' && RegExp(r'^[1-9][0-9]{0,17}$').hasMatch(parts[1])
+        : parts[0] == 'bs1' && RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(parts[1]);
+  }
 
   @override
   Future<MobileRegistration> refreshSession({
@@ -149,6 +230,7 @@ class HttpMobileSyncTransport implements MobileSyncTransport {
     required Uri uri,
     required MobileRegistration registration,
     Map<String, Object?>? body,
+    String? branchRevision,
   }) async {
     try {
       final cloud = RegisteredServerPolicy.sameOrigin(
@@ -156,6 +238,11 @@ class HttpMobileSyncTransport implements MobileSyncTransport {
         const RegisteredServerPolicy().requireCloud(registration),
       );
       var token = registration.accessToken;
+      if (branchRevision != null && !cloud) {
+        throw const MobileSyncException(
+          'Branch preview requires the registered cloud.',
+        );
+      }
       if (!cloud) {
         final approved = await const LanAccessVerifier().origin(registration);
         if (approved == null ||
@@ -170,6 +257,7 @@ class HttpMobileSyncTransport implements MobileSyncTransport {
       final headers = <String, String>{
         'Accept': 'application/json',
         'Authorization': 'Bearer $token',
+        'X-Darmaltoon-Branch-Scope': ?branchRevision,
         if (body != null) 'Content-Type': 'application/json',
       };
       final request = http.Request(method, uri)..followRedirects = false;

@@ -12,6 +12,7 @@ import 'package:businessos_pharmacy/core/sync/mobile_sync_engine.dart';
 import 'package:businessos_pharmacy/core/sync/mobile_sync_repository.dart';
 import 'package:businessos_pharmacy/core/sync/mobile_sync_transport.dart';
 import 'package:businessos_pharmacy/core/sync/sync_models.dart';
+import 'package:businessos_pharmacy/features/branches/presentation/branch_scope_preview.dart';
 import 'package:businessos_pharmacy/features/medicines/presentation/medicine_ui_strings.dart';
 import 'package:businessos_pharmacy/features/sync/application/foreground_sync.dart';
 import 'package:flutter/material.dart';
@@ -433,6 +434,9 @@ class _SyncStatusCardState extends ConsumerState<SyncStatusCard> {
                       icon: const Icon(Icons.archive_outlined),
                     ),
                   ),
+                if (const bool.fromEnvironment('DARMALTOON_BRANCH_PREVIEW') &&
+                    !value.standalone)
+                  BranchScopePreview(registration: value),
                 const SizedBox(height: 16),
                 FilledButton.icon(
                   onPressed: _syncing ? null : _syncNow,
