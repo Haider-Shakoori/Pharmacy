@@ -14,6 +14,7 @@ enum MobileBranchCommandType {
   postInvoice('mobile.branch.invoice.post'),
   adjustInventory('mobile.branch.inventory.adjust'),
   returnSale('mobile.branch.sale.return'),
+  checkout('mobile.branch.sale.checkout'),
   customerPayment('mobile.customer.payment'),
   supplierPayment('mobile.supplier.payment'),
   supplierCredit('mobile.supplier.credit_note'),
@@ -33,6 +34,7 @@ enum MobileBranchCommandType {
     MobileBranchCommandType.postReceipt => {'inventory.manage'},
     MobileBranchCommandType.adjustInventory || MobileBranchCommandType.expiredWriteOff => {'inventory.adjust'},
     MobileBranchCommandType.returnSale => {'returns.manage'},
+    MobileBranchCommandType.checkout => {'pos.sell'},
     MobileBranchCommandType.customerPayment => {'customers.manage', 'pos.sell'},
     MobileBranchCommandType.supplierPayment => {'purchases.manage', 'purchases.pay'},
     MobileBranchCommandType.supplierCredit => {'inventory.adjust', 'purchases.manage', 'accounting.manage'},
@@ -126,6 +128,18 @@ class MobileBranchCommand {
         validate(row);
       }
     }
+    FixedDecimal settlements(String key,Set<String> methods) {
+      final list=p[key];
+      if(list is! List || list.isEmpty || list.length>4) invalid();
+      final used=<String>{};
+      var total=FixedDecimal.zero;
+      for(final row in list){
+        if(row is! Map<String,dynamic> || row['method'] is! String ||
+            !methods.contains(row['method']) || !used.add(row['method'] as String)) invalid();
+        total+=decimal('amount',row:row);
+      }
+      return total;
+    }
     switch(type){
       case MobileBranchCommandType.createPurchase:
         id('supplier_id');date('order_date');
@@ -151,11 +165,15 @@ class MobileBranchCommand {
       case MobileBranchCommandType.returnSale:
         id('sale_id');date('business_date');reason();
         lines('sale_line_id',(row){decimal('quantity',row:row);});
-        final refunds=p['refunds'];
-        if(refunds is! List || refunds.length!=1 || refunds.single is! Map<String,dynamic>) invalid();
-        final refund=refunds.single as Map<String,dynamic>;
-        if(refund['method']!='cash') invalid();
-        decimal('amount',row:refund);
+        if(p.containsKey('expected_due')) decimal('expected_due',zero:true);
+        settlements('refunds',{'cash','bank','mobile','credit'});
+      case MobileBranchCommandType.checkout:
+        date('business_date');
+        if(p['customer_id']!=null) id('customer_id');
+        lines('medicine_id',(row){decimal('quantity',row:row);});
+        if(settlements('payments',{'cash','bank','mobile','credit'})!=decimal('expected_total')) invalid();
+        final payments=p['payments'] as List;
+        if(payments.any((row)=>row is Map && row['method']=='credit') && p['customer_id']==null) invalid();
       case MobileBranchCommandType.customerPayment:
       case MobileBranchCommandType.supplierPayment:
         id('invoice_id');id('party_id');date('business_date');
