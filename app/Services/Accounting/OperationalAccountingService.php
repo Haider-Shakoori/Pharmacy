@@ -140,13 +140,13 @@ class OperationalAccountingService
         ], $lines);
     }
 
-    public function postPurchaseInvoice(PurchaseInvoice $invoice): JournalEntry
+    public function postPurchaseInvoice(PurchaseInvoice $invoice, ?string $stockLocationId = null): JournalEntry
     {
         $amount = BigDecimal::of($invoice->grand_total);
         $lines = [];
 
-        $this->appendDebit($lines, 'inventory', $amount, null, 'Inventory acquisition', Supplier::class, $invoice->supplier_id);
-        $this->appendCredit($lines, 'accounts_payable', $amount, null, 'Supplier payable', Supplier::class, $invoice->supplier_id);
+        $this->appendDebit($lines, 'inventory', $amount, $stockLocationId, 'Inventory acquisition', Supplier::class, $invoice->supplier_id);
+        $this->appendCredit($lines, 'accounts_payable', $amount, $stockLocationId, 'Supplier payable', Supplier::class, $invoice->supplier_id);
 
         return $this->ledger->post([
             'business_date' => $invoice->invoice_date->toDateString(),
