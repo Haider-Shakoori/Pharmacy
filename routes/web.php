@@ -17,6 +17,7 @@ use App\Http\Controllers\Platform\TenantProvisioningRetryController;
 use App\Http\Controllers\Platform\TenantStatusController;
 use App\Http\Controllers\Platform\TenantTrialController;
 use App\Http\Controllers\Platform\TrialRequestController;
+use App\Http\Controllers\Platform\TrialHistoryReviewController;
 use App\Http\Controllers\Platform\WebsiteAnalyticsController;
 use App\Http\Controllers\Platform\WebsiteLeadController;
 use App\Http\Controllers\PublicTrialRequestController;
@@ -75,6 +76,8 @@ $platformRoutes = static function (): void {
         Route::get('/subscriptions', [SubscriptionController::class, 'index'])->name('subscriptions.index');
         Route::get('/monitoring', SubscriptionMonitoringController::class)->name('monitoring.index');
         Route::get('/license-security', LicenseSecurityCenterController::class)->name('license-security.index');
+        Route::get('/license-security/trial-reviews', [TrialHistoryReviewController::class, 'index'])->name('license-security.trial-reviews.index');
+        Route::post('/license-security/trial-reviews/{review}/decision', [TrialHistoryReviewController::class, 'decide'])->middleware('throttle:10,1')->name('license-security.trial-reviews.decide');
         Route::get('/analytics', [WebsiteAnalyticsController::class, 'index'])->name('analytics.index');
         Route::post('/analytics/search-queries', [WebsiteAnalyticsController::class, 'importQueries'])
             ->middleware('throttle:5,1')->name('analytics.queries.import');

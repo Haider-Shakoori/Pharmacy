@@ -15,6 +15,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
+use Illuminate\Validation\ValidationException;
 
 class SubscriptionController extends Controller
 {
@@ -75,6 +76,11 @@ class SubscriptionController extends Controller
             $subscription = Subscription::query()->firstOrNew([
                 'business_id' => $tenant->business()->firstOrFail()->id,
             ]);
+
+            // New trials must go through the durable one-time trial provisioner.
+            if ($validated['status'] === 'trial' && (! $subscription->exists || $subscription->status->value !== 'trial')) {
+                throw ValidationException::withMessages(['status' => 'Start trials through the dedicated trial action.']);
+            }
 
             $subscription->fill($validated);
 

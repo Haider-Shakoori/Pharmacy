@@ -7,6 +7,9 @@
     <header>
         <h1 class="text-2xl font-bold">{{ __('license_security.title') }}</h1>
         <p class="mt-2 text-slate-700">{{ __('license_security.description') }}</p>
+        @if (config('license_trial_review.enabled') && in_array((string) auth('platform')->id(), config('license_trial_review.admin_ids', []), true))
+            <a class="underline" href="{{ route('platform.license-security.trial-reviews.index') }}">Trial eligibility reviews</a>
+        @endif
     </header>
 
     <section class="space-y-3 rounded-xl border border-slate-200 bg-white p-4">

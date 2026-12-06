@@ -64,11 +64,20 @@ class TrialProvisioningTest extends TestCase
         $this->assertTrue($tenant->subscription->trial_ends_at->between(now()->addDays(6)->addHours(23), now()->addDays(7)->addMinute()));
         $this->assertNotNull($tenant->subscription->license);
         $this->assertNotNull($business->trial_used_at);
+        $this->assertSame(604800, $tenant->subscription->trial_ends_at->getTimestamp() - $tenant->subscription->trial_started_at->getTimestamp());
+        $this->assertDatabaseHas('license_trial_history', ['tenant_id' => $tenant->id], 'central');
         $this->assertSame(SubscriptionHealth::Trial, app(SubscriptionHealthService::class)->forTenant($tenant));
 
         $this->post("/platform/tenants/{$tenant->id}/trial/start")
             ->assertRedirect()
             ->assertSessionHasErrors('trial');
 
+        // Disposable fixture: removing the current subscription and clearing
+        // its old flag must not remove the durable trial history.
+        $tenant->subscription->delete();
+        $business->forceFill(['trial_used_at' => null])->save();
+        $this->post("/platform/tenants/{$tenant->id}/trial/start")
+            ->assertRedirect()->assertSessionHasErrors('trial');
+        $this->assertDatabaseHas('license_trial_history', ['tenant_id' => $tenant->id], 'central');
     }
 }

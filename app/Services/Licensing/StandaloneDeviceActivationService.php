@@ -4,6 +4,8 @@ namespace App\Services\Licensing;
 
 use App\Enums\EntitlementChannel;
 use App\Enums\SubscriptionEdition;
+use App\Enums\SubscriptionStatus;
+use App\Services\Subscriptions\DurableTrialHistory;
 use App\Models\License;
 use App\Models\LicenseActivation;
 use App\Models\Tenant;
@@ -33,6 +35,7 @@ final readonly class StandaloneDeviceActivationService
         private LicenseEntitlementIssuer $issuer,
         private StandaloneV2Enrollment $enrollment,
         private ActiveLicenseEntitlementVerifier $entitlements,
+        private DurableTrialHistory $trialHistory,
     ) {}
 
     public function challenge(string $licenseKey, string $deviceId, DevicePublicKey $key): array
@@ -68,7 +71,7 @@ final readonly class StandaloneDeviceActivationService
     {
         $envelope = $this->tokens->verify($challengeToken, purpose: self::CHALLENGE_PURPOSE);
 
-        return $this->withSubject($licenseKey, function (License $license, PublishedLicenseEntitlement $active, CentralDeviceQuotaRuntime $quotas, CentralDeviceQuotaSubject $subject, Connection $central) use ($deviceId, $key, $envelope, $signature): array {
+        $result = $this->withSubject($licenseKey, function (License $license, PublishedLicenseEntitlement $active, CentralDeviceQuotaRuntime $quotas, CentralDeviceQuotaSubject $subject, Connection $central) use ($deviceId, $key, $envelope, $signature): array {
             $now = CarbonImmutable::now()->getTimestamp();
             foreach ([
                 'license_id' => $active->licenseId,
@@ -95,6 +98,13 @@ final readonly class StandaloneDeviceActivationService
             $store = new DatabaseDeviceChallengeStore($central, 'central');
             if (! (new DeviceKeyProofVerifier($store))->verifyAndConsume($challenge, $context, $key, $signature, $now)) {
                 throw $this->denied();
+            }
+
+            if ($active->status === SubscriptionStatus::Trial && ! $this->trialHistory->allowEvidence(
+                $central, $active->tenantId, 'verified_device_reuse', $key->fingerprint, $now,
+            )) {
+                // Commit the review and consumed challenge, but no activation or key consumption.
+                return ['trial_review_required' => true];
             }
 
             if ($existing === null) {
@@ -133,6 +143,12 @@ final readonly class StandaloneDeviceActivationService
                 ...$this->enrollment->state($central, $claims, $token, $now),
             ];
         });
+
+        if (isset($result['trial_review_required'])) {
+            throw $this->denied();
+        }
+
+        return $result;
     }
 
     public function refreshChallenge(string $entitlementToken, string $deviceId): array

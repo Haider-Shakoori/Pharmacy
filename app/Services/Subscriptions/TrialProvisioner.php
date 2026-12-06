@@ -3,6 +3,7 @@
 namespace App\Services\Subscriptions;
 
 use App\Enums\SubscriptionStatus;
+use Carbon\CarbonImmutable;
 use App\Models\Business;
 use App\Models\Plan;
 use App\Models\Subscription;
@@ -15,6 +16,7 @@ class TrialProvisioner
 {
     public function __construct(
         private readonly LicenseKeyService $licenseKeys,
+        private readonly DurableTrialHistory $history,
     ) {}
 
     public function provision(Tenant $tenant): string
@@ -27,10 +29,11 @@ class TrialProvisioner
             ]);
         }
 
-        return DB::connection('central')->transaction(function () use ($tenant): string {
+        $db = DB::connection('central');
+        $key = $db->transaction(function () use ($tenant, $db): ?string {
             $business = Business::query()->lockForUpdate()->findOrFail($tenant->business->id);
 
-            if ($business->trial_used_at !== null) {
+            if ($business->trial_used_at !== null || $this->history->used($db, (string) $tenant->id)) {
                 throw ValidationException::withMessages([
                     'trial' => 'This pharmacy has already used its hosted trial.',
                 ]);
@@ -40,6 +43,11 @@ class TrialProvisioner
                 throw ValidationException::withMessages([
                     'trial' => 'This pharmacy already has a subscription. Cancel or manage it instead of starting a trial.',
                 ]);
+            }
+
+            $now = CarbonImmutable::now('UTC');
+            if (! $this->history->allowEvidence($db, (string) $tenant->id, 'registration_alias', strtolower(trim($business->slug)), $now->getTimestamp())) {
+                return null;
             }
 
             $plan = Plan::query()->firstOrCreate(
@@ -61,21 +69,27 @@ class TrialProvisioner
                 ],
             );
 
-            $now = now();
             $subscription = Subscription::query()->create([
                 'business_id' => $business->id,
                 'plan_id' => $plan->id,
                 'status' => SubscriptionStatus::Trial,
                 'trial_started_at' => $now,
-                'trial_ends_at' => $now->copy()->addDays((int) config('pharmacy.trial.days', 7)),
+                'trial_ends_at' => $now->addSeconds(DurableTrialHistory::SECONDS),
                 'starts_at' => $now,
                 'auto_renew' => false,
                 'notes' => 'One-time hosted trial started by the platform operator after provisioning.',
             ]);
 
+            $this->history->record($db, (string) $tenant->id, (string) $subscription->id, $now->getTimestamp());
             $business->update(['trial_used_at' => $now]);
 
             return $this->licenseKeys->rotate($subscription);
         });
+
+        if ($key === null) {
+            throw ValidationException::withMessages(['trial' => 'This registration requires platform trial review.']);
+        }
+
+        return $key;
     }
 }
