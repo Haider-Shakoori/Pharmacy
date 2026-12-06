@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_repository.dart';
+import 'package:businessos_pharmacy/core/branches/mobile_branch_command.dart';
+import 'package:businessos_pharmacy/core/branches/mobile_branch_command_journal.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_branch_grant_store.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_branch_pos_workspace.dart';
 import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
@@ -92,7 +94,7 @@ void main() {
         'purpose': 'released_mobile_access',
         'user_id': 7,
         'session_version': 2,
-        'permissions': ['pos.sell'],
+        'permissions': ['pos.sell', 'inventory.adjust'],
         'expires_at': now + 900,
       });
       final lease = await sign({
@@ -116,7 +118,7 @@ void main() {
         'purpose': 'released_mobile_offline_session',
         'user_id': 7,
         'session_version': 2,
-        'permissions': ['pos.sell'],
+        'permissions': ['pos.sell', 'inventory.adjust'],
         'entitlement_sha256': _hex(
           (await Sha256().hash(utf8.encode(lease))).bytes,
         ),
@@ -124,7 +126,7 @@ void main() {
       });
       MobileRegistration registration({
         String user = '7',
-        List<String> permissions = const ['pos.sell'],
+        List<String> permissions = const ['pos.sell', 'inventory.adjust'],
         String? offlineSession,
       }) => MobileRegistration(
         tenantId: 'tenant-a',
@@ -199,7 +201,7 @@ void main() {
         'revision': revision,
         'enforcement': 'preview_only',
         'offline_authorized': false,
-        'permissions': ['pos.sell'],
+        'permissions': ['pos.sell', 'inventory.adjust'],
         'branch_ids': ['b'],
         'location_ids': ['loc'],
         'branches': [
@@ -219,7 +221,7 @@ void main() {
         'revision': revision,
         'branch_ids': ['b'],
         'location_ids': ['loc'],
-        'permissions': ['pos.sell'],
+        'permissions': ['pos.sell', 'inventory.adjust'],
         'locations': [
           {'id': 'loc', 'branch_id': 'b'},
         ],
@@ -452,6 +454,64 @@ void main() {
       await originalDb.close();
       await workspace.prepare('b');
       expect(await workspace.catalog('b', 'loc', ''), hasLength(1));
+      final originalCommands = <Map<String, dynamic>>[];
+      var mode = 'timeout';
+      final commands = MobileBranchCommandJournal(
+        grants: grants,
+        registrations: registrations,
+        store: store,
+        openDatabase: open,
+        send: (_, authority, command) async {
+          originalCommands.add(command.toRecord());
+          expect(authority.scope.revision, newRevision);
+          if (mode == 'timeout') {
+            throw const MobileSyncException('Connection unavailable.');
+          }
+          return SyncPushResult(
+            idempotencyKey: command.key,
+            status: mode,
+            serverId: mode == 'accepted' ? 'server-write-off' : null,
+          );
+        },
+      );
+      final details = <String, Object?>{
+        'batch_id': '01J00000000000000000000001',
+        'quantity': '2',
+        'reason': 'Expired stock',
+      };
+      await expectLater(
+        commands.submit(type: MobileBranchCommandType.expiredWriteOff,
+          branch: 'b', location: 'foreign', details: details),
+        throwsA(isA<MobileSyncException>()),
+      );
+      expect(await commands.pending(), isNull);
+      await expectLater(
+        commands.submit(type: MobileBranchCommandType.expiredWriteOff,
+          branch: 'b', location: 'loc', details: details),
+        throwsA(isA<MobileSyncException>()),
+      );
+      final retained = await commands.pending();
+      expect(retained?['status'], 'pending');
+      expect(retained?['key'], originalCommands.single['key']);
+      details['quantity'] = '999';
+      await expectLater(workspace.checkout('b', request),
+        throwsA(isA<MobileSyncException>()));
+      await expectLater(commands.submit(type: MobileBranchCommandType.expiredWriteOff,
+        branch: 'b', location: 'loc', details: details),
+        throwsA(isA<MobileSyncException>()));
+      mode = 'rejected';
+      expect((await commands.retry()).accepted, isFalse);
+      expect((await commands.pending())?['status'], 'rejected');
+      mode = 'accepted';
+      expect((await commands.retry()).serverId, 'server-write-off');
+      expect(await commands.pending(), isNull);
+      expect(originalCommands, hasLength(3));
+      expect(originalCommands[1], originalCommands.first);
+      expect(originalCommands[2], originalCommands.first);
+      expect(originalCommands.first['payload'], containsPair('quantity', '2'));
+      // A confirmed write-off invalidates the previous cached stock.
+      await expectLater(workspace.checkout('b', request),
+        throwsA(isA<MobileSyncException>()));
       for (final change in [
         {'purpose': 'mobile_branch_offline'},
         {'session_version': 3},
