@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
@@ -30,30 +31,47 @@ class MobileRegistrationRepository {
     }
   }
 
-  // Serialize changes across repository instances in the app isolate.
-  static Future<void> _tail = Future<void>.value();
+  // Keep one in-flight gate across instances, but release it completely
+  // when the queue drains. Do not retain a completed Future from a disposed
+  // widget/test zone as the next operation's scheduler.
+  static Future<void>? _tail;
 
   Future<T> _serialize<T>(Future<T> Function() operation) {
-    final next = _tail.then((_) => operation());
-    _tail = next.then<void>((_) {}, onError: (Object _, StackTrace __) {});
-    return next;
+    final previous = _tail;
+    final done = Completer<void>();
+    _tail = done.future;
+    return (() async {
+      try {
+        if (previous != null) await previous;
+        return await operation();
+      } finally {
+        if (identical(_tail, done.future)) _tail = null;
+        done.complete();
+      }
+    })();
   }
 
-  Future<void> save(MobileRegistration registration) =>
-      _serialize(() => _store.write(_storageKey, jsonEncode(registration.toJson())));
+  Future<void> save(MobileRegistration registration) => _serialize(
+    () => _store.write(_storageKey, jsonEncode(registration.toJson())),
+  );
 
-  Future<bool> replaceIfCurrent(MobileRegistration previous, MobileRegistration refreshed) =>
-      _serialize(() async {
-        final current = await load();
-        if (current == null || current.tenantId != previous.tenantId ||
-            current.activationId != previous.activationId ||
-            current.deviceId != previous.deviceId || current.userId != previous.userId ||
-            current.accessToken != previous.accessToken || current.leaseToken != previous.leaseToken) {
-          return false;
-        }
-        await _store.write(_storageKey, jsonEncode(refreshed.toJson()));
-        return true;
-      });
+  Future<bool> replaceIfCurrent(
+    MobileRegistration previous,
+    MobileRegistration refreshed,
+  ) => _serialize(() async {
+    final current = await load();
+    if (current == null ||
+        current.tenantId != previous.tenantId ||
+        current.activationId != previous.activationId ||
+        current.deviceId != previous.deviceId ||
+        current.userId != previous.userId ||
+        current.accessToken != previous.accessToken ||
+        current.leaseToken != previous.leaseToken) {
+      return false;
+    }
+    await _store.write(_storageKey, jsonEncode(refreshed.toJson()));
+    return true;
+  });
 
   Future<void> clear() => _serialize(() => _store.delete(_storageKey));
 }

@@ -3,6 +3,9 @@ import 'dart:convert';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
+import 'package:businessos_pharmacy/core/branches/mobile_branch_scope.dart';
+import 'package:businessos_pharmacy/core/network/lan_access_verifier.dart';
+import 'package:businessos_pharmacy/core/network/registered_server_policy.dart';
 import 'package:businessos_pharmacy/core/network/server_endpoint.dart';
 import 'package:businessos_pharmacy/core/sync/sync_models.dart';
 import 'package:http/http.dart' as http;
@@ -25,10 +28,18 @@ abstract interface class MobileSyncTransport {
     required String stream,
     required String? cursor,
     int limit = 100,
+    bool replayBoundary = false,
   });
 }
 
-class HttpMobileSyncTransport implements MobileSyncTransport {
+abstract interface class MobileBranchScopeTransport {
+  Future<MobileBranchScope> branchScope({
+    required MobileRegistration registration,
+  });
+}
+
+class HttpMobileSyncTransport
+    implements MobileSyncTransport, MobileBranchScopeTransport {
   HttpMobileSyncTransport(
     this._client, {
     this.timeout = const Duration(seconds: 20),
@@ -38,17 +49,96 @@ class HttpMobileSyncTransport implements MobileSyncTransport {
   final Duration timeout;
 
   @override
+  Future<MobileBranchScope> branchScope({
+    required MobileRegistration registration,
+  }) async {
+    final origin = const RegisteredServerPolicy().requireCloud(registration);
+    final data = await _request(
+      method: 'GET',
+      uri: origin.resolve('/api/v1/mobile/access/branch-scope'),
+      registration: registration,
+    );
+    return MobileBranchScope.fromJson(data, registration);
+  }
+
+  /// Only for a separate online preview. Never materialize into the legacy DB.
+  Future<SyncPullPage> pullBranchPreview({
+    required MobileRegistration registration,
+    required MobileBranchScope scope,
+    required String stream,
+    String? cursor,
+    int limit = 100,
+  }) async {
+    if (!scope.matches(registration) ||
+        !{
+          'branches',
+          'stock_locations',
+          'inventory',
+          'branch_transfers',
+        }.contains(stream) ||
+        limit < 1 ||
+        limit > 250 ||
+        (cursor != null && !_validBranchCursor(stream, cursor))) {
+      throw const MobileSyncException('Invalid branch preview request.');
+    }
+    final origin = const RegisteredServerPolicy().requireCloud(registration);
+    final data = await _request(
+      method: 'GET',
+      uri: origin
+          .resolve('/api/v1/mobile/sync/pull/$stream')
+          .replace(queryParameters: {'limit': '$limit', 'cursor': ?cursor}),
+      registration: registration,
+      branchRevision: scope.revision,
+    );
+    if (data['scope_revision'] != scope.revision ||
+        data['protocol'] != 'branch_sync_v1') {
+      throw const MobileSyncException(
+        'Branch scope changed or was not acknowledged.',
+      );
+    }
+    final page = SyncPullPage.fromJson(data);
+    if (page.stream != stream ||
+        (page.nextCursor != null &&
+            !_validBranchCursor(stream, page.nextCursor!)) ||
+        (page.hasMore &&
+            (page.nextCursor == null || page.nextCursor == cursor))) {
+      throw const MobileSyncException('Invalid branch preview checkpoint.');
+    }
+    scope.assertPage(stream, page.data);
+    return page;
+  }
+
+  // The server authenticates the signature and scope binding. The client
+  // checks only the wire format; it does not possess the server HMAC key.
+  bool _validBranchCursor(String stream, String cursor) {
+    if (cursor.length > 1000) return false;
+    final parts = cursor.split('.');
+    if (parts.length != 3 || !RegExp(r'^[a-f0-9]{64}$').hasMatch(parts[2])) {
+      return false;
+    }
+    return stream == 'branch_transfers'
+        ? parts[0] == 'bt1' && RegExp(r'^[1-9][0-9]{0,17}$').hasMatch(parts[1])
+        : parts[0] == 'bs1' && RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(parts[1]);
+  }
+
+  @override
   Future<MobileRegistration> refreshSession({
     required ServerEndpoint endpoint,
     required MobileRegistration registration,
   }) async {
     if (registration.releasedProtocol) {
       try {
-        return await ReleasedMobileProtocol().refresh(_client, registration, timeout);
+        return await ReleasedMobileProtocol().refresh(
+          _client,
+          registration,
+          timeout,
+        );
       } on ReleasedMobileFailure catch (error) {
         throw MobileSyncException(error.toString(), statusCode: error.status);
       } on Object {
-        throw const MobileSyncException('Released mobile verification could not be completed.');
+        throw const MobileSyncException(
+          'Released mobile verification could not be completed.',
+        );
       }
     }
     final Map<String, dynamic> data = await _request(
@@ -106,6 +196,7 @@ class HttpMobileSyncTransport implements MobileSyncTransport {
     required String stream,
     required String? cursor,
     int limit = 100,
+    bool replayBoundary = false,
   }) async {
     const allowedStreams = <String>{
       'medicines',
@@ -113,6 +204,14 @@ class HttpMobileSyncTransport implements MobileSyncTransport {
       'customers',
       'suppliers',
       'purchase_orders',
+      'stock_locations',
+      'stock_movements',
+      'daily_closings',
+      'cashier_shifts',
+      'sales',
+      'purchase_invoices',
+      'supplier_payments',
+      'customer_settlements',
     };
     if (!allowedStreams.contains(stream)) {
       throw const MobileSyncException('Unsupported synchronization stream.');
@@ -128,6 +227,7 @@ class HttpMobileSyncTransport implements MobileSyncTransport {
         .replace(
           queryParameters: <String, String>{
             'limit': limit.toString(),
+            if (replayBoundary && cursor != null) 'replay_boundary': '1',
             if (cursor != null && cursor.isNotEmpty) 'cursor': cursor,
           },
         );
@@ -146,30 +246,63 @@ class HttpMobileSyncTransport implements MobileSyncTransport {
     required Uri uri,
     required MobileRegistration registration,
     Map<String, Object?>? body,
+    String? branchRevision,
   }) async {
     try {
-      final Map<String, String> headers = <String, String>{
+      final cloud = RegisteredServerPolicy.sameOrigin(
+        uri,
+        const RegisteredServerPolicy().requireCloud(registration),
+      );
+      var token = registration.accessToken;
+      if (branchRevision != null && !cloud) {
+        throw const MobileSyncException(
+          'Branch preview requires the registered cloud.',
+        );
+      }
+      if (registration.releasedProtocol &&
+          !ReleasedMobileProtocol.isAuthority(uri)) {
+        throw const MobileSyncException(
+          'Released credentials require the Darmaltoon cloud.',
+        );
+      }
+      if (!cloud) {
+        final approved = await const LanAccessVerifier().origin(registration);
+        if (approved == null ||
+            !RegisteredServerPolicy.sameOrigin(uri, approved) ||
+            !uri.path.startsWith('/api/v1/mobile/sync/')) {
+          throw const MobileSyncException(
+            'Authenticated synchronization requires the registered cloud or authorized LAN origin.',
+          );
+        }
+        token = registration.lanAccessToken!;
+      }
+      final headers = <String, String>{
         'Accept': 'application/json',
-        'Authorization': 'Bearer ${registration.accessToken}',
+        'Authorization': 'Bearer $token',
+        'X-Darmaltoon-Branch-Scope': ?branchRevision,
         if (body != null) 'Content-Type': 'application/json',
       };
-
-      final http.Response response = registration.releasedProtocol
-          ? await ReleasedMobileProtocol.send(_client, method, uri, headers, body == null ? null : jsonEncode(body), timeout)
-          : switch (method) {
-        'POST' =>
-          await _client
-              .post(
-                uri,
-                headers: headers,
-                body: body == null ? null : jsonEncode(body),
-              )
-              .timeout(timeout),
-        'GET' => await _client.get(uri, headers: headers).timeout(timeout),
-        _ => throw const MobileSyncException(
-          'Unsupported synchronization request.',
-        ),
-      };
+      final request = http.Request(method, uri)..followRedirects = false;
+      request.headers.addAll(headers);
+      if (body != null) request.body = jsonEncode(body);
+      final response = registration.releasedProtocol
+          ? await ReleasedMobileProtocol.send(
+              _client,
+              method,
+              uri,
+              headers,
+              body == null ? null : jsonEncode(body),
+              timeout,
+            )
+          : await (() async {
+              final streamed = await _client.send(request);
+              return http.Response.fromStream(streamed);
+            })().timeout(timeout);
+      if (response.statusCode >= 300 && response.statusCode < 400) {
+        throw const MobileSyncException(
+          'The pharmacy server redirected an authenticated request.',
+        );
+      }
 
       final Object? decoded = response.body.isEmpty
           ? <String, dynamic>{}
@@ -195,7 +328,8 @@ class HttpMobileSyncTransport implements MobileSyncTransport {
         );
       }
 
-      if (registration.releasedProtocol && (response.statusCode == 401 || response.statusCode == 403)) {
+      if (registration.releasedProtocol &&
+          (response.statusCode == 401 || response.statusCode == 403)) {
         await ReleasedMobileProtocol().markDenied(registration);
       }
       throw MobileSyncException(

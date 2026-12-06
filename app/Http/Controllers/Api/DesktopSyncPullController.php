@@ -3,9 +3,9 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Services\Branches\BranchSyncGateway;
 use App\Services\Desktop\DesktopAccessService;
 use App\Services\Mobile\MobileAccessContext;
-use App\Services\Mobile\MobileSyncPullService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -15,7 +15,7 @@ class DesktopSyncPullController extends Controller
         Request $request,
         string $stream,
         DesktopAccessService $access,
-        MobileSyncPullService $sync,
+        BranchSyncGateway $sync,
     ): JsonResponse {
         $maxPageSize = (int) config('pharmacy.performance.sync_max_page_size', 250);
         $defaultPageSize = (int) config('pharmacy.performance.sync_page_size', 100);
@@ -47,6 +47,7 @@ class DesktopSyncPullController extends Controller
             $stream,
             $validated['cursor'] ?? null,
             (int) ($validated['limit'] ?? $defaultPageSize),
+            $request->header('X-Darmaltoon-Branch-Scope'),
         );
 
         return response()->json([

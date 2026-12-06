@@ -12,7 +12,11 @@ import 'package:businessos_pharmacy/core/sync/mobile_sync_engine.dart';
 import 'package:businessos_pharmacy/core/sync/mobile_sync_repository.dart';
 import 'package:businessos_pharmacy/core/sync/mobile_sync_transport.dart';
 import 'package:businessos_pharmacy/core/sync/sync_models.dart';
+import 'package:businessos_pharmacy/features/branches/presentation/branch_scope_preview.dart';
+import 'package:businessos_pharmacy/features/medicines/presentation/medicine_ui_strings.dart';
+import 'package:businessos_pharmacy/features/sync/application/foreground_sync.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
@@ -25,6 +29,8 @@ class SyncStatusCard extends ConsumerStatefulWidget {
 
 class _SyncStatusCardState extends ConsumerState<SyncStatusCard> {
   SyncStatusSnapshot? _status;
+  List<RejectedMobileRequest> _rejected = [];
+  List<RejectedMobileRequest> _rejectedSales = [];
   bool _loading = true;
   bool _syncing = false;
   String? _message;
@@ -41,15 +47,24 @@ class _SyncStatusCardState extends ConsumerState<SyncStatusCard> {
       final PharmacyDatabase database = await ref.read(
         pharmacyDatabaseProvider.future,
       );
-      final SyncStatusSnapshot status = await MobileSyncRepository(database)
-          .status();
+      final repo = MobileSyncRepository(database);
+      final status = await repo.status();
+      final user = await ref.read(mobileRegistrationRepositoryProvider).load();
+      final rejected = user == null
+          ? <RejectedMobileRequest>[]
+          : await repo.rejectedRequests(user.userId);
 
+      final rejectedSales = user == null
+          ? <RejectedMobileRequest>[]
+          : await repo.rejectedSales(user.userId);
       if (!mounted) {
         return;
       }
 
       setState(() {
         _status = status;
+        _rejectedSales = rejectedSales;
+        _rejected = rejected;
         _loading = false;
       });
     } on Object catch (error) {
@@ -105,6 +120,7 @@ class _SyncStatusCardState extends ConsumerState<SyncStatusCard> {
 
       final SyncRunResult result = await engine.syncNow();
       ref.invalidate(mobileRegistrationProvider);
+      ref.read(foregroundSyncFeedbackProvider.notifier).setMessage(null);
 
       if (!mounted) {
         return;
@@ -136,11 +152,159 @@ class _SyncStatusCardState extends ConsumerState<SyncStatusCard> {
       });
     } finally {
       client.close();
+      if (mounted) {
+        await _load();
+      }
+    }
+  }
+
+  Future<void> _archive(
+    RejectedMobileRequest request,
+    MobileRegistration user,
+  ) async {
+    if (_syncing || MobileSyncEngine.isRunning) return;
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          medicineText(
+            ctx,
+            'Archive rejected request',
+            'بایگانی درخواست ردشده',
+            'رد شوې غوښتنه زېرمه کړئ',
+          ),
+        ),
+        content: Text(
+          medicineText(
+            ctx,
+            'Confirm only after checking on the pharmacy server that this request was not posted. The original request is retained for audit. No money or stock will be changed.',
+            'فقط پس از بررسی در سرور که درخواست ثبت نشده، تایید کنید. درخواست اصلی محفوظ می‌ماند. پول و موجودی تغییر نمی‌کند.',
+            'یوازې له سرور کتنې وروسته تایید کړئ چې غوښتنه نه ده ثبت شوې. اصلي غوښتنه ساتل کېږي. پیسې او زېرمه نه بدلېږي.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(MaterialLocalizations.of(ctx).cancelButtonLabel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(
+              medicineText(
+                ctx,
+                'Verified — archive',
+                'بررسی شد — بایگانی',
+                'تایید شو — زېرمه',
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (approved != true || !mounted || MobileSyncEngine.isRunning) return;
+    try {
+      final current = await ref
+          .read(mobileRegistrationRepositoryProvider)
+          .load();
+      if (current == null ||
+          current.tenantId != user.tenantId ||
+          current.userId != user.userId ||
+          current.activationId != user.activationId) {
+        throw StateError('Registration changed.');
+      }
+      final db = await ref.read(pharmacyDatabaseProvider.future);
+      await MobileSyncRepository(db)
+          .archiveRejectedRequest(request.key, user.userId);
+      if (mounted) await _load();
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    }
+  }
+
+  Future<void> _cancelTestSale(
+    RejectedMobileRequest sale,
+    MobileRegistration user,
+  ) async {
+    if (_syncing ||
+        MobileSyncEngine.isRunning ||
+        !user.permissions.contains('pos.sell')) {
+      return;
+    }
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          medicineText(
+            ctx,
+            'Cancel unposted test sale',
+            'لغو فروش آزمایشی ثبت‌نشده',
+            'ناثبت شوی ازمایښتي پلور لغوه کړئ',
+          ),
+        ),
+        content: Text(
+          '${sale.key}\n\n'
+          '${medicineText(ctx, 'Only confirm after verifying this exact ID is not posted on the pharmacy server and no customer payment needs reconciliation. The audit record will remain. Affected stock must be synchronized again.', 'فقط پس از بررسی این شناسه در سرور و اطمینان از ثبت‌نشدن فروش و نبود پرداخت مشتری تایید کنید. سابقه محفوظ است؛ موجودی دوباره همگام شود.', 'یوازې د دې پېژند د سرور کتنې او د پېرودونکي د پیسو د نه پاتې کېدو وروسته تایید کړئ. سابقه ساتل کېږي؛ زېرمه بیا همغږي کړئ.')}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(MaterialLocalizations.of(ctx).cancelButtonLabel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(
+              medicineText(
+                ctx,
+                'Verified — cancel test sale',
+                'بررسی شد — لغو فروش آزمایشی',
+                'تایید شو — ازمایښتي پلور لغوه کړئ',
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (approved != true || !mounted) return;
+    try {
+      await MobileSyncEngine.exclusiveLocalMaintenance(() async {
+        final current = await ref
+            .read(mobileRegistrationRepositoryProvider)
+            .load();
+        if (current == null ||
+            current.standalone ||
+            current.tenantId != user.tenantId ||
+            current.userId != user.userId ||
+            current.activationId != user.activationId ||
+            !current.permissions.contains('pos.sell')) {
+          throw StateError('Registration changed.');
+        }
+        final db = await ref.read(pharmacyDatabaseProvider.future);
+        await MobileSyncRepository(db).cancelRejectedPrescriptionTestSale(
+          sale.key,
+          user.userId,
+          verifiedUnpostedTestSale: true,
+        );
+      });
+      if (mounted) {
+        setState(() {
+          _error = null;
+          _message = medicineText(
+            context,
+            'Test sale cancelled locally. Sync now to refresh stock.',
+            'فروش آزمایشی محلی لغو شد؛ موجودی را همگام کنید.',
+            'ازمایښتي پلور ځايي لغوه شو؛ زېرمه همغږي کړئ.',
+          );
+        });
+        await _load();
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final foregroundError = ref.watch(foregroundSyncFeedbackProvider);
     final AppStrings strings = AppStrings.of(context);
     final AsyncValue<MobileRegistration?> registration = ref.watch(
       mobileRegistrationProvider,
@@ -194,15 +358,85 @@ class _SyncStatusCardState extends ConsumerState<SyncStatusCard> {
                   const SizedBox(height: 12),
                   Text(_message!),
                 ],
-                if (_error != null) ...<Widget>[
+                if (_error != null || foregroundError != null) ...<Widget>[
                   const SizedBox(height: 12),
                   Text(
-                    _error!,
+                    _error ?? foregroundError!,
                     style: TextStyle(
                       color: Theme.of(context).colorScheme.error,
                     ),
                   ),
                 ],
+                for (final sale in _rejectedSales)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      medicineText(
+                        context,
+                        'Rejected sale — needs review',
+                        'فروش ردشده — نیاز به بررسی',
+                        'رد شوی پلور — کتنې ته اړتیا لري',
+                      ),
+                    ),
+                    subtitle: SelectableText(
+                      '${sale.error ?? ""}\n${sale.key}',
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: medicineText(
+                            context,
+                            'Copy transaction ID',
+                            'کپی شناسه معامله',
+                            'د معاملې پېژند کاپي کړئ',
+                          ),
+                          onPressed: () async {
+                            await Clipboard.setData(
+                              ClipboardData(text: sale.key),
+                            );
+                          },
+                          icon: const Icon(Icons.copy),
+                        ),
+                        if (sale.error ==
+                                MobileSyncRepository.prescriptionRejection &&
+                            value.permissions.contains('pos.sell'))
+                          IconButton(
+                            tooltip: medicineText(
+                              context,
+                              'Cancel verified test sale',
+                              'لغو فروش آزمایشی بررسی‌شده',
+                              'تایید شوی ازمایښتي پلور لغوه کړئ',
+                            ),
+                            onPressed: _syncing
+                                ? null
+                                : () => _cancelTestSale(sale, value),
+                            icon: const Icon(Icons.cancel_outlined),
+                          ),
+                      ],
+                    ),
+                  ),
+                for (final request in _rejected)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(request.eventType),
+                    subtitle: Text(request.error ?? request.key),
+                    trailing: IconButton(
+                      tooltip: medicineText(
+                        context,
+                        "Archive rejected request",
+                        "بایگانی درخواست ردشده",
+                        "رد شوې غوښتنه زېرمه کړئ",
+                      ),
+                      onPressed: _syncing
+                          ? null
+                          : () => _archive(request, value),
+                      icon: const Icon(Icons.archive_outlined),
+                    ),
+                  ),
+                if (const bool.fromEnvironment('DARMALTOON_BRANCH_PREVIEW') &&
+                    !value.standalone)
+                  BranchScopePreview(registration: value),
                 const SizedBox(height: 16),
                 FilledButton.icon(
                   onPressed: _syncing ? null : _syncNow,

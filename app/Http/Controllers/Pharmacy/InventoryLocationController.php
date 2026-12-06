@@ -7,6 +7,7 @@ use App\Http\Requests\Pharmacy\StoreBranchRequest;
 use App\Http\Requests\Pharmacy\StoreStockLocationRequest;
 use App\Models\Branch;
 use App\Models\StockLocation;
+use App\Services\Branches\BranchProvisioningService;
 use App\Services\Inventory\HostedBranchProvisioner;
 use App\Services\Subscriptions\TenantQuotaCapacityExceeded;
 use Illuminate\Http\RedirectResponse;
@@ -17,24 +18,26 @@ use Illuminate\View\View;
 
 class InventoryLocationController extends Controller
 {
-    public function index(): View
+    public function index(BranchProvisioningService $provisioning): View
     {
         return view('pharmacy.inventory.locations', [
             'branches' => Branch::query()->with('locations')->orderByDesc('is_default')->orderBy('name')->get(),
+            'branchLimit' => $provisioning->limit(),
+            'branchUsage' => $provisioning->usage(),
         ]);
     }
 
-    public function storeBranch(StoreBranchRequest $request, HostedBranchProvisioner $provisioner): RedirectResponse
+    public function storeBranch(StoreBranchRequest $request, BranchProvisioningService $provisioning): RedirectResponse
     {
         try {
-            $provisioner->create($request->validated());
+            $provisioning->create($request->validated());
         } catch (TenantQuotaCapacityExceeded) {
             throw ValidationException::withMessages([
                 'code' => __('This pharmacy has reached its active branch allowance.'),
             ]);
         }
 
-        return back()->with('success', 'Branch created.');
+        return back()->with('success', 'Branch and main stock location created.');
     }
 
     public function branchStatus(Request $request, Branch $branch, HostedBranchProvisioner $provisioner): RedirectResponse

@@ -8,13 +8,13 @@
 
     <div class="grid gap-5 lg:grid-cols-2">
         <section class="rounded-2xl border border-slate-200 bg-white p-5">
-            <h2 class="font-bold">Add branch</h2>
+            <h2 class="font-bold">Add branch</h2><p class="mt-1 text-sm text-slate-500">{{ $branchUsage }} of {{ $branchLimit }} branches used. A main stock location is created automatically.</p>
             <form method="POST" action="{{ route('pharmacy.inventory.branches.store') }}" class="mt-4 grid gap-3">
                 @csrf
                 <div class="grid gap-3 sm:grid-cols-2"><input name="code" required placeholder="Code" class="rounded-xl border border-slate-300 px-3 py-2.5"><input name="name" required placeholder="Branch name" class="rounded-xl border border-slate-300 px-3 py-2.5"></div>
                 @error('code')<p role="alert" class="text-sm text-red-700">{{ $message }}</p>@enderror
                 <input name="address" placeholder="Address" class="rounded-xl border border-slate-300 px-3 py-2.5">
-                <button class="rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white">Create branch</button>
+                <button class="rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50" @disabled($branchLimit <= 0 || $branchUsage >= $branchLimit)>Create branch</button>
             </form>
         </section>
 

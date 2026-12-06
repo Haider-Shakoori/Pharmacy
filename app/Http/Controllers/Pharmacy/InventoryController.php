@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Pharmacy;
 use App\Http\Controllers\Controller;
 use App\Models\ProductBatch;
 use App\Models\StockLocation;
+use App\Services\Branches\WebBranchContext;
 use App\Services\Settings\PharmacySettings;
 use App\Support\Tenancy\TenantContext;
 use Illuminate\Http\Request;
@@ -16,6 +17,7 @@ class InventoryController extends Controller
         Request $request,
         PharmacySettings $settings,
         TenantContext $tenantContext,
+        WebBranchContext $branch,
     ): View {
         $search = trim((string) $request->query('search'));
         $status = (string) $request->query('status');
@@ -25,7 +27,11 @@ class InventoryController extends Controller
         $policy = $settings->inventory($tenantContext->tenant());
         $nearExpiryDate = today()->addDays((int) $policy['near_expiry_days']);
 
+        if ($location !== '') {
+            $branch->assertLocation($request, $location);
+        }
         $batches = ProductBatch::query()
+            ->when($branch->scoped($request), fn ($q) => $q->whereIn('stock_location_id', $branch->locations($request)->select('id')))
             ->with(['medicine:id,brand_name,generic_name,strength,reorder_level', 'location.branch'])
             ->when($search !== '', fn ($query) => $query->where(fn ($query) => $query
                 ->where('batch_number', 'like', "%{$search}%")
@@ -55,7 +61,7 @@ class InventoryController extends Controller
 
         return view('pharmacy.inventory.index', [
             'batches' => $batches,
-            'locations' => StockLocation::query()->with('branch')->where('is_active', true)->orderBy('name')->get(),
+            'locations' => ($branch->scoped($request) ? $branch->locations($request) : StockLocation::query())->with('branch')->where('is_active', true)->orderBy('name')->get(),
             'search' => $search,
             'status' => $status,
             'expiry' => $expiry,
@@ -65,8 +71,10 @@ class InventoryController extends Controller
         ]);
     }
 
-    public function show(ProductBatch $productBatch): View
+    public function show(ProductBatch $productBatch, Request $request, WebBranchContext $branch): View
     {
+        $branch->assertLocation($request, (string) $productBatch->stock_location_id);
+
         return view('pharmacy.inventory.show', [
             'batch' => $productBatch->load([
                 'medicine',

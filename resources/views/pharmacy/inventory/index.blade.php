@@ -10,7 +10,7 @@
             <h1 class="mt-1 text-3xl font-bold tracking-tight">Inventory</h1>
             <p class="mt-1 text-sm text-slate-500">Batch stock, expiry, location and sales eligibility. Only active, unexpired batches with available quantity are eligible for normal FEFO allocation.</p>
         </div>
-        <a href="{{ route('pharmacy.inventory.locations') }}" class="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold">Branches & locations</a>
+        @if(auth()->user()->branch_access_mode === 'all')<a href="{{ route('pharmacy.inventory.locations') }}" class="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold">Branches & locations</a>@endif
     </div>
 
     <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">

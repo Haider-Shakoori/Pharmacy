@@ -2,16 +2,23 @@
 
 namespace Tests\Feature\Desktop;
 
+use App\Models\Branch;
+use App\Models\BranchStockTransfer;
+use App\Models\Medicine;
 use App\Models\Plan;
+use App\Models\ProductBatch;
 use App\Models\Subscription;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\Access\RbacProvisioner;
+use App\Services\Branches\BranchAssignmentService;
+use App\Services\Inventory\InventoryProvisioner;
 use App\Services\Licensing\LicenseKeyService;
 use App\Services\Licensing\SignedTokenVerifier;
 use App\Support\Tenancy\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class DesktopSessionApiTest extends TestCase
@@ -200,6 +207,116 @@ class DesktopSessionApiTest extends TestCase
 
         $this->assertContains('inventory.adjust', $refresh->json('data.user.permissions'));
         $this->assertNotContains('pos.sell', $refresh->json('data.user.permissions'));
+    }
+
+    public function test_branch_grant_is_opt_in_and_bound_to_the_exact_login_lease_and_current_assignment(): void
+    {
+        $main = app(InventoryProvisioner::class)->ensureDefaults($this->tenant);
+        $owner = app(RbacProvisioner::class)->provisionOwner($this->tenant, 'Owner', 'owner@example.test', 'secret-password');
+        $user = $this->tenant->run(function () use ($main, $owner): User {
+            $cashier = User::query()->create(['name' => 'Cashier', 'email' => 'cashier@example.test',
+                'password' => Hash::make('secret-password'), 'is_active' => true]);
+            app(BranchAssignmentService::class)->saveDraft($owner, $cashier, 'assigned', [$main->branch_id]);
+
+            return $cashier;
+        });
+
+        $deviceId = '11111111-1111-4111-8111-111111111111';
+        $lease = $this->activateWindows($deviceId);
+        $login = fn (string $email): string => $this->withToken($lease)
+            ->postJson('/api/v1/desktop/session/login', [
+                'device_id' => $deviceId, 'email' => $email, 'password' => 'secret-password',
+            ])->assertOk()->json('data.access_token');
+        $access = $login('cashier@example.test');
+        $route = '/api/v1/desktop/access/branch-scope';
+
+        $this->withToken($access)->getJson($route, ['X-Darmaltoon-Activation-Lease' => $lease])
+            ->assertOk()->assertJsonPath('data.offline_authorized', false)->assertJsonMissingPath('data.offline_grant');
+        config(['pharmacy.branch_management.desktop_offline_grants' => true]);
+        $this->withToken($access)->getJson($route)
+            ->assertOk()->assertJsonPath('data.offline_authorized', false)->assertJsonMissingPath('data.offline_grant');
+
+        $first = $this->withToken($access)->getJson($route, ['X-Darmaltoon-Activation-Lease' => $lease])
+            ->assertOk()->assertJsonPath('data.offline_authorized', true);
+        $claims = app(SignedTokenVerifier::class)->verify($first->json('data.offline_grant'), purpose: 'desktop_branch_offline');
+        $this->assertSame((string) $user->id, $claims['user_id']);
+        $this->assertSame($deviceId, $claims['device_id']);
+        $this->assertSame(hash('sha256', $access), $claims['session_sha256']);
+        $this->assertSame(hash('sha256', $lease), $claims['activation_lease_sha256']);
+        $this->assertSame([$main->branch_id], $claims['branch_ids']);
+        $this->assertSame([['id' => $main->id, 'branch_id' => $main->branch_id]], $claims['locations']);
+        $this->assertSame($first->json('data.revision'), $claims['revision']);
+        $this->assertLessThanOrEqual(900, $claims['expires_at'] - $claims['issued_at']);
+
+        $this->withToken($access)->getJson($route, ['X-Darmaltoon-Activation-Lease' => $access])->assertUnauthorized();
+        $login('owner@example.test');
+        $this->withToken($access)->getJson($route, ['X-Darmaltoon-Activation-Lease' => $lease])->assertUnauthorized();
+    }
+
+    public function test_branch_read_models_require_explicit_preview_and_exact_current_scope(): void
+    {
+        $main = app(InventoryProvisioner::class)->ensureDefaults($this->tenant);
+        app(RbacProvisioner::class)->provisionOwner($this->tenant, 'Owner', 'owner@example.test', 'secret-password');
+        $device = '11111111-1111-4111-8111-111111111111';
+        $lease = $this->activateWindows($device);
+        $access = $this->withToken($lease)->postJson('/api/v1/desktop/session/login', [
+            'device_id' => $device,
+            'email' => 'owner@example.test',
+            'password' => 'secret-password',
+        ])->assertOk()->json('data.access_token');
+
+        $base = '/api/v1/desktop/branches/'.$main->branch_id;
+        $date = today()->toDateString();
+        $report = $base.'/financial-report?from='.$date.'&to='.$date;
+        $this->withToken($access)->getJson($report)->assertNotFound();
+        config(['pharmacy.branch_management.desktop_read_models' => true]);
+        $this->getJson($report)->assertForbidden();
+        $scope = $this->getJson('/api/v1/desktop/access/branch-scope')->assertOk()->json('data.revision');
+        $this->withHeader('X-Darmaltoon-Branch-Scope', $scope)->getJson($report)->assertOk()
+            ->assertJsonPath('data.branch_id', $main->branch_id)
+            ->assertJsonPath('data.scope_revision', $scope)
+            ->assertJsonCount(1, 'data.rows');
+        $this->getJson($base.'/transfers')->assertOk()->assertJsonCount(0, 'data.rows');
+        $this->getJson('/api/v1/desktop/branches/'.(string) Str::ulid().'/transfers')->assertForbidden();
+    }
+
+    public function test_branch_transfer_command_is_selected_location_scoped_and_replay_safe(): void
+    {
+        $main = app(InventoryProvisioner::class)->ensureDefaults($this->tenant);
+        app(RbacProvisioner::class)->provisionOwner($this->tenant, 'Owner', 'owner@example.test', 'secret-password');
+        [$destination, $batch] = $this->tenant->run(function () use ($main): array {
+            $branch = Branch::query()->create(['name' => 'Other branch', 'code' => 'B2', 'is_active' => true]);
+            $location = $branch->locations()->create(['name' => 'Other stock', 'code' => 'MAIN', 'kind' => 'store', 'is_active' => true]);
+            $medicine = Medicine::query()->create(['medicine_code' => 'M1', 'brand_name' => 'Fixture Medicine', 'sale_unit' => 'tablet']);
+            $product = ProductBatch::query()->create([
+                'medicine_id' => $medicine->id, 'branch_id' => $main->branch_id, 'stock_location_id' => $main->id,
+                'batch_number' => 'L1', 'batch_key' => 'L1', 'status' => 'active',
+                'received_quantity' => 10, 'available_quantity' => 10, 'purchase_cost' => 3, 'sale_price' => 5,
+            ]);
+
+            return [$location, $product];
+        });
+        $device = '11111111-1111-4111-8111-111111111111';
+        $lease = $this->activateWindows($device);
+        $access = $this->withToken($lease)->postJson('/api/v1/desktop/session/login', [
+            'device_id' => $device, 'email' => 'owner@example.test', 'password' => 'secret-password',
+        ])->assertOk()->json('data.access_token');
+        $input = [
+            'action_key' => 'transfer-synthetic',
+            'source_location_id' => $main->id,
+            'destination_location_id' => $destination->id,
+            'lines' => [['source_batch_id' => $batch->id, 'quantity' => '1']],
+        ];
+        $route = '/api/v1/desktop/branches/'.$main->branch_id.'/transfers';
+        $this->withToken($access)->postJson($route, $input)->assertNotFound();
+        config(['pharmacy.branch_management.desktop_transfer_commands' => true]);
+        $this->postJson($route, $input)->assertForbidden();
+        $revision = $this->getJson('/api/v1/desktop/access/branch-scope')->assertOk()->json('data.revision');
+        $this->withHeader('X-Darmaltoon-Branch-Scope', $revision)
+            ->postJson('/api/v1/desktop/branches/'.$destination->branch_id.'/transfers', $input)->assertForbidden();
+        $first = $this->postJson($route, $input)->assertOk()->assertJsonPath('data.status', 'requested')->json('data.id');
+        $this->postJson($route, $input)->assertOk()->assertJsonPath('data.id', $first);
+        $this->assertSame(1, $this->tenant->run(fn (): int => BranchStockTransfer::query()->count()));
     }
 
     private function activateWindows(string $deviceId): string

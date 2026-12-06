@@ -1,7 +1,10 @@
+import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/localization/app_strings.dart';
 import 'package:businessos_pharmacy/core/network/connection_profile.dart';
 import 'package:businessos_pharmacy/core/network/connection_profile_repository.dart';
 import 'package:businessos_pharmacy/core/network/deployment_mode.dart';
+import 'package:businessos_pharmacy/core/network/lan_access_verifier.dart';
+import 'package:businessos_pharmacy/core/network/registered_server_policy.dart';
 import 'package:businessos_pharmacy/core/network/server_endpoint.dart';
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
 import 'package:flutter/material.dart';
@@ -10,11 +13,17 @@ class ConnectionModeCard extends StatefulWidget {
   const ConnectionModeCard({
     required this.defaultCloudUri,
     this.secureStore,
+    this.registeredCloudUrl,
+    this.registration,
+    this.registered = false,
     super.key,
   });
 
   final Uri? defaultCloudUri;
   final SecureStore? secureStore;
+  final String? registeredCloudUrl;
+  final bool registered;
+  final MobileRegistration? registration;
 
   @override
   State<ConnectionModeCard> createState() => _ConnectionModeCardState();
@@ -53,7 +62,9 @@ class _ConnectionModeCardState extends State<ConnectionModeCard> {
       final ConnectionProfile profile = await _repository.load();
       if (!mounted) return;
       _localController.text = profile.localEndpoint?.uri.toString() ?? '';
-      _cloudController.text = profile.cloudEndpoint?.uri.toString() ?? '';
+      _cloudController.text = widget.registered
+          ? (widget.registeredCloudUrl ?? '')
+          : (profile.cloudEndpoint?.uri.toString() ?? '');
       setState(() {
         _mode = profile.mode;
         _loading = false;
@@ -87,6 +98,39 @@ class _ConnectionModeCardState extends State<ConnectionModeCard> {
           ? null
           : ServerEndpoint.fromInput(cloudValue, ServerEndpointKind.cloud);
 
+      if (local != null &&
+          widget.registered &&
+          (cloud == null ||
+              !RegisteredServerPolicy.sameOrigin(local.uri, cloud.uri))) {
+        final user = widget.registration;
+        final approved = user == null
+            ? null
+            : await const LanAccessVerifier().origin(user);
+        if (approved == null ||
+            !RegisteredServerPolicy.sameOrigin(local.uri, approved)) {
+          throw const FormatException(
+            'LAN server requires a cloud-issued authorization for its exact HTTPS origin.',
+          );
+        }
+      }
+      if (cloud != null &&
+          (!cloud.uri.host.endsWith('.darmaltoon.com') &&
+              cloud.uri.host != 'darmaltoon.com')) {
+        throw const FormatException(
+          'Cloud server must use the Darmaltoon domain.',
+        );
+      }
+      if (widget.registered && cloud != null) {
+        final bound = Uri.tryParse(widget.registeredCloudUrl ?? '');
+        if (bound == null ||
+            bound.host != cloud.uri.host ||
+            bound.scheme != cloud.uri.scheme ||
+            bound.port != cloud.uri.port) {
+          throw const FormatException(
+            'Cloud server must match the registered pharmacy.',
+          );
+        }
+      }
       if (_mode == DeploymentMode.local && local == null) {
         throw const FormatException(
           'Local mode requires a pharmacy LAN server.',
@@ -181,15 +225,17 @@ class _ConnectionModeCardState extends State<ConnectionModeCard> {
                         child: Text(strings.automaticMode),
                       ),
                     ],
-                    onChanged: (DeploymentMode? value) {
-                      if (value == null) {
-                        return;
-                      }
-                      setState(() {
-                        _mode = value;
-                        _saved = false;
-                      });
-                    },
+                    onChanged: _saving
+                        ? null
+                        : (DeploymentMode? value) {
+                            if (value == null) {
+                              return;
+                            }
+                            setState(() {
+                              _mode = value;
+                              _saved = false;
+                            });
+                          },
                   ),
                   const SizedBox(height: 8),
                   Text(
@@ -199,6 +245,7 @@ class _ConnectionModeCardState extends State<ConnectionModeCard> {
                   const SizedBox(height: 16),
                   TextField(
                     controller: _localController,
+                    enabled: !_saving,
                     decoration: InputDecoration(
                       labelText: strings.localServer,
                       hintText: '192.168.1.20',
@@ -208,9 +255,11 @@ class _ConnectionModeCardState extends State<ConnectionModeCard> {
                   const SizedBox(height: 16),
                   TextField(
                     controller: _cloudController,
+                    enabled: !_saving,
+                    readOnly: widget.registered,
                     decoration: InputDecoration(
                       labelText: strings.cloudServer,
-                      hintText: 'https://tenant.pharmacy.businessos.af',
+                      hintText: 'https://tenant.platform.darmaltoon.com',
                       helperText: strings.cloudServerHelp,
                     ),
                   ),

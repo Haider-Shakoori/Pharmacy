@@ -5,6 +5,7 @@ import 'package:businessos_pharmacy/features/medicines/data/medicine_registratio
 import 'package:businessos_pharmacy/features/medicines/domain/medicine_registration_fields.dart';
 import 'package:businessos_pharmacy/features/medicines/domain/medicine_registration_form_state.dart';
 import 'package:businessos_pharmacy/features/medicines/domain/medicine_registration_handoff.dart';
+import 'package:businessos_pharmacy/features/medicines/presentation/medicine_ui_strings.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
@@ -12,11 +13,14 @@ class MedicineRegistrationDialog extends StatefulWidget {
   const MedicineRegistrationDialog({
     required this.handoff,
     required this.registration,
+    this.queueOffline,
     super.key,
   });
 
   final MedicineRegistrationHandoff handoff;
   final MobileRegistration registration;
+  final Future<String> Function(MedicineRegistrationFormState form)?
+  queueOffline;
 
   @override
   State<MedicineRegistrationDialog> createState() =>
@@ -50,9 +54,15 @@ class _MedicineRegistrationDialogState
       padding: const EdgeInsets.only(bottom: 12),
       child: TextFormField(
         controller: controller,
+        enabled: !_submitting,
+        onChanged: (_) {
+          if (_approved) setState(() => _approved = false);
+        },
         decoration: InputDecoration(labelText: label),
         validator: (value) {
-          if (value == null || value.trim().isEmpty) return 'Required';
+          if (value == null || value.trim().isEmpty) {
+            return medicineText(context, 'Required', 'ضروری', 'اړین');
+          }
           if (controller == _units || controller == _reorder) {
             final number = double.tryParse(value.trim());
             if (number == null ||
@@ -60,7 +70,12 @@ class _MedicineRegistrationDialogState
                 (controller == _units && (number <= 0 || number > 99999999)) ||
                 (controller == _reorder &&
                     (number < 0 || number > 999999999))) {
-              return 'Enter a valid number';
+              return medicineText(
+                context,
+                'Enter a valid number',
+                'عدد معتبر وارد کنید',
+                'سمه شمېره ولیکئ',
+              );
             }
           }
           return null;
@@ -69,7 +84,7 @@ class _MedicineRegistrationDialogState
     );
   }
 
-  Future<void> _submit() async {
+  Future<void> _submit({bool offline = false}) async {
     if (_submitting || !_key.currentState!.validate() || !_approved) return;
     final client = http.Client();
     setState(() => _submitting = true);
@@ -89,6 +104,11 @@ class _MedicineRegistrationDialogState
         fields: fields,
         pharmacistApproved: _approved,
       );
+      if (offline) {
+        final key = await widget.queueOffline!(form);
+        if (mounted) Navigator.of(context).pop("queued:$key");
+        return;
+      }
       final id = await MedicineRegistrationSubmission(
         MedicineRegistrationApi(
           environment: AppEnvironment.current,
@@ -110,58 +130,172 @@ class _MedicineRegistrationDialogState
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Register medicine'),
-      content: SizedBox(
-        width: 440,
-        child: SingleChildScrollView(
-          child: Form(
-            key: _key,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text('Reviewed: ${widget.handoff.brandName}'),
-                _field('Medicine code', _code),
-                _field('Purchase unit', _purchase),
-                _field('Sale unit', _sale),
-                _field('Units per purchase unit', _units),
-                _field('Reorder level', _reorder),
-                SwitchListTile(
-                  title: const Text('Prescription required'),
-                  value: _prescription,
-                  onChanged: (value) => setState(() => _prescription = value),
-                ),
-                SwitchListTile(
-                  title: const Text('Batch tracking'),
-                  value: _batch,
-                  onChanged: (value) => setState(() => _batch = value),
-                ),
-                SwitchListTile(
-                  title: const Text('Expiry tracking'),
-                  value: _expiry,
-                  onChanged: (value) => setState(() => _expiry = value),
-                ),
-                CheckboxListTile(
-                  title: const Text('I approve this medicine registration'),
-                  value: _approved,
-                  onChanged: (value) =>
-                      setState(() => _approved = value ?? false),
-                ),
-              ],
+    return PopScope(
+      canPop: !_submitting,
+      child: AlertDialog(
+        title: Text(
+          medicineText(context, 'Register medicine', 'ثبت دوا', 'درمل ثبت کړئ'),
+        ),
+        content: SizedBox(
+          width: 440,
+          child: SingleChildScrollView(
+            child: Form(
+              key: _key,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '${medicineText(context, 'Reviewed', 'بررسی شده', 'کتل شوی')}: ${widget.handoff.brandName}',
+                  ),
+                  _field(
+                    medicineText(
+                      context,
+                      'Medicine code',
+                      'کود دوا',
+                      'د درملو کوډ',
+                    ),
+                    _code,
+                  ),
+                  _field(
+                    medicineText(
+                      context,
+                      'Purchase unit',
+                      'واحد خرید',
+                      'د پېر واحد',
+                    ),
+                    _purchase,
+                  ),
+                  _field(
+                    medicineText(
+                      context,
+                      'Sale unit',
+                      'واحد فروش',
+                      'د پلور واحد',
+                    ),
+                    _sale,
+                  ),
+                  _field(
+                    medicineText(
+                      context,
+                      'Units per purchase unit',
+                      'تعداد در واحد خرید',
+                      'په پېر واحد کې شمېر',
+                    ),
+                    _units,
+                  ),
+                  _field(
+                    medicineText(
+                      context,
+                      'Reorder level',
+                      'حد سفارش مجدد',
+                      'د بیا پېر حد',
+                    ),
+                    _reorder,
+                  ),
+                  SwitchListTile(
+                    title: Text(
+                      medicineText(
+                        context,
+                        'Prescription required',
+                        'نسخه ضروری است',
+                        'نسخه اړینه ده',
+                      ),
+                    ),
+                    value: _prescription,
+                    onChanged: _submitting
+                        ? null
+                        : (value) => setState(() {
+                            _prescription = value;
+                            _approved = false;
+                          }),
+                  ),
+                  SwitchListTile(
+                    title: Text(
+                      medicineText(
+                        context,
+                        'Batch tracking',
+                        'تعقیب بچ',
+                        'د بستې تعقیب',
+                      ),
+                    ),
+                    value: _batch,
+                    onChanged: _submitting
+                        ? null
+                        : (value) => setState(() {
+                            _batch = value;
+                            _approved = false;
+                          }),
+                  ),
+                  SwitchListTile(
+                    title: Text(
+                      medicineText(
+                        context,
+                        'Expiry tracking',
+                        'تعقیب انقضا',
+                        'د پای نېټې تعقیب',
+                      ),
+                    ),
+                    value: _expiry,
+                    onChanged: _submitting
+                        ? null
+                        : (value) => setState(() {
+                            _expiry = value;
+                            _approved = false;
+                          }),
+                  ),
+                  CheckboxListTile(
+                    title: Text(
+                      medicineText(
+                        context,
+                        'I approve this medicine registration',
+                        'ثبت این دوا را تأیید می‌کنم',
+                        'د دې درملو ثبت تاییدوم',
+                      ),
+                    ),
+                    value: _approved,
+                    onChanged: _submitting
+                        ? null
+                        : (value) => setState(() => _approved = value ?? false),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
+        actions: [
+          TextButton(
+            onPressed: _submitting ? null : () => Navigator.of(context).pop(),
+            child: Text(medicineText(context, 'Cancel', 'لغو', 'لغوه')),
+          ),
+          if (widget.queueOffline != null)
+            OutlinedButton(
+              onPressed: _submitting || !_approved
+                  ? null
+                  : () => _submit(offline: true),
+              child: Text(
+                medicineText(
+                  context,
+                  'Queue offline request',
+                  'درخواست آفلاین',
+                  'افلاین غوښتنه',
+                ),
+              ),
+            ),
+          FilledButton(
+            onPressed: _submitting || !_approved ? null : () => _submit(),
+            child: Text(
+              _submitting
+                  ? medicineText(
+                      context,
+                      'Registering…',
+                      'در حال ثبت…',
+                      'ثبتېږي…',
+                    )
+                  : medicineText(context, 'Register', 'ثبت', 'ثبت'),
+            ),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: _submitting ? null : () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: _submitting || !_approved ? null : _submit,
-          child: Text(_submitting ? 'Registering…' : 'Register'),
-        ),
-      ],
     );
   }
 }

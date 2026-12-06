@@ -41,6 +41,38 @@ final class HostedBranchProvisioner
         );
     }
 
+    /** Create a branch and its non-global MAIN stock in one authorized transaction. */
+    public function createWithMainStock(array $attributes, Closure $legacyCapacity): Branch
+    {
+        $attributes = [...$attributes, 'is_default' => false, 'is_active' => true];
+        $create = function (Connection $tenant) use ($attributes, $legacyCapacity): Branch {
+            if (! $this->branches($tenant)->where('code', self::MAIN)->lockForUpdate()->first()) {
+                throw ValidationException::withMessages(['branch' => 'The main branch must be provisioned first.']);
+            }
+            $projection = $tenant->getSchemaBuilder()->hasTable(TenantQuotaGuard::TABLE)
+                ? $tenant->table(TenantQuotaGuard::TABLE)->where('id', 1)->value('active_quota_policy')
+                : null;
+            if ($projection === null) {
+                $legacyCapacity($tenant);
+            }
+            $branch = $this->branches($tenant)->create($attributes);
+            StockLocation::on($tenant->getName())->create([
+                'branch_id' => $branch->id, 'code' => self::MAIN, 'name' => 'Main Stock',
+                'kind' => 'store', 'is_default' => false, 'is_active' => true,
+            ]);
+
+            return $branch;
+        };
+
+        return $this->writePath->run(
+            fn (): Branch => $this->within(\Illuminate\Support\Facades\DB::connection('tenant'),
+                fn (): Branch => $create(\Illuminate\Support\Facades\DB::connection('tenant'))),
+            fn (Connection $tenant): Branch => $this->within($tenant, fn (): Branch => $this->quotas->create(
+                $tenant, TenantQuotaResource::Branch, true, fn (): Branch => $create($tenant),
+            )),
+        );
+    }
+
     public function setActive(Branch $branch, bool $active): void
     {
         $this->writePath->run(

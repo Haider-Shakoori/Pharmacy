@@ -1,4 +1,5 @@
 import 'package:businessos_pharmacy/core/localization/app_strings.dart';
+import 'package:businessos_pharmacy/features/medicines/presentation/medicine_ui_strings.dart';
 import 'package:businessos_pharmacy/features/receipt/domain/offline_receipt.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -114,6 +115,12 @@ class OfflineReceiptPaper extends StatelessWidget {
                     '${receipt.tenderedAmount.compact} AFN',
                     small,
                   ),
+                  if (receipt.creditAmount.isPositive)
+                    _row(
+                      medicineText(context, 'Credit', 'قرض', 'پور'),
+                      "${receipt.creditAmount.compact} AFN",
+                      small,
+                    ),
                   if (receipt.changeAmount.isPositive)
                     _row(
                       strings.receiptChange,
@@ -132,7 +139,14 @@ class OfflineReceiptPaper extends StatelessWidget {
                   ],
                   const Divider(color: Colors.black),
                   Text(
-                    receipt.isSynced
+                    receipt.isStandalone
+                        ? medicineText(
+                            context,
+                            "Posted locally",
+                            "ثبت محلی شد",
+                            "ځايي ثبت شو",
+                          )
+                        : receipt.isSynced
                         ? strings.receiptSynced
                         : strings.receiptPendingSync,
                     textAlign: TextAlign.center,

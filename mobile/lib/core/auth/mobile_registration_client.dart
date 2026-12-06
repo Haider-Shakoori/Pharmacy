@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
 import 'package:businessos_pharmacy/core/device/device_identity.dart';
+import 'package:businessos_pharmacy/core/network/registered_server_policy.dart';
 import 'package:businessos_pharmacy/core/network/server_endpoint.dart';
 import 'package:http/http.dart' as http;
 
@@ -31,6 +32,113 @@ class MobileRegistrationClient {
   /// Release the underlying HTTP connection pool after registration.
   void close() => _client.close();
 
+  Future<http.Response> _securePost(
+    Uri uri, {
+    required Map<String, String> headers,
+    required String body,
+  }) async {
+    if (!RegisteredServerPolicy.trustedOrigin(uri)) {
+      throw const MobileRegistrationException(
+        'Registration requires a trusted Darmaltoon HTTPS server.',
+      );
+    }
+    final request = http.Request('POST', uri)..followRedirects = false;
+    request.headers.addAll(headers);
+    request.body = body;
+    final response = await http.Response.fromStream(
+      await _client.send(request),
+    );
+    if (response.statusCode >= 300 && response.statusCode < 400) {
+      throw const MobileRegistrationException(
+        'Registration server redirected the request.',
+      );
+    }
+    return response;
+  }
+
+  Future<Map<String, dynamic>> activate({
+    required ServerEndpoint endpoint,
+    required DeviceIdentity device,
+    required String licenseKey,
+  }) => _activationRequest(endpoint, '/api/v1/license/activate', {
+    'license_key': licenseKey.trim(),
+    'device_id': device.installationId,
+    'platform': device.platform,
+    'device_name': device.deviceName,
+    'device_model': device.model,
+    'os_version': device.osVersion,
+    'app_version': device.appVersion,
+    'build_number': device.buildNumber,
+  });
+
+  Future<MobileRegistration> loginActivated({
+    required ServerEndpoint endpoint,
+    required String proof,
+    required String email,
+    required String password,
+  }) async {
+    final data = await _activationRequest(
+      endpoint,
+      '/api/v1/mobile/session/login',
+      {'email': email.trim(), 'password': password},
+      proof: proof,
+    );
+    return MobileRegistration.fromApi(data);
+  }
+
+  Future<Map<String, dynamic>> _activationRequest(
+    ServerEndpoint endpoint,
+    String path,
+    Map<String, Object?> body, {
+    String? proof,
+  }) async {
+    if (await (releasedProtocol ?? ReleasedMobileProtocol())
+        .requiredForInstallation()) {
+      throw const MobileRegistrationException(
+        'Released mobile enrollment requires the device-proof activation flow.',
+      );
+    }
+    try {
+      final response = await _securePost(
+        endpoint.uri.resolve(path),
+        headers: {
+          'Accept': 'application/json',
+          'Content-Type': 'application/json',
+          if (proof != null) 'Authorization': 'Bearer $proof',
+        },
+        body: jsonEncode(body),
+      ).timeout(timeout);
+      final decoded = jsonDecode(response.body);
+      final payload = decoded is Map<String, dynamic>
+          ? decoded
+          : <String, dynamic>{};
+      if (response.statusCode >= 200 &&
+          response.statusCode < 300 &&
+          payload['data'] is Map<String, dynamic>) {
+        return payload['data'] as Map<String, dynamic>;
+      }
+      throw MobileRegistrationException(
+        _errorMessage(payload) ??
+            (response.statusCode == 404
+                ? 'The updated login service is not available on this server. Contact Darmaltoon support.'
+                : 'Request failed with status ${response.statusCode}.'),
+        retryable: response.statusCode == 429 || response.statusCode >= 500,
+      );
+    } on MobileRegistrationException {
+      rethrow;
+    } on TimeoutException {
+      throw const MobileRegistrationException(
+        'The pharmacy server did not respond in time.',
+        retryable: true,
+      );
+    } on Object {
+      throw const MobileRegistrationException(
+        'The pharmacy server could not be reached or returned an invalid response.',
+        retryable: true,
+      );
+    }
+  }
+
   Future<MobileRegistration> register({
     required ServerEndpoint endpoint,
     required DeviceIdentity device,
@@ -38,40 +146,49 @@ class MobileRegistrationClient {
     required String email,
     required String password,
   }) async {
-    final released = releasedProtocol ?? (ReleasedMobileProtocol.enabled ? ReleasedMobileProtocol() : null);
+    final released =
+        releasedProtocol ??
+        (ReleasedMobileProtocol.enabled ? ReleasedMobileProtocol() : null);
     if (released != null && await released.requiredForInstallation()) {
       try {
-        return await released.register(_client, device, licenseKey, email, password, timeout);
+        return await released.register(
+          _client,
+          device,
+          licenseKey,
+          email,
+          password,
+          timeout,
+        );
       } on ReleasedMobileFailure catch (error) {
         throw MobileRegistrationException(error.toString());
       } on Object {
-        throw const MobileRegistrationException('Released mobile enrollment could not be verified.');
+        throw const MobileRegistrationException(
+          'Released mobile enrollment could not be verified.',
+        );
       }
     }
     final Uri uri = endpoint.uri.resolve('/api/v1/mobile/register');
 
     try {
-      final http.Response response = await _client
-          .post(
-            uri,
-            headers: const <String, String>{
-              'Accept': 'application/json',
-              'Content-Type': 'application/json',
-            },
-            body: jsonEncode(<String, Object?>{
-              'license_key': licenseKey.trim(),
-              'device_id': device.installationId,
-              'platform': device.platform,
-              'device_name': device.deviceName,
-              'device_model': device.model,
-              'os_version': device.osVersion,
-              'app_version': device.appVersion,
-              'build_number': device.buildNumber,
-              'email': email.trim(),
-              'password': password,
-            }),
-          )
-          .timeout(timeout);
+      final http.Response response = await _securePost(
+        uri,
+        headers: const <String, String>{
+          'Accept': 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode(<String, Object?>{
+          'license_key': licenseKey.trim(),
+          'device_id': device.installationId,
+          'platform': device.platform,
+          'device_name': device.deviceName,
+          'device_model': device.model,
+          'os_version': device.osVersion,
+          'app_version': device.appVersion,
+          'build_number': device.buildNumber,
+          'email': email.trim(),
+          'password': password,
+        }),
+      ).timeout(timeout);
 
       final Object? decoded = jsonDecode(response.body);
       final Map<String, dynamic> payload = decoded is Map<String, dynamic>
@@ -128,34 +245,36 @@ class MobileRegistrationClient {
     required String email,
     required String password,
   }) async {
-    final released = releasedProtocol ?? (ReleasedMobileProtocol.enabled ? ReleasedMobileProtocol() : null);
+    final released =
+        releasedProtocol ??
+        (ReleasedMobileProtocol.enabled ? ReleasedMobileProtocol() : null);
     if (released != null && await released.requiredForInstallation()) {
-      throw const MobileRegistrationException('Use the approved seven-day trial license key to enroll this device.');
+      throw const MobileRegistrationException(
+        'Use the approved seven-day trial license key to enroll this device.',
+      );
     }
     final Uri uri = endpoint.uri.resolve('/api/v1/mobile/trial/register');
 
     try {
-      final http.Response response = await _client
-          .post(
-            uri,
-            headers: const <String, String>{
-              'Accept': 'application/json',
-              'Content-Type': 'application/json',
-            },
-            body: jsonEncode(<String, Object?>{
-              'pharmacy_code': pharmacyCode.trim().toLowerCase(),
-              'device_id': device.installationId,
-              'platform': device.platform,
-              'device_name': device.deviceName,
-              'device_model': device.model,
-              'os_version': device.osVersion,
-              'app_version': device.appVersion,
-              'build_number': device.buildNumber,
-              'email': email.trim(),
-              'password': password,
-            }),
-          )
-          .timeout(timeout);
+      final http.Response response = await _securePost(
+        uri,
+        headers: const <String, String>{
+          'Accept': 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode(<String, Object?>{
+          'pharmacy_code': pharmacyCode.trim().toLowerCase(),
+          'device_id': device.installationId,
+          'platform': device.platform,
+          'device_name': device.deviceName,
+          'device_model': device.model,
+          'os_version': device.osVersion,
+          'app_version': device.appVersion,
+          'build_number': device.buildNumber,
+          'email': email.trim(),
+          'password': password,
+        }),
+      ).timeout(timeout);
 
       final Object? decoded = jsonDecode(response.body);
       final Map<String, dynamic> payload = decoded is Map<String, dynamic>

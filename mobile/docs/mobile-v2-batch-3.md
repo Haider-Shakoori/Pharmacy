@@ -1,0 +1,10 @@
+# Mobile v2 — Batch 3: POS and checkout
+
+Reference: PDF pages 2–3. Brand colors and current offline transaction architecture are preserved.
+
+- Dedicated catalog and checkout route with persistent charge footer, customer picker, search, barcode scanning, real frequent/low-stock filters, cart quantity and authorized price/discount edits, FEFO preview, cash received/change, bank/card (recorded external payment), mobile and split tender.
+- Held carts persist in tenant-local metadata, scoped to cashier. Holding never reserves stock, posts a sale, or creates outbox entries. Resuming checks current stock, location, customer and current permissions, consumes the held draft atomically, and returns it to the active cart; re-hold before leaving if needed. No cross-device held-cart synchronization.
+- Sale persistence continues through existing offline lease, permission checks, transactional allocation, and idempotent sync outbox. Successful checkout clears cart before receipt side effects; receipt failures cannot re-submit the same cart. Receipt printing remains optional; WhatsApp launches a user-controlled share link with clipboard fallback, not an automated RelayWA send.
+- Local schema version 4 adds a nullable barcode column; old data is preserved. Pull uses the existing API barcode field and preserves a cached value when a legacy snapshot omits the field. Existing devices need refreshed medicine snapshots to populate older barcodes; do not reset production checkpoints in this batch.
+- Credit is explicitly disabled until synchronized credit policy, balance and limits are verified. No integrated payment gateway or physical printer/camera/device verification in this batch. Category names, drug interaction alerts and profit visibility require reliable category, clinical and financial permission/configuration sources. No invented data or unsafe clinical assertions.
+- No APK/IPA build, no backend deployment. Validate using Flutter static analysis and unit/widget tests on development checkout.

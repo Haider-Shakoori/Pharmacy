@@ -38,21 +38,40 @@ class OfflineLeaseAuthorizer {
     }
 
     // A retained v2 enrollment marker must never authorize a restored v1 lease.
-    if (!registration.releasedProtocol && await secureStore.read('darmaltoon.released-mobile.enrolled.v2') != null) {
-      throw const OfflineLeaseException(OfflineLeaseFailure.invalid, 'The released mobile enrollment must be recovered.');
+    if (!registration.releasedProtocol &&
+        await secureStore.read('darmaltoon.released-mobile.enrolled.v2') !=
+            null) {
+      throw const OfflineLeaseException(
+        OfflineLeaseFailure.invalid,
+        'The released mobile enrollment must be recovered.',
+      );
+    }
+    if (registration.standalone &&
+        (await secureStore.read('installation_id')) != registration.deviceId) {
+      throw const OfflineLeaseException(
+        OfflineLeaseFailure.invalid,
+        'Standalone license does not belong to this installation.',
+      );
     }
     final OfflineLeaseClaims claims = await verifier.verify(registration);
     final DateTime now = clock().toUtc();
     final int nowEpoch = now.millisecondsSinceEpoch ~/ 1000;
     final int issuedEpoch = claims.issuedAt.millisecondsSinceEpoch ~/ 1000;
     final int expiresEpoch = claims.expiresAt.millisecondsSinceEpoch ~/ 1000;
-    final int tolerance = registration.releasedProtocol ? 0 : clockSkewTolerance.inSeconds;
+    final int tolerance = registration.releasedProtocol
+        ? 0
+        : clockSkewTolerance.inSeconds;
     final String anchorKey = _anchorKey(registration);
     final int? databaseEpoch = await _databaseLastSeenEpoch(anchorKey);
     final int? secureEpoch = await _secureLastSeenEpoch(anchorKey);
     final int? lastSeenEpoch = registration.releasedProtocol
-        ? await ReleasedMobileClock.observe(secureStore, anchorKey, nowEpoch,
-            databaseEpoch: databaseEpoch, issuedEpoch: issuedEpoch)
+        ? await ReleasedMobileClock.observe(
+            secureStore,
+            anchorKey,
+            nowEpoch,
+            databaseEpoch: databaseEpoch,
+            issuedEpoch: issuedEpoch,
+          )
         : _greatest(databaseEpoch, secureEpoch);
 
     if (nowEpoch + tolerance < issuedEpoch ||
@@ -63,7 +82,10 @@ class OfflineLeaseAuthorizer {
       );
     }
 
-    if (nowEpoch >= expiresEpoch || (registration.releasedProtocol && lastSeenEpoch != null && lastSeenEpoch >= expiresEpoch)) {
+    if (nowEpoch >= expiresEpoch ||
+        (registration.releasedProtocol &&
+            lastSeenEpoch != null &&
+            lastSeenEpoch >= expiresEpoch)) {
       throw const OfflineLeaseException(
         OfflineLeaseFailure.expired,
         'The offline license lease has expired. Synchronize while online to renew it.',
@@ -110,7 +132,8 @@ class OfflineLeaseAuthorizer {
   Future<void> _storeLastSeenEpoch(String key, int epoch) async {
     // The released clock has already persisted its serialized high-water mark.
     // Never overwrite a newer observation from the lifecycle verifier.
-    if (await secureStore.read('darmaltoon.released-mobile.enrolled.v2') == null) {
+    if (await secureStore.read('darmaltoon.released-mobile.enrolled.v2') ==
+        null) {
       await secureStore.write(key, epoch.toString());
     }
     await database.customStatement(
