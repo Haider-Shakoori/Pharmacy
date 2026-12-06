@@ -3,8 +3,8 @@ import 'package:businessos_pharmacy/core/auth/connected_credentials.dart';
 import 'package:businessos_pharmacy/core/auth/connected_reauthentication.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
-import 'package:businessos_pharmacy/core/localization/app_locale.dart';
 import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
+import 'package:businessos_pharmacy/core/localization/app_locale.dart';
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
 import 'package:businessos_pharmacy/core/theme/darmaltoon_widgets.dart';
 import 'package:businessos_pharmacy/features/medicines/presentation/medicine_ui_strings.dart';
@@ -143,8 +143,9 @@ class _ConnectedLoginGateState extends ConsumerState<ConnectedLoginGate> {
     final user = widget.user;
     if (busy ||
         !checked ||
-        (user == null && activation == null && !releasedRequired))
+        (user == null && activation == null && !releasedRequired)) {
       return;
+    }
     setState(() {
       busy = true;
       error = null;
@@ -156,8 +157,9 @@ class _ConnectedLoginGateState extends ConsumerState<ConnectedLoginGate> {
       if (online || user == null) {
         final MobileRegistration fresh;
         if (releasedRequired) {
-          if (license.text.trim().isEmpty)
+          if (license.text.trim().isEmpty) {
             throw const FormatException('Enter your pharmacy license key.');
+          }
           fresh = await ref.read(releasedConnectedSignInProvider)(
             previous: user,
             activation: activation,

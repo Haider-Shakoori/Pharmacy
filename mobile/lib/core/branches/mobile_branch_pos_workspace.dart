@@ -2,9 +2,9 @@ import 'dart:convert';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_repository.dart';
+import 'package:businessos_pharmacy/core/branches/branch_operation_mutex.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_branch_command_journal.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_branch_grant_store.dart';
-import 'package:businessos_pharmacy/core/branches/branch_operation_mutex.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_offline_branch_grant.dart';
 import 'package:businessos_pharmacy/core/database/local_database_scope.dart';
 import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
@@ -166,7 +166,11 @@ class MobileBranchPosWorkspace {
       await store.read('${await _transferKey(grant)}.stock_epoch') ?? 'initial';
 
   Future<void> _assertNoTransfer(VerifiedMobileBranchGrant grant) async {
-    await MobileBranchCommandJournal.assertNoPending(store,grant.scope.tenantId,grant.scope.userId);
+    await MobileBranchCommandJournal.assertNoPending(
+      store,
+      grant.scope.tenantId,
+      grant.scope.userId,
+    );
     if (await store.read(await _transferKey(grant)) != null) {
       throw const MobileSyncException(
         'Resolve the original pending transfer before selling or refreshing stock.',
@@ -293,10 +297,11 @@ class MobileBranchPosWorkspace {
           break;
         }
       }
-      if (!complete)
+      if (!complete) {
         throw const MobileSyncException(
           'Branch snapshot exceeded safety limit.',
         );
+      }
       pages.add(
         SyncPullPage(
           stream: stream,
@@ -402,8 +407,9 @@ class MobileBranchPosWorkspace {
       await _current(grant);
       await _snapshotReady(db, grant);
       final status = await MobileSyncRepository(db).status();
-      if (status.rejected != 0)
+      if (status.rejected != 0) {
         throw const MobileSyncException('Resolve rejected sales first.');
+      }
       final result =
           await OfflinePosCheckoutService(
             db,
@@ -468,8 +474,9 @@ class MobileBranchPosWorkspace {
               data['device'] != grant.deviceId ||
               data['activation'] != grant.scope.activationId ||
               data['branch'] != branch ||
-              data['revision'] is! String)
+              data['revision'] is! String) {
             continue;
+          }
           final expected = await LocalDatabaseScope.forBranch(
             tenantId: grant.scope.tenantId,
             userId: grant.scope.userId,
@@ -590,7 +597,7 @@ class MobileBranchPosWorkspace {
   }
 
   Future<SyncStatusSnapshot> syncStatus(String branch) =>
-      _withBranch(branch,(db,scope,grant,registration) async {
+      _withBranch(branch, (db, scope, grant, registration) async {
         final status = await MobileSyncRepository(db).status();
         await _current(grant);
         return status;

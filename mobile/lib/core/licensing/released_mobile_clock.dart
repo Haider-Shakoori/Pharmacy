@@ -12,10 +12,7 @@ class ReleasedMobileClock {
   static Future<void> _tail = Future<void>.value();
 
   static String anchorKey(MobileRegistration registration) =>
-      'offline_lease.max_seen_epoch.v2.' +
-      registration.tenantId +
-      '.' +
-      (registration.deviceId ?? 'unknown');
+      'offline_lease.max_seen_epoch.v2.${registration.tenantId}.${registration.deviceId ?? 'unknown'}';
 
   static Future<int> observe(
     SecureStore store,
@@ -42,7 +39,7 @@ class ReleasedMobileClock {
       _anchors[key] = (high, stamp);
       return floor;
     });
-    _tail = result.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    _tail = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
     return result;
   }
 }

@@ -66,13 +66,7 @@ class ReleasedMobileVerificationWorker {
         return;
       }
       final identity =
-          registration.tenantId +
-          '/' +
-          registration.activationId +
-          '/' +
-          registration.userId +
-          '/' +
-          (registration.deviceId ?? '');
+          '${registration.tenantId}/${registration.activationId}/${registration.userId}/${registration.deviceId ?? ''}';
       final stamp = _elapsed.elapsed.inSeconds;
       // Branch permissions have a maximum lifetime of 15 minutes, so
       // refresh them sooner than the ordinary licensing entitlement.

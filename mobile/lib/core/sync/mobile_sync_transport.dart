@@ -2,9 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
-import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_branch_command.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_branch_scope.dart';
+import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
 import 'package:businessos_pharmacy/core/network/lan_access_verifier.dart';
 import 'package:businessos_pharmacy/core/network/registered_server_policy.dart';
 import 'package:businessos_pharmacy/core/network/server_endpoint.dart';
@@ -121,24 +121,37 @@ class HttpMobileSyncTransport
     if (!registration.releasedProtocol ||
         !scope.matches(registration) ||
         !scope.hasCurrentPermissions(registration)) {
-      throw const MobileSyncException('Released branch command authority required.');
+      throw const MobileSyncException(
+        'Released branch command authority required.',
+      );
     }
     final checked = MobileBranchCommand.fromRecord(command.toRecord(), scope);
     final data = await _request(
       method: 'POST',
-      uri: ReleasedMobileProtocol.endpoint.uri.resolve('/api/v1/mobile/sync/push'),
+      uri: ReleasedMobileProtocol.endpoint.uri.resolve(
+        '/api/v1/mobile/sync/push',
+      ),
       registration: registration,
       branchRevision: scope.revision,
-      body: {'events': [checked.toEvent().toApi()]},
+      body: {
+        'events': [checked.toEvent().toApi()],
+      },
     );
     final raw = data['results'];
-    if (raw is! List || raw.length != 1 || raw.single is! Map<String, dynamic>) {
-      throw const MobileSyncException('Invalid branch command acknowledgement.');
+    if (raw is! List ||
+        raw.length != 1 ||
+        raw.single is! Map<String, dynamic>) {
+      throw const MobileSyncException(
+        'Invalid branch command acknowledgement.',
+      );
     }
     final result = SyncPushResult.fromJson(raw.single as Map<String, dynamic>);
     if (result.idempotencyKey != checked.key ||
-        (result.accepted && (result.serverId == null || result.serverId!.isEmpty))) {
-      throw const MobileSyncException('Original branch command confirmation unavailable.');
+        (result.accepted &&
+            (result.serverId == null || result.serverId!.isEmpty))) {
+      throw const MobileSyncException(
+        'Original branch command confirmation unavailable.',
+      );
     }
     return result;
   }
@@ -210,20 +223,31 @@ class HttpMobileSyncTransport
     String? query,
   }) async {
     final allowed = switch (kind) {
-      'suppliers' || 'invoices' => scope.permissions.contains('purchases.manage'),
-      'medicines' => scope.permissions.any({'purchases.manage', 'pos.sell'}.contains),
+      'suppliers' ||
+      'invoices' => scope.permissions.contains('purchases.manage'),
+      'medicines' => scope.permissions.any(
+        {'purchases.manage', 'pos.sell'}.contains,
+      ),
       'customers' => scope.permissions.contains('pos.sell'),
-      'orders' => scope.permissions.any({'purchases.manage', 'purchases.approve', 'inventory.manage'}.contains),
-      'receipts' => scope.permissions.any({'purchases.manage', 'inventory.manage'}.contains),
-      'sales' => scope.permissions.contains('returns.manage') ||
-          scope.permissions.containsAll({'customers.manage', 'pos.sell'}),
+      'orders' => scope.permissions.any(
+        {'purchases.manage', 'purchases.approve', 'inventory.manage'}.contains,
+      ),
+      'receipts' => scope.permissions.any(
+        {'purchases.manage', 'inventory.manage'}.contains,
+      ),
+      'sales' =>
+        scope.permissions.contains('returns.manage') ||
+            scope.permissions.containsAll({'customers.manage', 'pos.sell'}),
       'batches' => scope.permissions.contains('inventory.adjust'),
       _ => false,
     };
     final ulid = RegExp(r'^[0-9A-HJKMNP-TV-Z]{26}$', caseSensitive: false);
-    if (!registration.releasedProtocol || !scope.matches(registration) ||
-        !scope.hasCurrentPermissions(registration) || !allowed ||
-        !ulid.hasMatch(branchId) || !scope.locationsFor(branchId).contains(locationId) ||
+    if (!registration.releasedProtocol ||
+        !scope.matches(registration) ||
+        !scope.hasCurrentPermissions(registration) ||
+        !allowed ||
+        !ulid.hasMatch(branchId) ||
+        !scope.locationsFor(branchId).contains(locationId) ||
         (id != null && !ulid.hasMatch(id)) ||
         (after != null && !ulid.hasMatch(after)) ||
         (id != null && after != null)) {
@@ -231,41 +255,66 @@ class HttpMobileSyncTransport
     }
     final data = await _request(
       method: 'GET',
-      uri: ReleasedMobileProtocol.endpoint.uri.resolve(
-        '/api/v1/mobile/branches/$branchId/references/$kind',
-      ).replace(queryParameters: {
-        'location': locationId,
-        if (id != null) 'id': id,
-        if (after != null) 'after': after,
-        if (query != null && query.trim().isNotEmpty) 'q': query.trim(),
-      }),
+      uri: ReleasedMobileProtocol.endpoint.uri
+          .resolve('/api/v1/mobile/branches/$branchId/references/$kind')
+          .replace(
+            queryParameters: {
+              'location': locationId,
+              'id': ?id,
+              'after': ?after,
+              if (query != null && query.trim().isNotEmpty) 'q': query.trim(),
+            },
+          ),
       registration: registration,
       branchRevision: scope.revision,
     );
-    final Object? rows = data['rows'], next = data['next'], businessDate = data['business_date'];
-    if (data['branch_id'] != branchId || data['location_id'] != locationId ||
-        data['scope_revision'] != scope.revision || data['kind'] != kind ||
-        businessDate is! String || !RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(businessDate) ||
-        rows is! List || rows.length > 50 ||
-        (next != null && (next is! String || !ulid.hasMatch(next) || next == after || rows.isEmpty)) ||
+    final Object? rows = data['rows'],
+        next = data['next'],
+        businessDate = data['business_date'];
+    if (data['branch_id'] != branchId ||
+        data['location_id'] != locationId ||
+        data['scope_revision'] != scope.revision ||
+        data['kind'] != kind ||
+        businessDate is! String ||
+        !RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(businessDate) ||
+        rows is! List ||
+        rows.length > 50 ||
+        (next != null &&
+            (next is! String ||
+                !ulid.hasMatch(next) ||
+                next == after ||
+                rows.isEmpty)) ||
         (id != null && (rows.length > 1 || next != null))) {
       throw const MobileSyncException('Invalid branch reference response.');
     }
     final seen = <String>{};
     for (final Object? row in rows) {
-      if (row is! Map<String, dynamic> || row['id'] is! String ||
-          !ulid.hasMatch(row['id'] as String) || !seen.add(row['id'] as String) ||
+      if (row is! Map<String, dynamic> ||
+          row['id'] is! String ||
+          !ulid.hasMatch(row['id'] as String) ||
+          !seen.add(row['id'] as String) ||
           (id != null && row['id'] != id) ||
-          (!{'suppliers', 'medicines', 'customers'}.contains(kind) && row['stock_location_id'] != locationId) ||
+          (!{'suppliers', 'medicines', 'customers'}.contains(kind) &&
+              row['stock_location_id'] != locationId) ||
           (kind == 'batches' && row['branch_id'] != branchId)) {
-        throw const MobileSyncException('Foreign or malformed branch reference.');
+        throw const MobileSyncException(
+          'Foreign or malformed branch reference.',
+        );
       }
       if (row.containsKey('lines')) {
         final Object? lines = row['lines'];
         final parent = kind == 'orders' ? 'purchase_order_id' : 'sale_id';
-        if (id == null || !{'orders', 'sales'}.contains(kind) || lines is! List || lines.length > 250 ||
-            lines.any((Object? line) => line is! Map<String, dynamic> || line[parent] != id ||
-                line['id'] is! String || !ulid.hasMatch(line['id'] as String))) {
+        if (id == null ||
+            !{'orders', 'sales'}.contains(kind) ||
+            lines is! List ||
+            lines.length > 250 ||
+            lines.any(
+              (Object? line) =>
+                  line is! Map<String, dynamic> ||
+                  line[parent] != id ||
+                  line['id'] is! String ||
+                  !ulid.hasMatch(line['id'] as String),
+            )) {
           throw const MobileSyncException('Invalid branch reference details.');
         }
       }

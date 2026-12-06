@@ -7,17 +7,17 @@ import 'package:businessos_pharmacy/core/branches/mobile_branch_command.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_branch_command_journal.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_branch_grant_store.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_branch_pos_workspace.dart';
-import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
-import 'package:businessos_pharmacy/core/database/local_database_scope.dart';
-import 'package:businessos_pharmacy/core/sync/sync_models.dart';
-import 'package:businessos_pharmacy/core/sync/mobile_sync_repository.dart';
-import 'package:businessos_pharmacy/features/pos/domain/offline_pos_models.dart';
-import 'package:drift/native.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_branch_scope.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_offline_branch_grant.dart';
+import 'package:businessos_pharmacy/core/database/local_database_scope.dart';
+import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
 import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
+import 'package:businessos_pharmacy/core/sync/mobile_sync_repository.dart';
+import 'package:businessos_pharmacy/core/sync/sync_models.dart';
+import 'package:businessos_pharmacy/features/pos/domain/offline_pos_models.dart';
 import 'package:cryptography/cryptography.dart';
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _Store implements SecureStore {
@@ -72,7 +72,7 @@ void main() {
       Future<String> sign(Map<String, Object?> claims) async {
         final bytes = utf8.encode(jsonEncode(claims));
         final sig = await algorithm.sign(bytes, keyPair: server);
-        return 'v1.' + _url(bytes) + '.' + _url(sig.bytes);
+        return 'v1.${_url(bytes)}.${_url(sig.bytes)}';
       }
 
       const now = 1796500000;
@@ -480,25 +480,41 @@ void main() {
         'reason': 'Expired stock',
       };
       await expectLater(
-        commands.submit(type: MobileBranchCommandType.expiredWriteOff,
-          branch: 'b', location: 'foreign', details: details),
+        commands.submit(
+          type: MobileBranchCommandType.expiredWriteOff,
+          branch: 'b',
+          location: 'foreign',
+          details: details,
+        ),
         throwsA(isA<MobileSyncException>()),
       );
       expect(await commands.pending(), isNull);
       await expectLater(
-        commands.submit(type: MobileBranchCommandType.expiredWriteOff,
-          branch: 'b', location: 'loc', details: details),
+        commands.submit(
+          type: MobileBranchCommandType.expiredWriteOff,
+          branch: 'b',
+          location: 'loc',
+          details: details,
+        ),
         throwsA(isA<MobileSyncException>()),
       );
       final retained = await commands.pending();
       expect(retained?['status'], 'pending');
       expect(retained?['key'], originalCommands.single['key']);
       details['quantity'] = '999';
-      await expectLater(workspace.checkout('b', request),
-        throwsA(isA<MobileSyncException>()));
-      await expectLater(commands.submit(type: MobileBranchCommandType.expiredWriteOff,
-        branch: 'b', location: 'loc', details: details),
-        throwsA(isA<MobileSyncException>()));
+      await expectLater(
+        workspace.checkout('b', request),
+        throwsA(isA<MobileSyncException>()),
+      );
+      await expectLater(
+        commands.submit(
+          type: MobileBranchCommandType.expiredWriteOff,
+          branch: 'b',
+          location: 'loc',
+          details: details,
+        ),
+        throwsA(isA<MobileSyncException>()),
+      );
       mode = 'rejected';
       expect((await commands.retry()).accepted, isFalse);
       expect((await commands.pending())?['status'], 'rejected');
@@ -510,8 +526,10 @@ void main() {
       expect(originalCommands[2], originalCommands.first);
       expect(originalCommands.first['payload'], containsPair('quantity', '2'));
       // A confirmed write-off invalidates the previous cached stock.
-      await expectLater(workspace.checkout('b', request),
-        throwsA(isA<MobileSyncException>()));
+      await expectLater(
+        workspace.checkout('b', request),
+        throwsA(isA<MobileSyncException>()),
+      );
       for (final change in [
         {'purpose': 'mobile_branch_offline'},
         {'session_version': 3},

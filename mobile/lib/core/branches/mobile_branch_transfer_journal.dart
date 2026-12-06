@@ -1,15 +1,15 @@
 import 'dart:convert';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration_repository.dart';
+import 'package:businessos_pharmacy/core/branches/branch_operation_mutex.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_branch_command_journal.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_branch_grant_store.dart';
-import 'package:businessos_pharmacy/core/branches/branch_operation_mutex.dart';
-import 'package:businessos_pharmacy/core/storage/secure_store.dart';
+import 'package:businessos_pharmacy/core/branches/mobile_offline_branch_grant.dart';
 import 'package:businessos_pharmacy/core/database/local_database_scope.dart';
 import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
-import 'package:businessos_pharmacy/core/sync/mobile_sync_repository.dart';
-import 'package:businessos_pharmacy/core/branches/mobile_offline_branch_grant.dart';
 import 'package:businessos_pharmacy/core/decimal/fixed_decimal.dart';
+import 'package:businessos_pharmacy/core/storage/secure_store.dart';
+import 'package:businessos_pharmacy/core/sync/mobile_sync_repository.dart';
 import 'package:businessos_pharmacy/core/sync/mobile_sync_transport.dart';
 import 'package:businessos_pharmacy/core/sync/sync_models.dart';
 import 'package:cryptography/cryptography.dart';
@@ -40,7 +40,11 @@ class MobileBranchTransferJournal {
   }
 
   Future<void> _assertSalesSettled(VerifiedMobileBranchGrant grant) async {
-    await MobileBranchCommandJournal.assertNoPending(store,grant.scope.tenantId,grant.scope.userId);
+    await MobileBranchCommandJournal.assertNoPending(
+      store,
+      grant.scope.tenantId,
+      grant.scope.userId,
+    );
     final digest = await Sha256().hash(
       utf8.encode(
         jsonEncode([
@@ -106,8 +110,9 @@ class MobileBranchTransferJournal {
     }
     if (action == null || action == 'receive') {
       final lines = payload['lines'];
-      if (lines is! List || lines.isEmpty || lines.length > 100)
+      if (lines is! List || lines.isEmpty || lines.length > 100) {
         throw const FormatException('Transfer lines required.');
+      }
       final seen = <String>{};
       for (final line in lines) {
         final key = action == null ? 'source_batch_id' : 'line_id';
@@ -169,11 +174,13 @@ class MobileBranchTransferJournal {
     final grant = await grants.authorize();
     final key = await _key(grant.scope.tenantId, grant.scope.userId);
     final raw = await store.read(key);
-    if (raw == null)
+    if (raw == null) {
       throw const MobileSyncException('No outstanding transfer command.');
+    }
     final record = jsonDecode(raw);
-    if (record is! Map<String, dynamic>)
+    if (record is! Map<String, dynamic>) {
       throw const MobileSyncException('Invalid retained transfer command.');
+    }
     return _send(key, record);
   });
 

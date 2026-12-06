@@ -90,8 +90,9 @@ class MobileBranchReadWorkspace {
       ),
       _ => false,
     };
-    if (!allowed)
+    if (!allowed) {
       throw const MobileSyncException('Branch stream permission denied.');
+    }
   }
 
   bool _belongs(
