@@ -18,6 +18,7 @@ class MobileRegistration {
     this.cloudBaseUrl,
     this.releasedProtocol = false,
     this.offlineSessionToken,
+    this.branchAuthority,
     this.lanAccessToken,
     this.standalone = false,
     this.subscriptionExpiresAt,
@@ -61,6 +62,9 @@ class MobileRegistration {
           : DateTime.parse(lease['expires_at'].toString()),
       releasedProtocol: released,
       offlineSessionToken: lease['session_token']?.toString(),
+      branchAuthority: released
+          ? _branchAuthority(data['branch_authority'])
+          : null,
       leasePublicKey: lease['public_key']?.toString(),
       userId: _requiredString(user['id'], 'user.id'),
       userName: _requiredString(user['name'], 'user.name'),
@@ -145,6 +149,9 @@ class MobileRegistration {
           : _requiredString(json['lease_token'], 'lease_token'),
       releasedProtocol: json['released_protocol'] == true,
       offlineSessionToken: json['offline_session_token']?.toString(),
+      branchAuthority: json['released_protocol'] == true
+          ? _branchAuthority(json['branch_authority'])
+          : null,
       leaseExpiresAt: DateTime.parse(json['lease_expires_at'].toString()),
       leasePublicKey: json['lease_public_key']?.toString(),
       userId: _requiredString(json['user_id'], 'user_id'),
@@ -174,6 +181,19 @@ class MobileRegistration {
       supportsSupplierCredit: json['supports_supplier_credit'] == true,
       supportsStockTransfers: json['supports_stock_transfers'] == true,
     );
+  }
+
+  static Map<String, dynamic>? _branchAuthority(Object? value) {
+    if (value == null) return null;
+    final bundle = _requiredMap(value, 'branch_authority');
+    final token = bundle['token'];
+    if (token is! String || token.isEmpty || token.length > 8192) {
+      throw const FormatException('Invalid branch authority response.');
+    }
+    return Map.unmodifiable({
+      'token': token,
+      'scope': _requiredMap(bundle['scope'], 'branch_authority.scope'),
+    });
   }
 
   static Map<String, dynamic> _requiredMap(Object? value, String field) {
@@ -387,6 +407,7 @@ class MobileRegistration {
       supportsSupplierCredit;
   final bool releasedProtocol;
   final String? offlineSessionToken;
+  final Map<String, dynamic>? branchAuthority;
 
   bool get accessExpired => !DateTime.now().isBefore(accessExpiresAt);
 
@@ -412,6 +433,8 @@ class MobileRegistration {
       'cloud_base_url': cloudBaseUrl,
       'released_protocol': releasedProtocol,
       'offline_session_token': offlineSessionToken,
+      if (releasedProtocol && branchAuthority != null)
+        'branch_authority': branchAuthority,
       'lan_access_token': lanAccessToken,
       'standalone': standalone,
       'subscription_expires_at': subscriptionExpiresAt

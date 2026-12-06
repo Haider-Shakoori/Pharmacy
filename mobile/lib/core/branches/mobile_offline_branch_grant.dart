@@ -4,6 +4,7 @@ import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_branch_scope.dart';
 import 'package:businessos_pharmacy/core/database/local_database_scope.dart';
 import 'package:businessos_pharmacy/core/licensing/offline_lease_verifier.dart';
+import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
 import 'package:cryptography/cryptography.dart';
 
 /// Staged mobile grant contract. Not accepted as a bearer or a license.
@@ -36,6 +37,11 @@ class VerifiedMobileBranchGrant {
 }
 
 class MobileOfflineBranchGrantVerifier {
+  MobileOfflineBranchGrantVerifier({ReleasedMobileProtocol? released})
+    : _released = released ?? ReleasedMobileProtocol();
+
+  final ReleasedMobileProtocol _released;
+
   static const maxLifetime = Duration(minutes: 15);
 
   /// [lastSeen] must come from a protected monotonic clock anchor, not user input.
@@ -52,39 +58,44 @@ class MobileOfflineBranchGrantVerifier {
     try {
       final keyText = registration.leasePublicKey;
       final deviceId = registration.deviceId;
-      if (registration.releasedProtocol ||
-          !scope.matches(registration) ||
+      if (!scope.matches(registration) ||
           !scope.hasCurrentPermissions(registration) ||
           scope.branches.isEmpty ||
           scope.locations.isEmpty ||
-          keyText == null ||
+          (!registration.releasedProtocol && keyText == null) ||
           deviceId == null ||
           deviceId.isEmpty ||
           token.length > 8192 ||
           registration.accessToken.isEmpty)
         invalid();
-      final parts = token.split('.');
-      if (parts.length != 3 ||
-          parts[0] != 'v1' ||
-          parts
-              .skip(1)
-              .any((part) => !RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(part)))
-        invalid();
-      final payload = base64Url.decode(base64Url.normalize(parts[1]));
-      final signature = base64Url.decode(base64Url.normalize(parts[2]));
-      final key = base64Decode(keyText);
-      if (key.length != 32 ||
-          signature.length != 64 ||
-          !await Ed25519().verify(
-            payload,
-            signature: Signature(
-              signature,
-              publicKey: SimplePublicKey(key, type: KeyPairType.ed25519),
-            ),
-          ))
-        invalid();
-      final claims = jsonDecode(utf8.decode(payload));
-      if (claims is! Map<String, dynamic>) invalid();
+      final Map<String, dynamic> claims;
+      if (registration.releasedProtocol) {
+        claims = await _released.verifyBranchGrant(registration, token);
+      } else {
+        final parts = token.split('.');
+        if (parts.length != 3 ||
+            parts[0] != 'v1' ||
+            parts
+                .skip(1)
+                .any((part) => !RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(part)))
+          invalid();
+        final payload = base64Url.decode(base64Url.normalize(parts[1]));
+        final signature = base64Url.decode(base64Url.normalize(parts[2]));
+        final key = base64Decode(keyText!);
+        if (key.length != 32 ||
+            signature.length != 64 ||
+            !await Ed25519().verify(
+              payload,
+              signature: Signature(
+                signature,
+                publicKey: SimplePublicKey(key, type: KeyPairType.ed25519),
+              ),
+            ))
+          invalid();
+        final decoded = jsonDecode(utf8.decode(payload));
+        if (decoded is! Map<String, dynamic>) invalid();
+        claims = decoded;
+      }
       bool exactIds(Object? actual, Iterable<String> expected) =>
           actual is List &&
           actual.every((id) => id is String) &&
@@ -97,7 +108,10 @@ class MobileOfflineBranchGrantVerifier {
               .join();
       if (claims['v'] != 1 ||
           claims['schema_version'] != 1 ||
-          claims['purpose'] != 'mobile_branch_offline' ||
+          claims['purpose'] !=
+              (registration.releasedProtocol
+                  ? 'released_mobile_branch_offline'
+                  : 'mobile_branch_offline') ||
           claims['tenant_id'] != scope.tenantId ||
           claims['user_id'] != scope.userId ||
           claims['activation_id'] != scope.activationId ||
@@ -139,10 +153,13 @@ class MobileOfflineBranchGrantVerifier {
         expires * 1000,
         isUtc: true,
       );
-      final lease = await OfflineLeaseVerifier().verify(registration);
-      if (issuedAt.isBefore(lease.issuedAt) ||
-          expiresAt.isAfter(lease.expiresAt) ||
-          expiresAt.isAfter(registration.leaseExpiresAt) ||
+      if (!registration.releasedProtocol) {
+        final lease = await OfflineLeaseVerifier().verify(registration);
+        if (issuedAt.isBefore(lease.issuedAt) ||
+            expiresAt.isAfter(lease.expiresAt))
+          invalid();
+      }
+      if (expiresAt.isAfter(registration.leaseExpiresAt) ||
           expiresAt.isAfter(registration.accessExpiresAt) ||
           (registration.subscriptionExpiresAt != null &&
               expiresAt.isAfter(registration.subscriptionExpiresAt!)) ||

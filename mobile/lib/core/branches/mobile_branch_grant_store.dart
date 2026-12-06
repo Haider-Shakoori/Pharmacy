@@ -5,6 +5,7 @@ import 'package:businessos_pharmacy/core/auth/mobile_registration_repository.dar
 import 'package:businessos_pharmacy/core/branches/mobile_branch_scope.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_offline_branch_grant.dart';
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
+import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
 
 /// Staging-only secure persistence. No production caller is wired yet.
 /// A single installation-wide record retains the clock and issuance floors
@@ -14,13 +15,18 @@ class MobileBranchGrantStore {
     required this.store,
     required this.registrations,
     DateTime Function()? clock,
-  }) : clock = clock ?? DateTime.now;
+    ReleasedMobileProtocol? released,
+  }) : clock = clock ?? DateTime.now,
+       verifier = MobileOfflineBranchGrantVerifier(
+         released: released ?? ReleasedMobileProtocol(store: store),
+       );
 
   static const storageKey = 'pharmacy.mobile.branch_grant.v1';
   static bool _busy = false;
   final SecureStore store;
   final MobileRegistrationRepository registrations;
   final DateTime Function() clock;
+  final MobileOfflineBranchGrantVerifier verifier;
 
   Future<T> _exclusive<T>(Future<T> Function() action) async {
     if (_busy) throw const FormatException('Branch authority is busy.');
@@ -51,6 +57,9 @@ class MobileBranchGrantStore {
       a.accessToken == b.accessToken &&
       a.leaseToken == b.leaseToken &&
       a.leasePublicKey == b.leasePublicKey &&
+      a.releasedProtocol == b.releasedProtocol &&
+      a.offlineSessionToken == b.offlineSessionToken &&
+      a.branchAuthority?['token'] == b.branchAuthority?['token'] &&
       a.permissions.toSet().length == b.permissions.toSet().length &&
       a.permissions.toSet().containsAll(b.permissions);
 
@@ -73,6 +82,30 @@ class MobileBranchGrantStore {
   Future<void> _save(Map<String, dynamic> record) =>
       store.write(storageKey, jsonEncode(record));
 
+  /// Install only the authority returned with the current device-proof
+  /// registration/refresh. An omitted response grant cannot extend an old one.
+  Future<void> installCurrentReleased() async {
+    final registration = await _current();
+    final bundle = registration.branchAuthority;
+    if (!registration.releasedProtocol ||
+        bundle == null ||
+        bundle['token'] is! String ||
+        bundle['scope'] is! Map<String, dynamic>) {
+      throw const FormatException('No current released branch authority.');
+    }
+    await installOnline(
+      token: bundle['token'] as String,
+      previewScope: bundle['scope'] as Map<String, dynamic>,
+    );
+  }
+
+  void _requireCurrentBundle(MobileRegistration registration, String token) {
+    if (registration.releasedProtocol &&
+        registration.branchAuthority?['token'] != token) {
+      throw const FormatException('Current released branch authority changed.');
+    }
+  }
+
   /// Only call with a freshly authenticated HTTPS response. Do not accept
   /// imported files, user input, or cached responses as an online refresh.
   Future<void> installOnline({
@@ -80,12 +113,13 @@ class MobileBranchGrantStore {
     required Map<String, dynamic> previewScope,
   }) => _exclusive(() async {
     final registration = await _current();
+    _requireCurrentBundle(registration, token);
     final record = await _read();
     final now = clock().toUtc();
     final seen = record?['seen_ms'] as int? ?? 0;
     final previousIssued = record?['issued_ms'] as int? ?? 0;
     final scope = MobileBranchScope.fromJson(previewScope, registration);
-    final grant = await MobileOfflineBranchGrantVerifier().verify(
+    final grant = await verifier.verify(
       token: token,
       registration: registration,
       scope: scope,
@@ -120,12 +154,13 @@ class MobileBranchGrantStore {
         record['scope'] is! Map<String, dynamic>) {
       throw const FormatException('No protected branch grant.');
     }
+    _requireCurrentBundle(registration, record['token'] as String);
     final now = clock().toUtc();
     final scope = MobileBranchScope.fromJson(
       record['scope'] as Map<String, dynamic>,
       registration,
     );
-    final grant = await MobileOfflineBranchGrantVerifier().verify(
+    final grant = await verifier.verify(
       token: record['token'] as String,
       registration: registration,
       scope: scope,

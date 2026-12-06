@@ -1,6 +1,10 @@
 import 'dart:convert';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
+import 'package:businessos_pharmacy/core/auth/mobile_registration_repository.dart';
+import 'package:businessos_pharmacy/core/branches/mobile_branch_grant_store.dart';
+import 'package:businessos_pharmacy/core/branches/mobile_branch_scope.dart';
+import 'package:businessos_pharmacy/core/branches/mobile_offline_branch_grant.dart';
 import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
 import 'package:cryptography/cryptography.dart';
@@ -178,7 +182,105 @@ void main() {
         ).verifyRegistration(valid, requireOffline: true),
         throwsFormatException,
       );
+      final revision = List.filled(64, 'a').join();
+      final preview = <String, dynamic>{
+        'schema_version': 1,
+        'tenant_id': valid.tenantId,
+        'user_id': valid.userId,
+        'mode': 'assigned',
+        'revision': revision,
+        'enforcement': 'preview_only',
+        'offline_authorized': false,
+        'permissions': ['pos.sell'],
+        'branch_ids': ['b'],
+        'location_ids': ['loc'],
+        'branches': [
+          {'id': 'b', 'name': 'Branch'},
+        ],
+        'locations': [
+          {'id': 'loc', 'branch_id': 'b', 'name': 'Stock'},
+        ],
+      };
+      final claims = <String, Object?>{
+        ...identity,
+        'schema_version': 1,
+        'purpose': 'released_mobile_branch_offline',
+        'user_id': valid.userId,
+        'session_version': 2,
+        'mode': 'assigned',
+        'revision': revision,
+        'branch_ids': ['b'],
+        'location_ids': ['loc'],
+        'permissions': ['pos.sell'],
+        'locations': [
+          {'id': 'loc', 'branch_id': 'b'},
+        ],
+        'session_sha256': _hex(
+          (await Sha256().hash(utf8.encode(access))).bytes,
+        ),
+        'activation_lease_sha256': _hex(
+          (await Sha256().hash(utf8.encode(lease))).bytes,
+        ),
+        'offline_session_sha256': _hex(
+          (await Sha256().hash(utf8.encode(session))).bytes,
+        ),
+        'expires_at': now + 900,
+      };
+      var clock = DateTime.fromMillisecondsSinceEpoch(now * 1000, isUtc: true);
+      final grant = await sign(claims);
+      final scope = MobileBranchScope.fromJson(preview, valid);
+      final branchVerifier = MobileOfflineBranchGrantVerifier(
+        released: verifier,
+      );
+      final registrations = MobileRegistrationRepository(store);
+      final withAuthority = MobileRegistration.fromJson({
+        ...valid.toJson(),
+        'branch_authority': {'token': grant, 'scope': preview},
+      });
+      expect(withAuthority.branchAuthority?['token'], grant);
+      await registrations.save(withAuthority);
+      final grants = MobileBranchGrantStore(
+        store: store,
+        registrations: registrations,
+        released: verifier,
+        clock: () => clock,
+      );
+      await grants.installCurrentReleased();
+      expect((await grants.authorize()).scope.revision, revision);
+      for (final change in [
+        {'purpose': 'mobile_branch_offline'},
+        {'session_version': 3},
+        {'offline_session_sha256': 'wrong'},
+        {'device_key_fingerprint': 'wrong'},
+        {'entitlement_version': 2},
+        {'expires_at': now + 901},
+        {
+          'location_ids': ['foreign'],
+        },
+        {
+          'permissions': ['users.manage'],
+        },
+      ]) {
+        await expectLater(
+          branchVerifier.verify(
+            token: await sign({...claims, ...change}),
+            registration: valid,
+            scope: scope,
+            now: clock,
+            lastSeen: clock,
+          ),
+          throwsFormatException,
+        );
+      }
+      await registrations.save(valid);
+      await expectLater(grants.authorize(), throwsFormatException);
+      await expectLater(grants.installCurrentReleased(), throwsFormatException);
+      await registrations.save(withAuthority);
+      clock = clock.add(const Duration(minutes: 15));
+      await expectLater(grants.authorize(), throwsFormatException);
+      clock = clock.subtract(const Duration(minutes: 15));
       await verifier.markDenied(valid);
+      await expectLater(grants.authorize(), throwsFormatException);
       await expectLater(
         verifier.verifyRegistration(valid, requireOffline: true),
         throwsFormatException,
