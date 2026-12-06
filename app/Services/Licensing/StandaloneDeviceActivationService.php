@@ -23,6 +23,8 @@ final readonly class StandaloneDeviceActivationService
 {
     private const CHALLENGE_PURPOSE = 'standalone_device_activation_challenge';
 
+    private const REFRESH_PURPOSE = 'standalone_device_refresh_challenge';
+
     public function __construct(
         private LicenseKeyService $keys,
         private HostedReleasedLicenseAuthority $authority,
@@ -128,6 +130,125 @@ final readonly class StandaloneDeviceActivationService
         });
     }
 
+    public function refreshChallenge(string $entitlementToken, string $deviceId): array
+    {
+        return $this->withEnrolledDevice($entitlementToken, $deviceId, function (PublishedLicenseEntitlement $active, Connection $central, object $activation, DevicePublicKey $key) use ($deviceId): array {
+            $now = CarbonImmutable::now()->getTimestamp();
+            $context = new DeviceProofContext('refresh_entitlement', $active->tenantId, $activation->id, $deviceId, 'windows');
+            $challenge = DeviceKeyChallenge::issue($context, $key, $now);
+            (new DatabaseDeviceChallengeStore($central, 'central'))->recordIssued($challenge, $now);
+
+            return [
+                'challenge_token' => $this->signer->sign([
+                    'v' => 1,
+                    'purpose' => self::REFRESH_PURPOSE,
+                    'license_id' => $active->licenseId,
+                    'license_version' => $active->licenseVersion,
+                    'entitlement_version' => $active->publishedVersion,
+                    'challenge' => json_decode($challenge->signingPayload(), true, flags: JSON_THROW_ON_ERROR),
+                    'issued_at' => $challenge->issuedAt,
+                    'expires_at' => $challenge->expiresAt,
+                ]),
+                'signing_payload' => $challenge->signingPayload(),
+                'expires_at' => $challenge->expiresAt,
+            ];
+        });
+    }
+
+    public function refresh(string $entitlementToken, string $deviceId, string $challengeToken, string $signature): array
+    {
+        $envelope = $this->tokens->verify($challengeToken, purpose: self::REFRESH_PURPOSE);
+
+        return $this->withEnrolledDevice($entitlementToken, $deviceId, function (PublishedLicenseEntitlement $active, Connection $central, object $activation, DevicePublicKey $key) use ($deviceId, $envelope, $signature): array {
+            $now = CarbonImmutable::now()->getTimestamp();
+            foreach ([
+                'license_id' => $active->licenseId,
+                'license_version' => $active->licenseVersion,
+                'entitlement_version' => $active->publishedVersion,
+            ] as $field => $expected) {
+                if (($envelope[$field] ?? null) !== $expected) {
+                    throw $this->denied();
+                }
+            }
+            $stored = $envelope['challenge'];
+            $context = new DeviceProofContext('refresh_entitlement', $active->tenantId, $activation->id, $deviceId, 'windows');
+            $challenge = DeviceKeyChallenge::fromStorage(
+                $context, $stored['v'], $stored['challenge_id'], $stored['nonce'],
+                $stored['key_algorithm'], $stored['key_fingerprint'], $stored['issued_at'], $stored['expires_at'],
+            );
+            if (! (new DeviceKeyProofVerifier(new DatabaseDeviceChallengeStore($central, 'central')))
+                ->verifyAndConsume($challenge, $context, $key, $signature, $now)) {
+                throw $this->denied();
+            }
+
+            $central->table('license_activations')->where('id', $activation->id)->update(['last_seen_at' => CarbonImmutable::createFromTimestamp($now)]);
+            $claims = LicenseEntitlementClaims::forDevice($active, $activation->id, $deviceId, 'windows', $now);
+
+            return [
+                'activation_id' => $activation->id,
+                'entitlement_token' => $this->issuer->issue($claims),
+                'expires_at' => $claims->toArray()['expires_at'],
+            ];
+        });
+    }
+
+    private function withEnrolledDevice(string $token, string $deviceId, Closure $operation): array
+    {
+        // Expired entitlements identify a prior installation but never grant
+        // operational access. Refresh additionally requires live server state
+        // and a new signature from its registered public key.
+        $claims = $this->tokens->verify($token, purpose: LicenseEntitlementClaims::PURPOSE, allowExpired: true);
+        foreach (['tenant_id', 'subscription_id', 'license_id', 'activation_id', 'device_id'] as $field) {
+            if (! is_string($claims[$field] ?? null) || $claims[$field] === '') {
+                throw $this->denied();
+            }
+        }
+        if ($claims['device_id'] !== $deviceId || ($claims['platform'] ?? null) !== 'windows'
+            || ! is_int($claims['license_version'] ?? null) || ! is_int($claims['entitlement_version'] ?? null)) {
+            throw $this->denied();
+        }
+        $tenant = Tenant::query()->find($claims['tenant_id']);
+        if ($tenant === null) {
+            throw $this->denied();
+        }
+        $previousTenant = tenancy()->tenant;
+        try {
+            return $tenant->run(fn (): array => $this->authority->withCurrent(
+                $claims['tenant_id'], $claims['subscription_id'], $claims['license_id'], $claims['license_version'],
+                function (PublishedLicenseEntitlement $active, CentralDeviceQuotaRuntime $quotas, CentralDeviceQuotaSubject $subject, Connection $central) use ($claims, $deviceId, $operation): array {
+                    if ($claims['entitlement_version'] !== $active->publishedVersion
+                        || $active->policy->edition !== SubscriptionEdition::DesktopOnly
+                        || ! $active->policy->allowsChannel(EntitlementChannel::Windows)
+                        || $active->policy->allowsChannel(EntitlementChannel::DesktopCloudSync)
+                        || $active->policy->toArray()['offline_verification_seconds'] === 0) {
+                        throw $this->denied();
+                    }
+                    $this->requireCapacity($quotas, $central, $subject, $deviceId, CarbonImmutable::now()->getTimestamp());
+                    $activation = $central->table('license_activations')
+                        ->where('id', $claims['activation_id'])->where('license_id', $active->licenseId)
+                        ->where('device_id', $deviceId)->where('platform', 'windows')->whereNull('revoked_at')->lockForUpdate()->first();
+                    if ($activation === null) {
+                        throw $this->denied();
+                    }
+                    $record = $central->table('license_device_keys')->where('activation_id', $activation->id)->lockForUpdate()->first();
+                    if ($record === null) {
+                        throw $this->denied();
+                    }
+                    $key = DevicePublicKey::fromTransport($record->algorithm, $record->public_key);
+                    if (! hash_equals($record->fingerprint, $key->fingerprint)) {
+                        throw $this->denied();
+                    }
+
+                    return $operation($active, $central, $activation, $key);
+                },
+            ));
+        } catch (LogicException|CentralDeviceQuotaUnavailable) {
+            throw $this->denied();
+        } finally {
+            $this->restoreTenant($previousTenant);
+        }
+    }
+
     private function withSubject(string $licenseKey, Closure $operation): array
     {
         $candidate = $this->keys->findForActivation($licenseKey, 'windows');
@@ -158,12 +279,7 @@ final readonly class StandaloneDeviceActivationService
         } catch (LogicException|CentralDeviceQuotaUnavailable) {
             throw $this->denied();
         } finally {
-            // Never retain an activation's tenant context after a failed request.
-            if ($previousTenant === null && tenancy()->initialized) {
-                tenancy()->end();
-            } elseif ($previousTenant !== null && tenancy()->tenant !== $previousTenant) {
-                tenancy()->initialize($previousTenant);
-            }
+            $this->restoreTenant($previousTenant);
         }
     }
 
@@ -199,6 +315,16 @@ final readonly class StandaloneDeviceActivationService
         }
 
         return $device;
+    }
+
+    private function restoreTenant(?Tenant $previousTenant): void
+    {
+        // Never retain an activation's tenant context after a failed request.
+        if ($previousTenant === null && tenancy()->initialized) {
+            tenancy()->end();
+        } elseif ($previousTenant !== null && tenancy()->tenant !== $previousTenant) {
+            tenancy()->initialize($previousTenant);
+        }
     }
 
     private function denied(): AuthenticationException
