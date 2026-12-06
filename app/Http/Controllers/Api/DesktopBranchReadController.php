@@ -70,6 +70,43 @@ final class DesktopBranchReadController extends Controller
         return $this->response($result);
     }
 
+    public function transfer(Request $request, string $branch, string $transfer, DesktopAccessService $access,
+        BranchScopeService $scopes, BranchTransferService $transfers): JsonResponse
+    {
+        $session = $this->session($request, $access);
+        $result = $session->tenant->run(fn (): array => DB::connection('tenant')->transaction(
+            function () use ($request, $branch, $transfer, $session, $scopes, $transfers): array {
+                $scope = $this->current($request, $session, $branch, $scopes);
+                abort_if(array_intersect(BranchTransferService::PERMISSIONS, $scope['permissions']) === [], 403);
+                $user = User::query()->where('is_active', true)->findOrFail($session->userId);
+                $locations = StockLocation::query()->where('branch_id', $branch)->where('is_active', true)
+                    ->whereIn('id', $scope['location_ids'])->pluck('id');
+                $row = $transfers->visible($user)->whereKey($transfer)
+                    ->where(fn ($query) => $query->whereIn('source_location_id', $locations)->orWhereIn('destination_location_id', $locations))
+                    ->firstOrFail();
+                $lines = $row->lines()->with('sourceBatch.medicine')->orderBy('id')->limit(101)->get();
+                abort_if($lines->count() > 100, 409);
+
+                return [
+                    'id' => $row->id,
+                    'branch_id' => $branch,
+                    'scope_revision' => $scope['revision'],
+                    'side' => $locations->containsStrict($row->source_location_id) ? 'outbound' : 'inbound',
+                    'status' => $row->status,
+                    'lines' => $lines->map(static fn ($line): array => [
+                        'id' => $line->id,
+                        'medicine_name' => $line->sourceBatch?->stock_location_id === $row->source_location_id
+                            ? $line->sourceBatch?->medicine?->brand_name : null,
+                        'quantity' => $line->quantity,
+                        'received_quantity' => $line->received_quantity,
+                    ])->all(),
+                ];
+            },
+        ));
+
+        return $this->response($result);
+    }
+
     private function session(Request $request, DesktopAccessService $access): SyncAccessContext
     {
         abort_unless(config('pharmacy.branch_management.desktop_read_models') === true, 404);

@@ -55,6 +55,7 @@ Route::prefix('/v1/desktop')
         Route::get('/access/branch-scope', [BranchScopeController::class, 'desktop']);
         Route::get('/branches/{branch}/financial-report', [DesktopBranchReadController::class, 'finances'])->whereUlid('branch');
         Route::get('/branches/{branch}/transfers', [DesktopBranchReadController::class, 'transfers'])->whereUlid('branch');
+        Route::get('/branches/{branch}/transfers/{transfer}', [DesktopBranchReadController::class, 'transfer'])->whereUlid(['branch', 'transfer']);
         Route::post('/branches/{branch}/transfers', [DesktopBranchTransferCommandController::class, 'store'])->whereUlid('branch');
         Route::post('/branches/{branch}/transfers/{transfer}/{action}', [DesktopBranchTransferCommandController::class, 'transition'])
             ->whereUlid(['branch', 'transfer'])->whereIn('action', ['approve', 'cancel', 'dispatch', 'receive']);

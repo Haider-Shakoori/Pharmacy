@@ -352,6 +352,20 @@ class DesktopSessionApiTest extends TestCase
         $first = $this->postJson($route, $input)->assertOk()->assertJsonPath('data.status', 'requested')->json('data.id');
         $this->postJson($route, $input)->assertOk()->assertJsonPath('data.id', $first);
         $this->assertSame(1, $this->tenant->run(fn (): int => BranchStockTransfer::query()->count()));
+        $this->getJson($route.'/'.$first)->assertNotFound();
+        config(['pharmacy.branch_management.desktop_read_models' => true]);
+        $this->getJson($route.'/'.$first)->assertOk()
+            ->assertJsonPath('data.branch_id', $main->branch_id)
+            ->assertJsonPath('data.side', 'outbound')
+            ->assertJsonPath('data.lines.0.medicine_name', 'Fixture Medicine')
+            ->assertJsonPath('data.lines.0.quantity', '1.0000')
+            ->assertJsonPath('data.lines.0.received_quantity', '0.0000')
+            ->assertJsonMissingPath('data.destination_location_id')
+            ->assertJsonMissingPath('data.lines.0.source_batch_id')
+            ->assertJsonMissingPath('data.lines.0.purchase_cost');
+        $this->getJson('/api/v1/desktop/branches/'.$destination->branch_id.'/transfers/'.$first)
+            ->assertOk()->assertJsonPath('data.side', 'inbound');
+        $this->getJson($route.'/'.(string) Str::ulid())->assertNotFound();
     }
 
     private function activateWindows(string $deviceId): string
