@@ -27,9 +27,13 @@ final readonly class LicenseEntitlementClaims
         string $deviceId,
         string $platform,
         int $issuedAt,
+        ?string $deviceKeyFingerprint = null,
     ): self {
         PublishedLicenseEntitlement::requireIdentity($activationId);
         PublishedLicenseEntitlement::requireIdentity($deviceId);
+        if ($deviceKeyFingerprint !== null && preg_match('/\A[0-9a-f]{64}\z/', $deviceKeyFingerprint) !== 1) {
+            throw new InvalidArgumentException('Invalid device key fingerprint.');
+        }
 
         if ($issuedAt < $published->publishedAt || $issuedAt >= $published->subscriptionExpiresAt) {
             throw new InvalidArgumentException('No live publication exists at the requested issue time.');
@@ -65,6 +69,7 @@ final readonly class LicenseEntitlementClaims
             'tenant_id' => $published->tenantId,
             'activation_id' => $activationId,
             'device_id' => $deviceId,
+            ...($deviceKeyFingerprint === null ? [] : ['device_key_fingerprint' => $deviceKeyFingerprint]),
             'platform' => $platform,
             'subscription_status' => $published->status->value,
             'entitlement_version' => $published->publishedVersion,
