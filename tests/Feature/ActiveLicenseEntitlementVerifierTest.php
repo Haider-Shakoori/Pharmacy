@@ -85,6 +85,20 @@ final class ActiveLicenseEntitlementVerifierTest extends TestCase
         }
     }
 
+    public function test_key_bound_token_requires_the_exact_trusted_fingerprint(): void
+    {
+        $policy = $this->policy();
+        $fingerprint = str_repeat('a', 64);
+        $claims = LicenseEntitlementClaims::forDevice($policy, 'activation-a', 'device-a', 'android', $this->now, $fingerprint);
+        $token = app(LicenseEntitlementIssuer::class)->issue($claims);
+        $verifier = app(ActiveLicenseEntitlementVerifier::class);
+        self::assertSame($claims->toArray(), $verifier->verify($token, $policy, 'activation-a', 'device-a', 'android', $this->now, $fingerprint)->toArray());
+        $this->assertDenied(fn () => $verifier->verify($token, $policy, 'activation-a', 'device-a', 'android', $this->now));
+        $this->assertDenied(fn () => $verifier->verify($token, $policy, 'activation-a', 'device-a', 'android', $this->now, str_repeat('b', 64)));
+        $legacy = app(LicenseEntitlementIssuer::class)->issue($this->claims($policy));
+        $this->assertDenied(fn () => $verifier->verify($legacy, $policy, 'activation-a', 'device-a', 'android', $this->now, $fingerprint));
+    }
+
     public function test_editions_have_an_explicit_application_and_sync_matrix(): void
     {
         $matrix = [
