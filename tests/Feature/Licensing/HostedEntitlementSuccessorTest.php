@@ -15,6 +15,7 @@ use App\Services\Subscriptions\HostedEntitlementPublication;
 use App\Services\Subscriptions\HostedEntitlementSuccessorPublisher;
 use App\Services\Subscriptions\HostedEntitlementSuccessors;
 use App\Services\Subscriptions\HostedReleasedPolicyAuthority;
+use App\Services\Subscriptions\ReleasedQuotaUsage;
 use App\Services\Subscriptions\HostedRolloutApproval;
 use App\Services\Subscriptions\HostedRolloutApprovalLedger;
 use App\Services\Subscriptions\HostedRolloutPhase;
@@ -135,9 +136,16 @@ final class HostedEntitlementSuccessorTest extends TestCase
         self::assertSame(2, $claims['entitlement_version']);
         self::assertSame($first['activation_id'], $claims['activation_id']);
         self::assertSame(3, $claims['policy']['max_windows_devices']);
+        $usage = app(ReleasedQuotaUsage::class)->read($tenant, $subscription);
+        self::assertNotNull($usage);
+        self::assertSame(2, $usage['revision']);
+        self::assertSame(['used' => 1, 'limit' => 3, 'remaining' => 2, 'over_by' => 0], $usage['resources']['max_windows_devices']);
+        self::assertNull($usage['resources']['max_lan_terminals']['used']);
+        self::assertNull($usage['resources']['max_lan_terminals']['remaining']);
 
         $tenant->run(fn () => DB::connection('tenant')->table(HostedEntitlementSuccessors::TENANT)
             ->where('publication_id', $id)->update(['plan_digest' => str_repeat('f', 64)]));
+        self::assertNull(app(ReleasedQuotaUsage::class)->read($tenant, $subscription));
         $this->expectException(LogicException::class);
         $read();
     }

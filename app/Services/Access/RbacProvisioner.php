@@ -6,6 +6,7 @@ use App\Models\Permission;
 use App\Models\Role;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Services\Subscriptions\HostedQuotaWritePath;
 use App\Services\Subscriptions\TenantQuotaGuard;
 use App\Services\Subscriptions\TenantQuotaResource;
 use App\Support\Tenancy\TenantContext;
@@ -75,27 +76,31 @@ class RbacProvisioner
     public function provisionOwner(Tenant $tenant, string $name, string $email, string $password): User
     {
         return $this->tenantContext->run($tenant, function () use ($name, $email, $password): User {
-            if (config('tenant_quotas.enabled', false)) {
-                return $this->provisionOwnerWithQuota($name, Str::lower($email), $password);
-            }
+            return app(HostedQuotaWritePath::class)->run(
+                fn (): User => $this->provisionLegacyOwner($name, Str::lower($email), $password),
+                fn (): User => $this->provisionOwnerWithQuota($name, Str::lower($email), $password),
+            );
+        });
+    }
 
-            return DB::transaction(function () use ($name, $email, $password): User {
-                $this->ensurePermissions();
-                $roles = $this->ensureStandardRoles();
+    private function provisionLegacyOwner(string $name, string $email, string $password): User
+    {
+        return DB::transaction(function () use ($name, $email, $password): User {
+            $this->ensurePermissions();
+            $roles = $this->ensureStandardRoles();
 
-                $user = User::query()->firstOrCreate(
-                    ['email' => Str::lower($email)],
-                    [
-                        'name' => $name,
-                        'password' => $password,
-                        'is_active' => true,
-                    ],
-                );
+            $user = User::query()->firstOrCreate(
+                ['email' => $email],
+                [
+                    'name' => $name,
+                    'password' => $password,
+                    'is_active' => true,
+                ],
+            );
 
-                $user->roles()->sync([$roles['owner']->id]);
+            $user->roles()->sync([$roles['owner']->id]);
 
-                return $user;
-            });
+            return $user;
         });
     }
 

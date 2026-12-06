@@ -11,6 +11,7 @@ use App\Services\Subscriptions\TenantQuotaCapacityExceeded;
 use App\Services\Subscriptions\TenantQuotaGuard;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use LogicException;
 use Tests\TestCase;
 
 class HostedBranchProvisionerTest extends TestCase
@@ -86,6 +87,33 @@ class HostedBranchProvisionerTest extends TestCase
 
         $main = app(InventoryProvisioner::class)->ensureDefaults($tenant);
         $this->assertSame('MAIN', $main->code);
+    }
+
+    public function test_branch_creation_and_default_provisioning_cannot_bypass_a_hold_when_flag_is_off(): void
+    {
+        config(['tenant_quotas.enabled' => false]);
+        $tenant = $this->createTenant();
+        $tenant->run(function () use ($tenant): void {
+            DB::connection('tenant')->table('tenant_entitlement_rehearsal_holds')->insert([
+                'id' => 1,
+                'tenant_id' => (string) $tenant->getTenantKey(),
+                'publication_id' => '01J00000000000000000000001',
+                'plan_digest' => str_repeat('a', 64),
+            ]);
+            foreach ([
+                fn () => app(HostedBranchProvisioner::class)->create(['code' => 'NORTH', 'name' => 'North']),
+                fn () => app(InventoryProvisioner::class)->ensureDefaults($tenant),
+            ] as $attempt) {
+                try {
+                    $attempt();
+                    self::fail('The committed hold must block provisioning.');
+                } catch (LogicException $exception) {
+                    self::assertStringContainsString('fully released rollout', $exception->getMessage());
+                }
+            }
+            self::assertSame(0, Branch::query()->count());
+            self::assertSame(0, StockLocation::query()->count());
+        });
     }
 
     private function setProjectedBranchLimit(Tenant $tenant, int $limit): void

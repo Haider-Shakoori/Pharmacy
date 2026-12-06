@@ -16,9 +16,9 @@ class OwnerProvisioningQuotaTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_new_owner_consumes_a_slot_and_existing_owner_retries_at_capacity(): void
+    public function test_new_owner_uses_existing_quota_even_when_compatibility_flag_is_off(): void
     {
-        config(['tenant_quotas.enabled' => true]);
+        config(['tenant_quotas.enabled' => false]);
         $tenant = $this->createTenant();
         $this->setQuota($tenant, 1);
         $rbac = app(RbacProvisioner::class);

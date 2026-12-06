@@ -10,6 +10,7 @@ use App\Models\Tenant;
 use App\Services\Subscriptions\EntitlementConfigurationService;
 use App\Services\Subscriptions\EntitlementResolver;
 use App\Services\Subscriptions\EntitlementRevisionConflict;
+use App\Services\Subscriptions\ReleasedQuotaUsage;
 use App\Services\Subscriptions\SubscriptionHealthService;
 use App\Support\EntitlementAdminAccess;
 use Illuminate\Http\RedirectResponse;
@@ -31,7 +32,7 @@ final class EntitlementConfigurationController extends Controller
         ]);
     }
 
-    public function editCustomer(Tenant $tenant, EntitlementResolver $resolver, SubscriptionHealthService $health): View
+    public function editCustomer(Tenant $tenant, EntitlementResolver $resolver, SubscriptionHealthService $health, ReleasedQuotaUsage $releasedUsage): View
     {
         $this->authorizeScope('customers');
         $subscription = $tenant->business?->subscription;
@@ -51,6 +52,7 @@ final class EntitlementConfigurationController extends Controller
             'usage' => collect(['windows', 'android', 'ios'])->mapWithKeys(
                 fn (string $platform) => ["max_{$platform}_devices" => (int) ($activationCounts[$platform] ?? 0)]
             )->all(),
+            'releasedUsage' => $releasedUsage->read($tenant, $subscription),
             'health' => [
                 'status' => $subscription->status->value,
                 'effective' => $health->forSubscription($subscription)->value,

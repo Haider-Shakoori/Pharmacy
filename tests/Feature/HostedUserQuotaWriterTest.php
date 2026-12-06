@@ -49,9 +49,9 @@ class HostedUserQuotaWriterTest extends TestCase
         });
     }
 
-    public function test_committed_rollout_hold_blocks_real_user_writes_without_modifying_records(): void
+    public function test_committed_rollout_hold_blocks_real_user_writes_even_when_compatibility_flag_is_off(): void
     {
-        config(['tenant_quotas.enabled' => true]);
+        config(['tenant_quotas.enabled' => false]);
         $tenant = $this->createTenant();
 
         $tenant->run(function () use ($tenant): void {
@@ -101,9 +101,34 @@ class HostedUserQuotaWriterTest extends TestCase
         });
     }
 
-    public function test_writer_requires_an_initialized_tenant_when_the_gate_is_enabled(): void
+    public function test_missing_quota_schema_cannot_enable_legacy_writes_for_a_held_tenant(): void
     {
-        config(['tenant_quotas.enabled' => true]);
+        config(['tenant_quotas.enabled' => false]);
+        $tenant = $this->createTenant();
+
+        $tenant->run(function () use ($tenant): void {
+            $db = DB::connection('tenant');
+            $db->table('tenant_entitlement_rehearsal_holds')->insert([
+                'id' => 1,
+                'tenant_id' => (string) $tenant->getTenantKey(),
+                'publication_id' => '01J00000000000000000000001',
+                'plan_digest' => str_repeat('a', 64),
+            ]);
+            $db->getSchemaBuilder()->drop('tenant_quota_state');
+
+            try {
+                app(HostedUserQuotaWriter::class)->create($this->attributes('not-created', true), []);
+                self::fail('The missing schema must not turn protected writes into legacy writes.');
+            } catch (LogicException $exception) {
+                self::assertStringContainsString('protected tenant', $exception->getMessage());
+            }
+            self::assertSame(0, User::query()->count());
+        });
+    }
+
+    public function test_writer_requires_an_initialized_tenant_even_when_compatibility_flag_is_off(): void
+    {
+        config(['tenant_quotas.enabled' => false]);
 
         $this->expectException(LogicException::class);
         $this->expectExceptionMessage('active tenant context');

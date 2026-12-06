@@ -3,10 +3,8 @@
 namespace App\Services\Subscriptions;
 
 use App\Models\User;
-use App\Support\Tenancy\TenantContext;
 use Closure;
 use Illuminate\Database\Connection;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use LogicException;
 
@@ -14,7 +12,7 @@ final readonly class HostedUserQuotaWriter
 {
     public function __construct(
         private TenantQuotaGuard $guard,
-        private TenantContext $tenants,
+        private HostedQuotaWritePath $writePath,
     ) {}
 
     public function create(array $attributes, array $roleIds): User
@@ -31,16 +29,13 @@ final readonly class HostedUserQuotaWriter
             return $user;
         };
 
-        if (! $this->quotaEnabled()) {
-            return $save();
-        }
-
-        $tenant = $this->tenantConnection();
-
         try {
-            return $this->withinQuotaTransaction($tenant, fn (): User => $this->guard->create(
-                $tenant, TenantQuotaResource::User, (bool) $attributes['is_active'], $save,
-            ));
+            return $this->writePath->run(
+                fn (): User => $save(),
+                fn (Connection $tenant): User => $this->withinQuotaTransaction($tenant, fn (): User => $this->guard->create(
+                    $tenant, TenantQuotaResource::User, (bool) $attributes['is_active'], $save,
+                )),
+            );
         } catch (TenantQuotaCapacityExceeded $exception) {
             throw ValidationException::withMessages(['is_active' => $exception->getMessage()]);
         }
@@ -56,41 +51,23 @@ final readonly class HostedUserQuotaWriter
             $this->syncRoles($record, $roleIds, $touchAfterRoles);
         };
 
-        if (! $this->quotaEnabled()) {
-            $save();
-
-            return;
-        }
-
-        $tenant = $this->tenantConnection();
-        if ($user->getConnection() !== $tenant) {
-            throw new LogicException('Hosted user quota changes require a user on the selected tenant connection.');
-        }
-
         try {
-            $this->withinQuotaTransaction($tenant, function () use ($tenant, $user, $attributes, $save): void {
-                $this->guard->transition(
-                    $tenant, TenantQuotaResource::User, $user->getKey(), (bool) $attributes['is_active'], $save,
-                );
-            });
+            $this->writePath->run(
+                fn () => $save(),
+                function (Connection $tenant) use ($user, $attributes, $save): void {
+                    if ($user->getConnection() !== $tenant) {
+                        throw new LogicException('Hosted user quota changes require a user on the selected tenant connection.');
+                    }
+                    $this->withinQuotaTransaction($tenant, function () use ($tenant, $user, $attributes, $save): void {
+                        $this->guard->transition(
+                            $tenant, TenantQuotaResource::User, $user->getKey(), (bool) $attributes['is_active'], $save,
+                        );
+                    });
+                },
+            );
         } catch (TenantQuotaCapacityExceeded $exception) {
             throw ValidationException::withMessages(['is_active' => $exception->getMessage()]);
         }
-    }
-
-    private function quotaEnabled(): bool
-    {
-        return config('tenant_quotas.enabled', false) || ($this->tenants->has()
-            && app(ReleasedPolicyExecutionScope::class)->hasTenant(DB::connection('tenant'), $this->tenants->id()));
-    }
-
-    private function tenantConnection(): Connection
-    {
-        if (! $this->tenants->has()) {
-            throw new LogicException('Hosted user quota changes require an active tenant context.');
-        }
-
-        return DB::connection(TenantQuotaGuard::CONNECTION);
     }
 
     /**

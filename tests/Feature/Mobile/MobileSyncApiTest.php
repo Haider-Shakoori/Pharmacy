@@ -192,6 +192,35 @@ class MobileSyncApiTest extends TestCase
         $this->assertNotContains('OTHER-TENANT-ONLY', $codes);
     }
 
+    public function test_mobile_sync_cannot_create_or_reactivate_users_and_branches(): void
+    {
+        [$usersBefore, $branchesBefore] = $this->tenant->run(fn (): array => [
+            User::query()->where('is_active', true)->count(),
+            Branch::query()->where('is_active', true)->count(),
+        ]);
+        $events = [];
+        foreach (['user.upsert', 'user.reactivated', 'branch.upsert', 'branch.reactivated'] as $type) {
+            $events[] = [
+                'idempotency_key' => 'quota-resource:'.$type,
+                'event_type' => $type,
+                'payload' => ['v' => 1, 'id' => 1, 'is_active' => true],
+            ];
+        }
+        $response = $this->withToken($this->accessToken)
+            ->postJson('/api/v1/mobile/sync/push', ['events' => $events])
+            ->assertOk()
+            ->assertJsonCount(4, 'data.results');
+        foreach (array_keys($events) as $index) {
+            $response->assertJsonPath("data.results.{$index}.status", 'rejected')
+                ->assertJsonPath("data.results.{$index}.code", 'unsupported_event');
+        }
+
+        $this->tenant->run(function () use ($usersBefore, $branchesBefore): void {
+            self::assertSame($usersBefore, User::query()->where('is_active', true)->count());
+            self::assertSame($branchesBefore, Branch::query()->where('is_active', true)->count());
+        });
+    }
+
     public function test_mobile_sync_rejects_duplicate_event_keys_in_one_batch(): void
     {
         $event = [
