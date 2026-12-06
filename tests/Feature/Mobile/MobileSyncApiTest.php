@@ -242,6 +242,78 @@ class MobileSyncApiTest extends TestCase
             $this->assertSame('100.0000', Sale::findOrFail($refs['foreign_sale'])->due_total);
             $this->assertSame(1, CustomerSettlement::where('sale_id', $refs['sale'])->count());
         });
+
+        $purchase = $this->tenant->run(function () use ($refs): array {
+            $supplier = Supplier::query()->create(['code' => 'BRANCH-CMD-SUP', 'name' => 'Branch supplier', 'is_active' => true]);
+
+            return ['supplier' => $supplier->id, 'medicine' => ProductBatch::findOrFail($refs['batch'])->medicine_id];
+        });
+        $command = function (string $type, array $payload) use ($refs): array {
+            $key = (string) Str::uuid();
+
+            return ['idempotency_key' => $key, 'event_type' => $type, 'payload' => [
+                'idempotency_key' => $key, 'actor_id' => $refs['user'], 'stock_location_id' => $refs['location'], ...$payload,
+            ]];
+        };
+        $orderCommand = $command('mobile.branch.purchase.create', [
+            'supplier_id' => $purchase['supplier'], 'order_date' => $refs['day'], 'currency' => 'AFN',
+            'lines' => [['medicine_id' => $purchase['medicine'], 'ordered_quantity' => '10', 'unit_cost' => '4']],
+        ]);
+        $orderId = $post($orderCommand)->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $post($orderCommand)->assertJsonPath('data.results.0.server_id', $orderId);
+        $modified = $orderCommand;
+        $modified['payload']['lines'][0]['ordered_quantity'] = '11';
+        $post($modified)->assertJsonPath('data.results.0.code', 'branch_idempotency_conflict');
+        $forged = $command('mobile.branch.purchase.transition', ['purchase_order_id' => $orderId, 'operation' => 'submit', 'stock_location_id' => $refs['foreign_location']]);
+        $post($forged)->assertJsonPath('data.results.0.status', 'rejected');
+        $post($command('mobile.branch.purchase.transition', ['purchase_order_id' => $orderId, 'operation' => 'submit']))->assertJsonPath('data.results.0.status', 'accepted');
+        $post($command('mobile.branch.purchase.transition', ['purchase_order_id' => $orderId, 'operation' => 'approve']))->assertJsonPath('data.results.0.status', 'accepted');
+        $lineId = $this->tenant->run(fn () => PurchaseOrder::findOrFail($orderId)->lines()->sole()->id);
+        $capture = $command('mobile.branch.receipt.capture', ['purchase_order_id' => $orderId, 'received_at' => now()->toISOString(),
+            'lines' => [['purchase_order_line_id' => $lineId, 'received_quantity' => '10', 'unit_cost' => '4',
+                'sale_price' => '10', 'batch_number' => 'BRANCH-CMD-LOT', 'expires_at' => today()->addMonths(6)->toDateString()]],
+        ]);
+        $receiptId = $post($capture)->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $post($capture)->assertJsonPath('data.results.0.server_id', $receiptId);
+        $this->tenant->run(function () use ($refs, $receiptId): void {
+            $receipt = GoodsReceipt::findOrFail($receiptId);
+            $this->assertSame($refs['location'], $receipt->stock_location_id);
+            $this->assertNull($receipt->inventory_posted_at);
+            $this->assertEquals(0, ProductBatch::where('stock_location_id', $refs['location'])->sum('available_quantity'));
+            try {
+                app(\App\Services\Inventory\PostGoodsReceiptToInventory::class)->post($receipt, StockLocation::findOrFail($refs['foreign_location']), (int) $refs['user']);
+                $this->fail('A pinned receipt must not post to another branch.');
+            } catch (ValidationException) {
+                $this->assertNull($receipt->fresh()->inventory_posted_at);
+            }
+        });
+        $receiptPost = $command('mobile.branch.receipt.post', ['goods_receipt_id' => $receiptId]);
+        $post($receiptPost)->assertJsonPath('data.results.0.server_id', $receiptId);
+        $post($receiptPost)->assertJsonPath('data.results.0.server_id', $receiptId);
+        $batch = $this->tenant->run(fn () => ProductBatch::where('goods_receipt_id', $receiptId)->sole()->id);
+        $adjust = $command('mobile.branch.inventory.adjust', ['batch_id' => $batch, 'expected_quantity' => '10',
+            'quantity_delta' => '-2', 'reason_code' => 'count_correction', 'reason' => 'Count corrected', 'business_date' => $refs['day']]);
+        $adjustId = $post($adjust)->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $post($adjust)->assertJsonPath('data.results.0.server_id', $adjustId);
+        $saleKey = 'sale:branch-command:completed';
+        $sale = ['event_type' => 'sale.completed', 'idempotency_key' => $saleKey, 'payload' => [
+            'idempotency_key' => $saleKey, 'local_id' => 'branch-command', 'cashier_user_id' => $refs['user'], 'stock_location_id' => $refs['location'],
+            'lines' => [['medicine_id' => $purchase['medicine'], 'quantity' => '2', 'unit_price' => '10']],
+            'payments' => [['method' => 'cash', 'amount' => '20']],
+        ]];
+        $saleId = $post($sale)->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $saleLine = $this->tenant->run(fn () => Sale::findOrFail($saleId)->lines()->sole()->id);
+        $return = $command('mobile.branch.sale.return', ['sale_id' => $saleId, 'business_date' => $refs['day'], 'reason' => 'Customer return',
+            'lines' => [['sale_line_id' => $saleLine, 'quantity' => '1']], 'refunds' => [['method' => 'cash', 'amount' => '10']]]);
+        $returnId = $post($return)->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $post($return)->assertJsonPath('data.results.0.server_id', $returnId);
+        $this->tenant->run(function () use ($refs, $orderId, $receiptId, $batch, $returnId): void {
+            $this->assertSame('received', PurchaseOrder::findOrFail($orderId)->status);
+            $this->assertSame($refs['location'], GoodsReceipt::findOrFail($receiptId)->stock_location_id);
+            $this->assertSame('7.0000', ProductBatch::findOrFail($batch)->available_quantity);
+            $this->assertSame('10.0000', ProductBatch::findOrFail($refs['foreign_batch'])->available_quantity);
+            $this->assertSame($refs['location'], \App\Models\SaleReturn::findOrFail($returnId)->stock_location_id);
+        });
     }
 
     public function test_mobile_branch_operations_require_release_and_current_branch_authority(): void
