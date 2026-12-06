@@ -5,6 +5,7 @@ return [
         // Do not enable until the supported desktop independently enforces signed scope.
         'desktop_offline_grants' => false,
         'desktop_read_models' => false,
+        'desktop_transfer_commands' => false,
     ],
 
     'marketing_leads' => [
