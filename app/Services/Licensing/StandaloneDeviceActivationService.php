@@ -5,20 +5,20 @@ namespace App\Services\Licensing;
 use App\Enums\EntitlementChannel;
 use App\Enums\SubscriptionEdition;
 use App\Enums\SubscriptionStatus;
-use App\Services\Subscriptions\DurableTrialHistory;
 use App\Models\License;
 use App\Models\LicenseActivation;
 use App\Models\Tenant;
+use App\Services\Subscriptions\DurableTrialHistory;
 use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Connection;
-use Illuminate\Support\Str;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use LogicException;
 
 /**
- * Explicit v2 Windows standalone activation. Legacy callers remain on their
+ * Explicit v2 Windows device activation. Legacy callers remain on their
  * original API. The server issues a short-lived signed challenge and consumes
  * it in the same transaction as device enrollment and entitlement issuance.
  */
@@ -48,7 +48,7 @@ final readonly class StandaloneDeviceActivationService
             $existing = $this->existing($central, $license, $deviceId, $key, $reservation);
             // Single-device reservations are created only after proof; multiple
             // independent installations require pre-approved allocations.
-            if ($active->policy->toArray()['max_windows_devices'] !== 1 || $existing !== null) {
+            if ($this->isStandalone($active) && ($active->policy->toArray()['max_windows_devices'] !== 1 || $existing !== null)) {
                 $this->allocations->forDevice($central, $active, $deviceId);
             }
             $activationId = $existing?->id ?? (string) Str::ulid();
@@ -116,7 +116,9 @@ final readonly class StandaloneDeviceActivationService
                 return ['trial_review_required' => true];
             }
 
-            $allocation = $this->allocations->forDevice($central, $active, $deviceId, createSingle: true);
+            $allocation = $this->isStandalone($active)
+                ? $this->allocations->forDevice($central, $active, $deviceId, createSingle: true)
+                : null;
             if ($existing === null) {
                 $activation = new LicenseActivation([
                     'license_id' => $license->id,
@@ -160,7 +162,7 @@ final readonly class StandaloneDeviceActivationService
                 'activation_id' => $activationId,
                 'entitlement_token' => $token,
                 'expires_at' => $claims->toArray()['expires_at'],
-                ...$this->enrollment->state($central, $claims, $token, $now),
+                ...($this->isStandalone($active) ? $this->enrollment->state($central, $claims, $token, $now) : []),
             ];
         });
 
@@ -223,7 +225,7 @@ final readonly class StandaloneDeviceActivationService
             }
 
             $central->table('license_activations')->where('id', $activation->id)->update(['last_seen_at' => CarbonImmutable::createFromTimestamp($now)]);
-            $allocation = $this->allocations->forDevice($central, $active, $deviceId);
+            $allocation = $this->isStandalone($active) ? $this->allocations->forDevice($central, $active, $deviceId) : null;
             $claims = LicenseEntitlementClaims::forDevice($active, $activation->id, $deviceId, 'windows', $now, $key->fingerprint, $allocation);
 
             $token = $this->issuer->issue($claims);
@@ -232,7 +234,7 @@ final readonly class StandaloneDeviceActivationService
                 'activation_id' => $activation->id,
                 'entitlement_token' => $token,
                 'expires_at' => $claims->toArray()['expires_at'],
-                ...$this->enrollment->state($central, $claims, $token, $now),
+                ...($this->isStandalone($active) ? $this->enrollment->state($central, $claims, $token, $now) : []),
             ];
         });
     }
@@ -241,6 +243,9 @@ final readonly class StandaloneDeviceActivationService
     {
         return $this->withEnrolledDevice($entitlementToken, $deviceId, function (PublishedLicenseEntitlement $active, Connection $central, object $activation, DevicePublicKey $key) use ($entitlementToken, $deviceId, $grantId, $databaseId, $signature): array {
             $now = CarbonImmutable::now()->getTimestamp();
+            if (! $this->isStandalone($active)) {
+                throw $this->denied();
+            }
             $claims = $this->entitlements->verify($entitlementToken, $active, $activation->id, $deviceId, 'windows', $now, $key->fingerprint, $this->allocations->forDevice($central, $active, $deviceId));
 
             return $this->enrollment->confirm($central, $claims, $entitlementToken, $grantId, $databaseId, $key, $signature, $now);
@@ -272,10 +277,9 @@ final readonly class StandaloneDeviceActivationService
                 $claims['tenant_id'], $claims['subscription_id'], $claims['license_id'], $claims['license_version'],
                 function (PublishedLicenseEntitlement $active, CentralDeviceQuotaRuntime $quotas, CentralDeviceQuotaSubject $subject, Connection $central) use ($claims, $deviceId, $operation): array {
                     if ($claims['entitlement_version'] !== $active->publishedVersion
-                        || $active->policy->edition !== SubscriptionEdition::DesktopOnly
-                        || ! $active->policy->allowsChannel(EntitlementChannel::Windows)
-                        || $active->policy->allowsChannel(EntitlementChannel::DesktopCloudSync)
-                        || $active->policy->toArray()['offline_verification_seconds'] === 0) {
+                        || ! $this->allowsWindowsEnrollment($central, $active)
+                        || ($claims['policy']['edition'] ?? null) !== $active->policy->edition->value
+                        || ($claims['policy']['desktop_cloud_sync'] ?? null) !== $active->policy->allowsChannel(EntitlementChannel::DesktopCloudSync)) {
                         throw $this->denied();
                     }
                     $this->requireCapacity($quotas, $central, $subject, $deviceId, CarbonImmutable::now()->getTimestamp());
@@ -296,7 +300,7 @@ final readonly class StandaloneDeviceActivationService
                         throw $this->denied();
                     }
 
-                    $allocation = $this->allocations->forDevice($central, $active, $deviceId);
+                    $allocation = $this->isStandalone($active) ? $this->allocations->forDevice($central, $active, $deviceId) : null;
                     if (($claims['offline_allocation'] ?? null) !== $allocation) {
                         throw $this->denied();
                     }
@@ -342,10 +346,8 @@ final readonly class StandaloneDeviceActivationService
                     $hash = $explicit ? $reservation->activation_key_hash : ($license->windows_activation_key_hash ?? $license->key_hash);
                     if (($explicit !== ($reserved !== null)) || (! $explicit && $active->policy->toArray()['max_windows_devices'] !== 1)
                         || ! is_string($hash) || ! hash_equals($hash, hash('sha256', trim($licenseKey)))
-                        || $active->policy->edition !== SubscriptionEdition::DesktopOnly
-                        || ! $active->policy->allowsChannel(EntitlementChannel::Windows)
-                        || $active->policy->allowsChannel(EntitlementChannel::DesktopCloudSync)
-                        || $active->policy->toArray()['offline_verification_seconds'] === 0) {
+                        || ! $this->allowsWindowsEnrollment($central, $active)
+                        || (! $this->isStandalone($active) && ($reservation !== null || $license->windows_activation_key_hash === null))) {
                         throw $this->denied();
                     }
 
@@ -357,6 +359,31 @@ final readonly class StandaloneDeviceActivationService
         } finally {
             $this->restoreTenant($previousTenant);
         }
+    }
+
+    private function isStandalone(PublishedLicenseEntitlement $active): bool
+    {
+        return $active->policy->edition === SubscriptionEdition::DesktopOnly;
+    }
+
+    private function allowsWindowsEnrollment(Connection $central, PublishedLicenseEntitlement $active): bool
+    {
+        if (! $active->policy->allowsChannel(EntitlementChannel::Windows)
+            || $active->policy->toArray()['offline_verification_seconds'] === 0) {
+            return false;
+        }
+        if ($this->isStandalone($active)) {
+            return ! $active->policy->allowsChannel(EntitlementChannel::DesktopCloudSync);
+        }
+
+        // No standalone grants or independent allocations in connected mode.
+        // Multi-device connected enrollment requires individually issued keys.
+        return config('license_standalone_activation.connected_windows_enabled') === true
+            && in_array($active->policy->edition, [SubscriptionEdition::AllInOne, SubscriptionEdition::Custom], true)
+            && $active->policy->allowsChannel(EntitlementChannel::DesktopCloudSync)
+            && $active->policy->toArray()['max_windows_devices'] === 1
+            && ! $central->table(StandaloneInstallationAllocation::TABLE)
+                ->where('subscription_id', $active->subscriptionId)->useWritePdo()->exists();
     }
 
     private function requireCapacity(CentralDeviceQuotaRuntime $quotas, Connection $central, CentralDeviceQuotaSubject $subject, string $deviceId, int $now): void

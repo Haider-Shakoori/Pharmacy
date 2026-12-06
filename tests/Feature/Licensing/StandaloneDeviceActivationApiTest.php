@@ -421,7 +421,89 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         });
     }
 
-        private function release(Tenant $tenant, Subscription $subscription, ?EntitlementPolicy $policy = null): void
+        public function test_connected_windows_activation_is_independently_gated_and_never_grants_standalone_setup(): void
+    {
+        // This protocol requires genuinely committed state, not the outer
+        // RefreshDatabase transaction. Use a fresh disposable SQLite database.
+        self::assertTrue(app()->environment('testing'));
+        config([
+            'database.connections.central.driver' => 'sqlite',
+            'database.connections.central.database' => ':memory:',
+            'database.connections.central.url' => null,
+        ]);
+        DB::purge('central');
+        self::assertSame(':memory:', DB::connection('central')->getDatabaseName());
+        $this->artisan('migrate:fresh', ['--database' => 'central', '--force' => true])->assertExitCode(0);
+        $signing = sodium_crypto_sign_keypair();
+        config([
+            'pharmacy.license.signing_private_key' => base64_encode(sodium_crypto_sign_secretkey($signing)),
+            'pharmacy.license.signing_public_key' => base64_encode(sodium_crypto_sign_publickey($signing)),
+        ]);
+        $tenant = $this->createTenant(['slug' => 'connected-windows-fixture']);
+        $plan = Plan::query()->create([
+            'name' => 'Legacy plan', 'code' => 'CONNECTED-FIXTURE', 'price' => 1000, 'billing_period' => 'monthly',
+            'max_android_devices' => 1, 'max_windows_devices' => 1, 'max_branches' => 1,
+            'offline_grace_days' => 7, 'features' => [], 'is_active' => true, 'sort_order' => 1,
+        ]);
+        $subscription = Subscription::query()->create([
+            'business_id' => $tenant->business->id, 'plan_id' => $plan->id, 'status' => 'active',
+            'starts_at' => now()->subDay(), 'ends_at' => now()->addMonth(), 'auto_renew' => false,
+        ]);
+        $key = app(LicenseKeyService::class)->rotate($subscription);
+        $this->release($tenant, $subscription, EntitlementPolicy::fromArray([
+            'schema_version' => 1, 'entitlement_version' => 1, 'edition' => 'all_in_one',
+            'web' => true, 'desktop' => true, 'mobile' => true, 'desktop_cloud_sync' => true,
+            'max_active_users' => 2, 'max_branches' => 1, 'max_windows_devices' => 1,
+            'max_lan_terminals' => 0, 'max_android_devices' => 1, 'max_ios_devices' => 1,
+            'offline_verification_seconds' => 3600, 'features' => [],
+        ]));
+        $device = sodium_crypto_sign_keypair();
+        $input = [
+            'license_key' => $key,
+            'device_id' => '11111111-1111-4111-8111-111111111111',
+            'key_algorithm' => 'ed25519',
+            'public_key' => base64_encode(sodium_crypto_sign_publickey($device)),
+        ];
+        config(['license_standalone_activation.enabled' => true]);
+        $challengePath = '/api/v2/desktop/activation/challenge';
+        $this->postJson($challengePath, $input)->assertUnauthorized();
+        config(['license_standalone_activation.connected_windows_enabled' => true]);
+        $challenge = $this->postJson($challengePath, $input)->assertOk()->json('data');
+        $proof = [
+            ...$input,
+            'challenge_token' => $challenge['challenge_token'],
+            'signature' => base64_encode(sodium_crypto_sign_detached($challenge['signing_payload'], sodium_crypto_sign_secretkey($device))),
+        ];
+        $result = $this->postJson('/api/v2/desktop/activation/complete', $proof)->assertOk()
+            ->assertJsonMissingPath('data.setup_grant')->json('data');
+        $claims = app(SignedTokenVerifier::class)->verify($result['entitlement_token'], purpose: 'license_entitlements');
+        self::assertSame('all_in_one', $claims['policy']['edition']);
+        self::assertTrue($claims['policy']['desktop_cloud_sync']);
+        self::assertArrayNotHasKey('offline_allocation', $claims);
+        $this->assertDatabaseCount(StandaloneV2Enrollment::TABLE, 0);
+        $this->assertDatabaseCount(StandaloneInstallationAllocation::TABLE, 0);
+        $this->assertDatabaseCount('license_activations', 1);
+
+        $refreshInput = ['entitlement_token' => $result['entitlement_token'], 'device_id' => $input['device_id']];
+        $this->postJson('/api/v2/desktop/activation/setup/confirm', [
+            ...$refreshInput,
+            'grant_id' => (string) Str::ulid(),
+            'database_id' => (string) Str::uuid(),
+            'signature' => $proof['signature'],
+        ])->assertUnauthorized();
+        $refreshPath = '/api/v2/desktop/activation/refresh/challenge';
+        $renewal = $this->postJson($refreshPath, $refreshInput)->assertOk()->json('data');
+        $this->postJson('/api/v2/desktop/activation/refresh/complete', [
+            ...$refreshInput,
+            'challenge_token' => $renewal['challenge_token'],
+            'signature' => base64_encode(sodium_crypto_sign_detached($renewal['signing_payload'], sodium_crypto_sign_secretkey($device))),
+        ])->assertOk()->assertJsonMissingPath('data.setup_grant')
+            ->assertJsonPath('data.activation_id', $result['activation_id']);
+        config(['license_standalone_activation.connected_windows_enabled' => false]);
+        $this->postJson($refreshPath, $refreshInput)->assertUnauthorized();
+    }
+
+    private function release(Tenant $tenant, Subscription $subscription, ?EntitlementPolicy $policy = null): void
     {
         $policy ??= EntitlementPolicy::fromArray([
             'schema_version' => 1, 'entitlement_version' => 1, 'edition' => 'desktop_only',
