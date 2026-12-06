@@ -182,6 +182,13 @@ final class TenantQuotaGuard
 
         $holds = $tenant->table(HostedTenantWriteHoldRehearsal::TABLE)->limit(2)->lockForUpdate()->get();
         if ($holds->isEmpty()) {
+            // An effective receipt without its hold is not a legacy tenant.
+            // Shadow receipts alone still leave the existing contract intact.
+            if ($tenant->table('tenant_entitlement_publication_receipts')
+                ->where('observed_state', 'effective')->lockForUpdate()->first(['publication_id']) !== null) {
+                throw new LogicException('Protected quota writes require the fully released rollout.');
+            }
+
             return;
         }
 
