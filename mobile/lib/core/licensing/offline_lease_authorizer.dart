@@ -2,6 +2,7 @@ import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_repository.dart';
 import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
 import 'package:businessos_pharmacy/core/licensing/offline_lease_verifier.dart';
+import 'package:businessos_pharmacy/core/licensing/released_mobile_clock.dart';
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
 import 'package:drift/drift.dart';
 
@@ -49,7 +50,10 @@ class OfflineLeaseAuthorizer {
     final String anchorKey = _anchorKey(registration);
     final int? databaseEpoch = await _databaseLastSeenEpoch(anchorKey);
     final int? secureEpoch = await _secureLastSeenEpoch(anchorKey);
-    final int? lastSeenEpoch = _greatest(databaseEpoch, secureEpoch);
+    final int? lastSeenEpoch = registration.releasedProtocol
+        ? await ReleasedMobileClock.observe(secureStore, anchorKey, nowEpoch,
+            databaseEpoch: databaseEpoch, issuedEpoch: issuedEpoch)
+        : _greatest(databaseEpoch, secureEpoch);
 
     if (nowEpoch + tolerance < issuedEpoch ||
         (lastSeenEpoch != null && nowEpoch + tolerance < lastSeenEpoch)) {
@@ -60,9 +64,6 @@ class OfflineLeaseAuthorizer {
     }
 
     if (nowEpoch >= expiresEpoch || (registration.releasedProtocol && lastSeenEpoch != null && lastSeenEpoch >= expiresEpoch)) {
-      if (registration.releasedProtocol) {
-        await _storeLastSeenEpoch(anchorKey, _greatest(nowEpoch, lastSeenEpoch)!);
-      }
       throw const OfflineLeaseException(
         OfflineLeaseFailure.expired,
         'The offline license lease has expired. Synchronize while online to renew it.',
@@ -107,7 +108,11 @@ class OfflineLeaseAuthorizer {
   }
 
   Future<void> _storeLastSeenEpoch(String key, int epoch) async {
-    await secureStore.write(key, epoch.toString());
+    // The released clock has already persisted its serialized high-water mark.
+    // Never overwrite a newer observation from the lifecycle verifier.
+    if (await secureStore.read('darmaltoon.released-mobile.enrolled.v2') == null) {
+      await secureStore.write(key, epoch.toString());
+    }
     await database.customStatement(
       '''
       INSERT INTO app_metadata (key, value, updated_at)

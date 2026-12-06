@@ -1,0 +1,93 @@
+import 'dart:async';
+
+import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
+import 'package:businessos_pharmacy/core/auth/mobile_registration_repository.dart';
+import 'package:businessos_pharmacy/core/licensing/released_mobile_clock.dart';
+import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
+import 'package:businessos_pharmacy/core/storage/secure_store.dart';
+import 'package:http/http.dart' as http;
+
+/// Licensing-only verification: never sends the pharmacy outbox, medicines,
+/// sales, or other operational data. Foreground timer plus immediate resume.
+class ReleasedMobileVerificationWorker {
+  ReleasedMobileVerificationWorker(this.repository, this.store, this.onChanged,
+      {http.Client? client, ReleasedMobileProtocol? protocol})
+      : _client = client ?? http.Client(),
+        _protocol = protocol ?? ReleasedMobileProtocol(store: store);
+
+  final MobileRegistrationRepository repository;
+  final SecureStore store;
+  final void Function() onChanged;
+  final http.Client _client;
+  final ReleasedMobileProtocol _protocol;
+  final Stopwatch _elapsed = Stopwatch()..start();
+  Timer? _timer;
+  String? _lastIdentity;
+  int? _lastAttempt;
+  bool _lastSuccess = false;
+  bool _busy = false;
+  bool _disposed = false;
+
+  void resume() {
+    if (_disposed) return;
+    _timer ??= Timer.periodic(const Duration(seconds: 60), (_) => unawaited(check()));
+    unawaited(check(forceOnline: true));
+  }
+
+  void pause() {
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  Future<void> check({bool forceOnline = false}) async {
+    if (_busy || _disposed) return;
+    _busy = true;
+    try {
+      final registration = await repository.load();
+      if (registration == null || !registration.releasedProtocol) {
+        _lastIdentity = null;
+        _lastAttempt = null;
+        return;
+      }
+      final identity = registration.tenantId + '/' + registration.activationId + '/' +
+          registration.userId + '/' + (registration.deviceId ?? '');
+      final stamp = _elapsed.elapsed.inSeconds;
+      final due = forceOnline || identity != _lastIdentity || _lastAttempt == null ||
+          stamp - _lastAttempt! >= (_lastSuccess ? 21600 : 300);
+      _lastIdentity = identity;
+      try {
+        final claims = await _protocol.verifyRegistration(registration, requireOffline: false);
+        await ReleasedMobileClock.observe(store, ReleasedMobileClock.anchorKey(registration),
+          DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000,
+          issuedEpoch: claims['issued_at'] as int);
+      } on Object {
+        // Invalid local authority cannot authorize a write. Online recovery
+        // is attempted below; a cached rejection is not removed by this check.
+      }
+      if (!due || _disposed) return;
+      _lastAttempt = stamp;
+      _lastSuccess = false;
+      try {
+        final fresh = await _protocol.refresh(_client, registration, const Duration(seconds: 15));
+        if (_disposed) return;
+        if (await repository.replaceIfCurrent(registration, fresh)) {
+          _lastSuccess = true;
+          _lastAttempt = _elapsed.elapsed.inSeconds;
+          onChanged();
+        }
+      } on Object {
+        // Protocol persists authoritative denial; temporary network failure
+        // cannot extend the signed cached lease. Next retry is five minutes.
+        if (!_disposed) onChanged();
+      }
+    } finally {
+      _busy = false;
+    }
+  }
+
+  void dispose() {
+    _disposed = true;
+    pause();
+    _client.close();
+  }
+}

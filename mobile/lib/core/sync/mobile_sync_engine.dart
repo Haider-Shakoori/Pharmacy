@@ -45,7 +45,9 @@ class MobileSyncEngine {
       endpoint: endpoint,
       registration: current,
     );
-    await registrationRepository.save(registration);
+    if (!await registrationRepository.replaceIfCurrent(current, registration)) {
+      throw const MobileSyncException('The active registration changed during verification. Retry synchronization.');
+    }
 
     int pushed = 0;
     int rejected = 0;
