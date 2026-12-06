@@ -4,7 +4,9 @@ namespace App\Services\Subscriptions;
 
 use Closure;
 use Illuminate\Database\Connection;
+use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
 use LogicException;
 
 final class TenantQuotaGuard
@@ -14,6 +16,8 @@ final class TenantQuotaGuard
     public const TABLE = 'tenant_quota_state';
 
     private const STATE_ID = 1;
+
+    public function __construct(private readonly ?DatabaseManager $database = null) {}
 
     /**
      * Future callers must open one transaction on the selected tenant database
@@ -153,7 +157,89 @@ final class TenantQuotaGuard
             throw new LogicException('Tenant quota state is not initialized.');
         }
 
+        $this->assertRolloutReleased($tenant, $row->active_quota_policy);
+
         return $row->active_quota_policy;
+    }
+
+    /**
+     * Initial rollout only: the real quota writers share the local quota mutex
+     * with the hold installer. Do not reopen on tenant release alone. Read the
+     * central evidence in one primary query without taking central locks in
+     * reverse order. This is not a general cross-store publication authority.
+     */
+    private function assertRolloutReleased(Connection $tenant, ?string $current): void
+    {
+        // Older isolated quota fixtures predate the rollout schema. Deployed
+        // quota paths require the migrations before their feature gate is enabled.
+        if (! $tenant->getSchemaBuilder()->hasTable(HostedTenantWriteHoldRehearsal::TABLE)) {
+            return;
+        }
+
+        $holds = $tenant->table(HostedTenantWriteHoldRehearsal::TABLE)->limit(2)->lockForUpdate()->get();
+        if ($holds->isEmpty()) {
+            return;
+        }
+
+        $hold = $holds->first();
+        $release = $hold->released_confirmation_id ?? null;
+        if ($holds->count() !== 1 || (string) $hold->id !== '1' || ! is_string($release)
+            || preg_match('/\A[0-9A-HJKMNP-TV-Z]{26}\z/i', $release) !== 1 || $current === null) {
+            throw new LogicException('Protected quota writes require the fully released rollout.');
+        }
+
+        $receipt = $tenant->table('tenant_entitlement_publication_receipts')->where('publication_id', $hold->publication_id)->lockForUpdate()->first();
+        $fence = $tenant->table('tenant_entitlement_rollout_fences')->where('id', 1)->lockForUpdate()->first();
+        if ($receipt === null || $fence === null || $receipt->observed_state !== 'effective'
+            || $receipt->confirmation_id !== $release || $receipt->tenant_id !== $hold->tenant_id
+            || $fence->tenant_id !== $hold->tenant_id || $fence->publication_id !== $hold->publication_id
+            || $fence->plan_digest !== $hold->plan_digest || $fence->subscription_id !== $receipt->subscription_id
+            || $fence->review_digest !== $receipt->review_digest || (string) $fence->revision !== (string) $receipt->revision
+            || ! is_string($receipt->quota_document) || ! is_string($fence->quota_digest)
+            || ! hash_equals($fence->quota_digest, hash('sha256', $receipt->quota_document))
+            || TenantActiveQuotaPolicy::fromStorage($current) != TenantActiveQuotaPolicy::fromStorage($receipt->quota_document)) {
+            throw new LogicException('Protected quota writes require the fully released rollout.');
+        }
+
+        $central = $this->database?->connection('central') ?? DB::connection('central');
+        if ($central->getName() !== 'central' || $central->transactionLevel() !== 0) {
+            throw new LogicException('Protected quota writes require fresh central release evidence.');
+        }
+
+        $pointer = $central->table('hosted_effective_publication_confirmations as p')->useWritePdo()
+            ->join('hosted_central_rehearsal_holds as h', 'h.subscription_id', '=', 'p.subscription_id')
+            ->join('hosted_central_rollout_reservations as r', 'r.subscription_id', '=', 'p.subscription_id')
+            ->join('subscriptions as s', 's.id', '=', 'p.subscription_id')
+            ->join('businesses as b', 'b.id', '=', 's.business_id')
+            ->where('p.subscription_id', $receipt->subscription_id)
+            ->where('b.tenant_id', $hold->tenant_id)
+            ->where('p.tenant_id', $hold->tenant_id)
+            ->where('h.tenant_id', $hold->tenant_id)
+            ->where('r.tenant_id', $hold->tenant_id)
+            ->where('p.publication_id', $hold->publication_id)
+            ->where('h.publication_id', $hold->publication_id)
+            ->where('r.publication_id', $hold->publication_id)
+            ->where('p.confirmation_id', $release)
+            ->where('h.released_confirmation_id', $release)
+            ->where('h.plan_digest', $hold->plan_digest)
+            ->where('r.plan_digest', $hold->plan_digest)
+            ->where('p.review_digest', $receipt->review_digest)
+            ->where('r.review_digest', $receipt->review_digest)
+            ->where('p.prior_active_revision', 0)
+            ->where('p.revision', $receipt->revision)
+            ->first(['p.effective_policy']);
+
+        $policy = $pointer === null ? null : (new EntitlementResolver)->resolveSubscription($pointer->effective_policy);
+        if ($policy === null) {
+            throw new LogicException('Protected quota writes require the fully released rollout.');
+        }
+
+        $publication = HostedEntitlementPublication::request(
+            $hold->publication_id, $hold->tenant_id, $receipt->subscription_id, 0, $policy, $receipt->review_digest,
+        );
+        if (TenantActiveQuotaPolicy::fromStorage($publication->tenantQuotaCandidate()) != TenantActiveQuotaPolicy::fromStorage($current)) {
+            throw new LogicException('Protected quota writes require the fully released rollout.');
+        }
     }
 
     private function assertCapacity(Connection $tenant, TenantQuotaResource $resource, string $policy): void
