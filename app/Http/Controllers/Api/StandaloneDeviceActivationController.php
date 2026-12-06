@@ -1,0 +1,61 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Services\Licensing\DevicePublicKey;
+use App\Services\Licensing\StandaloneDeviceActivationService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
+use InvalidArgumentException;
+
+final class StandaloneDeviceActivationController extends Controller
+{
+    public function challenge(Request $request, StandaloneDeviceActivationService $activation): JsonResponse
+    {
+        abort_unless(config('license_standalone_activation.enabled') === true, 404);
+        $input = $request->validate($this->rules());
+
+        return response()->json(['data' => $activation->challenge(
+            $input['license_key'], $input['device_id'], $this->key($input),
+        )])->header('Cache-Control', 'no-store');
+    }
+
+    public function activate(Request $request, StandaloneDeviceActivationService $activation): JsonResponse
+    {
+        abort_unless(config('license_standalone_activation.enabled') === true, 404);
+        $input = $request->validate([
+            ...$this->rules(),
+            'challenge_token' => ['required', 'string', 'max:8192'],
+            'signature' => ['required', 'string', 'max:100'],
+        ]);
+        $signature = base64_decode($input['signature'], true);
+        if ($signature === false || base64_encode($signature) !== $input['signature'] || strlen($signature) > 72) {
+            throw ValidationException::withMessages(['signature' => 'Invalid device signature encoding.']);
+        }
+
+        return response()->json(['data' => $activation->activate(
+            $input['license_key'], $input['device_id'], $this->key($input), $input['challenge_token'], $signature,
+        )])->header('Cache-Control', 'no-store');
+    }
+
+    private function rules(): array
+    {
+        return [
+            'license_key' => ['required', 'string', 'max:120'],
+            'device_id' => ['required', 'uuid'],
+            'key_algorithm' => ['required', 'string', 'in:ed25519,ecdsa-p256-sha256'],
+            'public_key' => ['required', 'string', 'max:1024'],
+        ];
+    }
+
+    private function key(array $input): DevicePublicKey
+    {
+        try {
+            return DevicePublicKey::fromTransport($input['key_algorithm'], $input['public_key']);
+        } catch (InvalidArgumentException) {
+            throw ValidationException::withMessages(['public_key' => 'Invalid device public key.']);
+        }
+    }
+}
