@@ -9,6 +9,7 @@ use App\Services\Licensing\SignedTokenVerifier;
 use App\Services\Licensing\StandaloneAdminGrantIssuer;
 use App\Services\Licensing\StandaloneAdminGrantLedger;
 use App\Services\Subscriptions\EntitlementPolicy;
+use Closure;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Contracts\Encryption\Encrypter;
 use Illuminate\Database\Schema\Blueprint;
@@ -38,7 +39,13 @@ final class StandaloneAdminGrantIssuerTest extends TestCase
     {
         $lease = $this->lease();
         $issuer = app(StandaloneAdminGrantIssuer::class);
-        $token = $issuer->issue($this->policy(), $lease, 'activation-fixture', self::DEVICE, $this->now);
+        $this->configureLedger();
+        $token = app(StandaloneAdminGrantLedger::class)->issueOrReplay(
+            $lease,
+            'activation-fixture',
+            self::DEVICE,
+            fn () => $this->policy(),
+        );
         $claims = app(SignedTokenVerifier::class)->verify($token, purpose: 'standalone_admin_bootstrap');
         self::assertSame(hash('sha256', $lease), $claims['lease_sha256']);
         self::assertSame('desktop_only', $claims['edition']);
@@ -139,7 +146,7 @@ final class StandaloneAdminGrantIssuerTest extends TestCase
         $this->assertNoAdditionalGrant($ledger, $lease, $authority);
     }
 
-    private function assertNoAdditionalGrant(StandaloneAdminGrantLedger $ledger, string $lease, \Closure $authority): void
+    private function assertNoAdditionalGrant(StandaloneAdminGrantLedger $ledger, string $lease, Closure $authority): void
     {
         try {
             $ledger->issueOrReplay($lease, 'activation-fixture', self::DEVICE, $authority);

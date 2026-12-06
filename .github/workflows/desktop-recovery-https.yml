@@ -17,6 +17,8 @@ on:
       - 'app/Support/Licensing/DesktopRecoveryStaging.php'
       - 'app/Services/Licensing/DesktopRecoveryAuthorityRehearsal.php'
       - 'app/Services/Licensing/StandaloneAdminGrantIssuer.php'
+      - 'app/Services/Licensing/StandaloneAdminGrantLedger.php'
+      - '**/*_create_standalone_admin_grant_issuances.php'
       - 'tests/Feature/StandaloneAdminGrantIssuerTest.php'
       - 'app/Services/Licensing/ExpiredLanReadGrantAuthorityRehearsal.php'
       - 'tests/Unit/Licensing/DesktopDenialAuthorityRehearsalTest.php'
