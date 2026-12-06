@@ -210,7 +210,9 @@ class HttpMobileSyncTransport
     String? query,
   }) async {
     final allowed = switch (kind) {
-      'suppliers' || 'medicines' => scope.permissions.contains('purchases.manage'),
+      'suppliers' => scope.permissions.contains('purchases.manage'),
+      'medicines' => scope.permissions.any({'purchases.manage','pos.sell'}.contains),
+      'customers' => scope.permissions.contains('pos.sell'),
       'orders' => scope.permissions.any({'purchases.manage','purchases.approve','inventory.manage'}.contains),
       'receipts' => scope.permissions.any({'purchases.manage','inventory.manage'}.contains),
       'invoices' => scope.permissions.contains('purchases.manage'),
@@ -979,7 +981,7 @@ class HttpMobileSyncTransport
       if(row is! Map<String,dynamic> || row['id'] is! String ||
         !ulid.hasMatch(row['id'] as String) || !seen.add(row['id'] as String) ||
         (id!=null && row['id']!=id) ||
-        (!{'suppliers','medicines'}.contains(kind) && row['stock_location_id']!=locationId) ||
+        (!{'suppliers','medicines','customers'}.contains(kind) && row['stock_location_id']!=locationId) ||
         (kind=='batches' && row['branch_id']!=branchId)){
         throw const MobileSyncException('Foreign or malformed branch reference.');
       }
