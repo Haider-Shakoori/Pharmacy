@@ -16,6 +16,7 @@ use App\Http\Controllers\Api\MobileMedicineDuplicateCheckController;
 use App\Http\Controllers\Api\MobileSessionRefreshController;
 use App\Http\Controllers\Api\MobileSyncPullController;
 use App\Http\Controllers\Api\MobileSyncPushController;
+use App\Http\Controllers\Api\StandaloneDeviceActivationController;
 use App\Http\Controllers\Api\TrialDeviceRegistrationController;
 use App\Http\Controllers\Api\WebsiteLeadImportController;
 use App\Support\Licensing\DesktopRecoveryStaging;
@@ -29,6 +30,11 @@ Route::get('/v1/marketing/launch-offer', DarmaltoonLaunchOfferController::class)
 Route::middleware('api.payload')->group(function (): void {
     Route::post('/v1/marketing/leads/import', WebsiteLeadImportController::class)
         ->middleware('throttle:15,1');
+    Route::post('/v2/desktop/activation/challenge', [StandaloneDeviceActivationController::class, 'challenge'])
+        ->middleware('throttle:license-activation');
+    Route::post('/v2/desktop/activation/complete', [StandaloneDeviceActivationController::class, 'activate'])
+        ->middleware('throttle:license-activation');
+
     Route::post('/v1/license/activate', LicenseActivationController::class)
         ->middleware('throttle:license-activation');
 
