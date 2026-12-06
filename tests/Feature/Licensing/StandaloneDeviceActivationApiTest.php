@@ -360,7 +360,7 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         $tenant->run(fn () => User::query()->where('email', $input['email'])->update(['is_active' => false]));
         $this->getJson('/api/v1/mobile/sync/pull/medicines')->assertUnauthorized();
         $this->postJson('/api/v1/mobile/sync/push', [
-            'events' => [['idempotency_key' => 'inactive-fixture', 'event_type' => 'unsupported.fixture', 'payload' => []]],
+            'events' => [['idempotency_key' => 'inactive-fixture', 'event_type' => 'unsupported.fixture', 'payload' => ['v' => 1]]],
         ])->assertUnauthorized();
         $this->withoutHeader('Authorization');
         $this->onTenantDomain($tenant);
