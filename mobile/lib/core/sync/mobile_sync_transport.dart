@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
+import 'package:businessos_pharmacy/core/branches/mobile_branch_command.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_branch_scope.dart';
 import 'package:businessos_pharmacy/core/network/lan_access_verifier.dart';
 import 'package:businessos_pharmacy/core/network/registered_server_policy.dart';
@@ -107,6 +108,39 @@ class HttpMobileSyncTransport
     }
     scope.assertPage(stream, page.data);
     return page;
+  }
+
+  /// Extended mutations use the same released, scope-bound HTTPS endpoint.
+  /// The server remains responsible for checking exact persisted references,
+  /// transaction state, permissions and idempotency.
+  Future<SyncPushResult> pushBranchCommand({
+    required MobileRegistration registration,
+    required MobileBranchScope scope,
+    required MobileBranchCommand command,
+  }) async {
+    if (!registration.releasedProtocol ||
+        !scope.matches(registration) ||
+        !scope.hasCurrentPermissions(registration)) {
+      throw const MobileSyncException('Released branch command authority required.');
+    }
+    final checked = MobileBranchCommand.fromRecord(command.toRecord(), scope);
+    final data = await _request(
+      method: 'POST',
+      uri: ReleasedMobileProtocol.endpoint.uri.resolve('/api/v1/mobile/sync/push'),
+      registration: registration,
+      branchRevision: scope.revision,
+      body: {'events': [checked.toEvent().toApi()]},
+    );
+    final raw = data['results'];
+    if (raw is! List || raw.length != 1 || raw.single is! Map<String, dynamic>) {
+      throw const MobileSyncException('Invalid branch command acknowledgement.');
+    }
+    final result = SyncPushResult.fromJson(raw.single as Map<String, dynamic>);
+    if (result.idempotencyKey != checked.key ||
+        (result.accepted && (result.serverId == null || result.serverId!.isEmpty))) {
+      throw const MobileSyncException('Original branch command confirmation unavailable.');
+    }
+    return result;
   }
 
   Future<List<SyncPushResult>> pushBranchSales({
