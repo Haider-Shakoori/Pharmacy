@@ -29,5 +29,9 @@ return [
     'sales_policy' => 'Sales policy',
     'allow_credit_sales' => 'Allow credit sales',
     'credit_sales_help' => 'When enabled, an unpaid sale balance is added to the selected customer account, subject to its credit limit.',
+    'show_available_medicines' => 'Show available medicines in POS',
+    'available_medicines' => 'Available medicines',
+    'next_page' => 'Next page',
+    'previous_page' => 'Previous page',
     'saved' => 'Pharmacy settings saved.',
 ];
