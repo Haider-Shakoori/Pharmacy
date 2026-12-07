@@ -9,7 +9,7 @@ class StoreUserRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user()?->hasPermission('users.manage') === true;
+        return $this->user()?->hasPermission('users.manage') === true && ! $this->user()->branch_access_restricted;
     }
 
     public function rules(): array
@@ -21,6 +21,9 @@ class StoreUserRequest extends FormRequest
             'is_active' => ['required', 'boolean'],
             'role_ids' => ['required', 'array', 'min:1'],
             'role_ids.*' => ['integer', Rule::exists('roles', 'id')],
+            'branch_access_restricted' => ['sometimes', 'boolean'],
+            'branch_ids' => ['required_if:branch_access_restricted,1', 'array', 'min:1'],
+            'branch_ids.*' => ['required', 'ulid', 'distinct', Rule::exists('branches', 'id')->where('is_active', true)],
         ];
     }
 
