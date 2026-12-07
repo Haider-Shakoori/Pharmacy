@@ -80,7 +80,8 @@ class DailyClosingService
         $supplierCash = JournalLine::query()
             ->join('journal_entries', 'journal_entries.id', '=', 'journal_lines.journal_entry_id')
             ->join('ledger_accounts', 'ledger_accounts.id', '=', 'journal_lines.ledger_account_id')
-            ->where('journal_entries.source_type', SupplierPayment::class)
+            ->where(fn ($q) => $q->where('journal_entries.source_type', SupplierPayment::class)
+                ->orWhere(fn ($q) => $q->where('journal_entries.source_type', \App\Models\PurchaseInvoice::class)->where('journal_entries.source_event', 'like', 'return:%')))
             ->whereIn('journal_entries.status', ['posted', 'reversed'])
             ->whereDate('journal_entries.business_date', $date)
             ->where('journal_lines.stock_location_id', $location->id)
@@ -197,7 +198,8 @@ class DailyClosingService
             ->whereDate('journal_entries.business_date', $shift->business_date->toDateString())
             ->where('journal_entries.occurred_at', '>=', $shift->opened_at)
             ->where('ledger_accounts.system_key', 'cash_on_hand')
-            ->where(fn ($q) => $q->where('journal_entries.source_type', SupplierPayment::class)->orWhere(fn ($q) => $q->where('journal_entries.source_type', CustomerSettlement::class)->where('journal_entries.source_event', 'reversal')))
+            ->where(fn ($q) => $q->where('journal_entries.source_type', SupplierPayment::class)->orWhere(fn ($q) => $q->where('journal_entries.source_type', CustomerSettlement::class)->where('journal_entries.source_event', 'reversal'))
+                ->orWhere(fn ($q) => $q->where('journal_entries.source_type', \App\Models\PurchaseInvoice::class)->where('journal_entries.source_event', 'like', 'return:%')))
             ->selectRaw('COALESCE(SUM(journal_lines.debit - journal_lines.credit),0) as net')->value('net');
 
         $expected = BigDecimal::of($shift->opening_cash)
