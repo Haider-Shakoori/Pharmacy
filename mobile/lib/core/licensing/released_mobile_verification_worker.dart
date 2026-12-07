@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_repository.dart';
 import 'package:businessos_pharmacy/core/licensing/released_mobile_clock.dart';
 import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
@@ -65,13 +64,8 @@ class ReleasedMobileVerificationWorker {
         return;
       }
       final identity =
-          registration.tenantId +
-          '/' +
-          registration.activationId +
-          '/' +
-          registration.userId +
-          '/' +
-          (registration.deviceId ?? '');
+          '${registration.tenantId}/${registration.activationId}/'
+          '${registration.userId}/${registration.deviceId ?? ''}';
       final stamp = _elapsed.elapsed.inSeconds;
       final due =
           forceOnline ||
