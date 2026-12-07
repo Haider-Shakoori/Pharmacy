@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'lease_observations_enabled' => false,
     'write_enabled' => false,
     'write_admin_ids' => [],
     'read_enabled' => (bool) env('DARMALTOON_LICENSE_SECURITY_READ_ENABLED', false),
