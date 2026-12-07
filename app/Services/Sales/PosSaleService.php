@@ -11,6 +11,7 @@ use App\Models\SalePayment;
 use App\Models\StockLocation;
 use App\Models\User;
 use App\Services\Accounting\OperationalAccountingService;
+use App\Services\Access\BranchAccess;
 use App\Services\DailyClosing\BusinessDateResolver;
 use App\Services\DailyClosing\DailyClosingService;
 use App\Services\Inventory\FefoAllocator;
@@ -38,9 +39,15 @@ class PosSaleService
         $allowInactiveReferences = (bool) ($data['_allow_inactive_references'] ?? false);
 
         return DB::transaction(function () use ($user, $data, $allowInactiveReferences, $requireWebPrescriptionReview): Sale {
+            if ($requireWebPrescriptionReview) {
+                BranchAccess::demand($user, $data['stock_location_id']);
+            }
             $existing = Sale::query()->where('idempotency_key', $data['idempotency_key'])->first();
 
             if ($existing) {
+                if ($requireWebPrescriptionReview) {
+                    BranchAccess::demand($user, $existing->stock_location_id);
+                }
                 if ($requireWebPrescriptionReview && (string) $existing->created_by !== (string) $user->id) {
                     throw ValidationException::withMessages(['idempotency_key' => __('pos_rx.checkout_conflict')]);
                 }
