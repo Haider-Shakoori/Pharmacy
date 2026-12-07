@@ -86,6 +86,11 @@ final readonly class HostedEntitlementSuccessorPublisher
                 if ($staged === null || $staged->toArray() !== $next->reviewedPolicy()->toArray()) {
                     throw new InvalidArgumentException('The staged subscription policy no longer matches the review.');
                 }
+                $impact = app(EntitlementChangePreview::class)->inspectLocked($prior, $staged, $central, $tenant, $this->scope);
+                if (! $impact->readyForReview() || $impact->requiresDataMigrationReview) {
+                    throw new LogicException('The current usage or migration evidence blocks successor publication.');
+                }
+
                 $now = time();
                 if ($now < $releasedAt) {
                     throw new LogicException('The release clock cannot move backward.');
