@@ -3,6 +3,8 @@
 namespace Tests\Feature\Pharmacy;
 
 use App\Models\Branch;
+use App\Models\CashSafe;
+use App\Models\Customer;
 use App\Models\Medicine;
 use App\Models\ProductBatch;
 use App\Models\Sale;
@@ -46,7 +48,9 @@ class BranchAccessTest extends TestCase
         $this->onTenantDomain($tenant)->post('/users', [...$userForm, 'branch_ids' => [$first->branch_id]])->assertRedirect();
         $staff = app(TenantContext::class)->run($tenant, fn () => User::query()->where('email', 'restricted@branch.test')->firstOrFail());
         $this->assertTrue($staff->branch_access_restricted);
+        $customer = app(TenantContext::class)->run($tenant, fn () => Customer::query()->create(['name' => 'Shared customer', 'is_active' => true]));
         $payload = fn ($location, $key) => [
+            'customer_id' => $customer->id,
             'stock_location_id' => $location->id, 'idempotency_key' => $key,
             'lines' => [['medicine_id' => $medicine->id, 'quantity' => 1]],
             'payments' => [['method' => 'cash', 'amount' => 20]],
@@ -75,6 +79,12 @@ class BranchAccessTest extends TestCase
         $csv = $this->onTenantDomain($tenant)->get('/reports/export?type=sales')->assertOk()->streamedContent();
         $this->assertStringNotContainsString(app(TenantContext::class)->run($tenant, fn () => Sale::query()->findOrFail($otherSale)->sale_number), $csv);
         $this->onTenantDomain($tenant)->get('/reports/export?type=purchases')->assertForbidden();
+        $this->onTenantDomain($tenant)->get('/customers')->assertOk()->assertViewHas('customers', fn ($customers) => $customers->first()->sales_count === 1);
+        $this->onTenantDomain($tenant)->get('/customers/'.$customer->id)->assertOk()->assertViewHas('sales', fn ($sales) => $sales->count() === 1 && $sales->first()->stock_location_id === $first->id);
+        $this->onTenantDomain($tenant)->get('/customers/'.$customer->id.'/statement')->assertForbidden();
+        $this->onTenantDomain($tenant)->postJson('/customers/'.$customer->id.'/payments', [
+            'sale_id' => $otherSale, 'amount' => 1, 'method' => 'cash', 'idempotency_key' => (string) Str::uuid(),
+        ])->assertForbidden();
         foreach (['/purchase-orders', '/suppliers', '/accounting', '/settings', '/roles', '/alerts'] as $route) {
             $this->onTenantDomain($tenant)->get($route)->assertForbidden();
         }
@@ -84,7 +94,7 @@ class BranchAccessTest extends TestCase
         $this->onTenantDomain($tenant)->postJson('/daily-closing/shifts/open', ['stock_location_id' => $second->id, 'opening_cash' => 0])->assertForbidden();
         $this->onTenantDomain($tenant)->postJson('/daily-closing/finalize', ['stock_location_id' => $second->id])->assertForbidden();
         $this->onTenantDomain($tenant)->postJson('/safe/safes', ['stock_location_id' => $second->id, 'name' => 'Other safe', 'code' => 'DENIED'])->assertForbidden();
-        $safeB = app(TenantContext::class)->run($tenant, fn () => \App\Models\CashSafe::query()->create(['stock_location_id' => $second->id, 'name' => 'Other safe', 'code' => 'SAFE-B', 'is_active' => true]));
+        $safeB = app(TenantContext::class)->run($tenant, fn () => CashSafe::query()->create(['stock_location_id' => $second->id, 'name' => 'Other safe', 'code' => 'SAFE-B', 'is_active' => true]));
         $this->onTenantDomain($tenant)->get('/safe?safe='.$safeB->id)->assertForbidden();
         $this->onTenantDomain($tenant)->get('/safe')->assertOk()->assertViewHas('safes', fn ($safes) => ! $safes->contains('id', $safeB->id));
         app(TenantContext::class)->run($tenant, function () use ($staff, $batchA, $batchB): void {
