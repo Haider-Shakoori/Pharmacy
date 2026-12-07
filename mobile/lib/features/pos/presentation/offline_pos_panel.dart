@@ -1001,70 +1001,117 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
                   padding: const EdgeInsets.all(12),
                   child: Text(s.noMedicinesMatch),
                 ),
-              for (final item in _results)
+              if (_results.isNotEmpty) ...[
                 Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: DarmaltoonCard(
-                    padding: const EdgeInsets.all(12),
-                    child: Row(
-                      children: [
-                        const CircleAvatar(
-                          backgroundColor: AppColors.primaryContainer,
-                          foregroundColor: AppColors.primary,
-                          child: Icon(Icons.medication_outlined),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                item.brandName,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                              if (item.genericName?.isNotEmpty == true)
-                                Text(item.genericName!),
-                              Text(
-                                '${item.availableQuantity.compact} ${item.saleUnit} · ${item.availableQuantity.compareTo(threshold) <= 0 ? s.lowStock : strings.posAvailable}',
-                                style: TextStyle(
-                                  color:
-                                      item.availableQuantity.compareTo(
-                                            threshold,
-                                          ) <=
-                                          0
-                                      ? AppColors.warning
-                                      : AppColors.navy,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            Text(
-                              'AFN ${item.salePrice.compact}',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            IconButton.filled(
-                              key: ValueKey('pos-add-${item.medicineId}'),
-                              tooltip: strings.posAdd,
-                              onPressed: busy || _searching
-                                  ? null
-                                  : () => _add(item),
-                              icon: const Icon(Icons.add),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: Text(
+                    _searchController.text.trim().isEmpty
+                        ? _posText(context, 'Available medicines',
+                            'دواهای موجود', 'شته درمل')
+                        : _posText(context, 'Search results',
+                            'نتایج جستجو', 'د لټون پایلې'),
+                    style: Theme.of(context).textTheme.titleMedium
+                        ?.copyWith(fontWeight: FontWeight.w800),
                   ),
                 ),
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final columns = (constraints.maxWidth / 170)
+                        .floor().clamp(1, 5).toInt();
+                    final textScale = MediaQuery.textScalerOf(context)
+                        .scale(1).clamp(1.0, 2.0);
+                    return GridView.builder(
+                      key: const ValueKey('pos-medicine-grid'),
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      itemCount: _results.length,
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: columns,
+                        mainAxisExtent: 174 + (textScale - 1) * 95,
+                        crossAxisSpacing: 8,
+                        mainAxisSpacing: 8,
+                      ),
+                      itemBuilder: (context, index) {
+                        final item = _results[index];
+                        final low = item.availableQuantity.compareTo(threshold) <= 0;
+                        final enabled = !busy && !_searching;
+                        final accent = low ? AppColors.warning : AppColors.primary;
+                        return Card(
+                          margin: EdgeInsets.zero,
+                          elevation: 0,
+                          clipBehavior: Clip.antiAlias,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            side: BorderSide(color: AppColors.primary.withValues(alpha: 0.18)),
+                          ),
+                          child: InkWell(
+                            onTap: enabled ? () => _add(item) : null,
+                            child: Padding(
+                              padding: const EdgeInsets.all(10),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      const CircleAvatar(
+                                        radius: 16,
+                                        backgroundColor: AppColors.primaryContainer,
+                                        foregroundColor: AppColors.primary,
+                                        child: Icon(Icons.medication_outlined, size: 18),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Expanded(
+                                        child: Text(
+                                          low ? s.lowStock : strings.posAvailable,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          textAlign: TextAlign.end,
+                                          style: TextStyle(color: accent, fontSize: 10, fontWeight: FontWeight.w700),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 7),
+                                  Text(item.brandName,
+                                    maxLines: 2, overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                                  ),
+                                  if (item.genericName?.isNotEmpty == true)
+                                    Text(item.genericName!, maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: Theme.of(context).textTheme.bodySmall),
+                                  Text(
+                                    '${item.availableQuantity.compact} ${item.saleUnit}',
+                                    maxLines: 1, overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(color: accent, fontSize: 11),
+                                  ),
+                                  const Spacer(),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text('AFN ${item.salePrice.compact}',
+                                          maxLines: 1, overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.w800)),
+                                      ),
+                                      IconButton.filled(
+                                        key: ValueKey('pos-add-${item.medicineId}'),
+                                        tooltip: strings.posAdd,
+                                        visualDensity: VisualDensity.compact,
+                                        onPressed: enabled ? () => _add(item) : null,
+                                        icon: const Icon(Icons.add, size: 18),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    );
+                  },
+                ),
+              ],
               if (_cart.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 Text(
