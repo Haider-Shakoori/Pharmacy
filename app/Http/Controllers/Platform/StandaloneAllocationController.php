@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\PlatformAdmin;
 use App\Models\Subscription;
 use App\Models\Tenant;
+use App\Services\Licensing\CentralDeviceQuotaUnavailable;
 use App\Services\Licensing\HostedReleasedLicenseAuthority;
 use App\Services\Licensing\StandaloneInstallationAllocation;
 use Illuminate\Auth\AuthenticationException;
@@ -42,7 +43,7 @@ final class StandaloneAllocationController extends Controller
                     (int) $input['max_branches'], (int) $input['max_lan_terminals'], $admin,
                 ),
             ));
-        } catch (AuthenticationException|\LogicException|\InvalidArgumentException|\App\Services\Licensing\CentralDeviceQuotaUnavailable) {
+        } catch (AuthenticationException|\LogicException|\InvalidArgumentException|CentralDeviceQuotaUnavailable) {
             abort(409, 'The installation allocation is not available. No reservation was changed.');
         }
 
@@ -83,7 +84,7 @@ final class StandaloneAllocationController extends Controller
                     $central, $active, $input['allocation_id'], strtolower($input['device_id']), $actor, $input['reason'],
                 ),
             ));
-        } catch (AuthenticationException|\LogicException|\InvalidArgumentException|\App\Services\Licensing\CentralDeviceQuotaUnavailable) {
+        } catch (AuthenticationException|\LogicException|\InvalidArgumentException|CentralDeviceQuotaUnavailable) {
             abort(409, 'Replacement is unavailable. The original device must be revoked for at least seven days. No reservation was transferred.');
         }
 
