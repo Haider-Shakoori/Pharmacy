@@ -87,7 +87,8 @@ class RecordPurchaseReturn
             $this->check($total->minus($paid)->isEqualTo($due) && ! $due->isNegative()
                 && $total->isEqualTo($invoice->subtotal) && ! $amount->isGreaterThan($total), 'Invoice balance requires reconciliation.');
 
-            $refund = $amount->isGreaterThan($due) ? $amount->minus($due) : BigDecimal::zero();
+            $settlement = PurchaseReturnSettlement::calculate((string) $total, (string) $paid, (string) $amount);
+            $refund = BigDecimal::of($settlement['excess']);
             $this->check($refund->isZero() || filled($data['refund_reference'] ?? null), 'Enter the confirmed refund or supplier credit note reference.');
             if ($refund->isPositive() && $method === 'cash') {
                 $shift = CashierShift::query()->where('stock_location_id', $location->id)->where('user_id', $actor)
@@ -130,9 +131,9 @@ class RecordPurchaseReturn
                 ], $lines);
             }
 
-            $netTotal = $total->minus($amount);
-            $netPaid = $paid->minus($refund);
-            $netDue = $netTotal->minus($netPaid);
+            $netTotal = BigDecimal::of($settlement['total']);
+            $netPaid = BigDecimal::of($settlement['paid']);
+            $netDue = BigDecimal::of($settlement['due']);
             $invoice->update([
                 'subtotal' => (string) $netTotal, 'grand_total' => (string) $netTotal,
                 'paid_total' => (string) $netPaid, 'balance_due' => (string) $netDue,
