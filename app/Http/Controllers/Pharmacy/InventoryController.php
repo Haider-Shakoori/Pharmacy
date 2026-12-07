@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Pharmacy;
 
 use App\Http\Controllers\Controller;
+use App\Services\Access\BranchAccess;
 use App\Models\Medicine;
 use App\Models\ProductBatch;
 use App\Models\StockLocation;
@@ -29,7 +30,10 @@ class InventoryController extends Controller
         $policy = $settings->inventory($tenantContext->tenant());
         $nearExpiryDate = today()->addDays((int) $policy['near_expiry_days']);
 
-        $batches = ProductBatch::query()
+        if ($location !== '') {
+            BranchAccess::demand($request->user(), $location);
+        }
+        $batches = BranchAccess::scope(ProductBatch::query(), $request->user())
             ->with(['medicine:id,brand_name,generic_name,strength,reorder_level', 'location.branch'])
             ->when($search !== '', fn ($query) => $query->where(fn ($query) => $query
                 ->where('batch_number', 'like', "%{$search}%")
@@ -59,7 +63,7 @@ class InventoryController extends Controller
 
         return view('pharmacy.inventory.index', [
             'batches' => $batches,
-            'locations' => StockLocation::query()->with('branch')->where('is_active', true)->orderBy('name')->get(),
+            'locations' => BranchAccess::locations($request->user())->with('branch')->where('is_active', true)->orderBy('name')->get(),
             'search' => $search,
             'status' => $status,
             'expiry' => $expiry,
@@ -73,6 +77,7 @@ class InventoryController extends Controller
     {
         abort_unless($request->user()->hasPermission('inventory.adjust'), 403);
         $data = $request->validate(['stock_location_id' => ['required', 'ulid']]);
+        BranchAccess::demand($request->user(), $data['stock_location_id']);
         $location = StockLocation::query()->where('is_active', true)->findOrFail($data['stock_location_id']);
         $token = $importer->token($location);
 
@@ -100,6 +105,7 @@ class InventoryController extends Controller
             'csv' => ['required', 'file', 'extensions:csv', 'max:20480'],
             'confirm_add_stock' => ['accepted'],
         ]);
+        BranchAccess::demand($request->user(), $data['stock_location_id']);
         $location = StockLocation::query()->where('is_active', true)->findOrFail($data['stock_location_id']);
         $result = $importer->import($request->file('csv')->getRealPath(), $location, $request->user()->id);
 
@@ -108,6 +114,7 @@ class InventoryController extends Controller
 
     public function show(ProductBatch $productBatch): View
     {
+        BranchAccess::demand(auth()->user(), $productBatch->stock_location_id);
         return view('pharmacy.inventory.show', [
             'batch' => $productBatch->load([
                 'medicine',
