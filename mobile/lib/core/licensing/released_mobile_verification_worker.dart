@@ -32,10 +32,12 @@ class ReleasedMobileVerificationWorker {
   bool _lastSuccess = false;
   bool _busy = false;
   bool _resumePending = false;
+  bool _paused = true;
   bool _disposed = false;
 
   void resume() {
     if (_disposed) return;
+    _paused = false;
     _timer ??= Timer.periodic(
       const Duration(seconds: 60),
       (_) => unawaited(check()),
@@ -44,6 +46,7 @@ class ReleasedMobileVerificationWorker {
   }
 
   void pause() {
+    _paused = true;
     _timer?.cancel();
     _timer = null;
     _resumePending = false;
@@ -54,10 +57,10 @@ class ReleasedMobileVerificationWorker {
       await NativeSyncLock.run(() => _check(forceOnline: forceOnline));
     } on SyncLockBusy {
       // The active foreground/background sync refreshes its own authority.
-      if (forceOnline && !_disposed) _resumePending = true;
+      if (forceOnline && !_disposed && !_paused) _resumePending = true;
       return;
     }
-    if (_resumePending && !_disposed) {
+    if (_resumePending && !_disposed && !_paused) {
       _resumePending = false;
       await check(forceOnline: true);
     }
