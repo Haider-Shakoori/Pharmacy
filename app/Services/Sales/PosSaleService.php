@@ -218,8 +218,8 @@ class PosSaleService
                 }
                 $target = BigDecimal::of((string) $data['walk_in_total'])->toScale(4);
                 $extra = $target->minus($base);
-                if (! $base->isPositive() || $extra->isNegative() || $extra->isGreaterThan($base->multipliedBy('0.10'))) {
-                    throw ValidationException::withMessages(['walk_in_total' => 'The total can only be increased by up to 10% of the original walk-in sale.']);
+                if (! $base->isPositive() || $extra->isNegative()) {
+                    throw ValidationException::withMessages(['walk_in_total' => 'The adjusted total cannot be below the original walk-in sale total.']);
                 }
 
                 $shares = WalkInTotalAllocator::distribute($weights, (string) $extra);
