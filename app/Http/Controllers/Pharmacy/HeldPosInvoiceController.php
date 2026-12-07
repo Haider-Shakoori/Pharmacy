@@ -45,7 +45,7 @@ class HeldPosInvoiceController extends Controller
 
     public function store(Request $request, PharmacySettings $settings, TenantContext $context): JsonResponse
     {
-        $rules = app(StorePosSaleRequest::class)->rules();
+        $rules = (new StorePosSaleRequest)->rules();
         foreach (array_keys($rules) as $key) {
             if ($key === 'idempotency_key' || str_starts_with($key, 'payments')) {
                 unset($rules[$key]);
