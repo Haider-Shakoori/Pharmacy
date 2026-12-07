@@ -143,6 +143,13 @@ final class HostedEntitlementSuccessorTest extends TestCase
             self::assertSame(1, $read()['entitlement_version']);
         }
 
+        $this->getJson(route('platform.entitlements.customers.review-successor', $tenant))->assertOk()
+            ->assertJsonPath('publishable', true)
+            ->assertJsonPath('impact.resources.max_windows_devices.observed', 1)
+            ->assertJsonPath('impact.resources.max_windows_devices.proposed', 3)
+            ->assertJsonPath('impact.resources.max_lan_terminals.observed', null);
+        self::assertFalse(tenancy()->initialized);
+
         $released = $publish($planDigest);
         self::assertSame($released, $publish($planDigest));
         self::assertSame(2, $read()['entitlement_version']);
