@@ -269,6 +269,28 @@ final readonly class StandaloneDeviceActivationService
         });
     }
 
+    /** Explicit metadata-only migration review. No operational records accepted. */
+    public function migrationDecision(string $token, string $deviceId, array $input, bool $decide): array
+    {
+        if (config('edition_transition_evidence.standalone_consent_enabled') !== true) {
+            throw $this->denied();
+        }
+
+        return $this->withEnrolledDevice($token, $deviceId, function (PublishedLicenseEntitlement $active, Connection $central, object $activation, DevicePublicKey $key) use ($token, $deviceId, $input, $decide): array {
+            $now = CarbonImmutable::now()->getTimestamp();
+            if (! $this->isStandalone($active)) {
+                throw $this->denied();
+            }
+            $claims = $this->entitlements->verify($token, $active, $activation->id, $deviceId, 'windows', $now, $key->fingerprint, $this->allocations->forDevice($central, $active, $deviceId))->toArray();
+            $ledger = app(\App\Services\Subscriptions\StandaloneMigrationDecisionLedger::class);
+
+            return $decide
+                ? $ledger->decide($central, $active, $claims, $key, $input['database_id'], $input['backup_digest'],
+                    $input['source_digest'], $input['challenge_id'], $input['decision'] === 'consent', $input['payload'], $input['signature'], $now)
+                : $ledger->issue($central, $active, $claims, $key, $input['database_id'], $input['backup_digest'], $input['source_digest'], $now);
+        });
+    }
+
     public function sessionChallenge(string $token, string $deviceId, string $email): array
     {
         return $this->withEnrolledDevice($token, $deviceId, function (PublishedLicenseEntitlement $active, Connection $central, object $activation, DevicePublicKey $key) use ($token, $deviceId, $email): array {
