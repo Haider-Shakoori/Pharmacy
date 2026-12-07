@@ -94,4 +94,8 @@ return [
     'action_released_subscription_reactivate' => 'اشتراک دوباره فعال شد',
     'action_released_subscription_renew' => 'اشتراک تمدید شد',
     'action_connected_windows_key_issued' => 'جواز فعال‌سازی ویندوز متصل صادر شد',
+    'proposed' => 'تنظیمات پیشنهادی',
+    'successor_warning' => 'فقط نسخه بعدی واجد شرایط و بررسی‌شده منتشر می‌شود. تغییر ساختار یا کاهش ظرفیت نیازمند روند جداگانه است؛ این عمل اجازه بارگذاری اطلاعات نمی‌دهد.',
+    'successor_confirm' => 'انتشار همین نسخه بررسی‌شده را تأیید می‌کنم.',
+    'publish_successor' => 'انتشار نسخه بعدی بررسی‌شده',
 ];
