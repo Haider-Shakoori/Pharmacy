@@ -41,6 +41,14 @@ class PosSaleService
             $existing = Sale::query()->where('idempotency_key', $data['idempotency_key'])->first();
 
             if ($existing) {
+                if (($data['_strict_branch_scope'] ?? false) && (
+                    (string) $existing->stock_location_id !== (string) $data['stock_location_id']
+                    || (int) $existing->created_by !== (int) $user->id
+                    || $existing->status !== 'completed'
+                )) {
+                    throw ValidationException::withMessages(['idempotency_key' => 'The transaction key belongs to a different location or cashier.']);
+                }
+
                 return $existing->load(['lines.allocations.batch', 'payments', 'customer', 'location']);
             }
 
@@ -49,6 +57,9 @@ class PosSaleService
             $locationQuery = StockLocation::query();
             if (! $allowInactiveReferences) {
                 $locationQuery->where('is_active', true);
+            }
+            if ($data['_strict_branch_scope'] ?? false) {
+                $locationQuery->whereHas('branch', fn ($query) => $query->where('is_active', true))->lockForUpdate();
             }
             $location = $locationQuery->findOrFail($data['stock_location_id']);
             if ($this->dailyClosing->salesBlocked($location, $businessDate)) {
@@ -208,7 +219,7 @@ class PosSaleService
                 $customer,
                 $data['payments'],
                 $grandTotal,
-                $this->settings->sales($tenant)['allow_credit_sales'],
+                ! ($data['_branch_no_credit'] ?? false) && $this->settings->sales($tenant)['allow_credit_sales'],
             );
 
             $sale->update([

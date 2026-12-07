@@ -22,6 +22,11 @@ class User extends Authenticatable
         return $this->belongsToMany(Role::class);
     }
 
+    public function branches(): BelongsToMany
+    {
+        return $this->belongsToMany(Branch::class)->withTimestamps();
+    }
+
     public function hasPermission(string $permissionCode): bool
     {
         return $this->roles()

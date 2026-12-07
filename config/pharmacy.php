@@ -1,6 +1,15 @@
 <?php
 
 return [
+    'branch_management' => [
+        // Do not enable until the supported desktop independently enforces signed scope.
+        'desktop_offline_grants' => false,
+        'desktop_read_models' => false,
+        'desktop_transfer_commands' => false,
+        'desktop_adjustment_sync' => false,
+        'desktop_batch_import_approvals' => false,
+    ],
+
     'marketing_leads' => [
         'import_token' => env('DARMALTOON_LEAD_IMPORT_TOKEN', ''),
     ],

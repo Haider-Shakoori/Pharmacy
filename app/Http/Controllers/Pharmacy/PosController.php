@@ -8,6 +8,7 @@ use App\Models\Customer;
 use App\Models\Medicine;
 use App\Models\Sale;
 use App\Models\StockLocation;
+use App\Services\Branches\WebBranchContext;
 use App\Services\Sales\PosSaleService;
 use App\Services\Settings\PharmacySettings;
 use App\Support\Tenancy\TenantContext;
@@ -18,17 +19,17 @@ use Illuminate\View\View;
 
 class PosController extends Controller
 {
-    public function index(TenantContext $tenantContext, PharmacySettings $settings): View
+    public function index(TenantContext $tenantContext, PharmacySettings $settings, Request $request, WebBranchContext $branch): View
     {
         return view('pharmacy.pos.index', [
-            'locations' => StockLocation::query()->with('branch:id,name')->where('is_active', true)->orderByDesc('is_default')->orderBy('name')->get(),
+            'locations' => ($branch->scoped($request) ? $branch->locations($request) : StockLocation::query())->with('branch:id,name')->where('is_active', true)->orderByDesc('is_default')->orderBy('name')->get(),
             'customers' => Customer::query()->where('is_active', true)->orderBy('name')->limit(500)->get(),
-            'recentSales' => Sale::query()->with('customer:id,name')->where('status', 'completed')->latest('completed_at')->limit(10)->get(),
-            'allowCreditSales' => $settings->sales($tenantContext->tenant())['allow_credit_sales'],
+            'recentSales' => Sale::query()->when($branch->scoped($request), fn ($q) => $q->whereIn('stock_location_id', $branch->locations($request)->select('id')))->with('customer:id,name')->where('status', 'completed')->latest('completed_at')->limit(10)->get(),
+            'allowCreditSales' => $request->user()->branch_access_mode === 'all' && $settings->sales($tenantContext->tenant())['allow_credit_sales'],
         ]);
     }
 
-    public function invoices(Request $request): View
+    public function invoices(Request $request, WebBranchContext $branch): View
     {
         $search = trim((string) $request->query('search'));
         $from = (string) $request->query('from', today()->subDays(30)->toDateString());
@@ -36,6 +37,7 @@ class PosController extends Controller
         $paymentStatus = (string) $request->query('payment_status');
 
         $query = Sale::query()
+            ->when($branch->scoped($request), fn ($q) => $q->whereIn('stock_location_id', $branch->locations($request)->select('id')))
             ->with(['customer:id,name,phone', 'cashier:id,name', 'location:id,name'])
             ->where('status', 'completed')
             ->whereDate('business_date', '>=', $from)
@@ -61,7 +63,7 @@ class PosController extends Controller
         ]);
     }
 
-    public function search(Request $request): JsonResponse
+    public function search(Request $request, WebBranchContext $branch): JsonResponse
     {
         $validated = $request->validate([
             'q' => ['required', 'string', 'max:120'],
@@ -70,6 +72,7 @@ class PosController extends Controller
 
         $search = trim($validated['q']);
         $locationId = $validated['location'];
+        $branch->assertLocation($request, $locationId);
 
         $medicines = Medicine::query()
             ->where('is_active', true)
@@ -131,9 +134,17 @@ class PosController extends Controller
         ]);
     }
 
-    public function store(StorePosSaleRequest $request, PosSaleService $sales): JsonResponse
+    public function store(StorePosSaleRequest $request, PosSaleService $sales, WebBranchContext $branch): JsonResponse
     {
-        $sale = $sales->checkout($request->user(), $request->validated());
+        $data = $request->validated();
+        $branch->assertLocation($request, $data['stock_location_id']);
+        if ($branch->scoped($request)) {
+            $data['_strict_branch_scope'] = true;
+        }
+        if ($request->user()->branch_access_mode === 'assigned') {
+            $data['_branch_no_credit'] = true;
+        }
+        $sale = $sales->checkout($request->user(), $data);
 
         return response()->json([
             'sale_id' => $sale->id,
@@ -142,8 +153,9 @@ class PosController extends Controller
         ], 201);
     }
 
-    public function receipt(Sale $sale): View
+    public function receipt(Sale $sale, Request $request, WebBranchContext $branch): View
     {
+        $branch->assertLocation($request, (string) $sale->stock_location_id);
         abort_unless($sale->status === 'completed', 404);
 
         return view('pharmacy.pos.receipt', [

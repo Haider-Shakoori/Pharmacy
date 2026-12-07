@@ -3,6 +3,7 @@
 namespace App\Services\Mobile;
 
 use App\Models\Branch;
+use App\Models\BranchStockTransfer;
 use App\Models\CashierShift;
 use App\Models\Customer;
 use App\Models\DailyClosing;
@@ -19,6 +20,9 @@ use App\Models\StockLocation;
 use App\Models\Supplier;
 use App\Models\SupplierPayment;
 use App\Models\User;
+use App\Services\Branches\BranchSyncGateway;
+use App\Services\Inventory\InventoryBatchSnapshot;
+use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
@@ -34,8 +38,30 @@ class MobileSyncPullService
         string $stream,
         ?string $cursor,
         int $limit,
+        ?array $branchScope = null,
+        ?string $cursorBinding = null,
     ): array {
-        $decoded = $this->cursors->decode($cursor);
+        if ($stream === 'branch_transfers') {
+            if ($branchScope === null || $cursorBinding === null) {
+                throw ValidationException::withMessages(['stream' => 'Branch scope is required for transfers.']);
+            }
+            $sequence = $this->cursors->decodeTransferSequence($cursor, $cursorBinding);
+
+            return $context->tenant->run(function () use ($branchScope, $cursorBinding, $sequence, $limit, $cursor): array {
+                $pageSize = max(1, min($limit, (int) config('pharmacy.performance.sync_max_page_size', 250)));
+                $query = BranchStockTransfer::query()->with('lines')->where('change_sequence', '>', $sequence);
+                BranchSyncGateway::filter($query, 'branch_transfers', $branchScope);
+                $rows = $query->orderBy('change_sequence')->limit($pageSize + 1)->get();
+                $page = $rows->take($pageSize)->values();
+
+                return [
+                    'stream' => 'branch_transfers', 'data' => $this->map('branch_transfers', $page),
+                    'next_cursor' => $page->isEmpty() ? $cursor : $this->cursors->encodeTransferSequence((int) $page->last()->change_sequence, $cursorBinding),
+                    'has_more' => $rows->count() > $pageSize,
+                ];
+            });
+        }
+        $decoded = $this->cursors->decode($cursor, $cursorBinding);
         $maxPageSize = (int) config('pharmacy.performance.sync_max_page_size', 250);
         $limit = max(1, min($limit, $maxPageSize));
 
@@ -44,6 +70,8 @@ class MobileSyncPullService
             $cursor,
             $decoded,
             $limit,
+            $branchScope,
+            $cursorBinding,
         ): array {
             $query = match ($stream) {
                 'branches' => Branch::query()->select([
@@ -238,6 +266,10 @@ class MobileSyncPullService
                 ]),
             };
 
+            if ($branchScope !== null) {
+                BranchSyncGateway::filter($query, $stream, $branchScope);
+            }
+
             $this->afterCursor(
                 $query,
                 $decoded['updated_at'],
@@ -259,7 +291,7 @@ class MobileSyncPullService
                 'data' => $this->map($stream, $page),
                 'next_cursor' => $last === null
                     ? $cursor
-                    : $this->cursors->encode($last),
+                    : $this->cursors->encode($last, $cursorBinding),
                 'has_more' => $hasMore,
             ];
         });
@@ -291,6 +323,17 @@ class MobileSyncPullService
     {
         return $rows
             ->map(fn ($row): array => match ($stream) {
+                'branch_transfers' => [
+                    'id' => $row->id, 'source_location_id' => $row->source_location_id, 'destination_location_id' => $row->destination_location_id,
+                    'status' => $row->status, 'notes' => $row->notes, 'created_by' => (string) $row->created_by,
+                    'lines' => $row->lines->map(fn ($line) => [
+                        'id' => $line->id, 'source_batch_id' => $line->source_batch_id, 'destination_batch_id' => $line->destination_batch_id,
+                        'quantity' => (string) $line->quantity, 'received_quantity' => (string) $line->received_quantity,
+                        'in_transit_quantity' => in_array($row->status, ['in_transit', 'partially_received'], true) ? (string) BigDecimal::of($line->quantity)->minus($line->received_quantity) : '0.0000',
+                        'batch_snapshot' => $line->batch_snapshot,
+                    ])->all(),
+                    'is_deleted' => false, 'server_created_at' => $row->created_at->toISOString(), 'server_updated_at' => $row->updated_at->toISOString(),
+                ],
                 'branches' => [
                     'id' => $row->id,
                     'code' => $row->code,
@@ -421,30 +464,7 @@ class MobileSyncPullService
                     'server_created_at' => $row->created_at->toISOString(),
                     'server_updated_at' => $row->updated_at->toISOString(),
                 ],
-                'inventory' => [
-                    'id' => $row->id,
-                    'medicine_id' => $row->medicine_id,
-                    'supplier_id' => $row->supplier_id,
-                    'purchase_order_id' => $row->purchase_order_id,
-                    'goods_receipt_id' => $row->goods_receipt_id,
-                    'branch_id' => $row->branch_id,
-                    'stock_location_id' => $row->stock_location_id,
-                    'batch_number' => $row->batch_number ?? '',
-                    'batch_key' => $row->batch_key,
-                    'manufactured_at' => $row->manufactured_at?->toDateString(),
-                    'expires_at' => $row->expires_at?->toDateString(),
-                    'available_quantity' => (string) $row->available_quantity,
-                    'received_quantity' => (string) $row->received_quantity,
-                    'sale_price' => $row->sale_price === null
-                        ? null
-                        : (string) $row->sale_price,
-                    'purchase_cost' => (string) $row->purchase_cost,
-                    'status' => $row->status,
-                    'last_movement_at' => $row->last_movement_at?->toISOString(),
-                    'is_deleted' => false,
-                    'server_created_at' => $row->created_at->toISOString(),
-                    'server_updated_at' => $row->updated_at->toISOString(),
-                ],
+                'inventory' => InventoryBatchSnapshot::forBatch($row),
                 'sales' => [
                     'id' => $row->id,
                     'sale_number' => $row->sale_number,

@@ -5,9 +5,9 @@ namespace App\Services\Accounting;
 use App\Models\JournalEntry;
 use App\Models\JournalLine;
 use App\Models\LedgerAccount;
-use App\Models\ProductBatch;
 use App\Models\PurchaseInvoice;
 use App\Models\Sale;
+use App\Services\Branches\BranchInventoryValuation;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Carbon\CarbonImmutable;
@@ -127,15 +127,16 @@ class AccountingReportService
     public function inventoryReconciliation(): array
     {
         $ledgerInventory = BigDecimal::of($this->keyBalances()['inventory']);
-        $batchValue = BigDecimal::of((string) ProductBatch::query()
-            ->where('available_quantity', '>', 0)
-            ->selectRaw('COALESCE(SUM(available_quantity * purchase_cost), 0) as total')
-            ->value('total'));
+        $valuation = app(BranchInventoryValuation::class)->values();
+        $totalValue = BigDecimal::of($valuation['total_stock_value']);
 
         return [
             'ledger_inventory' => $this->decimal($ledgerInventory),
-            'batch_stock_value' => $this->decimal($batchValue),
-            'difference' => $this->decimal($ledgerInventory->minus($batchValue)),
+            'batch_stock_value' => $valuation['physical_stock_value'],
+            'in_transit_value' => $valuation['in_transit_value'],
+            'total_stock_value' => $valuation['total_stock_value'],
+            'unvalued_transfer_lines' => $valuation['unvalued_transfer_lines'],
+            'difference' => $this->decimal($ledgerInventory->minus($totalValue)),
         ];
     }
 
