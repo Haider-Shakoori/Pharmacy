@@ -42,4 +42,10 @@ return [
     'action_standalone_allocation_reserved' => 'Standalone capacity reserved',
     'action_standalone_allocation_key_issued' => 'Standalone activation key issued',
     'action_standalone_allocation_transferred' => 'Standalone reservation transferred',
+    'subscription_scope' => 'Subscription scope',
+    'subscription_id' => 'Subscription ID',
+    'view_subscription' => 'View subscription',
+    'clear_scope' => 'Clear scope',
+    'scope_note' => 'Scope is limited to the selected subscription. Trial review counts are tenant-wide.',
+    'action_released_device_revoked' => 'Released device registration revoked',
 ];
