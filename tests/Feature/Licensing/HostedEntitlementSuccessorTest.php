@@ -2,12 +2,15 @@
 
 namespace Tests\Feature\Licensing;
 
+use App\Models\CommercialPaymentReceipt;
+use App\Models\LicenseActivation;
 use App\Models\Plan;
 use App\Models\PlatformAdmin;
 use App\Models\Subscription;
 use App\Models\Tenant;
 use App\Services\Licensing\LicenseKeyService;
 use App\Services\Licensing\LicenseLeaseObservations;
+use App\Services\Licensing\ReleasedSubscriptionSupport;
 use App\Services\Licensing\SignedTokenVerifier;
 use App\Services\Subscriptions\EntitlementPolicy;
 use App\Services\Subscriptions\HostedCentralRolloutReservation;
@@ -25,6 +28,7 @@ use App\Services\Subscriptions\HostedTenantFenceReservation;
 use App\Services\Subscriptions\HostedTenantShadowInstaller;
 use App\Services\Subscriptions\HostedTenantWriteHoldRehearsal;
 use App\Services\Subscriptions\ReleasedQuotaUsage;
+use Carbon\Carbon;
 use DateTimeImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
@@ -185,6 +189,52 @@ final class HostedEntitlementSuccessorTest extends TestCase
             ->assertViewHas('releasedUsage', $usage)
             ->assertSee('data-released-quota-usage', false)
             ->assertSee(__('released_quota.revision', ['revision' => 2]));
+        self::assertFalse(tenancy()->initialized);
+
+        // The same released-policy authority also protects lifecycle actions.
+        $lifecycle = route('platform.license-security.lifecycle', $subscription);
+        $activation = LicenseActivation::query()->findOrFail($first['activation_id']);
+        $originalVersion = $activation->session_version;
+        $originalExpiry = $subscription->fresh()->ends_at->getTimestamp();
+        $payload = [
+            'action' => 'suspend', 'reason' => 'security_incident', 'confirm' => true,
+            'request_id' => (string) Str::ulid(), 'expected_status' => 'active',
+            'expected_expiry' => $originalExpiry, 'expected_revision' => 2,
+            'expected_license_version' => $subscription->license->version,
+            'expected_lifecycle_revision' => 0,
+        ];
+        $this->postJson($lifecycle, $payload)->assertNotFound();
+        config(['license_security.write_enabled' => true]);
+        $this->postJson($lifecycle, $payload)->assertForbidden();
+        config(['license_security.write_admin_ids' => [(string) $admin->id]]);
+        $this->get($url)->assertOk()->assertViewHas('management', static fn (array $state): bool => $state['can_suspend'] && $state['can_renew'])
+            ->assertSee('data-license-management', false);
+        $this->postJson($lifecycle, [...$payload, 'confirm' => false])->assertUnprocessable();
+        $this->postJson($lifecycle, [...$payload, 'expected_revision' => 1])->assertUnprocessable();
+        self::assertSame('active', $subscription->fresh()->status->value);
+
+        $this->postJson($lifecycle, $payload)->assertOk();
+        $this->postJson($lifecycle, $payload)->assertOk();
+        self::assertSame('suspended', $subscription->fresh()->status->value);
+        self::assertSame($originalExpiry, $subscription->fresh()->ends_at->getTimestamp());
+        self::assertSame($originalVersion + 1, $activation->fresh()->session_version);
+        self::assertNull($activation->fresh()->revoked_at);
+        $this->postJson('/api/v2/desktop/session/challenge', $currentLease)->assertUnauthorized();
+
+        $reactivate = [...$payload, 'action' => 'reactivate', 'reason' => 'customer_request',
+            'request_id' => (string) Str::ulid(), 'expected_status' => 'suspended', 'expected_lifecycle_revision' => 1];
+        $this->postJson($lifecycle, $reactivate)->assertOk();
+        self::assertSame('active', $subscription->fresh()->status->value);
+        $this->postJson($lifecycle, [...$payload, 'request_id' => (string) Str::ulid()])->assertUnprocessable();
+
+        $renew = [...$payload, 'action' => 'renew', 'reason' => 'contract_change',
+            'request_id' => (string) Str::ulid(), 'expected_lifecycle_revision' => 2, 'expected_term_months' => 1];
+        $this->postJson($lifecycle, $renew)->assertOk();
+        $this->postJson($lifecycle, $renew)->assertOk();
+        self::assertSame(Carbon::createFromTimestamp($originalExpiry)->addMonthNoOverflow()->getTimestamp(), $subscription->fresh()->ends_at->getTimestamp());
+        self::assertSame(3, ReleasedSubscriptionSupport::revision($subscription->license->id));
+        self::assertSame(0, CommercialPaymentReceipt::query()->count());
+        self::assertSame(1, $subscription->license->activations()->count());
         self::assertFalse(tenancy()->initialized);
 
         $tenant->run(fn () => DB::connection('tenant')->table(HostedEntitlementSuccessors::TENANT)
