@@ -52,7 +52,7 @@ class ReverseUnpaidPurchase
             $value = BigDecimal::zero();
             foreach ($receipts as $receipt) {
                 $location = StockLocation::query()->lockForUpdate()->findOrFail($receipt->stock_location_id);
-                $this->require(! $this->closing->salesBlocked($location, today()->toDateString()), 'The current business day is closed.');
+                $this->require(! $this->closing->salesBlocked($location, $this->closing->businessDate()), 'The current business day is closed.');
 
                 foreach ($receipt->lines()->get() as $line) {
                     $movement = StockMovement::query()->where('idempotency_key', "grn:{$receipt->id}:{$line->id}")->first();
@@ -73,7 +73,8 @@ class ReverseUnpaidPurchase
             }
 
             $this->require($value->isEqualTo($invoice->grand_total), 'Receipt inventory valuation differs from the invoice; a financial correction is required.');
-            $this->ledger->reverse($journal, $reason, $actorId);
+            $reversal = $this->ledger->reverse($journal, $reason, $actorId);
+            $reversal->update(['business_date' => $this->closing->businessDate()]);
             $invoice->update(['status' => 'cancelled', 'balance_due' => '0.0000']);
             $order->update(['status' => 'cancelled', 'cancelled_at' => now()]);
         }, 3);
