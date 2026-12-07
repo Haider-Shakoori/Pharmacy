@@ -11,7 +11,8 @@ return new class extends Migration
     public function up(): void
     {
         Schema::connection('central')->create('edition_transition_evidence', function (Blueprint $table): void {
-            $table->ulid('id')->primary();
+            $table->bigIncrements('sequence');
+            $table->ulid('id')->unique();
             $table->ulid('tenant_id');
             $table->ulid('subscription_id');
             $table->unsignedInteger('prior_revision');
