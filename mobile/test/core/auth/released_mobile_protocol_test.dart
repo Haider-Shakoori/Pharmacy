@@ -26,6 +26,8 @@ String _hex(List<int> bytes) =>
 String _url(List<int> bytes) => base64UrlEncode(bytes).replaceAll('=', '');
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   test(
     'released offline authority binds key, user, policy and pinned signer',
     () async {

@@ -150,6 +150,7 @@ final class HostedEntitlementSuccessorTest extends TestCase
                 function (EntitlementPolicy $active, $lockedCentral) use ($tenant, $subscription, $webOnly, $manifest): array {
                     $local = DB::connection('tenant');
                     $prior = app(ReleasedPolicyExecutionScope::class)->currentPublication($lockedCentral, $local, $tenant->id, $subscription->id);
+
                     return app(EditionTransitionReview::class)->inspectLocked($prior, $webOnly, $lockedCentral, $local, $manifest);
                 });
             $evidence = $reviewEvidence();
@@ -181,6 +182,7 @@ final class HostedEntitlementSuccessorTest extends TestCase
             ->withReleased($tenant->id, $subscription->id, fn (EntitlementPolicy $active): array => $active->toArray()));
         $publish = function (string $digest) use ($tenant, $next): int {
             self::assertFalse(tenancy()->initialized);
+
             try {
                 return $tenant->run(fn (): int => app(HostedEntitlementSuccessorPublisher::class)->publish($next, $digest));
             } finally {
@@ -193,6 +195,7 @@ final class HostedEntitlementSuccessorTest extends TestCase
         };
 
         self::assertSame(1, $read()['entitlement_version']);
+
         try {
             $publish($planDigest);
             self::fail('The successor publisher must be disabled by default.');
@@ -201,6 +204,7 @@ final class HostedEntitlementSuccessorTest extends TestCase
         }
 
         config(['entitlement_successors.enabled' => true, 'entitlement_successors.admin_ids' => [(string) $admin->id]]);
+
         try {
             $publish(str_repeat('0', 64));
             self::fail('A mismatched reviewed plan must not release.');
