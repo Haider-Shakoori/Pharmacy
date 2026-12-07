@@ -225,6 +225,7 @@ class MobileDeviceRegistrationService
             'tenant_id' => $activated['tenant']['id'],
             'activation_id' => $activated['activation_id'],
             'device_id' => $deviceId,
+            'platform' => $platform,
             'user_id' => $user['id'],
             'issued_at' => $now->getTimestamp(),
             'expires_at' => $expiresAt->getTimestamp(),

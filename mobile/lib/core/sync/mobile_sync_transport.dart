@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
+import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
 import 'package:businessos_pharmacy/core/network/server_endpoint.dart';
 import 'package:businessos_pharmacy/core/sync/sync_models.dart';
 import 'package:http/http.dart' as http;
@@ -41,6 +42,21 @@ class HttpMobileSyncTransport implements MobileSyncTransport {
     required ServerEndpoint endpoint,
     required MobileRegistration registration,
   }) async {
+    if (registration.releasedProtocol) {
+      try {
+        return await ReleasedMobileProtocol().refresh(
+          _client,
+          registration,
+          timeout,
+        );
+      } on ReleasedMobileFailure catch (error) {
+        throw MobileSyncException(error.toString(), statusCode: error.status);
+      } on Object {
+        throw const MobileSyncException(
+          'Released mobile verification could not be completed.',
+        );
+      }
+    }
     final Map<String, dynamic> data = await _request(
       method: 'POST',
       uri: endpoint.uri.resolve('/api/v1/mobile/session/refresh'),
@@ -144,20 +160,30 @@ class HttpMobileSyncTransport implements MobileSyncTransport {
         if (body != null) 'Content-Type': 'application/json',
       };
 
-      final http.Response response = switch (method) {
-        'POST' =>
-          await _client
-              .post(
-                uri,
-                headers: headers,
-                body: body == null ? null : jsonEncode(body),
-              )
-              .timeout(timeout),
-        'GET' => await _client.get(uri, headers: headers).timeout(timeout),
-        _ => throw const MobileSyncException(
-          'Unsupported synchronization request.',
-        ),
-      };
+      final http.Response response = registration.releasedProtocol
+          ? await ReleasedMobileProtocol.send(
+              _client,
+              method,
+              uri,
+              headers,
+              body == null ? null : jsonEncode(body),
+              timeout,
+            )
+          : switch (method) {
+              'POST' =>
+                await _client
+                    .post(
+                      uri,
+                      headers: headers,
+                      body: body == null ? null : jsonEncode(body),
+                    )
+                    .timeout(timeout),
+              'GET' =>
+                await _client.get(uri, headers: headers).timeout(timeout),
+              _ => throw const MobileSyncException(
+                'Unsupported synchronization request.',
+              ),
+            };
 
       final Object? decoded = response.body.isEmpty
           ? <String, dynamic>{}
@@ -183,6 +209,10 @@ class HttpMobileSyncTransport implements MobileSyncTransport {
         );
       }
 
+      if (registration.releasedProtocol &&
+          (response.statusCode == 401 || response.statusCode == 403)) {
+        await ReleasedMobileProtocol().markDenied(registration);
+      }
       throw MobileSyncException(
         _errorMessage(payload) ??
             'Synchronization failed with status ${response.statusCode}.',

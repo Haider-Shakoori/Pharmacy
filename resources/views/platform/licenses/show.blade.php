@@ -20,6 +20,14 @@
                 License activations, current desktop sessions, device metadata, and support-controlled reassignment.
             </p>
         </div>
+        @if (config('entitlement_admin.enabled') === true && config('license_security.read_enabled') === true
+            && auth('platform')->user()?->is_active
+            && in_array((string) auth('platform')->id(), (array) config('license_security.read_admin_ids', []), true))
+            <a class="inline-flex items-center justify-center rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-700"
+               href="{{ route('platform.license-security.index', ['subscription_id' => $subscription->id]) }}">
+                {{ __('license_security.subscription_scope') }}
+            </a>
+        @endif
         <a href="{{ route('platform.licenses.index') }}"
            class="inline-flex items-center justify-center rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-700">
             Back to licenses
@@ -31,6 +39,14 @@
             No license exists for this subscription yet.
         </div>
     @else
+        @if (config('entitlement_admin.enabled') === true && config('license_security.write_enabled') === true
+            && auth('platform')->user()?->is_active
+            && in_array((string) auth('platform')->id(), (array) config('license_security.write_admin_ids', []), true))
+            <a class="inline-flex rounded-xl bg-teal-700 px-4 py-3 font-semibold text-white"
+               href="{{ route('platform.license-security.standalone-allocations', $subscription) }}">
+                Independent offline installations
+            </a>
+        @endif
         <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
             <div class="rounded-2xl border border-slate-200 bg-white p-5">
                 <p class="text-xs font-bold uppercase tracking-wide text-slate-500">License</p>
@@ -151,6 +167,31 @@
                                 </td>
                                 <td class="px-4 py-4 align-top">
                                     @if (! $activation->revoked_at)
+                                        @if (config('entitlement_admin.enabled') === true && config('license_security.write_enabled') === true
+                                            && auth('platform')->user()?->is_active
+                                            && in_array((string) auth('platform')->id(), (array) config('license_security.write_admin_ids', []), true))
+                                            <details class="mb-3 min-w-56 rounded-lg border border-red-200 p-3 text-start">
+                                                <summary class="cursor-pointer text-xs font-semibold text-red-700">{{ __('license_security.revoke_selected') }}</summary>
+                                                <form method="POST" action="{{ route('platform.license-security.device-revoke', [$subscription, $activation]) }}" class="mt-3 space-y-2">
+                                                    @csrf
+                                                    <p class="text-xs text-slate-600">{{ __('license_security.revocation_warning') }}</p>
+                                                    <label class="block text-xs font-semibold">
+                                                        {{ __('license_security.revocation_reason') }}
+                                                        <select name="reason" required class="mt-1 w-full rounded-lg border border-slate-300 p-2">
+                                                            <option value="">—</option>
+                                                            @foreach (['device_lost', 'hardware_replacement', 'security_incident', 'customer_request'] as $reason)
+                                                                <option value="{{ $reason }}">{{ __('license_security.reason_' . $reason) }}</option>
+                                                            @endforeach
+                                                        </select>
+                                                    </label>
+                                                    <label class="flex items-start gap-2 text-xs">
+                                                        <input type="checkbox" name="confirm" value="1" required class="mt-1">
+                                                        <span>{{ __('license_security.revocation_confirm') }}</span>
+                                                    </label>
+                                                    <button class="rounded-lg bg-red-700 px-3 py-2 text-xs font-semibold text-white">{{ __('license_security.revoke_selected') }}</button>
+                                                </form>
+                                            </details>
+                                        @endif
                                         <div class="flex flex-wrap justify-end gap-2">
                                             @if ($activation->current_user_email)
                                                 <form method="POST" action="{{ route('platform.licenses.activations.force-sign-out', [$subscription, $activation]) }}">

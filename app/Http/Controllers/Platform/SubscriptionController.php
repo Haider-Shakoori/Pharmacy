@@ -8,12 +8,14 @@ use App\Models\CommercialEnrollment;
 use App\Models\Plan;
 use App\Models\Subscription;
 use App\Models\Tenant;
+use App\Services\Licensing\HostedLegacyActivationGuard;
 use App\Services\Licensing\LicenseKeyService;
 use App\Services\Subscriptions\DarmaltoonCommercialBillingService;
 use App\Services\Subscriptions\SubscriptionHealthService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class SubscriptionController extends Controller
@@ -71,10 +73,20 @@ class SubscriptionController extends Controller
         $validated = $request->validated();
         $generatedKey = null;
 
-        DB::transaction(function () use ($tenant, $validated, $keys, &$generatedKey): void {
-            $subscription = Subscription::query()->firstOrNew([
-                'business_id' => $tenant->business()->firstOrFail()->id,
+        DB::connection('central')->transaction(function () use ($tenant, $validated, $keys, &$generatedKey): void {
+            $business = $tenant->business()->lockForUpdate()->firstOrFail();
+            $subscription = Subscription::query()->lockForUpdate()->firstOrNew([
+                'business_id' => $business->id,
             ]);
+
+            if ($subscription->exists && ! app(HostedLegacyActivationGuard::class)->allowsLocked(DB::connection('central'), (string) $subscription->id)) {
+                throw ValidationException::withMessages(['status' => 'Use reviewed released subscription and entitlement support actions.']);
+            }
+
+            // New trials must go through the durable one-time trial provisioner.
+            if ($validated['status'] === 'trial' && (! $subscription->exists || $subscription->status->value !== 'trial')) {
+                throw ValidationException::withMessages(['status' => 'Start trials through the dedicated trial action.']);
+            }
 
             $subscription->fill($validated);
 
@@ -83,7 +95,7 @@ class SubscriptionController extends Controller
                 $subscription->trial_ends_at = null;
             }
 
-            $subscription->business_id = $tenant->business()->firstOrFail()->id;
+            $subscription->business_id = $business->id;
             $subscription->save();
 
             $generatedKey = $keys->ensureForSubscription($subscription);

@@ -6,6 +6,7 @@ use App\Enums\LicenseStatus;
 use App\Models\LicenseActivation;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Services\Licensing\HostedChannelAccess;
 use App\Services\Licensing\OfflineLeaseSigner;
 use App\Services\Licensing\SignedTokenVerifier;
 use App\Services\Subscriptions\SubscriptionHealthService;
@@ -23,6 +24,7 @@ class DesktopAccessService
         private readonly SignedTokenVerifier $tokens,
         private readonly OfflineLeaseSigner $signer,
         private readonly SubscriptionHealthService $health,
+        private readonly HostedChannelAccess $channels,
     ) {}
 
     public function login(
@@ -236,6 +238,8 @@ class DesktopAccessService
             );
         }
 
+        $this->channels->requireLegacyBearer($tenant, (string) $subscription->id);
+
         return [$activation, $tenant];
     }
 
@@ -304,6 +308,7 @@ class DesktopAccessService
         ?string $userAgent = null,
     ): array {
         $subscription = $activation->license->subscription;
+        $this->channels->requireLegacyBearer($tenant, (string) $subscription->id);
         $plan = $subscription->plan;
         $health = $this->health->forSubscription($subscription);
         $now = CarbonImmutable::now();

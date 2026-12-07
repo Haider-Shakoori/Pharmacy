@@ -30,9 +30,36 @@ class MobileRegistrationRepository {
     }
   }
 
-  Future<void> save(MobileRegistration registration) {
-    return _store.write(_storageKey, jsonEncode(registration.toJson()));
+  // Serialize changes across repository instances in the app isolate.
+  static Future<void> _tail = Future<void>.value();
+
+  Future<T> _serialize<T>(Future<T> Function() operation) {
+    final next = _tail.then((_) => operation());
+    _tail = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return next;
   }
 
-  Future<void> clear() => _store.delete(_storageKey);
+  Future<void> save(MobileRegistration registration) => _serialize(
+    () => _store.write(_storageKey, jsonEncode(registration.toJson())),
+  );
+
+  Future<bool> replaceIfCurrent(
+    MobileRegistration previous,
+    MobileRegistration refreshed,
+  ) => _serialize(() async {
+    final current = await load();
+    if (current == null ||
+        current.tenantId != previous.tenantId ||
+        current.activationId != previous.activationId ||
+        current.deviceId != previous.deviceId ||
+        current.userId != previous.userId ||
+        current.accessToken != previous.accessToken ||
+        current.leaseToken != previous.leaseToken) {
+      return false;
+    }
+    await _store.write(_storageKey, jsonEncode(refreshed.toJson()));
+    return true;
+  });
+
+  Future<void> clear() => _serialize(() => _store.delete(_storageKey));
 }

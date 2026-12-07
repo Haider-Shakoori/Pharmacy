@@ -1,0 +1,93 @@
+name: Licensing v2 compile-only mobile rehearsal
+
+# Isolated compile checks. No deploy, device installation, signing secrets,
+# operational account or distributable package. Only a build receipt is kept.
+on:
+  push:
+    branches: [feat/darmaltoon-licensing-v2-activation-rehearsal]
+    paths:
+      - '.github/workflows/licensing-v2-build-rehearsal.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mobile:
+    if: github.ref == 'refs/heads/feat/darmaltoon-licensing-v2-activation-rehearsal'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: android
+            runner: ubuntu-latest
+          - target: ios
+            runner: macos-26
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: mobile
+    env:
+      # Public RFC 8032 test-vector key; NOT a trusted release or license key.
+      # Never export these compile-only binaries.
+      DARMALTOON_CANDIDATE_VERSION: '0.0.1'
+      DARMALTOON_RELEASE_MINIMUM_VERSION: '0.0.1'
+      DARMALTOON_ANDROID_KEYSTORE: ''
+      DARMALTOON_ANDROID_STORE_PASSWORD: ''
+      DARMALTOON_ANDROID_KEY_ALIAS: ''
+      DARMALTOON_ANDROID_KEY_PASSWORD: ''
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        if: matrix.target == 'android'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.5'
+          channel: stable
+          cache: true
+      - name: Verify tracked native host and resolve dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ matrix.target }}" == 'android' ]]; then
+            test -f android/app/src/main/kotlin/com/darmaltoon/businessos_pharmacy/MainActivity.kt
+            test -f android/app/build.gradle.kts
+            bash tool/bootstrap_android.sh
+          else
+            test -f ios/Runner/AppDelegate.swift
+            test -f ios/Runner.xcodeproj/project.pbxproj
+          fi
+          flutter pub get
+          dart run build_runner build --delete-conflicting-outputs
+      - name: Compile without production signing credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DARMALTOON_LICENSE_PUBLIC_KEY="$(python3 -c 'import base64; print(base64.b64encode(bytes.fromhex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")).decode())')"
+          export DARMALTOON_RELEASE_PUBLIC_KEY_B64="$DARMALTOON_LICENSE_PUBLIC_KEY"
+          source tool/licensing_v2_candidate_args.sh
+          if [[ "${{ matrix.target }}" == 'android' ]]; then
+            flutter build apk --debug "${licensing_v2_args[@]}"
+            artifact=build/app/outputs/flutter-apk/app-debug.apk
+            test -s "$artifact"
+            unzip -t "$artifact" >/dev/null
+          else
+            flutter build ios --release --no-codesign "${licensing_v2_args[@]}"
+            artifact=build/ios/iphoneos/Runner.app/Runner
+            test -s "$artifact"
+            file "$artifact"
+          fi
+          python3 - "$artifact" <<'PY'
+          import hashlib, os, pathlib, sys
+          path = pathlib.Path(sys.argv[1])
+          with path.open("rb") as stream:
+              digest = hashlib.file_digest(stream, "sha256").hexdigest()
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write(f"Compile-only rehearsal (synthetic trust pins; not for installation or distribution)\n\nCommit: {os.environ['GITHUB_SHA']}\n\n{path.name}: {path.stat().st_size} bytes; SHA-256 {digest}\n")
+          PY

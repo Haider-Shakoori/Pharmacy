@@ -6,6 +6,7 @@ use App\Enums\LicenseStatus;
 use App\Models\LicenseActivation;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Services\Licensing\HostedChannelAccess;
 use App\Services\Licensing\OfflineLeaseSigner;
 use App\Services\Licensing\SignedTokenVerifier;
 use App\Services\Settings\PharmacySettings;
@@ -21,6 +22,8 @@ class MobileAccessService
         private readonly OfflineLeaseSigner $signer,
         private readonly SubscriptionHealthService $health,
         private readonly PharmacySettings $settings,
+        private readonly HostedChannelAccess $channels,
+        private readonly ReleasedMobileAccessService $released,
     ) {}
 
     public function authenticate(
@@ -33,14 +36,21 @@ class MobileAccessService
             throw new AuthenticationException('A mobile access token is required.');
         }
 
-        $payload = $this->tokens->verify(
-            $token,
-            purpose: 'mobile_access',
-            allowExpired: $allowExpired,
-        );
+        $payload = $this->tokens->verify($token, allowExpired: $allowExpired);
+        if (($payload['purpose'] ?? null) === ReleasedMobileAccessService::ACCESS) {
+            if ($allowExpired) {
+                throw new AuthenticationException('Use the released mobile device-proof refresh endpoint.');
+            }
+
+            return $this->released->authenticate($token);
+        }
+        if (($payload['purpose'] ?? null) !== 'mobile_access') {
+            throw new AuthenticationException('The mobile access token purpose is invalid.');
+        }
 
         foreach (['activation_id', 'tenant_id', 'device_id', 'user_id'] as $field) {
-            if (! isset($payload[$field]) || $payload[$field] === '') {
+            if (! isset($payload[$field]) || (! is_string($payload[$field]) && ! is_int($payload[$field]))
+                || (string) $payload[$field] === '') {
                 throw new AuthenticationException('The mobile access token is incomplete.');
             }
         }
@@ -55,6 +65,8 @@ class MobileAccessService
         if ($activation === null || $activation->revoked_at !== null) {
             throw new AuthenticationException('This device activation is no longer valid.');
         }
+
+        $this->assertPlatform($activation, $payload);
 
         $license = $activation->license;
         $subscription = $license?->subscription;
@@ -77,6 +89,8 @@ class MobileAccessService
                 'The pharmacy subscription is not operational: '.$health->value.'.',
             );
         }
+
+        $this->channels->requireLegacyBearer($tenant, (string) $subscription->id);
 
         $userSnapshot = $tenant->run(function () use ($payload): ?array {
             $user = User::query()
@@ -127,6 +141,25 @@ class MobileAccessService
         );
     }
 
+    public function usesReleasedProtocol(Request $request): bool
+    {
+        $token = $request->bearerToken();
+        if (! is_string($token) || $token === '') {
+            throw new AuthenticationException('A mobile access token is required.');
+        }
+
+        return ($this->tokens->verify($token)['purpose'] ?? null) === ReleasedMobileAccessService::ACCESS;
+    }
+
+    public function mutate(Request $request, \Closure $operation): mixed
+    {
+        if ($this->usesReleasedProtocol($request)) {
+            return $this->released->mutate((string) $request->bearerToken(), $operation);
+        }
+
+        return $operation($this->authenticate($request));
+    }
+
     public function refresh(MobileAccessContext $context): array
     {
         $activation = $context->activation->fresh([
@@ -138,8 +171,17 @@ class MobileAccessService
             throw new AuthenticationException('This device activation is no longer valid.');
         }
 
+        $this->assertPlatform($activation, ['platform' => $context->activation->platform]);
         $license = $activation->license;
-        $subscription = $license->subscription;
+        $subscription = $license?->subscription;
+        if ($license === null || $subscription === null || $license->status !== LicenseStatus::Active
+            || $license->revoked_at !== null || $activation->license_id !== $context->activation->license_id
+            || $activation->device_id !== $context->activation->device_id
+            || $subscription->business?->tenant?->id !== $context->tenant->id) {
+            throw new AuthenticationException('The mobile access token no longer matches an active subscription.');
+        }
+
+        $this->channels->requireLegacyBearer($context->tenant, (string) $subscription->id);
         $plan = $subscription->plan;
         $health = $this->health->forSubscription($subscription);
 
@@ -162,12 +204,14 @@ class MobileAccessService
 
         $leasePayload = [
             'v' => 1,
+            'purpose' => 'offline_lease',
             'tenant_id' => $context->tenant->id,
             'subscription_id' => $subscription->id,
             'license_id' => $license->id,
             'license_version' => $license->version,
             'activation_id' => $activation->id,
             'device_id' => $activation->device_id,
+            'platform' => $activation->platform,
             'plan_code' => $plan->code,
             'subscription_status' => $subscription->status->value,
             'issued_at' => $now->getTimestamp(),
@@ -180,6 +224,7 @@ class MobileAccessService
             'tenant_id' => $context->tenant->id,
             'activation_id' => $activation->id,
             'device_id' => $activation->device_id,
+            'platform' => $activation->platform,
             'user_id' => $context->userId,
             'issued_at' => $now->getTimestamp(),
             'expires_at' => $leaseExpiresAt->getTimestamp(),
@@ -198,5 +243,15 @@ class MobileAccessService
             ],
             'user' => $context->user,
         ];
+    }
+
+    private function assertPlatform(LicenseActivation $activation, array $payload): void
+    {
+        // Signed older mobile tokens did not include a platform. Keep them
+        // usable only for the still-active Android/iOS activation they name.
+        if (! in_array($activation->platform, ['android', 'ios'], true)
+            || (array_key_exists('platform', $payload) && $payload['platform'] !== $activation->platform)) {
+            throw new AuthenticationException('The mobile access token does not match the registered device platform.');
+        }
     }
 }

@@ -4,6 +4,16 @@ name: Flutter iOS Unsigned IPA
 # Ordinary application commits do not automatically build an IPA.
 on:
   workflow_dispatch:
+    inputs:
+      licensing_v2:
+        description: 'Use independently approved Licensing 2.0 public pins for a test candidate'
+        type: boolean
+        required: false
+        default: false
+      release_version:
+        description: 'Approved candidate version (x.y.z; required for licensing_v2)'
+        type: string
+        required: false
   push:
     branches:
       - feature/mobile-release-integration-20261106
@@ -55,10 +65,21 @@ jobs:
       - name: Run Flutter tests
         run: flutter test
 
-      - name: Build without Apple signing
+      - name: Build without Apple signing (not for distribution)
+        shell: bash
+        env:
+          LICENSING_V2: ${{ inputs.licensing_v2 || false }}
+          DARMALTOON_CANDIDATE_VERSION: ${{ inputs.release_version }}
+          DARMALTOON_LICENSE_PUBLIC_KEY: ${{ vars.DARMALTOON_LICENSE_PUBLIC_KEY }}
+          DARMALTOON_RELEASE_PUBLIC_KEY_B64: ${{ vars.DARMALTOON_RELEASE_PUBLIC_KEY_B64 }}
+          DARMALTOON_RELEASE_MINIMUM_VERSION: ${{ vars.DARMALTOON_RELEASE_MINIMUM_VERSION }}
         run: |
-          flutter build ios --release --no-codesign \
-            --dart-define=API_BASE_URL=https://darmaltoon.com
+          if [[ "$LICENSING_V2" == 'true' ]]; then
+            source tool/licensing_v2_candidate_args.sh
+            flutter build ios --release --no-codesign "${licensing_v2_args[@]}"
+          else
+            flutter build ios --release --no-codesign --dart-define=API_BASE_URL=https://darmaltoon.com
+          fi
 
       - name: Package unsigned Runner.app as IPA
         shell: bash

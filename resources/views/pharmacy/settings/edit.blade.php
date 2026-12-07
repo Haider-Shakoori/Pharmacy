@@ -9,6 +9,10 @@
         <h1 class="mt-1 text-3xl font-bold tracking-tight">{{ __('settings.title') }}</h1>
     </div>
 
+    @if (config('edition_transition_evidence.customer_consent_enabled') === true && auth('web')->user()?->roles()->where('code', 'owner')->where('is_system', true)->exists())
+        <a class="inline-block rounded border px-4 py-2 font-semibold" href="{{ route('pharmacy.subscription.edition-transition.review') }}">{{ __('edition_transition.title') }}</a>
+    @endif
+
     @if ($errors->any())
         <div role="alert" class="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900">
             <p class="font-bold">Settings were not saved.</p>

@@ -1,0 +1,5 @@
+# Desktop denial authority rehearsal
+
+The unregistered central adapter accepts a verified Windows lease, rechecks the exact business, subscription, license version and device activation under ordered central locks, and records only explicit activation or license revocation. It appends a revision per activation and reuses the exact revision for a confirmed replay. The record holds a digest and scope, never a raw lease or keys. A healthy lease produces no denial; HTTP errors and missing, mismatched or replaced records are not promoted into authority. Subscription health denial and recovery are not wired.
+
+The adapter returns unsigned claims only. It registers no route, signs nothing, changes no customer record, and does not grant access. Before integration, exercise InnoDB concurrency, reconcile all revocation/renewal lock orders, define sequence rules and authenticated recovery for all supported states, and test protected Windows storage and clock behavior. Do not expose or persist generic refresh errors as durable denials.

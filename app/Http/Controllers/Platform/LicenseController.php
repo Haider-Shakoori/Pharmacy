@@ -6,9 +6,12 @@ use App\Http\Controllers\Controller;
 use App\Models\LicenseActivation;
 use App\Models\LicenseSupportAction;
 use App\Models\Subscription;
+use App\Services\Licensing\HostedLegacyActivationGuard;
 use App\Services\Licensing\LicenseKeyService;
+use App\Services\Licensing\LicenseMutationLock;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 class LicenseController extends Controller
@@ -98,81 +101,91 @@ class LicenseController extends Controller
         Subscription $subscription,
         LicenseActivation $activation,
     ): RedirectResponse {
-        $activation = $this->activationForSubscription(
-            $subscription,
-            $activation,
-        );
+        $central = DB::connection('central');
 
-        $previousUser = [
-            'user_id' => $activation->current_user_id,
-            'name' => $activation->current_user_name,
-            'email' => $activation->current_user_email,
-        ];
+        return $central->transaction(function () use ($central, $subscription, $activation): RedirectResponse {
+            $subscription = app(LicenseMutationLock::class)->subscription($central, (string) $subscription->id);
+            abort_unless(app(HostedLegacyActivationGuard::class)->allowsLocked($central, (string) $subscription->id),
+                409, 'Use scoped released-license support actions.');
+            $license = $subscription->license()->lockForUpdate()->firstOrFail();
+            $activation = LicenseActivation::query()->where('license_id', $license->id)->lockForUpdate()->findOrFail($activation->id);
 
-        $activation->forceFill([
-            'session_version' => max(1, (int) $activation->session_version + 1),
-            'current_user_id' => null,
-            'current_user_name' => null,
-            'current_user_email' => null,
-            'session_issued_at' => null,
-            'session_expires_at' => null,
-            'last_session_activity_at' => null,
-        ])->save();
+            $previousUser = [
+                'user_id' => $activation->current_user_id,
+                'name' => $activation->current_user_name,
+                'email' => $activation->current_user_email,
+            ];
 
-        LicenseSupportAction::query()->create([
-            'license_id' => $activation->license_id,
-            'license_activation_id' => $activation->id,
-            'platform_admin_id' => auth('platform')->id(),
-            'action' => 'force_sign_out',
-            'metadata' => [
-                'device_id' => $activation->device_id,
-                'device_name' => $activation->device_name,
-                'previous_user' => $previousUser,
-            ],
-        ]);
+            $activation->forceFill([
+                'session_version' => max(1, (int) $activation->session_version + 1),
+                'current_user_id' => null,
+                'current_user_name' => null,
+                'current_user_email' => null,
+                'session_issued_at' => null,
+                'session_expires_at' => null,
+                'last_session_activity_at' => null,
+            ])->save();
 
-        return back()->with(
-            'success',
-            'The current desktop session was invalidated. The user must sign in again.',
-        );
+            LicenseSupportAction::query()->create([
+                'license_id' => $activation->license_id,
+                'license_activation_id' => $activation->id,
+                'platform_admin_id' => auth('platform')->id(),
+                'action' => 'force_sign_out',
+                'metadata' => [
+                    'device_id' => $activation->device_id,
+                    'device_name' => $activation->device_name,
+                    'previous_user' => $previousUser,
+                ],
+            ]);
+
+            return back()->with(
+                'success',
+                'The current desktop session was invalidated. The user must sign in again.',
+            );
+        });
     }
 
     public function revokeActivation(
         Subscription $subscription,
         LicenseActivation $activation,
     ): RedirectResponse {
-        $activation = $this->activationForSubscription(
-            $subscription,
-            $activation,
-        );
+        $central = DB::connection('central');
 
-        $activation->forceFill([
-            'revoked_at' => now(),
-            'session_version' => max(1, (int) $activation->session_version + 1),
-            'current_user_id' => null,
-            'current_user_name' => null,
-            'current_user_email' => null,
-            'session_issued_at' => null,
-            'session_expires_at' => null,
-            'last_session_activity_at' => null,
-        ])->save();
+        return $central->transaction(function () use ($central, $subscription, $activation): RedirectResponse {
+            $subscription = app(LicenseMutationLock::class)->subscription($central, (string) $subscription->id);
+            abort_unless(app(HostedLegacyActivationGuard::class)->allowsLocked($central, (string) $subscription->id),
+                409, 'Use scoped released-license support actions.');
+            $license = $subscription->license()->lockForUpdate()->firstOrFail();
+            $activation = LicenseActivation::query()->where('license_id', $license->id)->lockForUpdate()->findOrFail($activation->id);
 
-        LicenseSupportAction::query()->create([
-            'license_id' => $activation->license_id,
-            'license_activation_id' => $activation->id,
-            'platform_admin_id' => auth('platform')->id(),
-            'action' => 'device_revoked',
-            'metadata' => [
-                'device_id' => $activation->device_id,
-                'device_name' => $activation->device_name,
-                'platform' => $activation->platform,
-            ],
-        ]);
+            $activation->forceFill([
+                'revoked_at' => now(),
+                'session_version' => max(1, (int) $activation->session_version + 1),
+                'current_user_id' => null,
+                'current_user_name' => null,
+                'current_user_email' => null,
+                'session_issued_at' => null,
+                'session_expires_at' => null,
+                'last_session_activity_at' => null,
+            ])->save();
 
-        return back()->with(
-            'success',
-            'The device activation was revoked. A Windows device cannot be activated again until support reassigns the Windows license.',
-        );
+            LicenseSupportAction::query()->create([
+                'license_id' => $activation->license_id,
+                'license_activation_id' => $activation->id,
+                'platform_admin_id' => auth('platform')->id(),
+                'action' => 'device_revoked',
+                'metadata' => [
+                    'device_id' => $activation->device_id,
+                    'device_name' => $activation->device_name,
+                    'platform' => $activation->platform,
+                ],
+            ]);
+
+            return back()->with(
+                'success',
+                'The device activation was revoked. A Windows device cannot be activated again until support reassigns the Windows license.',
+            );
+        });
     }
 
     private function activationForSubscription(
@@ -205,7 +218,13 @@ class LicenseController extends Controller
         Subscription $subscription,
         LicenseKeyService $keys,
     ): RedirectResponse {
-        $keys->revoke($subscription);
+        $central = DB::connection('central');
+        $central->transaction(function () use ($central, $subscription, $keys): void {
+            $current = app(LicenseMutationLock::class)->subscription($central, (string) $subscription->id);
+            abort_unless(app(HostedLegacyActivationGuard::class)->allowsLocked($central, (string) $current->id),
+                409, 'Use scoped released-license support actions.');
+            $keys->revoke($current);
+        });
 
         return back()->with('success', 'License and active device activations revoked.');
     }

@@ -8,6 +8,15 @@ on:
         type: boolean
         required: false
         default: false
+      licensing_v2:
+        description: 'Use independently approved Licensing 2.0 public pins for a test candidate'
+        type: boolean
+        required: false
+        default: false
+      release_version:
+        description: 'Approved candidate version (x.y.z; required for licensing_v2)'
+        type: string
+        required: false
   pull_request:
     branches: [main]
 
@@ -62,7 +71,8 @@ jobs:
         run: npm run build
 
   android-uat:
-    if: ${{ false }} # Android UAT builds disabled until explicit final-release authorization.
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_android == true }} # Manual explicit authorization only.
+    needs: web-uat
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -105,8 +115,22 @@ jobs:
       - name: Run complete Flutter regression suite
         run: flutter test
 
-      - name: Build UAT APK
-        run: flutter build apk --debug
+      - name: Build UAT APK (not for distribution)
+        shell: bash
+        env:
+          LICENSING_V2: ${{ inputs.licensing_v2 || false }}
+          DARMALTOON_CANDIDATE_VERSION: ${{ inputs.release_version }}
+          DARMALTOON_LICENSE_PUBLIC_KEY: ${{ vars.DARMALTOON_LICENSE_PUBLIC_KEY }}
+          DARMALTOON_RELEASE_PUBLIC_KEY_B64: ${{ vars.DARMALTOON_RELEASE_PUBLIC_KEY_B64 }}
+          DARMALTOON_RELEASE_MINIMUM_VERSION: ${{ vars.DARMALTOON_RELEASE_MINIMUM_VERSION }}
+        run: |
+          if [[ "$LICENSING_V2" == 'true' ]]; then
+            source tool/licensing_v2_candidate_args.sh
+            flutter build apk --debug "${licensing_v2_args[@]}"
+          else
+            flutter build apk --debug
+          fi
+          sha256sum build/app/outputs/flutter-apk/app-debug.apk
 
       - name: Upload UAT APK
         uses: actions/upload-artifact@v6

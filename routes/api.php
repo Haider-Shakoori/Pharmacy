@@ -16,9 +16,14 @@ use App\Http\Controllers\Api\MobileMedicineDuplicateCheckController;
 use App\Http\Controllers\Api\MobileSessionRefreshController;
 use App\Http\Controllers\Api\MobileSyncPullController;
 use App\Http\Controllers\Api\MobileSyncPushController;
+use App\Http\Controllers\Api\ReleasedMobileActivationController;
+use App\Http\Controllers\Api\StandaloneDeviceActivationController;
 use App\Http\Controllers\Api\TrialDeviceRegistrationController;
 use App\Http\Controllers\Api\WebsiteLeadImportController;
+use App\Support\Licensing\DesktopRecoveryStaging;
 use Illuminate\Support\Facades\Route;
+
+DesktopRecoveryStaging::registerDenial();
 
 Route::get('/v1/marketing/launch-offer', DarmaltoonLaunchOfferController::class)
     ->middleware('throttle:30,1');
@@ -26,6 +31,44 @@ Route::get('/v1/marketing/launch-offer', DarmaltoonLaunchOfferController::class)
 Route::middleware('api.payload')->group(function (): void {
     Route::post('/v1/marketing/leads/import', WebsiteLeadImportController::class)
         ->middleware('throttle:15,1');
+    Route::post('/v2/desktop/activation/challenge', [StandaloneDeviceActivationController::class, 'challenge'])
+        ->middleware('throttle:license-activation');
+    Route::post('/v2/desktop/activation/complete', [StandaloneDeviceActivationController::class, 'activate'])
+        ->middleware('throttle:license-activation');
+
+    Route::post('/v2/desktop/activation/refresh/challenge', [StandaloneDeviceActivationController::class, 'refreshChallenge'])
+        ->middleware('throttle:license-activation');
+    Route::post('/v2/desktop/activation/refresh/complete', [StandaloneDeviceActivationController::class, 'refresh'])
+        ->middleware('throttle:license-activation');
+    Route::post('/v2/desktop/activation/setup/confirm', [StandaloneDeviceActivationController::class, 'confirmSetup'])
+        ->middleware('throttle:license-activation');
+
+    Route::post('/v2/desktop/migration/challenge', [StandaloneDeviceActivationController::class, 'migrationChallenge'])
+        ->middleware('throttle:license-activation');
+    Route::post('/v2/desktop/migration/decision', [StandaloneDeviceActivationController::class, 'migrationDecision'])
+        ->middleware('throttle:license-activation');
+
+    Route::post('/v2/desktop/session/challenge', [StandaloneDeviceActivationController::class, 'sessionChallenge'])
+        ->middleware('throttle:license-activation');
+    Route::post('/v2/desktop/session/login', [StandaloneDeviceActivationController::class, 'signIn'])
+        ->middleware('throttle:license-activation');
+
+    Route::post('/v2/mobile/migration/review', [ReleasedMobileActivationController::class, 'migrationReview'])
+        ->middleware('throttle:mobile-register');
+    Route::post('/v2/mobile/migration/challenge', [ReleasedMobileActivationController::class, 'migrationChallenge'])
+        ->middleware('throttle:mobile-register');
+    Route::post('/v2/mobile/migration/decision', [ReleasedMobileActivationController::class, 'migrationDecision'])
+        ->middleware('throttle:mobile-register');
+
+    Route::post('/v2/mobile/activation/challenge', [ReleasedMobileActivationController::class, 'challenge'])
+        ->middleware('throttle:mobile-register');
+    Route::post('/v2/mobile/activation/complete', [ReleasedMobileActivationController::class, 'complete'])
+        ->middleware('throttle:mobile-register');
+    Route::post('/v2/mobile/activation/refresh/challenge', [ReleasedMobileActivationController::class, 'refreshChallenge'])
+        ->middleware('throttle:license-activation');
+    Route::post('/v2/mobile/activation/refresh/complete', [ReleasedMobileActivationController::class, 'refreshComplete'])
+        ->middleware('throttle:license-activation');
+
     Route::post('/v1/license/activate', LicenseActivationController::class)
         ->middleware('throttle:license-activation');
 

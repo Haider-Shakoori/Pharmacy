@@ -1,0 +1,5 @@
+# LAN transaction expiry boundary rehearsal
+
+Windows runs an explicit SQLite transaction with two synthetic writes. Admission is checked with the same monotonic clock and authority lock used by the LAN listener, immediately before synchronous commit. A denied, uncertain, expired or canceled write never calls commit; the transaction owner rolls back all staged changes. Final admission is the ordering point against local denial or time expiry. If admission precedes expiry, an already-admitted whole commit may complete as the clock advances; no partial commit is expected.
+
+The rehearsal compares both tables after a successful pre-expiry commit, a canceled write, and a write staged while active that reaches the exact expiry boundary before commit while the wall clock has been rolled back. A separate SQLite connection reads back the durable result. This workflow does not wire authorization into production pharmacy transactions, touch POS, or verify hosted/client transactions. Production integration must enumerate all write owners and avoid holding the licensing mutex over unrelated I/O.

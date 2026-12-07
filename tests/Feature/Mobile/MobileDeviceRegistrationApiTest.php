@@ -2,10 +2,13 @@
 
 namespace Tests\Feature\Mobile;
 
+use App\Models\LicenseActivation;
 use App\Models\Plan;
 use App\Models\Subscription;
 use App\Models\User;
 use App\Services\Licensing\LicenseKeyService;
+use App\Services\Licensing\OfflineLeaseSigner;
+use App\Services\Licensing\SignedTokenVerifier;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
@@ -88,6 +91,44 @@ class MobileDeviceRegistrationApiTest extends TestCase
             'build_number' => '1',
             'revoked_at' => null,
         ]);
+
+        $tokens = app(SignedTokenVerifier::class);
+        $signer = app(OfflineLeaseSigner::class);
+        $android = $response->json('data.access_token');
+        $claims = $tokens->verify($android, purpose: 'mobile_access');
+        self::assertSame('android', $claims['platform']);
+
+        $refresh = fn (string $token) => $this->postJson('/api/v1/mobile/session/refresh', [], [
+            'Authorization' => 'Bearer '.$token,
+        ]);
+        $updated = $refresh($android)->assertOk();
+        self::assertSame('android', $tokens->verify($updated->json('data.access_token'), purpose: 'mobile_access')['platform']);
+        self::assertSame('android', $tokens->verify($updated->json('data.offline_lease.token'), purpose: 'offline_lease')['platform']);
+        $refresh($signer->sign([...$claims, 'platform' => 'ios']))->assertUnauthorized();
+        $refresh($signer->sign([...$claims, 'platform' => null]))->assertUnauthorized();
+
+        $legacy = $claims;
+        unset($legacy['platform']);
+        $upgraded = $refresh($signer->sign($legacy))->assertOk();
+        self::assertSame('android', $tokens->verify($upgraded->json('data.access_token'), purpose: 'mobile_access')['platform']);
+
+        $newIos = $this->postJson('/api/v1/mobile/register', [
+            'license_key' => $licenseKey,
+            'device_id' => '22222222-2222-4222-8222-222222222222',
+            'email' => 'pharmacist@example.test',
+            'password' => 'secret-password',
+            'platform' => 'ios',
+        ])->assertOk();
+        $ios = $newIos->json('data.access_token');
+        $iosClaims = $tokens->verify($ios, purpose: 'mobile_access');
+        self::assertSame('ios', $iosClaims['platform']);
+        $refresh($ios)->assertOk();
+
+        // A stale mobile context cannot make a desktop activation a mobile one.
+        LicenseActivation::query()->whereKey($claims['activation_id'])->update(['platform' => 'windows']);
+        $refresh($android)->assertUnauthorized();
+        $refresh($signer->sign($legacy))->assertUnauthorized();
+        $refresh($ios)->assertOk();
     }
 
     public function test_invalid_password_does_not_consume_device_slot(): void

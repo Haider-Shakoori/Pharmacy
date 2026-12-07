@@ -1,0 +1,173 @@
+name: Desktop recovery over HTTPS
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/desktop-recovery-https.yml'
+      - 'tests/Support/DesktopRecoveryFixture.php'
+      - 'tests/Support/SeedDesktopRecoveryHttpsFixture.php'
+      - 'tests/Support/run_desktop_recovery_https.py'
+      - 'tools/desktop-recovery-https/**'
+      - 'app/Http/Controllers/Platform/DesktopRecoveryStagingController.php'
+      - 'app/Http/Controllers/Platform/DesktopDenialStagingController.php'
+      - 'app/Services/Licensing/DesktopDenialAuthorityRehearsal.php'
+      - 'config/desktop_recovery_staging.php'
+      - 'routes/api.php'
+      - 'app/Support/Licensing/DesktopRecoveryStaging.php'
+      - 'app/Services/Licensing/DesktopRecoveryAuthorityRehearsal.php'
+      - 'app/Services/Licensing/StandaloneAdminGrantIssuer.php'
+      - 'app/Services/Licensing/StandaloneAdminGrantLedger.php'
+      - '**/*_create_standalone_admin_grant_issuances.php'
+      - 'tests/Feature/StandaloneAdminGrantIssuerTest.php'
+      - 'app/Services/Licensing/ExpiredLanReadGrantAuthorityRehearsal.php'
+      - 'tests/Unit/Licensing/DesktopDenialAuthorityRehearsalTest.php'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  issue-via-https:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo_sqlite, sodium
+          coverage: none
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - run: npm install --no-audit --no-fund && npm run build
+      - name: Issue synthetic signed denial and recovery over loopback TLS
+        run: python3 tests/Support/run_desktop_recovery_https.py
+      - name: Issue a signed archive grant from the isolated Laravel test
+        env:
+          DARMALTOON_EXPORT_SYNTHETIC_ARCHIVE: '1'
+        run: vendor/bin/phpunit --filter=test_archive_grant_is_scoped_and_uses_only_the_independent_key
+      - name: Issue a synthetic Desktop Only administrator grant
+        env:
+          DARMALTOON_EXPORT_STANDALONE_ADMIN_FIXTURE: '1'
+        run: vendor/bin/phpunit --filter=test_standalone_bootstrap_proof_matches_the_exact_current_windows_lease
+      - name: Pass only the signed synthetic vectors to Windows
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-recovery-disposable-vector
+          path: |
+            ${{ runner.temp }}/darmaltoon-https-recovery-vector.json
+            ${{ runner.temp }}/darmaltoon-lan-archive-vector.json
+            ${{ runner.temp }}/darmaltoon-standalone-admin-vector.json
+          if-no-files-found: error
+          retention-days: 1
+
+  verify-on-windows:
+    needs: issue-via-https
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: pharmacy
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: Haider-Shakoori/PharmaDesktop
+          ref: e9c31dc61e5310f7aec7522e8c38914ea0fe4f8e
+          path: desktop
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-recovery-disposable-vector
+          path: ${{ runner.temp }}/desktop-recovery-vector
+      - name: Verify the HTTPS-issued proof with pinned Desktop code and native DPAPI
+        shell: pwsh
+        run: |
+          dotnet run --project pharmacy/tools/desktop-recovery-https/WindowsProofCheck.csproj -c Release "-p:DarmaltoonDesktopSource=$env:GITHUB_WORKSPACE/desktop" -p:TreatWarningsAsErrors=true -- "$env:RUNNER_TEMP/desktop-recovery-vector/darmaltoon-https-recovery-vector.json"
+
+      - name: Build and launch the actual WPF app twice in its disposable startup configuration
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'darmaltoon-wpf-recovery'
+          if (Test-Path -LiteralPath $work) { throw 'The disposable WPF workspace already exists.' }
+          New-Item -ItemType Directory -Path $work | Out-Null
+          Copy-Item -LiteralPath "$env:RUNNER_TEMP/desktop-recovery-vector/darmaltoon-https-recovery-vector.json" -Destination $work
+          Copy-Item -LiteralPath "$env:RUNNER_TEMP/desktop-recovery-vector/darmaltoon-standalone-admin-vector.json" -Destination $work
+          $project = 'desktop/src/BusinessOS.Pharmacy.Desktop/BusinessOS.Pharmacy.Desktop.csproj'
+          dotnet build $project -c RecoveryRehearsal --verbosity minimal
+          if ($LASTEXITCODE -ne 0) { throw 'The disposable WPF build failed.' }
+          $exe = Resolve-Path 'desktop/src/BusinessOS.Pharmacy.Desktop/bin/RecoveryRehearsal/net10.0-windows/Darmaltoon.exe'
+          function Run-Rehearsal([string] $Argument, [string] $Report) {
+            $process = Start-Process -FilePath $exe -ArgumentList $Argument -WorkingDirectory $work -PassThru
+            try {
+              if (-not $process.WaitForExit(120000)) {
+                $process.Kill($true)
+                throw "The WPF process timed out: $Argument"
+              }
+              $path = Join-Path $work $Report
+              if (-not (Test-Path -LiteralPath $path)) { throw "No WPF report: $Argument" }
+              $result = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+              if ($process.ExitCode -ne 0 -or -not $result.success -or $result.revision -ne 2 -or $result.processId -ne $process.Id) {
+                throw "WPF failed in phase $($result.phase): $($result.type)"
+              }
+              return $result
+            } finally {
+              $process.Dispose()
+            }
+          }
+          $first = Run-Rehearsal '--recovery-startup' 'startup-result.json'
+          $second = Run-Rehearsal '--recovery-restart' 'restart-result.json'
+          if ($first.processId -eq $second.processId) { throw 'Expected a separate Windows process for restart.' }
+          if (-not $first.standaloneCatalogChoices) { throw 'Standalone setup did not verify both starter catalog choices.' }
+          foreach ($report in @($first, $second)) {
+            if (-not $report.standaloneLanguageChoices) { throw 'Standalone language persistence did not pass.' }
+            if (-not $report.standaloneAdministratorWindow) { throw 'Signed standalone administrator WPF setup and reopen did not pass.' }
+            if (-not $report.standaloneProfileChoices) { throw 'Standalone pharmacy name persistence and isolation did not pass.' }
+            if (-not $report.dbCreated -or $report.hostStarts -ne 1 -or $report.lanCalls -ne 3 -or -not $report.serverId) {
+              throw 'The WPF report did not verify database and loopback startup.'
+            }
+          }
+          if ($first.serverId -ne $second.serverId) { throw 'The SQLite LAN identity changed on restart.' }
+          Write-Host 'Both WPF processes verified SQLite startup and isolated loopback. Standalone first-run verified languages, local pharmacy name, catalog choices, and the signed administrator entry window across restart.'
+
+      - name: Verify LAN licensing and read-only archive over HTTPS
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'darmaltoon-lan-rehearsal'
+          if (Test-Path -LiteralPath $work) { throw 'The disposable LAN workspace already exists.' }
+          New-Item -ItemType Directory -Path $work | Out-Null
+          Copy-Item -LiteralPath "$env:RUNNER_TEMP/desktop-recovery-vector/darmaltoon-https-recovery-vector.json" -Destination $work
+          Copy-Item -LiteralPath "$env:RUNNER_TEMP/desktop-recovery-vector/darmaltoon-lan-archive-vector.json" -Destination $work
+          $project = 'desktop/src/BusinessOS.Pharmacy.LocalServer/BusinessOS.Pharmacy.LocalServer.csproj'
+          dotnet build $project -c LanRehearsal --verbosity minimal
+          if ($LASTEXITCODE -ne 0) { throw 'The disposable LAN build failed.' }
+          $exe = Resolve-Path 'desktop/src/BusinessOS.Pharmacy.LocalServer/bin/LanRehearsal/net10.0/BusinessOS.Pharmacy.LocalServer.exe'
+          foreach ($case in @('missing','denied','invalid','upstream-error','expired-offline','offline','online','runtime-expiry','runtime-denial','runtime-uncertain','runtime-renewal','runtime-offline','runtime-read-only','runtime-php-archive','runtime-php-archive-prepare','runtime-php-archive-restart','denial-fence-record','denial-fence-restart','denial-fence-recover','denial-fence-recovered-offline','denial-fence-missing','denial-fence-corrupt','runtime-commit-expiry')) {
+            & $exe $case
+            if ($LASTEXITCODE -ne 0) { throw "LAN startup failed: $case" }
+          }
+
+      - name: Run the real inventory and purchase receipt rollback tests on Windows
+        shell: pwsh
+        run: |
+          dotnet test desktop/tests/BusinessOS.Pharmacy.IntegrationTests/BusinessOS.Pharmacy.IntegrationTests.csproj -c Release --filter "FullyQualifiedName~Adjustment_blocked_at_commit_rolls_back_records_stock_outbox_and_sequence|FullyQualifiedName~Purchase_stock_commit_refusal" --logger "console;verbosity=normal"
+          if ($LASTEXITCODE -ne 0) { throw 'Operational transaction commit guard test failed.' }
+
+      - name: Verify PHP-issued standalone administrator bootstrap on Windows
+        env:
+          DARMALTOON_USE_STANDALONE_ADMIN_VECTOR: '1'
+        shell: pwsh
+        run: |
+          dotnet test desktop/tests/BusinessOS.Pharmacy.IntegrationTests/BusinessOS.Pharmacy.IntegrationTests.csproj -c Release --filter "FullyQualifiedName~StandaloneAdministratorBootstrapTests" --logger "console;verbosity=normal"
+          if ($LASTEXITCODE -ne 0) { throw 'Standalone administrator bootstrap tests failed.' }

@@ -1,5 +1,6 @@
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_repository.dart';
+import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
 import 'package:businessos_pharmacy/core/network/connection_profile_repository.dart';
 import 'package:businessos_pharmacy/core/network/connection_route_resolver.dart';
 import 'package:businessos_pharmacy/core/network/server_endpoint.dart';
@@ -30,9 +31,10 @@ class MobileSyncEngine {
       );
     }
 
-    final profile = await profileRepository.load();
-    final route = await routeResolver.resolve(profile);
-    final ServerEndpoint? endpoint = route.endpoint;
+    final ServerEndpoint? endpoint = current.releasedProtocol
+        ? ReleasedMobileProtocol.endpoint
+        : (await routeResolver.resolve(await profileRepository.load()))
+              .endpoint;
 
     if (endpoint == null) {
       throw const MobileSyncException(
@@ -44,7 +46,11 @@ class MobileSyncEngine {
       endpoint: endpoint,
       registration: current,
     );
-    await registrationRepository.save(registration);
+    if (!await registrationRepository.replaceIfCurrent(current, registration)) {
+      throw const MobileSyncException(
+        'The active registration changed during verification. Retry synchronization.',
+      );
+    }
 
     int pushed = 0;
     int rejected = 0;

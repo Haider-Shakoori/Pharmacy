@@ -1,0 +1,11 @@
+# Hosted entitlement publication contract
+
+This is a domain contract only. No publication storage, writer, routes or runtime consumers are connected. Existing subscriptions and staged overrides are unchanged.
+
+1. An authorized central writer must capture the expected subscription's canonical policy, prior active revision and a fresh publication ULID, and obtain explicit approval for that precise digest. SHA-256 binds data together; it is not an authorization mechanism or signature. Enforce publication identity uniqueness, one pending revision per tenant/subscription and compare-and-set transitions in durable central storage.
+2. A tenant worker stages exact quota bytes in a **shadow** record, under the same tenant-local write lock used by resource mutations. After commit it acknowledges the exact bound publication. Neither requested nor tenant-installed status authorizes runtime use.
+3. A future coordinator must verify capacity/backfill rules, stage a durable transition marker, check the central predecessor and unchanged staged contract, explicitly promote the shadow under the tenant-local lock, then confirm exact tenant identity/revision/digest and finalize central activation. The central and tenant transactions are separate. Keep existing active policy or hold affected new-policy writes/issuance during divergence; a future publisher must add a reconciliation or compensation protocol before runtime wiring. The existing tenant guard reads only its active policy column and must never be pointed at shadow data.
+4. Do not use a tenant acknowledgement supplied by a browser, API caller or customer. Use authenticated worker transport and record trusted acknowledgements only after commits. An expired, revoked or suspended subscription must remain subject to the independently authoritative runtime license checks. Failure of a candidate is not revocation of the prior active subscription.
+5. An isolated offline-only installation with no tenant operational database requires a separate activation path; do not use a fabricated hosted acknowledgement.
+
+Use deterministic tests first, then run MySQL and multi-process interruption/replay tests against disposable tenant fixtures before wiring. In particular, a crash between the two commits must never turn a staged plan into a signed grant.

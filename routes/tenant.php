@@ -12,6 +12,7 @@ use App\Http\Controllers\Pharmacy\BatchStatusController;
 use App\Http\Controllers\Pharmacy\CustomerController;
 use App\Http\Controllers\Pharmacy\DailyClosingController;
 use App\Http\Controllers\Pharmacy\DashboardController as PharmacyDashboardController;
+use App\Http\Controllers\Pharmacy\EditionTransitionConsentController;
 use App\Http\Controllers\Pharmacy\ExpenseController;
 use App\Http\Controllers\Pharmacy\GoodsReceiptController;
 use App\Http\Controllers\Pharmacy\GoodsReceiptInventoryController;
@@ -32,6 +33,7 @@ use App\Http\Controllers\Pharmacy\SupplierController;
 use App\Http\Controllers\Pharmacy\SupplierPaymentController;
 use App\Http\Controllers\Pharmacy\UserController as PharmacyUserController;
 use App\Http\Controllers\Platform\PharmacyAccessSetupController;
+use App\Http\Middleware\RequirePharmacyWebChannel;
 use App\Http\Middleware\SetTenantRouteDefaults;
 use Illuminate\Support\Facades\Route;
 use Stancl\Tenancy\Middleware\InitializeTenancyByDomain;
@@ -47,9 +49,9 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
         ->middleware(['signed', 'throttle:10,1'])->name('access.setup');
     Route::post('/set-password', [PharmacyAccessSetupController::class, 'update'])
         ->middleware(['signed', 'throttle:5,1'])->name('access.update');
-    Route::get('/login', [PharmacyLoginController::class, 'create'])->name('login');
+    Route::get('/login', [PharmacyLoginController::class, 'create'])->middleware(RequirePharmacyWebChannel::class)->name('login');
     Route::post('/login', [PharmacyLoginController::class, 'store'])
-        ->middleware('throttle:pharmacy-login')
+        ->middleware(['throttle:pharmacy-login', RequirePharmacyWebChannel::class])
         ->name('login.store');
 
     Route::get('/locale/{locale}', function (string $locale) {
@@ -62,7 +64,12 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
     Route::middleware(['tenant.preferences', 'auth:web'])->group(function (): void {
         Route::post('/logout', [PharmacyLoginController::class, 'destroy'])->name('logout');
 
-        Route::middleware('subscription.operational')->group(function (): void {
+        Route::middleware([RequirePharmacyWebChannel::class, 'subscription.operational'])->group(function (): void {
+            Route::get('/subscription/edition-transition', [EditionTransitionConsentController::class, 'review'])
+                ->middleware('throttle:15,1')->name('subscription.edition-transition.review');
+            Route::post('/subscription/edition-transition', [EditionTransitionConsentController::class, 'decide'])
+                ->middleware('throttle:5,1')->name('subscription.edition-transition.decide');
+
             Route::get('/', PharmacyDashboardController::class)
                 ->middleware('permission:dashboard.view')
                 ->name('dashboard');
@@ -140,6 +147,7 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
                 Route::get('/inventory', [InventoryController::class, 'index'])->name('inventory.index');
                 Route::get('/inventory/locations', [InventoryLocationController::class, 'index'])->name('inventory.locations');
                 Route::post('/inventory/branches', [InventoryLocationController::class, 'storeBranch'])->name('inventory.branches.store');
+                Route::patch('/inventory/branches/{branch}/status', [InventoryLocationController::class, 'branchStatus'])->name('inventory.branches.status');
                 Route::post('/inventory/locations', [InventoryLocationController::class, 'storeLocation'])->name('inventory.locations.store');
                 Route::get('/inventory/batches/{productBatch}', [InventoryController::class, 'show'])->name('inventory.show');
                 Route::post('/goods-receipts/{goodsReceipt}/post-inventory', GoodsReceiptInventoryController::class)->name('inventory.receipts.post');
