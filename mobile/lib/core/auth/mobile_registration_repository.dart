@@ -39,21 +39,27 @@ class MobileRegistrationRepository {
     return next;
   }
 
-  Future<void> save(MobileRegistration registration) =>
-      _serialize(() => _store.write(_storageKey, jsonEncode(registration.toJson())));
+  Future<void> save(MobileRegistration registration) => _serialize(
+    () => _store.write(_storageKey, jsonEncode(registration.toJson())),
+  );
 
-  Future<bool> replaceIfCurrent(MobileRegistration previous, MobileRegistration refreshed) =>
-      _serialize(() async {
-        final current = await load();
-        if (current == null || current.tenantId != previous.tenantId ||
-            current.activationId != previous.activationId ||
-            current.deviceId != previous.deviceId || current.userId != previous.userId ||
-            current.accessToken != previous.accessToken || current.leaseToken != previous.leaseToken) {
-          return false;
-        }
-        await _store.write(_storageKey, jsonEncode(refreshed.toJson()));
-        return true;
-      });
+  Future<bool> replaceIfCurrent(
+    MobileRegistration previous,
+    MobileRegistration refreshed,
+  ) => _serialize(() async {
+    final current = await load();
+    if (current == null ||
+        current.tenantId != previous.tenantId ||
+        current.activationId != previous.activationId ||
+        current.deviceId != previous.deviceId ||
+        current.userId != previous.userId ||
+        current.accessToken != previous.accessToken ||
+        current.leaseToken != previous.leaseToken) {
+      return false;
+    }
+    await _store.write(_storageKey, jsonEncode(refreshed.toJson()));
+    return true;
+  });
 
   Future<void> clear() => _serialize(() => _store.delete(_storageKey));
 }

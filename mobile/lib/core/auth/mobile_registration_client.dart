@@ -38,14 +38,25 @@ class MobileRegistrationClient {
     required String email,
     required String password,
   }) async {
-    final released = releasedProtocol ?? (ReleasedMobileProtocol.enabled ? ReleasedMobileProtocol() : null);
+    final released =
+        releasedProtocol ??
+        (ReleasedMobileProtocol.enabled ? ReleasedMobileProtocol() : null);
     if (released != null && await released.requiredForInstallation()) {
       try {
-        return await released.register(_client, device, licenseKey, email, password, timeout);
+        return await released.register(
+          _client,
+          device,
+          licenseKey,
+          email,
+          password,
+          timeout,
+        );
       } on ReleasedMobileFailure catch (error) {
         throw MobileRegistrationException(error.toString());
       } on Object {
-        throw const MobileRegistrationException('Released mobile enrollment could not be verified.');
+        throw const MobileRegistrationException(
+          'Released mobile enrollment could not be verified.',
+        );
       }
     }
     final Uri uri = endpoint.uri.resolve('/api/v1/mobile/register');
@@ -128,9 +139,13 @@ class MobileRegistrationClient {
     required String email,
     required String password,
   }) async {
-    final released = releasedProtocol ?? (ReleasedMobileProtocol.enabled ? ReleasedMobileProtocol() : null);
+    final released =
+        releasedProtocol ??
+        (ReleasedMobileProtocol.enabled ? ReleasedMobileProtocol() : null);
     if (released != null && await released.requiredForInstallation()) {
-      throw const MobileRegistrationException('Use the approved seven-day trial license key to enroll this device.');
+      throw const MobileRegistrationException(
+        'Use the approved seven-day trial license key to enroll this device.',
+      );
     }
     final Uri uri = endpoint.uri.resolve('/api/v1/mobile/trial/register');
 

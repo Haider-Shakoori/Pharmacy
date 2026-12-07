@@ -38,8 +38,11 @@ class MobileRegistration {
       deviceId: data['device_id']?.toString(),
       accessToken: _requiredString(data['access_token'], 'access_token'),
       accessExpiresAt: DateTime.parse(data['access_expires_at'].toString()),
-      leaseToken: released && lease.isEmpty ? '' : _requiredString(lease['token'], 'offline_lease.token'),
-      leaseExpiresAt: released && lease.isEmpty ? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true)
+      leaseToken: released && lease.isEmpty
+          ? ''
+          : _requiredString(lease['token'], 'offline_lease.token'),
+      leaseExpiresAt: released && lease.isEmpty
+          ? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true)
           : DateTime.parse(lease['expires_at'].toString()),
       releasedProtocol: released,
       offlineSessionToken: lease['session_token']?.toString(),
@@ -68,7 +71,9 @@ class MobileRegistration {
       deviceId: json['device_id']?.toString(),
       accessToken: _requiredString(json['access_token'], 'access_token'),
       accessExpiresAt: DateTime.parse(json['access_expires_at'].toString()),
-      leaseToken: json['released_protocol'] == true && json['lease_token'] == '' ? '' : _requiredString(json['lease_token'], 'lease_token'),
+      leaseToken: json['released_protocol'] == true && json['lease_token'] == ''
+          ? ''
+          : _requiredString(json['lease_token'], 'lease_token'),
       releasedProtocol: json['released_protocol'] == true,
       offlineSessionToken: json['offline_session_token']?.toString(),
       leaseExpiresAt: DateTime.parse(json['lease_expires_at'].toString()),
@@ -118,14 +123,21 @@ class MobileRegistration {
   MobileRegistration withRefreshedSession(Map<String, dynamic> data) {
     if (releasedProtocol) {
       final next = MobileRegistration.fromApi(data);
-      if (!next.releasedProtocol || next.tenantId != tenantId || next.activationId != activationId ||
-          next.userId != userId || next.deviceId != deviceId) {
-        throw const FormatException('Released mobile session identity changed.');
+      if (!next.releasedProtocol ||
+          next.tenantId != tenantId ||
+          next.activationId != activationId ||
+          next.userId != userId ||
+          next.deviceId != deviceId) {
+        throw const FormatException(
+          'Released mobile session identity changed.',
+        );
       }
       return next;
     }
     if (data['license_protocol'] == 2) {
-      throw const FormatException('Explicit released mobile enrollment is required.');
+      throw const FormatException(
+        'Explicit released mobile enrollment is required.',
+      );
     }
     final Map<String, dynamic> lease = _requiredMap(
       data['offline_lease'],

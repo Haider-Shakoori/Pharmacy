@@ -12,10 +12,12 @@ class BusinessOsPharmacyApp extends ConsumerStatefulWidget {
   const BusinessOsPharmacyApp({super.key});
 
   @override
-  ConsumerState<BusinessOsPharmacyApp> createState() => _BusinessOsPharmacyAppState();
+  ConsumerState<BusinessOsPharmacyApp> createState() =>
+      _BusinessOsPharmacyAppState();
 }
 
-class _BusinessOsPharmacyAppState extends ConsumerState<BusinessOsPharmacyApp> with WidgetsBindingObserver {
+class _BusinessOsPharmacyAppState extends ConsumerState<BusinessOsPharmacyApp>
+    with WidgetsBindingObserver {
   late final ReleasedMobileVerificationWorker _verification;
   late final ValueNotifier<AppLocale> _localeNotifier;
   late final RouterConfig<Object> _router;
@@ -26,15 +28,23 @@ class _BusinessOsPharmacyAppState extends ConsumerState<BusinessOsPharmacyApp> w
     _localeNotifier = ValueNotifier<AppLocale>(AppLocale.english);
     _router = createAppRouter(_localeNotifier);
     WidgetsBinding.instance.addObserver(this);
-    _verification = ReleasedMobileVerificationWorker(ref.read(mobileRegistrationRepositoryProvider),
-        ref.read(secureStoreProvider), () { if (mounted) ref.invalidate(mobileRegistrationProvider); });
+    _verification = ReleasedMobileVerificationWorker(
+      ref.read(mobileRegistrationRepositoryProvider),
+      ref.read(secureStoreProvider),
+      () {
+        if (mounted) ref.invalidate(mobileRegistrationProvider);
+      },
+    );
     _verification.resume();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) { _verification.resume(); }
-    else { _verification.pause(); }
+    if (state == AppLifecycleState.resumed) {
+      _verification.resume();
+    } else {
+      _verification.pause();
+    }
   }
 
   @override
