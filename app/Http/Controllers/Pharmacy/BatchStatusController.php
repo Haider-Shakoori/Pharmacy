@@ -3,10 +3,10 @@
 namespace App\Http\Controllers\Pharmacy;
 
 use App\Http\Controllers\Controller;
-use App\Services\Access\BranchAccess;
 use App\Http\Requests\Pharmacy\ChangeBatchStatusRequest;
 use App\Models\ProductBatch;
 use App\Notifications\InventoryActivityNotification;
+use App\Services\Access\BranchAccess;
 use App\Services\Alerts\InventoryActivityNotifier;
 use App\Services\Inventory\BatchStatusService;
 use Illuminate\Http\RedirectResponse;

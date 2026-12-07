@@ -3,9 +3,9 @@
 namespace App\Http\Controllers\Pharmacy;
 
 use App\Http\Controllers\Controller;
-use App\Services\Access\BranchAccess;
 use App\Http\Requests\Pharmacy\StoreSaleReturnRequest;
 use App\Models\Sale;
+use App\Services\Access\BranchAccess;
 use App\Services\Sales\SaleReturnService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\View\View;

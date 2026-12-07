@@ -3,12 +3,12 @@
 namespace App\Http\Controllers\Pharmacy;
 
 use App\Http\Controllers\Controller;
-use App\Services\Access\BranchAccess;
 use App\Http\Requests\Pharmacy\StorePosSaleRequest;
 use App\Models\Customer;
 use App\Models\Medicine;
 use App\Models\Sale;
 use App\Models\StockLocation;
+use App\Services\Access\BranchAccess;
 use App\Services\Sales\PosSaleService;
 use App\Services\Settings\PharmacySettings;
 use App\Support\Tenancy\TenantContext;

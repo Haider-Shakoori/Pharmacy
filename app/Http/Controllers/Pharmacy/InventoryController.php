@@ -3,10 +3,10 @@
 namespace App\Http\Controllers\Pharmacy;
 
 use App\Http\Controllers\Controller;
-use App\Services\Access\BranchAccess;
 use App\Models\Medicine;
 use App\Models\ProductBatch;
 use App\Models\StockLocation;
+use App\Services\Access\BranchAccess;
 use App\Services\Inventory\ImportInventoryStock;
 use App\Services\Settings\PharmacySettings;
 use App\Support\Tenancy\TenantContext;
@@ -115,6 +115,7 @@ class InventoryController extends Controller
     public function show(ProductBatch $productBatch): View
     {
         BranchAccess::demand(auth()->user(), $productBatch->stock_location_id);
+
         return view('pharmacy.inventory.show', [
             'batch' => $productBatch->load([
                 'medicine',

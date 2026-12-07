@@ -18,6 +18,7 @@ class UserController extends Controller
     public function index(): View
     {
         abort_if(auth()->user()->branch_access_restricted, 403);
+
         return view('pharmacy.users.index', [
             'users' => User::query()
                 ->with('roles')
@@ -29,6 +30,7 @@ class UserController extends Controller
     public function create(): View
     {
         abort_if(auth()->user()->branch_access_restricted, 403);
+
         return view('pharmacy.users.create', [
             'roles' => Role::query()->orderBy('name')->get(),
             'branches' => Branch::query()->where('is_active', true)->orderBy('name')->get(),
@@ -63,6 +65,7 @@ class UserController extends Controller
     public function edit(User $user): View
     {
         abort_if(auth()->user()->branch_access_restricted, 403);
+
         return view('pharmacy.users.edit', [
             'user' => $user->load('roles', 'branches'),
             'roles' => Role::query()->orderBy('name')->get(),
