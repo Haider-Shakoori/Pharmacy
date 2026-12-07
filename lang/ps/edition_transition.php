@@ -1,0 +1,26 @@
+<?php
+
+return [
+    'title' => 'د ګډون ډول بدلول',
+    'manifest' => 'د سرچینې SHA-256 هش',
+    'review' => 'د ټاکلي بدلون ارزونه',
+    'customer_decision' => 'د پېرودونکي تایید شوې پرېکړه',
+    'attestation_warning' => 'اداري تصدیق خپلواک تایید نه دی. د معلوماتو لېږد او خپرول لا هم بند دي.',
+    'gate_customer_consent' => 'د رضا تصدیق',
+    'gate_source_backup_verified' => 'د بیک‌اپ تایید',
+    'gate_tenant_mapping_verified' => 'د درملتون سمون',
+    'gate_dry_run_reconciled' => 'ازمایښتي پرتله',
+    'gate_conflict_resolution_reviewed' => 'د اختلافونو د حل ارزونه',
+    'gate_rollback_verified' => 'د بېرته ګرځولو تایید',
+    'status_unavailable' => 'شته نه دی',
+    'status_missing' => 'نشته',
+    'status_withdrawn' => 'بېرته اخیستل شوې',
+    'status_expired' => 'پای ته رسېدلې',
+    'status_consented' => 'رضا ورکړل شوې',
+    'status_attested' => 'تصدیق شوی',
+    'status_failed' => 'ناکام',
+    'consent' => 'رضا ثبت کړئ',
+    'withdraw' => 'رضا بېرته واخلئ',
+    'password' => 'خپل پټنوم تایید کړئ',
+    'notice' => 'رضا یوازې د ښودل شوي ګډون بدلون او لېست لپاره ده. دا د معلوماتو د لېږد یا نوي ګډون د فعالولو اجازه نه ده.',
+];
