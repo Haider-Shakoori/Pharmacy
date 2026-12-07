@@ -145,7 +145,7 @@ class MobileBranchScope {
           }.contains,
         ),
         'branch_transfers' =>
-          locations.containsKey(row['source_location_id']) ||
+          locations.containsKey(row['source_location_id']) &&
               locations.containsKey(row['destination_location_id']),
         _ =>
           BranchStreamPolicy.shared.contains(stream) ||
