@@ -20,12 +20,12 @@
 
     @if ($order->status === 'received' && $order->invoices->count() === 1 && $order->invoices->first()->status === 'open' && (float) $order->invoices->first()->paid_total === 0.0 && auth()->user()->hasPermission('purchases.manage') && auth()->user()->hasPermission('inventory.adjust') && auth()->user()->hasPermission('accounting.manage'))
         <details class="rounded-2xl border border-amber-200 bg-white p-4">
-            <summary class="cursor-pointer font-bold text-amber-900">Return entire unpaid purchase</summary>
-            <p class="mt-2 text-sm text-slate-600">Only untouched, exclusively sourced stock is eligible. The system checks inventory and accounting before reversing the purchase.</p>
-            <form method="POST" action="{{ route('pharmacy.purchase-orders.reverse-unpaid', $order) }}" class="mt-3 space-y-3" onsubmit="return confirm('Reverse this entire purchase and cancel its unpaid supplier invoice?')">
+            <summary class="cursor-pointer font-bold text-amber-900">{{ __('purchase_returns.return_entire') }}</summary>
+            <p class="mt-2 text-sm text-slate-600">{{ __('purchase_returns.reverse_help') }}</p>
+            <form method="POST" action="{{ route('pharmacy.purchase-orders.reverse-unpaid', $order) }}" class="mt-3 space-y-3" onsubmit="return confirm(this.dataset.confirm)" data-confirm="{{ __('purchase_returns.confirm_reverse') }}">
                 @csrf
-                <label class="block text-sm font-semibold">Reason <textarea name="reason" required maxlength="1000" class="mt-1 w-full rounded-xl border border-slate-300 p-3">{{ old('reason') }}</textarea></label>
-                <button class="rounded-xl bg-red-700 px-4 py-2.5 text-sm font-bold text-white">Confirm full reversal</button>
+                <label class="block text-sm font-semibold">{{ __('purchase_returns.reason') }} <textarea name="reason" required maxlength="1000" class="mt-1 w-full rounded-xl border border-slate-300 p-3">{{ old('reason') }}</textarea></label>
+                <button class="rounded-xl bg-red-700 px-4 py-2.5 text-sm font-bold text-white">{{ __('purchase_returns.full_reversal') }}</button>
             </form>
         </details>
     @endif
@@ -40,7 +40,7 @@
     <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white">
         <div class="border-b border-slate-100 p-4"><h2 class="font-bold">Order lines</h2></div>
         <div class="overflow-x-auto"><table class="min-w-full text-sm">
-            <thead class="bg-slate-50 text-xs uppercase text-slate-500"><tr><th class="px-4 py-3 text-start">Medicine</th><th class="px-4 py-3 text-end">Qty</th><th class="px-4 py-3 text-end">Unit cost</th><th class="px-4 py-3 text-end">Discount</th><th class="px-4 py-3 text-end">Landed</th><th class="px-4 py-3 text-end">Total</th></tr></thead>
+            <thead class="bg-slate-50 text-xs uppercase text-slate-500"><tr><th class="px-4 py-3 text-start">{{ __('purchase_returns.medicine') }}</th><th class="px-4 py-3 text-end">Qty</th><th class="px-4 py-3 text-end">Unit cost</th><th class="px-4 py-3 text-end">Discount</th><th class="px-4 py-3 text-end">Landed</th><th class="px-4 py-3 text-end">Total</th></tr></thead>
             <tbody class="divide-y divide-slate-100">@foreach ($order->lines as $line)<tr><td class="px-4 py-3"><p class="font-semibold">{{ $line->description }}</p><p class="text-xs text-slate-500">{{ $line->medicine->generic_name }}</p></td><td class="px-4 py-3 text-end">{{ $line->ordered_quantity }}</td><td class="px-4 py-3 text-end">{{ $line->unit_cost }}</td><td class="px-4 py-3 text-end">{{ $line->discount_amount }}</td><td class="px-4 py-3 text-end">{{ $line->landed_cost_allocated }}</td><td class="px-4 py-3 text-end font-semibold">{{ $line->line_total }}</td></tr>@endforeach</tbody>
         </table></div>
     </section>
@@ -95,20 +95,20 @@
                             <span class="rounded-lg bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800">Posted {{ $receipt->inventory_posted_at->format('Y-m-d H:i') }}</span>
                             @if ($order->status === 'received' && $order->invoices->count() === 1 && in_array($order->invoices->first()->status, ['open','partially_paid','paid'], true) && auth()->user()->hasPermission('purchases.manage') && auth()->user()->hasPermission('inventory.adjust') && auth()->user()->hasPermission('accounting.manage') && auth()->user()->hasPermission('purchases.pay'))
                                 <details class="w-full rounded-xl border border-slate-200 p-3">
-                                    <summary class="cursor-pointer font-bold">Return selected medicine</summary>
-                                    <p class="my-2 text-xs text-slate-600">Only remaining eligible stock can be returned. If the return exceeds the unpaid balance, choose a confirmed refund or documented supplier credit.</p>
-                                    <form method="POST" action="{{ route('pharmacy.purchase-orders.return-line', $order) }}" class="grid gap-2 sm:grid-cols-2" onsubmit="return confirm('Record this supplier return?')">
+                                    <summary class="cursor-pointer font-bold">{{ __('purchase_returns.return_selected') }}</summary>
+                                    <p class="my-2 text-xs text-slate-600">{{ __('purchase_returns.return_help') }}</p>
+                                    <form method="POST" action="{{ route('pharmacy.purchase-orders.return-line', $order) }}" class="grid gap-2 sm:grid-cols-2" onsubmit="return confirm(this.dataset.confirm)" data-confirm="{{ __('purchase_returns.confirm_return') }}">
                                         @csrf
                                         <input type="hidden" name="idempotency_key" value="{{ (string) str()->uuid() }}">
-                                        <label>Medicine<select name="receipt_line_id" required class="block w-full rounded-lg border border-slate-300 p-2">@foreach($receipt->lines as $line)<option value="{{ $line->id }}">{{ $line->medicine->brand_name }} · {{ $line->batch_number ?: '—' }} · Received {{ $line->received_quantity }}</option>@endforeach</select></label>
-                                        <label>Quantity<input type="number" name="quantity" min="0.0001" step="0.0001" required class="block w-full rounded-lg border border-slate-300 p-2"></label>
-                                        <label>Reason<input name="reason" required maxlength="160" class="block w-full rounded-lg border border-slate-300 p-2"></label>
+                                        <label>{{ __('purchase_returns.medicine') }}<select name="receipt_line_id" required class="block w-full rounded-lg border border-slate-300 p-2">@foreach($receipt->lines as $line)<option value="{{ $line->id }}">{{ $line->medicine->brand_name }} · {{ $line->batch_number ?: '—' }} · {{ __('purchase_returns.received') }} {{ $line->received_quantity }}</option>@endforeach</select></label>
+                                        <label>{{ __('purchase_returns.quantity') }}<input type="number" name="quantity" min="0.0001" step="0.0001" required class="block w-full rounded-lg border border-slate-300 p-2"></label>
+                                        <label>{{ __('purchase_returns.reason') }}<input name="reason" required maxlength="160" class="block w-full rounded-lg border border-slate-300 p-2"></label>
                                         @if((float) $order->landed_cost_total > 0)
                                             <label>{{ __('purchase_returns.landed_treatment') }}<select name="landed_cost_treatment" required class="block w-full rounded-lg border border-slate-300 p-2"><option value="">{{ __('purchase_returns.choose') }}</option><option value="refundable">{{ __('purchase_returns.refundable') }}</option><option value="non_refundable">{{ __('purchase_returns.non_refundable') }}</option></select><small class="text-slate-500">{{ __('purchase_returns.landed_help') }}</small></label>
                                         @endif
-                                        <label>Settlement of paid portion<select name="settlement_method" required class="block w-full rounded-lg border border-slate-300 p-2"><option value="bank">Bank refund received</option><option value="cash">Cash refund received</option><option value="credit">Supplier credit (unapplied)</option></select></label>
-                                        <label>Refund or credit note reference (if required)<input name="refund_reference" maxlength="120" class="block w-full rounded-lg border border-slate-300 p-2"></label>
-                                        <button class="rounded-lg bg-red-700 px-3 py-2 font-bold text-white">Record supplier return</button>
+                                        <label>{{ __('purchase_returns.settlement') }}<select name="settlement_method" required class="block w-full rounded-lg border border-slate-300 p-2"><option value="bank">{{ __('purchase_returns.bank_refund') }}</option><option value="cash">{{ __('purchase_returns.cash_refund') }}</option><option value="credit">{{ __('purchase_returns.supplier_credit') }}</option></select></label>
+                                        <label>{{ __('purchase_returns.refund_reference') }}<input name="refund_reference" maxlength="120" class="block w-full rounded-lg border border-slate-300 p-2"></label>
+                                        <button class="rounded-lg bg-red-700 px-3 py-2 font-bold text-white">{{ __('purchase_returns.record_return') }}</button>
                                     </form>
                                 </details>
                             @endif
@@ -157,9 +157,9 @@
     @endif
     @if ($returnHistory->isNotEmpty())
         <section class="rounded-2xl border border-slate-200 bg-white p-5">
-            <h2 class="font-bold">Purchase return history</h2>
+            <h2 class="font-bold">{{ __('purchase_returns.return_history') }}</h2>
             <div class="mt-3 overflow-x-auto">
-                <table class="w-full text-sm"><thead><tr class="text-start text-slate-500"><th class="p-2 text-start">Medicine</th><th class="p-2 text-start">Returned quantity</th><th class="p-2 text-start">Reason</th><th class="p-2 text-start">Supplier credit</th><th class="p-2 text-start">Settlement</th><th class="p-2 text-start">Date / user ID</th></tr></thead>
+                <table class="w-full text-sm"><thead><tr class="text-start text-slate-500"><th class="p-2 text-start">{{ __('purchase_returns.medicine') }}</th><th class="p-2 text-start">{{ __('purchase_returns.returned_quantity') }}</th><th class="p-2 text-start">{{ __('purchase_returns.reason') }}</th><th class="p-2 text-start">{{ __('purchase_returns.credit') }}</th><th class="p-2 text-start">{{ __('purchase_returns.settlement_history') }}</th><th class="p-2 text-start">{{ __('purchase_returns.date_user') }}</th></tr></thead>
                     <tbody>@foreach ($returnHistory as $movement)
                         <tr class="border-t border-slate-100"><td class="p-2">{{ $movement->medicine?->brand_name }}</td><td class="p-2">{{ ltrim($movement->quantity_delta, '-') }}</td><td class="p-2">{{ $movement->reason }}</td><td class="p-2">{{ $movement->metadata['credit_amount'] ?? '—' }}</td><td class="p-2">{{ $movement->metadata['settlement_method'] ?? 'bank' }} · {{ match ($movement->metadata['settlement_method'] ?? 'bank') { 'credit' => $movement->metadata['supplier_credit'] ?? '0', 'cash' => $movement->metadata['cash_refund'] ?? '0', default => $movement->metadata['bank_refund'] ?? '—' } }} {{ $movement->metadata['refund_reference'] ?? '' }}</td><td class="p-2">{{ $movement->occurred_at->format('Y-m-d H:i') }} / {{ $movement->actor_id }}</td></tr>
                     @endforeach</tbody>
