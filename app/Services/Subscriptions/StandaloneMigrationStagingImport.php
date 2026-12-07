@@ -39,6 +39,24 @@ final class StandaloneMigrationStagingImport
         'journal_lines' => ['journal_entry_id' => ['journal_entries', false],
             'ledger_account_id' => ['ledger_accounts', false], 'stock_location_id' => ['stock_locations', true]],
         'ledger_accounts' => ['parent_id' => ['ledger_accounts', true]],
+        'medicines' => ['medicine_category_id' => ['medicine_categories', true], 'manufacturer_id' => ['manufacturers', true]],
+        'purchase_orders' => ['supplier_id' => ['suppliers', false]],
+        'purchase_order_lines' => ['purchase_order_id' => ['purchase_orders', false], 'medicine_id' => ['medicines', false]],
+        'goods_receipts' => ['purchase_order_id' => ['purchase_orders', false], 'supplier_id' => ['suppliers', false], 'stock_location_id' => ['stock_locations', true]],
+        'goods_receipt_lines' => ['goods_receipt_id' => ['goods_receipts', false], 'purchase_order_line_id' => ['purchase_order_lines', false], 'medicine_id' => ['medicines', false]],
+        'purchase_invoices' => ['supplier_id' => ['suppliers', false], 'purchase_order_id' => ['purchase_orders', true], 'goods_receipt_id' => ['goods_receipts', true]],
+        'supplier_payments' => ['purchase_invoice_id' => ['purchase_invoices', false], 'supplier_id' => ['suppliers', false]],
+        'stock_movements' => ['product_batch_id' => ['product_batches', false], 'medicine_id' => ['medicines', false],
+            'branch_id' => ['branches', false], 'stock_location_id' => ['stock_locations', false]],
+        'batch_status_events' => ['product_batch_id' => ['product_batches', false]],
+        'inventory_adjustments' => ['stock_location_id' => ['stock_locations', false]],
+        'inventory_adjustment_lines' => ['inventory_adjustment_id' => ['inventory_adjustments', false], 'product_batch_id' => ['product_batches', false]],
+        'sale_batch_allocations' => ['sale_line_id' => ['sale_lines', false], 'product_batch_id' => ['product_batches', false], 'stock_movement_id' => ['stock_movements', false]],
+        'sale_returns' => ['sale_id' => ['sales', false], 'stock_location_id' => ['stock_locations', false]],
+        'sale_return_lines' => ['sale_return_id' => ['sale_returns', false], 'sale_line_id' => ['sale_lines', false], 'medicine_id' => ['medicines', false]],
+        'sale_return_allocations' => ['sale_return_line_id' => ['sale_return_lines', false], 'sale_batch_allocation_id' => ['sale_batch_allocations', false],
+            'product_batch_id' => ['product_batches', false], 'stock_movement_id' => ['stock_movements', true]],
+        'sale_return_refunds' => ['sale_return_id' => ['sale_returns', false]],
     ];
 
     /**
@@ -142,6 +160,7 @@ final class StandaloneMigrationStagingImport
         }
         $reconciliation = (new EditionMigrationReconciliation)->compare($source, $target, $expected);
         $financial = (new StandaloneMigrationFinancialReview)->inspect($db);
+        $inventory = (new StandaloneMigrationInventoryReview)->inspect($db);
         $mappedCount = (int) $db->query('SELECT COUNT(*) FROM candidate_ids')->fetchColumn();
 
         return [
@@ -158,6 +177,7 @@ final class StandaloneMigrationStagingImport
                 'user_and_system_account_mapping_verified' => false,
             ],
             'financial_review' => $financial,
+            'inventory_return_review' => $inventory,
             'cloud_mapping_verified' => false,
             'transfer_authorized' => false,
         ];
