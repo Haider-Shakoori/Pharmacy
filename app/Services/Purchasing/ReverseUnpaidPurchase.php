@@ -51,15 +51,17 @@ class ReverseUnpaidPurchase
 
             $value = BigDecimal::zero();
             foreach ($receipts as $receipt) {
-                $location = StockLocation::query()->lockForUpdate()->findOrFail($receipt->stock_location_id);
-                $this->require(! $this->closing->salesBlocked($location, $this->closing->businessDate()), 'The current business day is closed.');
-
                 foreach ($receipt->lines()->get() as $line) {
                     $movement = StockMovement::query()->where('idempotency_key', "grn:{$receipt->id}:{$line->id}")->first();
                     $this->require($movement !== null, 'Original receipt stock movement is missing.');
                     $batch = ProductBatch::query()->lockForUpdate()->findOrFail($movement->product_batch_id);
                     $quantity = BigDecimal::of($line->received_quantity)->plus($line->bonus_quantity);
-                    $this->require($batch->goods_receipt_id === $receipt->id && $batch->stock_location_id === $location->id, 'Batch provenance does not match the receipt.');
+                    $location = StockLocation::query()->lockForUpdate()->findOrFail($batch->stock_location_id);
+                    $this->require(! $this->closing->salesBlocked($location, $this->closing->businessDate()), 'The current business day is closed.');
+                    $this->require($batch->goods_receipt_id === $receipt->id
+                        && $movement->source_type === GoodsReceipt::class && $movement->source_id === $receipt->id
+                        && $movement->source_line_id === $line->id && $movement->stock_location_id === $location->id
+                        && ($receipt->stock_location_id === null || $receipt->stock_location_id === $location->id), 'Batch provenance does not match the receipt.');
                     $this->require($batch->movements()->count() === 1 && BigDecimal::of($batch->available_quantity)->isEqualTo($quantity) && BigDecimal::of($batch->received_quantity)->isEqualTo($quantity) && BigDecimal::of($movement->quantity_delta)->isEqualTo($quantity), 'Mixed, sold or adjusted stock cannot use full reversal.');
                     $this->require($movement->unit_cost !== null && BigDecimal::of($batch->purchase_cost)->isEqualTo($movement->unit_cost), 'Batch valuation has changed.');
                     $value = $value->plus($quantity->multipliedBy($batch->purchase_cost));
