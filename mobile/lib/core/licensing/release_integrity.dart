@@ -167,8 +167,9 @@ class ReleaseIntegrity {
       var count = 0;
       await for (final chunk in artifact.openRead()) {
         count += chunk.length;
-        if (count > size)
+        if (count > size) {
           throw const FormatException('Release file exceeds signed size.');
+        }
         sink.add(chunk);
       }
       sink.close();

@@ -237,8 +237,9 @@ class _OwnerPasswordDialogState extends State<_OwnerPasswordDialog> {
       ),
       FilledButton(
         onPressed: () {
-          if (_controller.text.isNotEmpty)
+          if (_controller.text.isNotEmpty) {
             Navigator.pop(context, _controller.text);
+          }
         },
         child: Text(widget.confirm),
       ),
