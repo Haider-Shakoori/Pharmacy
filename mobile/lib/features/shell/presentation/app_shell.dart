@@ -23,6 +23,7 @@ import 'package:businessos_pharmacy/features/purchasing/presentation/offline_pur
 import 'package:businessos_pharmacy/features/registration/presentation/mobile_registration_card.dart';
 import 'package:businessos_pharmacy/features/reports/presentation/reports_workspace.dart';
 import 'package:businessos_pharmacy/features/settings/presentation/connection_mode_card.dart';
+import 'package:businessos_pharmacy/features/settings/presentation/release_verification_card.dart';
 import 'package:businessos_pharmacy/features/shell/presentation/home_dashboard.dart';
 import 'package:businessos_pharmacy/features/status/presentation/connectivity_banner.dart';
 import 'package:businessos_pharmacy/features/sync/presentation/sync_status_card.dart';
@@ -509,6 +510,10 @@ class _AppShellState extends ConsumerState<AppShell> {
                 ConnectionModeCard(
                   defaultCloudUri: AppEnvironment.current.apiBaseUri,
                 ),
+                if (ReleaseVerificationCard.available) ...[
+                  const SizedBox(height: 16),
+                  const ReleaseVerificationCard(),
+                ],
               ],
             ],
           ],
