@@ -50,18 +50,30 @@
                 </div>
 
                 <div class="min-h-0 flex-1 overflow-y-auto p-3 sm:p-4">
-                    <div x-show="results.length" class="mb-4 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-                        <div class="border-b border-slate-100 bg-slate-50 px-4 py-2 text-xs font-bold uppercase tracking-wide text-slate-500"><span x-show="!browseEnabled || query.trim()">Search results</span><span x-show="browseEnabled && !query.trim()">{{ __('settings.available_medicines') }}</span></div>
-                        <template x-for="item in results" :key="item.id">
-                            <button type="button" @click="add(item)" class="grid w-full gap-2 border-b border-slate-100 px-4 py-3 text-start last:border-0 hover:bg-teal-50 sm:grid-cols-[1fr_auto] sm:items-center">
-                                <span>
-                                    <span class="block font-bold" x-text="item.name + (item.strength ? ' · '+item.strength : '')"></span>
-                                    <span class="block text-xs text-slate-500" x-text="(item.generic_name || '—')+' · '+item.code+' · Stock '+item.available+' · '+item.batches.length+' batch'+(item.batches.length===1?'':'es')"></span>
-                                    <span x-show="item.batches.length > 1" class="mt-1 block text-xs font-semibold text-indigo-700">FEFO will automatically split quantity across batches when needed.</span>
-                                </span>
-                                <span class="shrink-0 text-end"><strong class="block text-teal-700" x-text="priceRange(item)"></strong><span class="text-xs text-slate-500">AFN / unit</span></span>
-                            </button>
-                        </template>
+                    <div x-show="results.length || (browseEnabled && page > 1)" class="mb-4 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                        <div class="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+                            <h2 class="font-bold text-sm"><span x-show="!browseEnabled || query.trim()">{{ __('pharmacy_ui.pos_search_results') }}</span><span x-show="browseEnabled && !query.trim()">{{ __('settings.available_medicines') }}</span></h2>
+                            <span class="rounded-full bg-slate-100 px-2 py-1 text-xs font-semibold" x-text="results.length"></span>
+                        </div>
+                        <div class="grid gap-3 p-3" style="grid-template-columns:repeat(auto-fill,minmax(min(150px,100%),1fr));">
+                            <template x-for="item in results" :key="item.id">
+                                <button type="button" @click="add(item)" :disabled="busy || loading" class="flex min-w-0 flex-col gap-2 rounded-xl border border-slate-200 bg-white p-3 text-start shadow-sm transition hover:border-teal-600 hover:bg-teal-50 focus-visible:ring-2 focus-visible:ring-teal-600 disabled:opacity-50">
+                                    <div class="flex items-center justify-between gap-2">
+                                        <span class="rounded-lg bg-teal-50 p-2 text-teal-700" aria-hidden="true">
+                                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="7" y="3" width="10" height="18" rx="5" transform="rotate(45 12 12)"/><path d="m8.5 8.5 7 7"/></svg>
+                                        </span>
+                                        <span class="truncate text-[10px] font-semibold text-slate-500" x-text="item.code"></span>
+                                    </div>
+                                    <span class="break-words text-sm font-bold" x-text="item.name + (item.strength ? ' · '+item.strength : '')"></span>
+                                    <span class="truncate text-xs text-slate-500" x-text="item.generic_name || '—'"></span>
+                                    <span class="rounded-md bg-slate-100 px-2 py-1 text-xs" x-text="@js(__('pharmacy_ui.pos_stock'))+' '+item.available+' '+item.sale_unit"></span>
+                                    <div class="mt-auto flex items-center justify-between gap-2">
+                                        <strong class="text-sm text-teal-700" x-text="'AFN '+priceRange(item)"></strong>
+                                        <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-teal-700 text-lg font-bold text-white" aria-hidden="true">+</span>
+                                    </div>
+                                </button>
+                            </template>
+                        </div>
                         <div x-show="browseEnabled && (page > 1 || hasMore)" class="flex justify-between gap-3 p-3">
                             <button type="button" :disabled="page <= 1 || loading" @click="search(false, page - 1)" class="text-sm font-semibold disabled:opacity-40">{{ __('settings.previous_page') }}</button>
                             <button type="button" :disabled="!hasMore || loading" @click="search(false, page + 1)" class="text-sm font-semibold disabled:opacity-40">{{ __('settings.next_page') }}</button>
