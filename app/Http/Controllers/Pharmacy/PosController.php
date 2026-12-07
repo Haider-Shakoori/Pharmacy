@@ -26,6 +26,7 @@ class PosController extends Controller
             'recentSales' => Sale::query()->with('customer:id,name')->where('status', 'completed')->latest('completed_at')->limit(10)->get(),
             'allowCreditSales' => $settings->sales($tenantContext->tenant())['allow_credit_sales'],
             'showAvailableMedicines' => $settings->sales($tenantContext->tenant())['show_available_medicines'],
+            'allowWalkInTotalOverride' => $settings->sales($tenantContext->tenant())['allow_walk_in_total_override'],
         ]);
     }
 
