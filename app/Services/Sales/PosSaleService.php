@@ -3,6 +3,7 @@
 namespace App\Services\Sales;
 
 use App\Models\Customer;
+use App\Models\DailyClosing;
 use App\Models\Medicine;
 use App\Models\Sale;
 use App\Models\SaleBatchAllocation;
@@ -10,6 +11,7 @@ use App\Models\SaleLine;
 use App\Models\SalePayment;
 use App\Models\StockLocation;
 use App\Models\User;
+use App\Services\Access\BranchAccess;
 use App\Services\Accounting\OperationalAccountingService;
 use App\Services\DailyClosing\BusinessDateResolver;
 use App\Services\DailyClosing\DailyClosingService;
@@ -38,9 +40,15 @@ class PosSaleService
         $allowInactiveReferences = (bool) ($data['_allow_inactive_references'] ?? false);
 
         return DB::transaction(function () use ($user, $data, $allowInactiveReferences, $requireWebPrescriptionReview): Sale {
+            if ($requireWebPrescriptionReview) {
+                BranchAccess::demand($user, $data['stock_location_id']);
+            }
             $existing = Sale::query()->where('idempotency_key', $data['idempotency_key'])->first();
 
             if ($existing) {
+                if ($requireWebPrescriptionReview) {
+                    BranchAccess::demand($user, $existing->stock_location_id);
+                }
                 if ($requireWebPrescriptionReview && (string) $existing->created_by !== (string) $user->id) {
                     throw ValidationException::withMessages(['idempotency_key' => __('pos_rx.checkout_conflict')]);
                 }
@@ -49,15 +57,47 @@ class PosSaleService
             }
 
             $tenant = $this->tenantContext->tenant();
-            $businessDate = $this->businessDates->resolve($tenant);
+            $currentBusinessDate = $this->businessDates->resolve($tenant);
+            // Only authenticated sync imports may supply the original business date.
+            // Never silently redate a late offline sale to the reconnection day.
+            $offlineBusinessDate = $allowInactiveReferences ? ($data['business_date'] ?? null) : null;
+            if ($offlineBusinessDate !== null && $offlineBusinessDate > $currentBusinessDate) {
+                throw ValidationException::withMessages([
+                    'business_date' => 'Offline sale business date cannot be in the future.',
+                ]);
+            }
+            $businessDate = $offlineBusinessDate ?? $currentBusinessDate;
             $locationQuery = StockLocation::query();
             if (! $allowInactiveReferences) {
                 $locationQuery->where('is_active', true);
             }
             $location = $locationQuery->findOrFail($data['stock_location_id']);
+            // Offline imports are always subject to finalized-day protection,
+            // even when the optional online POS blocking policy is disabled.
+            if ($offlineBusinessDate !== null && DailyClosing::query()
+                ->where('stock_location_id', $location->id)
+                ->whereDate('business_date', $businessDate)
+                ->whereIn('status', ['finalized', 'approved'])->exists()) {
+                throw ValidationException::withMessages([
+                    'closing' => 'This offline sale belongs to a finalized business day. An authorized user must reopen and reconcile that day before retrying sync.',
+                ]);
+            }
             if ($this->dailyClosing->salesBlocked($location, $businessDate)) {
                 throw ValidationException::withMessages([
                     'closing' => 'Sales are blocked because this business day is finalized. Reopen Daily Closing before posting another sale.',
+                ]);
+            }
+
+            if (! $allowInactiveReferences && $this->dailyClosing->shiftsEnabled()
+                && ! \App\Models\CashierShift::query()
+                    ->where('stock_location_id', $location->id)
+                    ->where('user_id', $user->id)
+                    ->whereDate('business_date', $businessDate)
+                    ->where('status', 'open')
+                    ->whereNull('closed_at')
+                    ->exists()) {
+                throw ValidationException::withMessages([
+                    'shift' => __('pharmacy_closing.shift_required_pos'),
                 ]);
             }
 
@@ -218,8 +258,8 @@ class PosSaleService
 
             if (isset($data['walk_in_total'])) {
                 if ($customer !== null || ! $this->settings->sales($tenant)['allow_walk_in_total_override']
-                    || ! $user->hasPermission('pos.price_override') || blank($data['walk_in_total_reason'] ?? null)) {
-                    throw ValidationException::withMessages(['walk_in_total' => 'Walk-in total adjustment is not authorized or the reason is missing.']);
+                    || ! $user->hasPermission('pos.price_override')) {
+                    throw ValidationException::withMessages(['walk_in_total' => 'Walk-in total adjustment is not authorized.']);
                 }
 
                 $lines = $sale->lines()->with('allocations')->orderBy('id')->get();
@@ -263,7 +303,10 @@ class PosSaleService
                     ]);
                 }
                 $subtotal = $target->plus($discountTotal);
-                $audit = 'Walk-in total adjustment: '.$base.' -> '.$target.' AFN; reason: '.trim($data['walk_in_total_reason']);
+                $audit = 'Walk-in total adjustment: '.$base.' -> '.$target.' AFN';
+                if (filled($data['walk_in_total_reason'] ?? null)) {
+                    $audit .= '; reason: '.trim($data['walk_in_total_reason']);
+                }
                 $notes = trim(($sale->notes ?? '')."\n".$audit);
                 if (mb_strlen($notes) > 1000) {
                     throw ValidationException::withMessages(['notes' => 'Sale notes and adjustment audit exceed 1000 characters.']);
@@ -387,7 +430,10 @@ class PosSaleService
 
     private function saleNumber(string $businessDate): string
     {
-        return 'POS-'.str_replace('-', '', $businessDate).'-'.Str::upper(substr((string) Str::ulid(), -10));
+        $date = str_replace('-', '', $businessDate);
+        $sequence = Sale::query()->where('sale_number', 'like', "POS-{$date}-%")->lockForUpdate()->count() + 1;
+
+        return sprintf('POS-%s-%04d', $date, $sequence);
     }
 
     private function decimal(BigDecimal $value): string

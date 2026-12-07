@@ -248,7 +248,7 @@ class DesktopAccessService
                 ->where('is_active', true)
                 ->first();
 
-            if ($user === null || ! Hash::check($password, $user->password)) {
+            if ($user === null || $user->branch_access_restricted || ! Hash::check($password, $user->password)) {
                 return null;
             }
 
@@ -267,7 +267,7 @@ class DesktopAccessService
                 ->where('is_active', true)
                 ->first();
 
-            return $user === null ? null : $this->snapshotUser($user);
+            return $user === null || $user->branch_access_restricted ? null : $this->snapshotUser($user);
         });
     }
 

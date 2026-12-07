@@ -131,6 +131,15 @@ class MobileSyncApiTest extends TestCase
         $this->accessToken = $registration->json('data.access_token');
     }
 
+    public function test_restricted_user_cannot_use_existing_native_session(): void
+    {
+        $this->withToken($this->accessToken)->getJson('/api/v1/mobile/sync/pull/medicines?limit=1')->assertOk();
+        $this->tenant->run(fn () => \App\Models\User::query()->where("email", "mobile@sync.test")->update(['branch_access_restricted' => true]));
+        $this->withToken($this->accessToken)->getJson('/api/v1/mobile/sync/pull/medicines?limit=1')->assertUnauthorized();
+        $this->withToken($this->accessToken)->postJson('/api/v1/mobile/session/refresh', [])->assertUnauthorized();
+        $this->withToken($this->accessToken)->postJson('/api/v1/mobile/sync/push', ['events' => [['idempotency_key' => 'restricted-denied-test', 'event_type' => 'sale.completed', 'payload' => ['v' => 1]]]])->assertUnauthorized();
+    }
+
     public function test_revoked_device_cannot_pull_or_refresh_with_existing_token(): void
     {
         $this->withToken($this->accessToken)

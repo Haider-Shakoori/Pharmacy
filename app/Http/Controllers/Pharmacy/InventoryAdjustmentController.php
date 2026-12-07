@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Pharmacy\StoreInventoryAdjustmentRequest;
 use App\Models\ProductBatch;
 use App\Notifications\InventoryActivityNotification;
+use App\Services\Access\BranchAccess;
 use App\Services\Alerts\InventoryActivityNotifier;
 use App\Services\Inventory\InventoryAdjustmentService;
 use Illuminate\Http\RedirectResponse;
@@ -18,6 +19,7 @@ class InventoryAdjustmentController extends Controller
         InventoryActivityNotifier $notifier,
     ): RedirectResponse {
         $batch = ProductBatch::query()->findOrFail($request->validated('product_batch_id'));
+        BranchAccess::demand($request->user(), $batch->stock_location_id);
 
         $adjustment = $service->post(
             $batch,

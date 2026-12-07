@@ -8,6 +8,7 @@ use App\Models\Customer;
 use App\Models\Medicine;
 use App\Models\Sale;
 use App\Models\StockLocation;
+use App\Services\Access\BranchAccess;
 use App\Services\Sales\PosSaleService;
 use App\Services\Settings\PharmacySettings;
 use App\Support\Tenancy\TenantContext;
@@ -20,7 +21,12 @@ class HeldPosInvoiceController extends Controller
 {
     private function owned(Request $request)
     {
-        return DB::table('held_pos_invoices')->where('cashier_id', $request->user()->id);
+        $query = DB::table('held_pos_invoices')->where('cashier_id', $request->user()->id);
+        if (BranchAccess::restricted($request->user())) {
+            $query->whereIn('stock_location_id', BranchAccess::locations($request->user())->select('stock_locations.id'));
+        }
+
+        return $query;
     }
 
     public function index(Request $request): JsonResponse
@@ -54,6 +60,7 @@ class HeldPosInvoiceController extends Controller
         $rules['version'] = ['required', 'integer', 'min:0'];
         $rules['estimated_total'] = ['required', 'numeric', 'min:0', 'max:999999999999'];
         $data = $request->validate($rules);
+        BranchAccess::demand($request->user(), $data['stock_location_id']);
         $this->checkPermissions($request, $data, $settings, $context);
         $id = $data['id'];
         $version = (int) $data['version'];
@@ -133,6 +140,7 @@ class HeldPosInvoiceController extends Controller
 
     public function checkout(StorePosSaleRequest $request, string $invoice, PosSaleService $sales): JsonResponse
     {
+        BranchAccess::demand($request->user(), $request->validated('stock_location_id'));
         $version = $request->validate(['held_version' => ['required', 'integer', 'min:1']])['held_version'];
 
         return DB::transaction(function () use ($request, $invoice, $version, $sales) {

@@ -41,7 +41,7 @@ class ClientPriorityPosTest extends TestCase
             }
             $data = [
                 'stock_location_id' => $location->id, 'idempotency_key' => 'adjusted-walk-in',
-                'lines' => $lines, 'walk_in_total' => '600', 'walk_in_total_reason' => 'Agreed price',
+                'lines' => $lines, 'walk_in_total' => '600',
                 'payments' => [['method' => 'cash', 'amount' => '600']],
             ];
             $service = app(PosSaleService::class);
@@ -61,6 +61,8 @@ class ClientPriorityPosTest extends TestCase
             $this->assertTrue($owner->hasPermission('pos.price_override'));
             $sale = $service->checkout($owner, $data);
             $this->assertSame('600.0000', $sale->grand_total);
+            $this->assertStringContainsString('Walk-in total adjustment:', $sale->notes);
+            $this->assertStringNotContainsString('reason:', $sale->notes);
             $this->assertSame(['300.0000', '180.0000', '120.0000'], $sale->lines->sortByDesc('line_total')->pluck('line_total')->values()->all());
             $this->assertSame(['240.0000', '144.0000', '96.0000'], ProductBatch::query()->orderByDesc('sale_price')->pluck('sale_price')->all());
             $this->assertSame($sale->id, $service->checkout($owner, $data)->id);

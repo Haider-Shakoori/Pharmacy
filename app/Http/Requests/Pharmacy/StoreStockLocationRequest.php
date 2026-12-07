@@ -9,7 +9,7 @@ class StoreStockLocationRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user()?->hasPermission('inventory.manage') === true;
+        return $this->user()?->hasPermission('branches.manage_locations') === true;
     }
 
     public function rules(): array

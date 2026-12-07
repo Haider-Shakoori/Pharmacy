@@ -8,6 +8,7 @@ use App\Http\Controllers\Pharmacy\AccountStatementController;
 use App\Http\Controllers\Pharmacy\AlertController;
 use App\Http\Controllers\Pharmacy\AlertHistoryController;
 use App\Http\Controllers\Pharmacy\Auth\LoginController as PharmacyLoginController;
+use App\Http\Controllers\Platform\PharmacyAccessSetupController;
 use App\Http\Controllers\Pharmacy\BatchStatusController;
 use App\Http\Controllers\Pharmacy\CustomerController;
 use App\Http\Controllers\Pharmacy\DailyClosingController;
@@ -18,6 +19,8 @@ use App\Http\Controllers\Pharmacy\GoodsReceiptInventoryController;
 use App\Http\Controllers\Pharmacy\HeldPosInvoiceController;
 use App\Http\Controllers\Pharmacy\InventoryAdjustmentController;
 use App\Http\Controllers\Pharmacy\InventoryController;
+use App\Http\Controllers\Pharmacy\OpeningStockController;
+use App\Http\Controllers\Pharmacy\LabelPrintingController;
 use App\Http\Controllers\Pharmacy\InventoryLocationController;
 use App\Http\Controllers\Pharmacy\MedicineController as PharmacyMedicineController;
 use App\Http\Controllers\Pharmacy\MedicineReferenceController as PharmacyMedicineReferenceController;
@@ -31,8 +34,9 @@ use App\Http\Controllers\Pharmacy\SaleReturnController;
 use App\Http\Controllers\Pharmacy\SettingsController as PharmacySettingsController;
 use App\Http\Controllers\Pharmacy\SupplierController;
 use App\Http\Controllers\Pharmacy\SupplierPaymentController;
+use App\Http\Controllers\Pharmacy\SupplierReturnController;
 use App\Http\Controllers\Pharmacy\UserController as PharmacyUserController;
-use App\Http\Controllers\Platform\PharmacyAccessSetupController;
+use App\Http\Middleware\EnforceWebBranchScope;
 use App\Http\Middleware\SetTenantRouteDefaults;
 use Illuminate\Support\Facades\Route;
 use Stancl\Tenancy\Middleware\InitializeTenancyByDomain;
@@ -63,7 +67,7 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
     Route::middleware(['tenant.preferences', 'auth:web'])->group(function (): void {
         Route::post('/logout', [PharmacyLoginController::class, 'destroy'])->name('logout');
 
-        Route::middleware('subscription.operational')->group(function (): void {
+        Route::middleware(['subscription.operational', EnforceWebBranchScope::class])->group(function (): void {
             Route::get('/', PharmacyDashboardController::class)
                 ->middleware('permission:dashboard.view')
                 ->name('dashboard');
@@ -91,6 +95,10 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
                 ->except(['show', 'destroy'])
                 ->middleware('permission:medicines.manage');
 
+            Route::get('/labels', [LabelPrintingController::class, 'index'])->middleware('permission:medicines.manage')->name('labels.index');
+            Route::post('/labels/designs',[LabelPrintingController::class,'save'])->middleware('permission:medicines.manage')->name('labels.save');
+            Route::get('/labels/designer', [LabelPrintingController::class, 'designer'])->middleware('permission:medicines.manage')->name('labels.designer');
+            Route::get('/labels/print', [LabelPrintingController::class, 'print'])->middleware('permission:medicines.manage')->name('labels.print');
             Route::get('/medicine-setup', [PharmacyMedicineReferenceController::class, 'index'])
                 ->middleware('permission:medicines.manage')
                 ->name('medicine-references.index');
@@ -100,6 +108,7 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
 
             Route::get('/customers/{customer}/statement', [AccountStatementController::class, 'customer'])->middleware('permission:customers.manage')->name('customers.statement');
             Route::get('/suppliers/{supplier}/statement', [AccountStatementController::class, 'supplier'])->middleware('permission:purchases.manage')->name('suppliers.statement');
+            Route::post('/suppliers/{supplier}/returns', [SupplierReturnController::class, 'store'])->middleware(['permission:purchases.manage', 'permission:inventory.adjust'])->name('suppliers.returns.store');
 
             Route::get('/customers/{customer}/payments/{payment}/receipt', [AccountStatementController::class, 'customerReceipt'])->middleware('permission:customers.manage')->name('customers.payments.receipt');
             Route::get('/suppliers/{supplier}/payments/{payment}/receipt', [AccountStatementController::class, 'supplierReceipt'])->middleware('permission:purchases.manage')->name('suppliers.payments.receipt');
@@ -146,14 +155,21 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
 
             Route::middleware('permission:inventory.manage')->group(function (): void {
                 Route::get('/inventory', [InventoryController::class, 'index'])->name('inventory.index');
+                Route::get('/inventory/export', [InventoryController::class, 'export'])->name('inventory.export');
+                Route::get('/inventory/opening-stock/template', [OpeningStockController::class, 'template'])->name('inventory.opening-stock.template');
+                Route::post('/inventory/opening-stock', [OpeningStockController::class, 'store'])->name('inventory.opening-stock.store');
+                Route::post('/inventory/opening-stock/import', [OpeningStockController::class, 'import'])->name('inventory.opening-stock.import');
                 Route::get('/inventory/import-template', [InventoryController::class, 'template'])->name('inventory.import-template');
                 Route::post('/inventory/import', [InventoryController::class, 'import'])->name('inventory.import');
-                Route::get('/inventory/locations', [InventoryLocationController::class, 'index'])->name('inventory.locations');
-                Route::post('/inventory/branches', [InventoryLocationController::class, 'storeBranch'])->name('inventory.branches.store');
-                Route::post('/inventory/locations', [InventoryLocationController::class, 'storeLocation'])->name('inventory.locations.store');
                 Route::get('/inventory/batches/{productBatch}', [InventoryController::class, 'show'])->name('inventory.show');
                 Route::post('/goods-receipts/{goodsReceipt}/post-inventory', GoodsReceiptInventoryController::class)->name('inventory.receipts.post');
             });
+
+            Route::get('/inventory/locations', [InventoryLocationController::class, 'index'])->middleware('permission:branches.view')->name('inventory.locations');
+            Route::post('/inventory/branches', [InventoryLocationController::class, 'storeBranch'])->middleware('permission:branches.create')->name('inventory.branches.store');
+            Route::put('/inventory/branches/{branch}', [InventoryLocationController::class, 'updateBranch'])->middleware('permission:branches.edit')->name('inventory.branches.update');
+            Route::post('/inventory/branches/{branch}/status', [InventoryLocationController::class, 'setBranchStatus'])->middleware('permission:branches.deactivate')->name('inventory.branches.status');
+            Route::post('/inventory/locations', [InventoryLocationController::class, 'storeLocation'])->middleware('permission:branches.manage_locations')->name('inventory.locations.store');
 
             Route::post('/inventory/adjustments', [InventoryAdjustmentController::class, 'store'])
                 ->middleware('permission:inventory.adjust')

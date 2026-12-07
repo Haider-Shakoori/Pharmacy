@@ -1,6 +1,10 @@
 <?php
 
 return [
+    'close_open_shifts_first' => 'Close all open cashier shifts before disabling shift management.',
+    'cashier_shifts_enabled' => 'Enable cashier shifts',
+    'cashier_shifts_help' => 'Optional. Enable for pharmacies that open and close cashier shifts and finalize each business day. Leave off for 24-hour continuous sales; the Daily Closing page remains a read-only daily report. Close any active shifts before turning this off.',
+
     'title' => 'Pharmacy Settings',
     'subtitle' => 'Profile, localization and operational policy',
     'profile' => 'Pharmacy profile',
@@ -37,7 +41,7 @@ return [
     'saved' => 'Pharmacy settings saved.',
     'allow_walk_in_total_override' => 'Allow walk-in invoice total adjustment',
     'walk_in_total' => 'Adjusted walk-in total',
-    'walk_in_total_help' => 'Increase the total as needed and enter a reason.',
+    'walk_in_total_help' => 'Increase the total as needed. The adjusted total cannot be lower than the original total.',
     'walk_in_total_reason' => 'Adjustment reason',
     'walk_in_total_reset' => 'Reset total',
 ];

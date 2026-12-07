@@ -230,6 +230,7 @@ class MobileSyncPullService
                         'name',
                         'email',
                         'is_active',
+                        'branch_access_restricted',
                         'created_at',
                         'updated_at',
                     ]),
@@ -378,7 +379,7 @@ class MobileSyncPullService
                 ],
                 'cashier_shifts' => [
                     'id' => $row->id, 'stock_location_id' => $row->stock_location_id,
-                    'user_id' => $row->user_id, 'business_date' => $row->business_date?->toDateString(),
+                    'user_id' => (string) $row->user_id, 'business_date' => $row->business_date?->toDateString(),
                     'status' => $row->status, 'opening_cash' => (string) $row->opening_cash,
                     'expected_cash' => $row->expected_cash === null ? null : (string) $row->expected_cash,
                     'counted_cash' => $row->counted_cash === null ? null : (string) $row->counted_cash,
@@ -634,7 +635,7 @@ class MobileSyncPullService
                     'id' => (int) $row->id,
                     'name' => $row->name,
                     'email' => $row->email,
-                    'is_active' => (bool) $row->is_active,
+                    'is_active' => (bool) $row->is_active && ! $row->branch_access_restricted,
                     'roles' => $row->roles
                         ->map(fn (Role $role): array => [
                             'id' => (int) $role->id,

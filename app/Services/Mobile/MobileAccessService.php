@@ -85,7 +85,7 @@ class MobileAccessService
                 ->where('is_active', true)
                 ->first();
 
-            if ($user === null) {
+            if ($user === null || $user->branch_access_restricted) {
                 return null;
             }
 

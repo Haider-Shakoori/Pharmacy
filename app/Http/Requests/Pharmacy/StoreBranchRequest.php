@@ -9,7 +9,7 @@ class StoreBranchRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user()?->hasPermission('inventory.manage') === true;
+        return $this->user()?->hasPermission('branches.create') === true;
     }
 
     public function rules(): array

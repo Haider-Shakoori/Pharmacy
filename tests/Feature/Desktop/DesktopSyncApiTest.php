@@ -108,6 +108,15 @@ class DesktopSyncApiTest extends TestCase
         $this->accessToken = (string) $login->json('data.access_token');
     }
 
+    public function test_restricted_user_cannot_use_existing_native_session(): void
+    {
+        $this->withToken($this->accessToken)->getJson('/api/v1/desktop/sync/pull/medicines?limit=1')->assertOk();
+        $this->tenant->run(fn () => \App\Models\User::query()->whereKey($this->userId)->update(['branch_access_restricted' => true]));
+        $this->withToken($this->accessToken)->getJson('/api/v1/desktop/sync/pull/medicines?limit=1')->assertUnauthorized();
+        $this->withToken($this->accessToken)->postJson('/api/v1/desktop/session/refresh', ['device_id' => $this->deviceId])->assertUnauthorized();
+        $this->withToken($this->accessToken)->postJson('/api/v1/desktop/sync/push', ['events' => [['idempotency_key' => 'restricted-denied-test', 'event_type' => 'sale.completed', 'payload' => ['v' => 1]]]])->assertUnauthorized();
+    }
+
     public function test_platform_can_disable_desktop_cloud_sync_without_disabling_local_session(): void
     {
         $this->withToken($this->accessToken)
