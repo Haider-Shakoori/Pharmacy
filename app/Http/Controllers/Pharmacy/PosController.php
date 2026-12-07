@@ -10,7 +10,6 @@ use App\Models\Sale;
 use App\Models\StockLocation;
 use App\Services\Sales\PosSaleService;
 use App\Services\Settings\PharmacySettings;
-use App\Support\Tenancy\TenantContext;
 use Brick\Math\BigDecimal;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -18,12 +17,13 @@ use Illuminate\View\View;
 
 class PosController extends Controller
 {
-    public function index(TenantContext $tenantContext, PharmacySettings $settings): View
+    public function index(PharmacySettings $settings, \App\Support\Tenancy\TenantContext $tenantContext): View
     {
         return view('pharmacy.pos.index', [
             'locations' => StockLocation::query()->with('branch:id,name')->where('is_active', true)->orderByDesc('is_default')->orderBy('name')->get(),
             'customers' => Customer::query()->where('is_active', true)->orderBy('name')->limit(500)->get(),
             'recentSales' => Sale::query()->with('customer:id,name')->where('status', 'completed')->latest('completed_at')->limit(10)->get(),
+            'showProfitInCheckout' => $settings->dailyClosing($tenantContext->tenant())['show_profit_in_checkout'] ?? false,
             'allowCreditSales' => $settings->sales($tenantContext->tenant())['allow_credit_sales'],
             'showAvailableMedicines' => $settings->sales($tenantContext->tenant())['show_available_medicines'],
             'allowWalkInTotalOverride' => $settings->sales($tenantContext->tenant())['allow_walk_in_total_override'],
@@ -38,7 +38,7 @@ class PosController extends Controller
         $paymentStatus = (string) $request->query('payment_status');
 
         $query = Sale::query()
-            ->with(['customer:id,name,phone', 'cashier:id,name', 'location:id,name'])
+            ->with(['customer:id,name,phone', 'cashier:id,name', 'location:id,name', 'lines:id,sale_id,line_total,cost_total'])
             ->where('status', 'completed')
             ->whereDate('business_date', '>=', $from)
             ->whereDate('business_date', '<=', $to)
@@ -63,7 +63,7 @@ class PosController extends Controller
         ]);
     }
 
-    public function search(Request $request, TenantContext $tenantContext, PharmacySettings $settings): JsonResponse
+    public function search(Request $request, \App\Support\Tenancy\TenantContext $tenantContext, PharmacySettings $settings): JsonResponse
     {
         $validated = $request->validate([
             'q' => ['nullable', 'string', 'max:120'],
@@ -105,7 +105,38 @@ class PosController extends Controller
             ->orderBy('id')
             ->simplePaginate($browse ? 30 : 20);
 
+        // If a medicine cannot be sold, explain why instead of displaying
+        // an unhelpful "no match" for expired, recalled or held stock.
+        $warnings = collect();
+        if ($search !== '' && $medicines->isEmpty()) {
+            $blocked = Medicine::query()->where('is_active', true)
+                ->where(fn ($query) => $query
+                    ->where('barcode', $search)
+                    ->orWhere('medicine_code', 'like', "%{$search}%")
+                    ->orWhere('brand_name', 'like', "%{$search}%")
+                    ->orWhere('generic_name', 'like', "%{$search}%"))
+                ->whereHas('batches', fn ($query) => $query->where('stock_location_id', $locationId)
+                    ->where('available_quantity', '>', 0))
+                ->with(['batches' => fn ($query) => $query->where('stock_location_id', $locationId)
+                    ->where('available_quantity', '>', 0)
+                    ->select('id', 'medicine_id', 'status', 'expires_at')])
+                ->limit(8)->get();
+            $warnings = $blocked->map(function (Medicine $medicine): array {
+                $batches = $medicine->batches;
+                $status = collect(['recalled', 'quarantined', 'damaged'])
+                    ->first(fn ($status) => $batches->contains('status', $status));
+                if (! $status && $batches->contains(fn ($batch) => $batch->expires_at?->isBefore(today()))) {
+                    $status = 'expired';
+                }
+                return [
+                    'medicine' => $medicine->brand_name,
+                    'status' => $status ?? 'unavailable',
+                ];
+            });
+        }
+
         return response()->json([
+            'warnings' => $warnings->values(),
             'has_more' => $browse && $medicines->hasMorePages(),
             'data' => $medicines->getCollection()->map(function (Medicine $medicine): array {
                 $stock = $medicine->batches->reduce(
@@ -133,11 +164,44 @@ class PosController extends Controller
                         'batch_number' => $batch->batch_number,
                         'available' => (string) $batch->available_quantity,
                         'sale_price' => (string) $batch->sale_price,
+                        'purchase_cost' => (string) $batch->purchase_cost,
                         'expires_at' => $batch->expires_at?->toDateString(),
                     ])->values(),
                 ];
             })->values(),
         ]);
+    }
+
+    /**
+     * Read-only confirmation for a browser sale whose response was interrupted.
+     * Only this authenticated cashier's completed sales are returned. No offline
+     * queue is implied; the browser stores idempotency keys, never sale details.
+     */
+    public function webStatus(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'keys' => ['sometimes', 'array', 'max:20'],
+            'keys.*' => ['required', 'string', 'max:191'],
+        ]);
+        $keys = array_values(array_unique($data['keys'] ?? []));
+        $confirmed = count($keys) ? Sale::query()
+            ->where('created_by', $request->user()->id)
+            ->where('status', 'completed')
+            ->whereIn('idempotency_key', $keys)
+            ->get(['id', 'idempotency_key', 'sale_number'])
+            ->map(fn (Sale $sale) => [
+                'key' => $sale->idempotency_key,
+                'sale_number' => $sale->sale_number,
+                'receipt_url' => route('pharmacy.pos.receipt', $sale),
+            ])->values()->all() : [];
+
+        return response()->json([
+            'data' => [
+                'connected' => true,
+                'queue_scope' => 'unconfirmed_browser_sales',
+                'confirmed' => $confirmed,
+            ],
+        ])->header('Cache-Control', 'no-store');
     }
 
     public function store(StorePosSaleRequest $request, PosSaleService $sales): JsonResponse
