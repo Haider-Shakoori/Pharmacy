@@ -1,11 +1,11 @@
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
-import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_client.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
 import 'package:businessos_pharmacy/core/config/app_environment.dart';
 import 'package:businessos_pharmacy/core/database/database_providers.dart';
 import 'package:businessos_pharmacy/core/device/device_identity.dart';
 import 'package:businessos_pharmacy/core/device/device_identity_service.dart';
+import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
 import 'package:businessos_pharmacy/core/localization/app_strings.dart';
 import 'package:businessos_pharmacy/core/network/connection_profile.dart';
 import 'package:businessos_pharmacy/core/network/connection_profile_repository.dart';

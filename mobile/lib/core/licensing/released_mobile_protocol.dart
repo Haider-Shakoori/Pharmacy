@@ -7,8 +7,8 @@ import 'package:businessos_pharmacy/core/device/device_identity.dart';
 import 'package:businessos_pharmacy/core/network/server_endpoint.dart';
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
 import 'package:cryptography/cryptography.dart';
-import 'package:http/http.dart' as http;
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 
 /// Development-only opt-in. Native P-256 key providers prefer hardware-backed
 /// storage where available; previously enrolled software keys are never silently replaced.
@@ -17,13 +17,12 @@ class ReleasedMobileProtocol {
     SecureStore? store,
     String? publicKey,
     String? platform,
-    bool useNativeKey = true,
+    this.useNativeKey = true,
   }) : store = store ?? EncryptedSecureStore(),
        publicKey =
            publicKey ??
            const String.fromEnvironment('DARMALTOON_LICENSE_PUBLIC_KEY'),
-       platform = platform ?? Platform.operatingSystem,
-       useNativeKey = useNativeKey;
+       platform = platform ?? Platform.operatingSystem;
 
   static const enabled = bool.fromEnvironment('DARMALTOON_RELEASED_MOBILE');
   static final endpoint = ServerEndpoint.fromInput(
@@ -40,10 +39,7 @@ class ReleasedMobileProtocol {
   Future<bool> requiredForInstallation() async =>
       enabled || await store.read(marker) != null;
   String _denialKey(MobileRegistration value) =>
-      'darmaltoon.released-mobile.denied.' +
-      value.tenantId +
-      '.' +
-      value.activationId;
+      'darmaltoon.released-mobile.denied.${value.tenantId}.${value.activationId}';
   Future<void> markDenied(MobileRegistration value) =>
       store.write(_denialKey(value), '1');
 
@@ -54,7 +50,7 @@ class ReleasedMobileProtocol {
         'The installed mobile identity is unavailable.',
       );
     }
-    final name = 'darmaltoon.released-mobile.key.v2.' + device;
+    final name = 'darmaltoon.released-mobile.key.v2.$device';
     String? saved = await store.read(name);
     if (saved == null && useNativeKey) {
       return _NativeProofKey.open(
@@ -69,8 +65,9 @@ class ReleasedMobileProtocol {
       final random = Random.secure();
       saved = base64Encode(List<int>.generate(32, (_) => random.nextInt(256)));
       await store.write(name, saved);
-      if (await store.read(name) != saved)
+      if (await store.read(name) != saved) {
         throw const FormatException('Device key could not be saved.');
+      }
     }
     final seed = base64Decode(saved);
     if (seed.length != 32) throw const FormatException('Invalid device key.');
@@ -199,10 +196,11 @@ class ReleasedMobileProtocol {
     String? body,
     Duration timeout,
   ) async {
-    if (!isAuthority(uri))
+    if (!isAuthority(uri)) {
       throw const FormatException(
         'Released credentials require Darmaltoon HTTPS.',
       );
+    }
     final request = http.Request(method, uri)..followRedirects = false;
     request.headers.addAll(headers);
     if (body != null) request.body = body;
@@ -224,13 +222,14 @@ class ReleasedMobileProtocol {
       {
         'Accept': 'application/json',
         'Content-Type': 'application/json',
-        if (token != null) 'Authorization': 'Bearer ' + token,
+        if (token != null) 'Authorization': 'Bearer $token',
       },
       jsonEncode(body),
       timeout,
     );
-    if (response.statusCode != 200)
+    if (response.statusCode != 200) {
       throw ReleasedMobileFailure(response.statusCode);
+    }
     final raw = jsonDecode(response.body);
     if (raw is! Map<String, dynamic> || raw['data'] is! Map<String, dynamic>) {
       throw const FormatException('Invalid released mobile response.');
@@ -506,8 +505,9 @@ class ReleasedMobileProtocol {
     }
     if (value.leaseToken.isEmpty &&
         !requireOffline &&
-        value.offlineSessionToken == null)
+        value.offlineSessionToken == null) {
       return access;
+    }
     final entitlement = await _signed(value.leaseToken, 'license_entitlements');
     final session = await _signed(
       value.offlineSessionToken ?? '',
@@ -615,9 +615,7 @@ class _NativeProofKey implements _ProofKey {
       }
       return _NativeProofKey(
         device,
-        '-----BEGIN PUBLIC KEY-----\n' +
-            lines.join('\n') +
-            '\n-----END PUBLIC KEY-----\n',
+        '-----BEGIN PUBLIC KEY-----\n${lines.join('\n')}\n-----END PUBLIC KEY-----\n',
       );
     } on PlatformException {
       throw const FormatException(
@@ -643,8 +641,9 @@ class _NativeProofKey implements _ProofKey {
         'device': device,
         'payload': payload,
       });
-      if (result == null || base64Decode(result).length > 72)
+      if (result == null || base64Decode(result).length > 72) {
         throw const FormatException('Invalid device signature.');
+      }
       return result;
     } on PlatformException {
       throw const FormatException(
@@ -660,5 +659,5 @@ class ReleasedMobileFailure implements Exception {
   bool get temporary => status == 408 || status == 429 || status >= 500;
   @override
   String toString() =>
-      'Released mobile verification failed (' + status.toString() + ').';
+      'Released mobile verification failed ($status).';
 }

@@ -126,7 +126,7 @@ class _MigrationConsentCardState extends ConsumerState<MigrationConsentCard> {
         decision,
         password,
       );
-      if (mounted)
+      if (mounted) {
         setState(
           () => _status = _t(
             'Decision recorded. No data transfer or subscription change.',
@@ -134,8 +134,9 @@ class _MigrationConsentCardState extends ConsumerState<MigrationConsentCard> {
             'پرېکړه ثبت شوه. معلومات نه لېږل کېږي او ګډون نه بدلېږي.',
           ),
         );
+      }
     } on Object {
-      if (mounted)
+      if (mounted) {
         setState(
           () => _status = _t(
             'Decision could not be confirmed. Contact support before retrying.',
@@ -143,6 +144,7 @@ class _MigrationConsentCardState extends ConsumerState<MigrationConsentCard> {
             'پرېکړه تایید نه شوه. له بیا هڅې مخکې له ملاتړ سره اړیکه ونیسئ.',
           ),
         );
+      }
     } finally {
       client.close();
       if (mounted) setState(() => _busy = false);

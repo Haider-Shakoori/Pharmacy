@@ -1,12 +1,12 @@
 import 'package:businessos_pharmacy/app/router.dart';
+import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
+import 'package:businessos_pharmacy/core/licensing/released_mobile_verification_worker.dart';
 import 'package:businessos_pharmacy/core/localization/app_locale.dart';
+import 'package:businessos_pharmacy/core/storage/secure_store.dart';
 import 'package:businessos_pharmacy/core/theme/app_theme.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
-import 'package:businessos_pharmacy/core/storage/secure_store.dart';
-import 'package:businessos_pharmacy/core/licensing/released_mobile_verification_worker.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 class BusinessOsPharmacyApp extends ConsumerStatefulWidget {
   const BusinessOsPharmacyApp({super.key});

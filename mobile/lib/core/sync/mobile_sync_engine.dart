@@ -1,6 +1,6 @@
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
-import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_repository.dart';
+import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
 import 'package:businessos_pharmacy/core/network/connection_profile_repository.dart';
 import 'package:businessos_pharmacy/core/network/connection_route_resolver.dart';
 import 'package:businessos_pharmacy/core/network/server_endpoint.dart';

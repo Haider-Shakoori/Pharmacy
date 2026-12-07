@@ -56,7 +56,7 @@ void main() {
       Future<String> sign(Map<String, Object?> claims) async {
         final bytes = utf8.encode(jsonEncode(claims));
         final sig = await algorithm.sign(bytes, keyPair: server);
-        return 'v1.' + _url(bytes) + '.' + _url(sig.bytes);
+        return 'v1.${_url(bytes)}.${_url(sig.bytes)}';
       }
 
       const now = 1796500000;
