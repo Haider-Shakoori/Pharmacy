@@ -27,6 +27,7 @@
 
     @if ($subscriptionScope !== null)
         @include('platform.entitlements.released-usage')
+        @include('platform.license-security.management')
     @endif
 
     <section class="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
