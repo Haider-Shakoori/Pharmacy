@@ -20,6 +20,14 @@
                 License activations, current desktop sessions, device metadata, and support-controlled reassignment.
             </p>
         </div>
+        @if (config('entitlement_admin.enabled') === true && config('license_security.read_enabled') === true
+            && auth('platform')->user()?->is_active
+            && in_array((string) auth('platform')->id(), (array) config('license_security.read_admin_ids', []), true))
+            <a class="inline-flex items-center justify-center rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-700"
+               href="{{ route('platform.license-security.index', ['subscription_id' => $subscription->id]) }}">
+                {{ __('license_security.subscription_scope') }}
+            </a>
+        @endif
         <a href="{{ route('platform.licenses.index') }}"
            class="inline-flex items-center justify-center rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-700">
             Back to licenses
