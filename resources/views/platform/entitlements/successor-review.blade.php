@@ -48,7 +48,20 @@
                 @endforeach
             </tbody>
         </table>
-        @if ($review['impact']->requiresDataMigrationReview)
+        @if ($review['impact']->accessLosses || $review['impact']->featureLosses || $review['impact']->offlineVerificationReduced)
+            <dl class="space-y-2 text-sm">
+                @if ($review['impact']->accessLosses)
+                    <div><dt class="font-semibold">{{ __('edition_transition.access_losses') }}</dt><dd>{{ implode(', ', $review['impact']->accessLosses) }}</dd></div>
+                @endif
+                @if ($review['impact']->featureLosses)
+                    <div><dt class="font-semibold">{{ __('edition_transition.feature_losses') }}</dt><dd>{{ implode(', ', $review['impact']->featureLosses) }}</dd></div>
+                @endif
+                @if ($review['impact']->offlineVerificationReduced)
+                    <div><dt class="font-semibold">{{ __('edition_transition.offline_reduced') }}</dt></div>
+                @endif
+            </dl>
+        @endif
+        @if ($review['impact']->requiresDataMigrationReview || $review['topology_changed'])
             <p class="text-sm text-amber-800">{{ __('license_security.impact_migration') }}</p>
             <form method="GET" action="{{ route('platform.entitlements.customers.review-successor', $tenant) }}" class="space-y-2">
                 <label for="migration-manifest" class="block text-sm font-semibold">{{ __('edition_transition.manifest') }}</label>
