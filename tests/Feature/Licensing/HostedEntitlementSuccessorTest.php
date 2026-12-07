@@ -136,16 +136,35 @@ final class HostedEntitlementSuccessorTest extends TestCase
         self::assertSame(2, $claims['entitlement_version']);
         self::assertSame($first['activation_id'], $claims['activation_id']);
         self::assertSame(3, $claims['policy']['max_windows_devices']);
+        self::assertFalse(tenancy()->initialized);
         $usage = app(ReleasedQuotaUsage::class)->read($tenant, $subscription);
         self::assertNotNull($usage);
         self::assertSame(2, $usage['revision']);
         self::assertSame(['used' => 1, 'limit' => 3, 'remaining' => 2, 'over_by' => 0], $usage['resources']['max_windows_devices']);
         self::assertNull($usage['resources']['max_lan_terminals']['used']);
         self::assertNull($usage['resources']['max_lan_terminals']['remaining']);
+        self::assertFalse(tenancy()->initialized);
+
+        $this->withoutVite();
+        config([
+            'entitlement_admin.enabled' => true,
+            'license_security.read_enabled' => true,
+            'license_security.read_admin_ids' => [(string) $admin->id],
+        ]);
+        $url = route('platform.license-security.index', ['subscription_id' => $subscription->id]);
+        $this->actingAs($admin, 'platform')->get($url)->assertOk()
+            ->assertViewHas('releasedUsage', $usage)
+            ->assertSee('data-released-quota-usage', false)
+            ->assertSee(__('released_quota.revision', ['revision' => 2]));
+        self::assertFalse(tenancy()->initialized);
 
         $tenant->run(fn () => DB::connection('tenant')->table(HostedEntitlementSuccessors::TENANT)
             ->where('publication_id', $id)->update(['plan_digest' => str_repeat('f', 64)]));
         self::assertNull(app(ReleasedQuotaUsage::class)->read($tenant, $subscription));
+        self::assertFalse(tenancy()->initialized);
+        $this->get($url)->assertOk()->assertViewHas('releasedUsage', static fn ($value): bool => $value === null)
+            ->assertSee(__('released_quota.unverified'));
+        self::assertFalse(tenancy()->initialized);
         $this->expectException(LogicException::class);
         $read();
     }
