@@ -39,6 +39,8 @@ class RecordPurchaseReturn
             $order = PurchaseOrder::query()->lockForUpdate()->findOrFail($order->id);
             $key = 'supplier-return:'.$data['idempotency_key'];
             $method = $data['settlement_method'] ?? 'bank';
+            $landedTreatment = $data['landed_cost_treatment'] ?? null;
+            $this->check($landedTreatment === null || in_array($landedTreatment, ['refundable', 'non_refundable'], true), 'Invalid landed cost treatment.');
             $this->check(in_array($method, ['bank', 'cash', 'credit'], true), 'Unsupported supplier settlement method.');
             $existing = StockMovement::query()->where('idempotency_key', $key)->first();
             if ($existing) {
@@ -48,7 +50,8 @@ class RecordPurchaseReturn
                     && (int) $existing->actor_id === $actor
                     && $existing->reason === $data['reason']
                     && ($existing->metadata['refund_reference'] ?? null) === ($data['refund_reference'] ?? null)
-                    && ($existing->metadata['settlement_method'] ?? 'bank') === $method, 'Return request conflicts with a previous operation.');
+                    && ($existing->metadata['settlement_method'] ?? 'bank') === $method
+                    && ($existing->metadata['landed_cost_treatment'] ?? null) === $landedTreatment, 'Return request conflicts with a previous operation.');
 
                 return;
             }
@@ -57,8 +60,7 @@ class RecordPurchaseReturn
             $this->check($invoices->count() === 1, 'Exactly one supplier invoice is required.');
             $invoice = $invoices->first();
             $this->check(in_array($invoice->status, ['open', 'partially_paid', 'paid'], true) && $invoice->currency === 'AFN', 'An active AFN supplier invoice is required.');
-            $this->check(BigDecimal::of($order->landed_cost_total)->isZero(), 'Landed costs require confirmation of which charges are refundable.');
-            $this->check(BigDecimal::of($invoice->landed_cost_total)->isZero(), 'Invoice landed costs require review.');
+            $this->check(BigDecimal::of($order->landed_cost_total)->isZero() || $landedTreatment !== null, 'Confirm whether the allocated landed charges are refundable.');
 
             $line = GoodsReceiptLine::query()->with(['receipt', 'orderLine'])->findOrFail($data['receipt_line_id']);
             $receipt = $line->receipt;
@@ -86,17 +88,24 @@ class RecordPurchaseReturn
                 $line->unit_cost, $line->orderLine->discount_amount, $line->orderLine->landed_cost_allocated,
                 (string) $returned, (string) $quantity,
             );
-            $amount = BigDecimal::of($allocation['total']);
-            $this->check($amount->isEqualTo($quantity->multipliedBy($batch->purchase_cost)->toScale(4, RoundingMode::HalfUp)),
+            $inventoryValue = BigDecimal::of($allocation['total']);
+            $landed = BigDecimal::of($allocation['landed']);
+            $this->check($landed->isZero() || $landedTreatment !== null, 'Confirm whether the allocated landed charges are refundable.');
+            $retainedLanded = $landedTreatment === 'non_refundable' ? $landed : BigDecimal::zero()->toScale(4);
+            $refundableLanded = $landed->minus($retainedLanded);
+            $amount = $inventoryValue->minus($retainedLanded);
+            $this->check(! $amount->isNegative(), 'Non-refundable charges exceed the return valuation.');
+            $this->check($inventoryValue->isEqualTo($quantity->multipliedBy($batch->purchase_cost)->toScale(4, RoundingMode::HalfUp)),
                 'Allocated return value differs from recorded stock valuation; accounting review required.');
             $subtotal = BigDecimal::of($invoice->subtotal)->minus($allocation['subtotal']);
             $discount = BigDecimal::of($invoice->discount_total)->minus($allocation['discount']);
-            $this->check(! $subtotal->isNegative() && ! $discount->isNegative(), 'Return exceeds remaining invoice components.');
+            $invoiceLanded = BigDecimal::of($invoice->landed_cost_total)->minus($refundableLanded);
+            $this->check(! $subtotal->isNegative() && ! $discount->isNegative() && ! $invoiceLanded->isNegative(), 'Return exceeds remaining invoice components.');
             $total = BigDecimal::of($invoice->grand_total);
             $paid = BigDecimal::of($invoice->paid_total);
             $due = BigDecimal::of($invoice->balance_due);
             $this->check($total->minus($paid)->isEqualTo($due) && ! $due->isNegative()
-                && $total->isEqualTo(BigDecimal::of($invoice->subtotal)->minus($invoice->discount_total)) && ! $amount->isGreaterThan($total), 'Invoice balance requires reconciliation.');
+                && $total->isEqualTo(BigDecimal::of($invoice->subtotal)->minus($invoice->discount_total)->plus($invoice->landed_cost_total)) && ! $amount->isGreaterThan($total), 'Invoice balance requires reconciliation.');
 
             $settlement = PurchaseReturnSettlement::calculate((string) $total, (string) $paid, (string) $amount);
             $refund = BigDecimal::of($settlement['excess']);
@@ -119,15 +128,24 @@ class RecordPurchaseReturn
                     'refund_reference' => $data['refund_reference'] ?? null,
                     'invoice_total_before' => (string) $total, 'invoice_paid_before' => (string) $paid,
                     'cost_allocation' => $allocation,
+                    'landed_cost_treatment' => $landedTreatment,
+                    'refundable_landed_cost' => (string) $refundableLanded,
+                    'non_refundable_landed_cost' => (string) $retainedLanded,
+                    'inventory_value_removed' => (string) $inventoryValue,
                 ]);
 
-            if (! $amount->isZero()) {
+            if (! $inventoryValue->isZero()) {
                 $payable = $this->accounts->account('accounts_payable');
                 $party = ['counterparty_type' => Supplier::class, 'counterparty_id' => $invoice->supplier_id];
                 $lines = [
-                    ['account' => $payable, 'debit' => (string) $amount, ...$party],
-                    ['account' => $this->accounts->account('inventory'), 'credit' => (string) $amount, 'stock_location_id' => $location->id, ...$party],
+                    ['account' => $this->accounts->account('inventory'), 'credit' => (string) $inventoryValue, 'stock_location_id' => $location->id, ...$party],
                 ];
+                if ($amount->isPositive()) {
+                    $lines[] = ['account' => $payable, 'debit' => (string) $amount, ...$party];
+                }
+                if ($retainedLanded->isPositive()) {
+                    $lines[] = ['account' => $this->accounts->account('inventory_adjustment'), 'debit' => (string) $retainedLanded, 'stock_location_id' => $location->id, ...$party];
+                }
                 if (! $refund->isZero() && $method !== 'credit') {
                     $lines[] = ['account' => $this->accounts->account($method === 'cash' ? 'cash_on_hand' : 'bank'), 'debit' => (string) $refund, 'stock_location_id' => $location->id, ...$party];
                     $lines[] = ['account' => $payable, 'credit' => (string) $refund, ...$party];
@@ -147,7 +165,7 @@ class RecordPurchaseReturn
             $netPaid = BigDecimal::of($settlement['paid']);
             $netDue = BigDecimal::of($settlement['due']);
             $invoice->update([
-                'subtotal' => (string) $subtotal, 'discount_total' => (string) $discount, 'grand_total' => (string) $netTotal,
+                'subtotal' => (string) $subtotal, 'discount_total' => (string) $discount, 'landed_cost_total' => (string) $invoiceLanded, 'grand_total' => (string) $netTotal,
                 'paid_total' => (string) $netPaid, 'balance_due' => (string) $netDue,
                 'status' => $netDue->isZero() ? 'paid' : ($netPaid->isZero() ? 'open' : 'partially_paid'),
             ]);
