@@ -8,6 +8,7 @@ use App\Models\CommercialEnrollment;
 use App\Models\Plan;
 use App\Models\Subscription;
 use App\Models\Tenant;
+use App\Services\Licensing\HostedLegacyActivationGuard;
 use App\Services\Licensing\LicenseKeyService;
 use App\Services\Subscriptions\DarmaltoonCommercialBillingService;
 use App\Services\Subscriptions\SubscriptionHealthService;
@@ -77,6 +78,10 @@ class SubscriptionController extends Controller
             $subscription = Subscription::query()->lockForUpdate()->firstOrNew([
                 'business_id' => $business->id,
             ]);
+
+            if ($subscription->exists && ! app(HostedLegacyActivationGuard::class)->allowsLocked(DB::connection('central'), (string) $subscription->id)) {
+                throw ValidationException::withMessages(['status' => 'Use reviewed released subscription and entitlement support actions.']);
+            }
 
             // New trials must go through the durable one-time trial provisioner.
             if ($validated['status'] === 'trial' && (! $subscription->exists || $subscription->status->value !== 'trial')) {
