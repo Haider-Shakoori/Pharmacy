@@ -98,4 +98,8 @@ return [
     'successor_warning' => 'Only an eligible reviewed successor may be published. Topology changes and capacity reductions require the separate transition workflow; this action does not authorize data uploads.',
     'successor_confirm' => 'I confirm publishing this exact reviewed revision.',
     'publish_successor' => 'Publish reviewed successor',
+    'impact_title' => 'Change impact',
+    'impact_blocked' => 'Publication blocked. Resolve all usage conflicts and complete any required separate transition review.',
+    'impact_ready' => 'Publication is eligible for review; this does not authorize data migration.',
+    'impact_migration' => 'Separate migration review required: verified backup, customer consent, tenant mapping, dry-run reconciliation, conflict review and rollback verification.',
 ];
