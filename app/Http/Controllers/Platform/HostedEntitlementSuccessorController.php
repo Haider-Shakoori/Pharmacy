@@ -55,8 +55,12 @@ final class HostedEntitlementSuccessorController extends Controller
                         $transitionSupported = false;
                     }
 
+                    $topologyChanged = false;
+                    foreach (['edition', 'web', 'desktop', 'mobile', 'desktop_cloud_sync'] as $field) {
+                        $topologyChanged = $topologyChanged || $current->toArray()[$field] !== $staged->toArray()[$field];
+                    }
                     $migrationReview = null;
-                    if ($impact->requiresDataMigrationReview && $manifest !== null) {
+                    if (($topologyChanged || $impact->requiresDataMigrationReview) && $manifest !== null) {
                         $migrationReview = app(EditionTransitionReview::class)->inspectLocked(
                             $prior, $staged, $central, DB::connection('tenant'), $manifest,
                         );
@@ -64,6 +68,7 @@ final class HostedEntitlementSuccessorController extends Controller
 
                     return [
                         'migration_review' => $migrationReview,
+                        'topology_changed' => $topologyChanged,
                         'source_manifest_digest' => $manifest,
                         'publication_id' => $id,
                         'prior_revision' => $prior->revision,
