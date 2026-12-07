@@ -96,14 +96,15 @@
                             @if ($order->status === 'received' && $order->invoices->count() === 1 && in_array($order->invoices->first()->status, ['open','partially_paid','paid'], true) && auth()->user()->hasPermission('purchases.manage') && auth()->user()->hasPermission('inventory.adjust') && auth()->user()->hasPermission('accounting.manage') && auth()->user()->hasPermission('purchases.pay'))
                                 <details class="w-full rounded-xl border border-slate-200 p-3">
                                     <summary class="cursor-pointer font-bold">Return selected medicine</summary>
-                                    <p class="my-2 text-xs text-slate-600">Only remaining eligible stock can be returned. If the return exceeds the unpaid balance, record the reference of the bank refund already received.</p>
+                                    <p class="my-2 text-xs text-slate-600">Only remaining eligible stock can be returned. If the return exceeds the unpaid balance, choose a confirmed refund or documented supplier credit.</p>
                                     <form method="POST" action="{{ route('pharmacy.purchase-orders.return-line', $order) }}" class="grid gap-2 sm:grid-cols-2" onsubmit="return confirm('Record this supplier return?')">
                                         @csrf
                                         <input type="hidden" name="idempotency_key" value="{{ (string) str()->uuid() }}">
                                         <label>Medicine<select name="receipt_line_id" required class="block w-full rounded-lg border border-slate-300 p-2">@foreach($receipt->lines as $line)<option value="{{ $line->id }}">{{ $line->medicine->brand_name }} · {{ $line->batch_number ?: '—' }} · Received {{ $line->received_quantity }}</option>@endforeach</select></label>
                                         <label>Quantity<input type="number" name="quantity" min="0.0001" step="0.0001" required class="block w-full rounded-lg border border-slate-300 p-2"></label>
                                         <label>Reason<input name="reason" required maxlength="160" class="block w-full rounded-lg border border-slate-300 p-2"></label>
-                                        <label>Confirmed bank refund reference (if required)<input name="refund_reference" maxlength="120" class="block w-full rounded-lg border border-slate-300 p-2"></label>
+                                        <label>Settlement of paid portion<select name="settlement_method" required class="block w-full rounded-lg border border-slate-300 p-2"><option value="bank">Bank refund received</option><option value="cash">Cash refund received</option><option value="credit">Supplier credit (unapplied)</option></select></label>
+                                        <label>Refund or credit note reference (if required)<input name="refund_reference" maxlength="120" class="block w-full rounded-lg border border-slate-300 p-2"></label>
                                         <button class="rounded-lg bg-red-700 px-3 py-2 font-bold text-white">Record supplier return</button>
                                     </form>
                                 </details>
@@ -131,9 +132,9 @@
         <section class="rounded-2xl border border-slate-200 bg-white p-5">
             <h2 class="font-bold">Purchase return history</h2>
             <div class="mt-3 overflow-x-auto">
-                <table class="w-full text-sm"><thead><tr class="text-start text-slate-500"><th class="p-2 text-start">Medicine</th><th class="p-2 text-start">Returned quantity</th><th class="p-2 text-start">Reason</th><th class="p-2 text-start">Supplier credit</th><th class="p-2 text-start">Bank refund</th><th class="p-2 text-start">Date / user ID</th></tr></thead>
+                <table class="w-full text-sm"><thead><tr class="text-start text-slate-500"><th class="p-2 text-start">Medicine</th><th class="p-2 text-start">Returned quantity</th><th class="p-2 text-start">Reason</th><th class="p-2 text-start">Supplier credit</th><th class="p-2 text-start">Settlement</th><th class="p-2 text-start">Date / user ID</th></tr></thead>
                     <tbody>@foreach ($returnHistory as $movement)
-                        <tr class="border-t border-slate-100"><td class="p-2">{{ $movement->medicine?->brand_name }}</td><td class="p-2">{{ ltrim($movement->quantity_delta, '-') }}</td><td class="p-2">{{ $movement->reason }}</td><td class="p-2">{{ $movement->metadata['credit_amount'] ?? '—' }}</td><td class="p-2">{{ $movement->metadata['bank_refund'] ?? '—' }} {{ $movement->metadata['refund_reference'] ?? '' }}</td><td class="p-2">{{ $movement->occurred_at->format('Y-m-d H:i') }} / {{ $movement->actor_id }}</td></tr>
+                        <tr class="border-t border-slate-100"><td class="p-2">{{ $movement->medicine?->brand_name }}</td><td class="p-2">{{ ltrim($movement->quantity_delta, '-') }}</td><td class="p-2">{{ $movement->reason }}</td><td class="p-2">{{ $movement->metadata['credit_amount'] ?? '—' }}</td><td class="p-2">{{ $movement->metadata['settlement_method'] ?? 'bank' }} · {{ match ($movement->metadata['settlement_method'] ?? 'bank') { 'credit' => $movement->metadata['supplier_credit'] ?? '0', 'cash' => $movement->metadata['cash_refund'] ?? '0', default => $movement->metadata['bank_refund'] ?? '—' } }} {{ $movement->metadata['refund_reference'] ?? '' }}</td><td class="p-2">{{ $movement->occurred_at->format('Y-m-d H:i') }} / {{ $movement->actor_id }}</td></tr>
                     @endforeach</tbody>
                 </table>
             </div>
