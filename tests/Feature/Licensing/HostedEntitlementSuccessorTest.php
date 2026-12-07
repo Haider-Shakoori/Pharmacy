@@ -2,12 +2,15 @@
 
 namespace Tests\Feature\Licensing;
 
+use App\Http\Controllers\Pharmacy\EditionTransitionConsentController;
 use App\Models\CommercialPaymentReceipt;
 use App\Models\LicenseActivation;
 use App\Models\Plan;
 use App\Models\PlatformAdmin;
+use App\Models\Role;
 use App\Models\Subscription;
 use App\Models\Tenant;
+use App\Models\User;
 use App\Services\Licensing\LicenseKeyService;
 use App\Services\Licensing\LicenseLeaseObservations;
 use App\Services\Licensing\ReleasedSubscriptionSupport;
@@ -33,6 +36,7 @@ use App\Services\Subscriptions\ReleasedQuotaUsage;
 use Carbon\Carbon;
 use DateTimeImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
@@ -104,6 +108,51 @@ final class HostedEntitlementSuccessorTest extends TestCase
         self::assertSame(1, (int) $firstObservation->entitlement_version);
         self::assertSame($first['expires_at'], (int) $firstObservation->expires_at_epoch);
         self::assertNull($firstObservation->last_verified_at_epoch);
+        // A hosted customer decision is independent from platform approval.
+        self::assertFalse(config('edition_transition_evidence.customer_consent_enabled'));
+        config(['edition_transition_evidence.customer_consent_enabled' => true]);
+        $webOnly = EntitlementPolicy::fromArray(array_replace($policy->toArray(), [
+            'entitlement_version' => 2, 'edition' => 'web_only',
+            'desktop' => false, 'mobile' => false, 'desktop_cloud_sync' => false,
+            'max_windows_devices' => 0, 'max_lan_terminals' => 0, 'max_android_devices' => 0,
+            'max_ios_devices' => 0, 'offline_verification_seconds' => 0,
+        ]));
+        $central->table('subscriptions')->where('id', $subscription->id)->update([
+            'entitlement_snapshot' => json_encode($webOnly->toArray(), JSON_THROW_ON_ERROR),
+        ]);
+        $tenant->run(function () use ($tenant, $central): void {
+            $owner = User::query()->firstOrCreate(['email' => $tenant->business->owner_email],
+                ['name' => 'Fixture Owner', 'password' => 'fixture-owner-password', 'is_active' => true]);
+            $owner->password = 'fixture-owner-password';
+            $owner->save();
+            $role = Role::query()->firstOrCreate(['code' => 'owner'], ['name' => 'Owner', 'is_system' => true]);
+            $owner->roles()->syncWithoutDetaching([$role->id]);
+            $controller = app(EditionTransitionConsentController::class);
+            $manifest = str_repeat('e', 64);
+            $request = static function (string $method, array $data) use ($owner): Request {
+                $request = Request::create('/subscription/edition-transition', $method, $data);
+                $request->setUserResolver(static fn () => $owner);
+
+                return $request;
+            };
+            $review = $controller->review($request('GET', ['source_manifest_digest' => $manifest]))->getData(true);
+            self::assertSame('missing', $review['decision_status']);
+            $decision = [
+                'source_manifest_digest' => $manifest, 'scope_digest' => $review['scope_digest'],
+                'decision' => 'consent', 'password' => 'fixture-owner-password',
+            ];
+            $consented = $controller->decide($request('POST', $decision))->getData(true);
+            self::assertSame('consented', $consented['decision_status']);
+            self::assertFalse($consented['transfer_authorized']);
+            self::assertSame('missing', $controller->review($request('GET', [
+                'source_manifest_digest' => str_repeat('f', 64),
+            ]))->getData(true)['decision_status']);
+            $withdrawn = $controller->decide($request('POST', [...$decision, 'decision' => 'withdraw']))->getData(true);
+            self::assertSame('withdrawn', $withdrawn['decision_status']);
+            self::assertSame(2, $central->table(EditionTransitionConsentController::TABLE)->count());
+        });
+        self::assertFalse(tenancy()->initialized);
+
         $newPolicy = EntitlementPolicy::fromArray(array_replace($policy->toArray(), [
             'entitlement_version' => 2, 'max_windows_devices' => 3, 'max_branches' => 2,
         ]));
