@@ -88,6 +88,7 @@ class ClientPriorityPosTest extends TestCase
             }
         });
         $this->actingAs($owner);
+        $this->onTenantDomain($tenant)->get('/pos')->assertOk()->assertViewIs('pharmacy.pos.index')->assertViewHas('showAvailableMedicines', false);
         $this->onTenantDomain($tenant)->getJson('/pos/search?location='.$location->id)->assertOk()->assertJsonCount(0, 'data');
         app(TenantContext::class)->run($tenant, function () use ($tenant): void {
             $settings = app(PharmacySettings::class);
@@ -95,6 +96,16 @@ class ClientPriorityPosTest extends TestCase
                 ...$settings->sales($tenant), 'show_available_medicines' => true,
             ]]);
         });
+        $this->onTenantDomain($tenant)->get('/pos')->assertOk()->assertViewIs('pharmacy.pos.grid')->assertViewHas('showAvailableMedicines', true);
         $this->onTenantDomain($tenant)->getJson('/pos/search?location='.$location->id)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.code', 'active');
+
+        app(TenantContext::class)->run($tenant, function () use ($tenant): void {
+            $settings = app(PharmacySettings::class);
+            $settings->record($tenant)->update(['sales_policy' => [
+                ...$settings->sales($tenant), 'show_available_medicines' => false,
+            ]]);
+        });
+        $this->onTenantDomain($tenant)->get('/pos')->assertOk()->assertViewIs('pharmacy.pos.index')->assertViewHas('showAvailableMedicines', false);
+        $this->onTenantDomain($tenant)->getJson('/pos/search?location='.$location->id)->assertOk()->assertJsonCount(0, 'data');
     }
 }
