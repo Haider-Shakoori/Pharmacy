@@ -49,6 +49,10 @@ class PurchaseInvoiceController extends Controller
         }
 
         $invoice = DB::transaction(function () use ($data, $purchaseOrder, $request, $accounting): PurchaseInvoice {
+            $purchaseOrder = PurchaseOrder::query()->lockForUpdate()->findOrFail($purchaseOrder->id);
+            abort_unless(in_array($purchaseOrder->status, ['approved', 'partially_received', 'received'], true), 422, 'This purchase order cannot be invoiced.');
+            abort_if($purchaseOrder->invoices()->where('status', '!=', 'cancelled')->exists(), 422, 'This purchase order already has an active invoice.');
+
             $dueDate = $data['due_date'] ?? Carbon::parse($data['invoice_date'])
                 ->addDays($purchaseOrder->supplier->payment_terms_days)
                 ->toDateString();
