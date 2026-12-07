@@ -33,5 +33,6 @@ return [
     'available_medicines' => 'موجود درمل',
     'next_page' => 'بله پاڼه',
     'previous_page' => 'مخکینۍ پاڼه',
+    'optional' => 'اختیاري',
     'saved' => 'د درملتون تنظیمات خوندي شول.',
 ];
