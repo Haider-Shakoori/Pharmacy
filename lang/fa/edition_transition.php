@@ -1,6 +1,9 @@
 <?php
 
 return [
+    'device_consented' => 'رضایت اعلام‌شده توسط دستگاه',
+    'device_withdrawn' => 'پس‌گرفتن رضایت توسط دستگاه',
+    'device_expired_or_invalid' => 'اظهارات منقضی یا نامعتبر دستگاه',
     'title' => 'تغییر نوع اشتراک',
     'manifest' => 'هش SHA-256 فهرست منبع',
     'review' => 'بررسی تغییر مشخص',

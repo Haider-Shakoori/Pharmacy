@@ -71,6 +71,9 @@
             @if ($review['migration_review'] !== null)
                 <dl class="divide-y divide-slate-200 text-sm">
                     <div class="flex justify-between gap-3 py-2"><dt>{{ __('edition_transition.customer_decision') }}</dt><dd>{{ __('edition_transition.status_' . $review['migration_review']['customer_decision']) }}</dd></div>
+                    @foreach ($review['migration_review']['standalone_device_assertions'] as $state => $count)
+                        <div class="flex justify-between gap-3 py-2"><dt>{{ __('edition_transition.device_' . $state) }}</dt><dd>{{ $count }}</dd></div>
+                    @endforeach
                     @foreach ($review['migration_review']['administrative_attestations'] as $kind => $status)
                         <div class="flex justify-between gap-3 py-2"><dt>{{ __('edition_transition.gate_' . $kind) }}</dt><dd>{{ __('edition_transition.status_' . $status) }}</dd></div>
                     @endforeach

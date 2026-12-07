@@ -1,6 +1,9 @@
 <?php
 
 return [
+    'device_consented' => 'Device-asserted consent',
+    'device_withdrawn' => 'Device-asserted withdrawal',
+    'device_expired_or_invalid' => 'Expired or invalid device assertions',
     'title' => 'Edition transition',
     'manifest' => 'Source manifest SHA-256',
     'review' => 'Review exact transition',
