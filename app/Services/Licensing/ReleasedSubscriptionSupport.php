@@ -98,7 +98,7 @@ final readonly class ReleasedSubscriptionSupport
                             && ($action !== 'renew' || ((int) ($previous->metadata['term_months'] ?? 0) === (int) ($input['expected_term_months'] ?? 0)
                                 && ($reason === 'contract_change' || CommercialPaymentReceipt::query()
                                 ->whereKey($previous->metadata['receipt_id'] ?? '')
-                                ->where('payment_reference', trim($input['payment_reference'] ?? ''))->where('amount', $input['amount'] ?? 0)->exists()))) {
+                                ->where('payment_reference', trim($input['payment_reference'] ?? ''))->where('amount', $input['amount'] ?? 0)->exists())))) {
                             return;
                         }
                         throw ValidationException::withMessages(['action' => __('license_security.lifecycle_unavailable')]);
