@@ -178,6 +178,70 @@ class LicenseSecurityCenterTest extends TestCase
         $this->get($route)->assertOk()
             ->assertViewHas('trialSummary', ['trials_recorded' => 1, 'trials_pending_review' => 1])
             ->assertSee(__('license_security.trials_pending_review'));
+
+        // A second subscription must contribute nothing to the selected view.
+        $otherTenant = Tenant::query()->create(['status' => 'active', 'provisioning_status' => 'application_ready']);
+        $otherBusiness = Business::query()->create([
+            'tenant_id' => $otherTenant->id, 'pharmacy_name' => 'Other fixture',
+            'slug' => 'other-security-fixture', 'owner_email' => 'other-owner@example.test',
+        ]);
+        $otherSubscription = Subscription::query()->create([
+            'business_id' => $otherBusiness->id, 'plan_id' => $plan->id, 'status' => 'active',
+            'starts_at' => now()->subDay(), 'ends_at' => now()->addMonth(),
+        ]);
+        $otherLicense = License::query()->create([
+            'subscription_id' => $otherSubscription->id, 'key_hash' => hash('sha256', 'other-fixture-key'),
+            'key_hint' => 'other-hint', 'status' => 'active', 'generated_at' => now(),
+        ]);
+        LicenseActivation::query()->create([
+            'license_id' => $otherLicense->id, 'device_id' => (string) Str::uuid(), 'platform' => 'android',
+            'activated_at' => now(),
+        ]);
+        $central->table('standalone_installation_allocations')->insert([
+            'id' => (string) Str::ulid(), 'subscription_id' => $otherSubscription->id, 'device_id' => (string) Str::uuid(),
+            'max_active_users' => 99, 'max_branches' => 20, 'max_lan_terminals' => 30,
+            'reserved_at_epoch' => now()->getTimestamp(),
+        ]);
+        $central->table('license_trial_history')->insert([
+            'tenant_id' => $otherTenant->id, 'subscription_id' => $otherSubscription->id,
+            'started_epoch' => now()->subDay()->getTimestamp(), 'ends_epoch' => now()->addDays(6)->getTimestamp(),
+        ]);
+        $central->table('license_trial_reviews')->insert([
+            'id' => (string) Str::ulid(), 'tenant_id' => $otherTenant->id, 'kind' => 'registration_alias',
+            'digest' => hash('sha256', 'other-trial-evidence'), 'status' => 'pending', 'created_epoch' => now()->getTimestamp(),
+        ]);
+        LicenseSupportAction::query()->create([
+            'license_id' => $otherLicense->id, 'platform_admin_id' => $admin->id, 'action' => 'force_sign_out',
+            'metadata' => ['private' => 'other-private-secret'],
+        ]);
+        LicenseSupportAction::query()->create([
+            'license_id' => $license->id, 'platform_admin_id' => $admin->id, 'action' => 'released_device_revoked',
+            'metadata' => ['private' => 'released-private-secret'],
+        ]);
+        foreach ([$subscription, $otherSubscription] as $target) {
+            EntitlementConfigurationAudit::query()->create([
+                'platform_admin_id' => $admin->id, 'target_type' => 'subscription',
+                'target_id' => $target->id, 'previous_revision' => 1, 'new_revision' => 2,
+                'previous_edition' => 'web_only', 'new_edition' => 'web_only',
+                'reason' => 'fixture', 'changed_fields' => [],
+            ]);
+        }
+
+        $scoped = route('platform.license-security.index', ['subscription_id' => $subscription->id]);
+        $this->get($scoped)->assertOk()
+            ->assertViewHas('subscriptionScope', $subscription->id)
+            ->assertViewHas('registrationCount', 2)
+            ->assertViewHas('devicePlatforms', fn (array $platforms): bool => $platforms['android']['active'] === 0)
+            ->assertViewHas('allocationSummary', ['installations' => 1, 'users' => 4, 'branches' => 2, 'lan' => 3])
+            ->assertViewHas('trialSummary', ['trials_recorded' => 1, 'trials_pending_review' => 1])
+            ->assertViewHas('audits', fn (Paginator $audits): bool => $audits->count() === 1)
+            ->assertSee(__('license_security.action_released_device_revoked'))
+            ->assertDontSee(__('license_security.action_force_sign_out'))
+            ->assertDontSee('other-private-secret')->assertDontSee('released-private-secret');
+        $this->get(route('platform.license-security.index', ['subscription_id' => (string) Str::ulid()]))->assertNotFound();
+        $this->get(route('platform.license-security.index', ['subscription_id' => 'invalid']))->assertNotFound();
+        config(['license_security.read_admin_ids' => []]);
+        $this->get($scoped)->assertForbidden();
     }
 
     private function admin(): PlatformAdmin
