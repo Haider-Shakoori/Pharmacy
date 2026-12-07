@@ -111,7 +111,7 @@
                 <div class="space-y-4">
                     <section class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                         <div class="flex items-center justify-between"><h2 class="font-black">Customer</h2><a href="{{ route('pharmacy.customers.create') }}" class="text-xs font-bold text-teal-700">+ New</a></div>
-                        <select x-model="customerId" class="mt-3 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm">
+                        <select x-model="customerId" @change="walkInTotal=null; walkInReason=''; fillCash()" class="mt-3 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm">
                             <option value="">Walk-in customer</option>
                             @foreach ($customers as $customer)<option value="{{ $customer->id }}">{{ $customer->name }}{{ $customer->phone ? ' · '.$customer->phone : '' }}</option>@endforeach
                         </select>
@@ -129,6 +129,12 @@
                         <div class="space-y-2 text-sm">
                             <div class="flex justify-between"><span class="text-slate-500">Subtotal</span><strong x-text="money(subtotal)+' AFN'"></strong></div>
                             <div class="flex justify-between"><span class="text-slate-500">Discount</span><strong x-text="money(discountTotal)+' AFN'"></strong></div>
+                            <div x-show="allowWalkInOverride && !customerId && cart.length" class="space-y-2 border-t border-slate-100 pt-3">
+                                <label class="block text-xs font-bold text-slate-600">{{ __('settings.walk_in_total') }}<input type="number" step="0.01" :min="baseTotal" :max="baseTotal*1.1" x-model.number="walkInTotal" @input="fillCash()" class="mt-1 w-full rounded-lg border border-slate-300 p-2"></label>
+                                <p class="text-xs text-slate-500">{{ __('settings.walk_in_total_help') }}</p>
+                                <input x-show="walkInTotal !== null && walkInTotal !== ''" x-model="walkInReason" maxlength="160" placeholder="{{ __('settings.walk_in_total_reason') }}" class="w-full rounded-lg border border-slate-300 p-2">
+                                <button type="button" @click="walkInTotal=null; walkInReason=''; fillCash()" class="text-xs font-semibold text-teal-700">{{ __('settings.walk_in_total_reset') }}</button>
+                            </div>
                             <div class="flex justify-between border-t border-slate-100 pt-3 text-xl"><span class="font-black">Total</span><strong class="text-teal-700" x-text="money(grandTotal)+' AFN'"></strong></div>
                         </div>
                     </section>
@@ -161,10 +167,14 @@ function pharmacyPos() {
         payments: [{method:'cash',amount:0,reference:''}],
         prescriptionReference: '', prescriberName: '', prescriptionDate: new Date().toISOString().slice(0,10),
         canPriceOverride: @js(auth()->user()->hasPermission('pos.price_override')),
+        allowWalkInOverride: @js($allowWalkInTotalOverride && auth()->user()->hasPermission('pos.price_override')),
+        walkInTotal: null, walkInReason: '',
         busy: false, error: '', checkoutKey: null,
         get subtotal(){ return this.cart.reduce((t,i)=>t+this.lineSubtotal(i),0) },
         get discountTotal(){ return this.cart.reduce((t,i)=>t+(Number(i.discount_amount)||0),0) },
-        get grandTotal(){ return Math.max(0,this.subtotal-this.discountTotal) },
+        get baseTotal(){ return Math.max(0,this.subtotal-this.discountTotal) },
+        get adjustedTotal(){ return this.allowWalkInOverride && !this.customerId && this.walkInTotal !== null && this.walkInTotal !== '' },
+        get grandTotal(){ return this.adjustedTotal ? Number(this.walkInTotal) : this.baseTotal },
         get requiresPrescription(){ return this.cart.some(i=>i.prescription_required) },
         get hasShortage(){ return this.cart.some(i=>Number(i.quantity||0)>Number(i.available||0)) },
         money(v){ return Number(v||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) },
@@ -175,7 +185,7 @@ function pharmacyPos() {
         lineTotal(item){ return Math.max(0,this.lineSubtotal(item)-(Number(item.discount_amount)||0)) },
         batchPlan(item){ let remaining=Number(item.quantity)||0, parts=[]; for(const batch of (item.batches||[])){if(remaining<=0)break;const take=Math.min(remaining,Number(batch.available)||0);if(take>0){parts.push((batch.batch_number||'Unbatched')+': '+take+' × '+this.money(batch.sale_price)+(batch.expires_at?' · exp '+batch.expires_at:''));remaining-=take}} if(remaining>0)parts.push('Short '+remaining); return parts.join(' | ')||'No eligible batch' },
         prepareOverride(item){ if(item.override_price)item.unit_price=Number(this.standardAverage(item).toFixed(2)); this.fillCash() },
-        clearCart(){ this.cart=[]; this.results=[]; this.query=''; this.prescriptionReference=''; this.prescriberName=''; this.payments=[{method:'cash',amount:0,reference:''}]; this.error=''; this.checkoutKey=null; ++this.searchSequence; this.loading=false; this.page=1; this.hasMore=false; if(this.browseEnabled)this.search(false) },
+        clearCart(){ this.walkInTotal=null; this.walkInReason=''; this.cart=[]; this.results=[]; this.query=''; this.prescriptionReference=''; this.prescriberName=''; this.payments=[{method:'cash',amount:0,reference:''}]; this.error=''; this.checkoutKey=null; ++this.searchSequence; this.loading=false; this.page=1; this.hasMore=false; if(this.browseEnabled)this.search(false) },
         async search(autoAdd = true, page = 1){
             const sequence = ++this.searchSequence;
             const query = this.query.trim(), location = this.location;
@@ -202,11 +212,14 @@ function pharmacyPos() {
             if(this.hasShortage){this.error='One or more items exceed available sellable stock.';return}
             if(this.requiresPrescription&&!this.prescriptionReference.trim()){this.error='Prescription reference is required for prescription-only medicines.';return}
             if(this.cart.some(i=>Number(i.quantity||0)<=0)){this.error='Every cart quantity must be greater than zero.';return}
+            if(this.adjustedTotal && (!this.walkInReason.trim() || this.grandTotal < this.baseTotal-0.00005 || this.grandTotal > this.baseTotal*1.1+0.00005)){this.error=@js(__('settings.walk_in_total_help'));return}
             this.busy=true;
             if (!this.checkoutKey) this.checkoutKey=crypto.randomUUID();
             const payload={
                 stock_location_id:this.location,
                 customer_id:this.customerId||null,
+                walk_in_total:this.adjustedTotal?this.walkInTotal:null,
+                walk_in_total_reason:this.adjustedTotal?this.walkInReason:null,
                 prescription_reference:this.prescriptionReference||null,
                 prescriber_name:this.prescriberName||null,
                 prescription_date:this.requiresPrescription?this.prescriptionDate:null,
