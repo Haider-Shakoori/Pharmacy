@@ -24,6 +24,7 @@ class StorePosSaleRequest extends FormRequest
             'prescription_reference' => ['nullable', 'string', 'max:120'],
             'prescriber_name' => ['nullable', 'string', 'max:160'],
             'prescription_date' => ['nullable', 'date'],
+            'prescription_reviewed' => ['sometimes', 'boolean'],
             'lines' => ['required', 'array', 'min:1', 'max:100'],
             'lines.*.medicine_id' => ['required', 'string', Rule::exists('medicines', 'id')->where('is_active', true)],
             'lines.*.quantity' => ['required', 'numeric', 'gt:0', 'max:99999999'],
