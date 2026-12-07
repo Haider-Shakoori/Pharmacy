@@ -18,6 +18,8 @@ final readonly class LicenseEntitlementIssuer
             throw new RuntimeException('The signed entitlement exceeds the supported envelope size.');
         }
 
+        app(LicenseLeaseObservations::class)->issued($claims);
+
         return $token;
     }
 }
