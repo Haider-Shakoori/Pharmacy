@@ -146,6 +146,7 @@ class HeldPosInvoiceController extends Controller
                 abort_unless((int) $row->version === (int) $version, 409, 'Held invoice changed; resume the latest draft.');
                 abort_unless($data['stock_location_id'] === $row->stock_location_id, 422, 'Held stock location changed.');
                 $sale = $sales->checkout($request->user(), $data);
+                abort_unless((string) $sale->created_by === (string) $request->user()->id, 409, 'Checkout key already used.');
                 $this->owned($request)->where('id', $invoice)->update(['completed_sale_id' => $sale->id, 'updated_at' => now()]);
             }
 
