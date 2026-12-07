@@ -3,12 +3,12 @@
 namespace App\Services\Subscriptions;
 
 use App\Enums\SubscriptionStatus;
-use Carbon\CarbonImmutable;
 use App\Models\Business;
 use App\Models\Plan;
 use App\Models\Subscription;
 use App\Models\Tenant;
 use App\Services\Licensing\LicenseKeyService;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -45,8 +45,11 @@ class TrialProvisioner
                 ]);
             }
 
-            $now = CarbonImmutable::now('UTC');
-            if (! $this->history->allowEvidence($db, (string) $tenant->id, 'registration_alias', strtolower(trim($business->slug)), $now->getTimestamp())) {
+            // Subscription timestamps are stored without an offset and read in the app timezone.
+            $now = CarbonImmutable::now(config('app.timezone'));
+            $start = $now->getTimestamp();
+            $end = $now->setTimestamp($start + DurableTrialHistory::SECONDS);
+            if (! $this->history->allowEvidence($db, (string) $tenant->id, 'registration_alias', strtolower(trim($business->slug)), $start)) {
                 return null;
             }
 
@@ -74,13 +77,13 @@ class TrialProvisioner
                 'plan_id' => $plan->id,
                 'status' => SubscriptionStatus::Trial,
                 'trial_started_at' => $now,
-                'trial_ends_at' => $now->addSeconds(DurableTrialHistory::SECONDS),
+                'trial_ends_at' => $end,
                 'starts_at' => $now,
                 'auto_renew' => false,
                 'notes' => 'One-time hosted trial started by the platform operator after provisioning.',
             ]);
 
-            $this->history->record($db, (string) $tenant->id, (string) $subscription->id, $now->getTimestamp());
+            $this->history->record($db, (string) $tenant->id, (string) $subscription->id, $start);
             $business->update(['trial_used_at' => $now]);
 
             return $this->licenseKeys->rotate($subscription);

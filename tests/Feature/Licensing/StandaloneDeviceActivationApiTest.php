@@ -2,21 +2,21 @@
 
 namespace Tests\Feature\Licensing;
 
+use App\Models\LicenseActivation;
 use App\Models\Plan;
 use App\Models\PlatformAdmin;
-use App\Services\Licensing\HostedReleasedLicenseAuthority;
-use App\Services\Licensing\ReleasedDeviceSupport;
-use App\Services\Licensing\StandaloneInstallationAllocation;
 use App\Models\Subscription;
 use App\Models\Tenant;
 use App\Models\User;
-use App\Models\LicenseActivation;
 use App\Services\Access\RbacProvisioner;
 use App\Services\Licensing\ConnectedWindowsActivationGrant;
 use App\Services\Licensing\DevicePublicKey;
-use App\Services\Licensing\OfflineLeaseSigner;
+use App\Services\Licensing\HostedReleasedLicenseAuthority;
 use App\Services\Licensing\LicenseKeyService;
+use App\Services\Licensing\OfflineLeaseSigner;
+use App\Services\Licensing\ReleasedDeviceSupport;
 use App\Services\Licensing\SignedTokenVerifier;
+use App\Services\Licensing\StandaloneInstallationAllocation;
 use App\Services\Licensing\StandaloneV2Enrollment;
 use App\Services\Subscriptions\EntitlementPolicy;
 use App\Services\Subscriptions\HostedCentralRolloutReservation;
@@ -89,8 +89,8 @@ final class StandaloneDeviceActivationApiTest extends TestCase
             'signature' => base64_encode(sodium_crypto_sign_detached($challenge['signing_payload'], sodium_crypto_sign_secretkey($device))),
         ];
         $this->postJson($completePath, array_replace($complete, ['signature' => base64_encode(str_repeat('x', 64))]))->assertUnauthorized();
-        $this->assertDatabaseCount('license_activations', 0);
-        $this->assertDatabaseCount('license_device_keys', 0);
+        $this->assertDatabaseCount('license_activations', 0, 'central');
+        $this->assertDatabaseCount('license_device_keys', 0, 'central');
         $response = $this->postJson($completePath, $complete)->assertOk()->json('data');
         $claims = app(SignedTokenVerifier::class)->verify($response['entitlement_token'], purpose: 'license_entitlements');
         self::assertSame('desktop_only', $claims['policy']['edition']);
@@ -101,14 +101,14 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         self::assertSame($claims['policy']['max_active_users'], $allocation['max_active_users']);
         self::assertSame($claims['policy']['max_branches'], $allocation['max_branches']);
         self::assertSame($claims['policy']['max_lan_terminals'], $allocation['max_lan_terminals']);
-        $this->assertDatabaseCount('standalone_installation_allocations', 1);
+        $this->assertDatabaseCount('standalone_installation_allocations', 1, 'central');
         self::assertSame($allocation['id'], DB::connection('central')->table('standalone_installation_allocations')->value('id'));
         $grant = app(SignedTokenVerifier::class)->verify($response['setup_grant'], purpose: StandaloneV2Enrollment::GRANT_PURPOSE);
         self::assertSame($response['setup_grant_id'], $grant['grant_id']);
         self::assertSame(hash('sha256', $response['entitlement_token']), $grant['entitlement_sha256']);
         self::assertNull($response['setup_confirmation']);
-        $this->assertDatabaseCount('license_activations', 1);
-        $this->assertDatabaseCount('license_device_keys', 1);
+        $this->assertDatabaseCount('license_activations', 1, 'central');
+        $this->assertDatabaseCount('license_device_keys', 1, 'central');
         $this->postJson($completePath, $complete)->assertUnauthorized();
 
         $other = sodium_crypto_sign_keypair();
@@ -126,8 +126,8 @@ final class StandaloneDeviceActivationApiTest extends TestCase
             'signature' => base64_encode(sodium_crypto_sign_detached($retry['signing_payload'], sodium_crypto_sign_secretkey($device))),
         ])->assertOk()->assertJsonPath('data.activation_id', $response['activation_id'])
             ->assertJsonPath('data.setup_grant_id', $response['setup_grant_id']);
-        $this->assertDatabaseCount('license_activations', 1);
-        $this->assertDatabaseCount('license_device_keys', 1);
+        $this->assertDatabaseCount('license_activations', 1, 'central');
+        $this->assertDatabaseCount('license_device_keys', 1, 'central');
 
         $refreshInput = ['entitlement_token' => $response['entitlement_token'], 'device_id' => $request['device_id']];
         $refreshPath = '/api/v2/desktop/activation/refresh/challenge';
@@ -141,8 +141,8 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         $this->postJson($refreshComplete, array_replace($proof, ['signature' => base64_encode(str_repeat('x', 64))]))->assertUnauthorized();
         $this->postJson($refreshComplete, $proof)->assertOk()->assertJsonPath('data.activation_id', $response['activation_id']);
         $this->postJson($refreshComplete, $proof)->assertUnauthorized();
-        $this->assertDatabaseCount('license_activations', 1);
-        $this->assertDatabaseCount('license_device_keys', 1);
+        $this->assertDatabaseCount('license_activations', 1, 'central');
+        $this->assertDatabaseCount('license_device_keys', 1, 'central');
 
         $confirmPath = '/api/v2/desktop/activation/setup/confirm';
         $databaseId = '33333333-3333-4333-8333-333333333333';
@@ -174,7 +174,7 @@ final class StandaloneDeviceActivationApiTest extends TestCase
             'challenge_token' => $newChallenge['challenge_token'],
             'signature' => base64_encode(sodium_crypto_sign_detached($newChallenge['signing_payload'], sodium_crypto_sign_secretkey($device))),
         ])->assertOk()->assertJsonPath('data.setup_grant', null)->assertJsonPath('data.setup_grant_id', $response['setup_grant_id']);
-        $this->assertDatabaseCount(StandaloneV2Enrollment::TABLE, 1);
+        $this->assertDatabaseCount(StandaloneV2Enrollment::TABLE, 1, 'central');
 
         $tenant->run(fn () => DB::connection('tenant')->table('tenant_entitlement_rehearsal_holds')->update(['released_confirmation_id' => null]));
         $this->postJson($challengePath, $request)->assertUnauthorized();
@@ -228,8 +228,8 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         self::assertSame($allocation, $new['allocation']);
         self::assertSame($replacement, DB::connection('central')->table(StandaloneInstallationAllocation::TABLE)->value('device_id'));
         self::assertNotSame($new['activation_key'], DB::connection('central')->table(StandaloneInstallationAllocation::TABLE)->value('activation_key_hash'));
-        $this->assertDatabaseCount('license_activations', 1);
-        $this->assertDatabaseCount(StandaloneV2Enrollment::TABLE, 1);
+        $this->assertDatabaseCount('license_activations', 1, 'central');
+        $this->assertDatabaseCount(StandaloneV2Enrollment::TABLE, 1, 'central');
         self::assertSame($databaseId, DB::connection('central')->table(StandaloneV2Enrollment::TABLE)->value('database_id'));
         $this->postJson($refreshPath, $refreshInput)->assertUnauthorized();
         $replacementRequest = array_replace($request, [
@@ -241,8 +241,8 @@ final class StandaloneDeviceActivationApiTest extends TestCase
             'challenge_token' => $replacementChallenge['challenge_token'],
             'signature' => base64_encode(sodium_crypto_sign_detached($replacementChallenge['signing_payload'], sodium_crypto_sign_secretkey($other))),
         ])->assertOk();
-        $this->assertDatabaseCount('license_activations', 2);
-        $this->assertDatabaseCount(StandaloneInstallationAllocation::TABLE, 1);
+        $this->assertDatabaseCount('license_activations', 2, 'central');
+        $this->assertDatabaseCount(StandaloneInstallationAllocation::TABLE, 1, 'central');
         $this->travelBack();
 
         $this->onTenantDomain($tenant);
@@ -340,10 +340,10 @@ final class StandaloneDeviceActivationApiTest extends TestCase
             'signature' => base64_encode(sodium_crypto_sign_detached($iosChallenge['signing_payload'], sodium_crypto_sign_secretkey($ios))),
         ])->assertOk()->json('data');
         self::assertSame('ios', app(SignedTokenVerifier::class)->verify($iosRegistered['offline_lease']['token'], 'license_entitlements')['platform']);
-        $this->assertDatabaseCount('license_device_keys', 2);
+        $this->assertDatabaseCount('license_device_keys', 2, 'central');
         $this->withToken($registered['access_token'])->getJson('/api/v1/mobile/sync/pull/medicines')->assertOk();
         $this->withToken($registered['access_token'])->postJson('/api/v1/mobile/sync/push', [
-            'events' => [['idempotency_key' => 'unsupported-fixture', 'event_type' => 'unsupported.fixture', 'payload' => []]],
+            'events' => [['idempotency_key' => 'unsupported-fixture', 'event_type' => 'unsupported.fixture', 'payload' => ['fixture' => true]]],
         ])->assertOk()->assertJsonPath('data.results.0.status', 'rejected');
         $this->withToken($iosRegistered['access_token'])->getJson('/api/v1/mobile/sync/pull/medicines')->assertOk();
         $this->withToken($registered['access_token'])->postJson('/api/v1/mobile/session/refresh')->assertUnauthorized();
@@ -360,7 +360,7 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         $tenant->run(fn () => User::query()->where('email', $input['email'])->update(['is_active' => false]));
         $this->getJson('/api/v1/mobile/sync/pull/medicines')->assertUnauthorized();
         $this->postJson('/api/v1/mobile/sync/push', [
-            'events' => [['idempotency_key' => 'inactive-fixture', 'event_type' => 'unsupported.fixture', 'payload' => []]],
+            'events' => [['idempotency_key' => 'inactive-fixture', 'event_type' => 'unsupported.fixture', 'payload' => ['fixture' => true]]],
         ])->assertUnauthorized();
         $this->withoutHeader('Authorization');
         $this->onTenantDomain($tenant);
@@ -481,16 +481,16 @@ final class StandaloneDeviceActivationApiTest extends TestCase
             'signature' => base64_encode(sodium_crypto_sign_detached($challenge['signing_payload'], sodium_crypto_sign_secretkey($device))),
         ];
         $this->postJson('/api/v2/desktop/activation/complete', array_replace($proof, ['mode' => 'standalone']))->assertUnauthorized();
-        $this->assertDatabaseCount('license_activations', 0);
+        $this->assertDatabaseCount('license_activations', 0, 'central');
         $result = $this->postJson('/api/v2/desktop/activation/complete', $proof)->assertOk()
             ->assertJsonMissingPath('data.setup_grant')->json('data');
         $claims = app(SignedTokenVerifier::class)->verify($result['entitlement_token'], purpose: 'license_entitlements');
         self::assertSame('all_in_one', $claims['policy']['edition']);
         self::assertTrue($claims['policy']['desktop_cloud_sync']);
         self::assertArrayNotHasKey('offline_allocation', $claims);
-        $this->assertDatabaseCount(StandaloneV2Enrollment::TABLE, 0);
-        $this->assertDatabaseCount(StandaloneInstallationAllocation::TABLE, 0);
-        $this->assertDatabaseCount('license_activations', 1);
+        $this->assertDatabaseCount(StandaloneV2Enrollment::TABLE, 0, 'central');
+        $this->assertDatabaseCount(StandaloneInstallationAllocation::TABLE, 0, 'central');
+        $this->assertDatabaseCount('license_activations', 1, 'central');
 
         $refreshInput = ['entitlement_token' => $result['entitlement_token'], 'device_id' => $input['device_id']];
         $this->postJson('/api/v2/desktop/activation/setup/confirm', [

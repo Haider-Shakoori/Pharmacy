@@ -65,7 +65,12 @@ class TrialProvisioningTest extends TestCase
         $this->assertNotNull($tenant->subscription->license);
         $this->assertNotNull($business->trial_used_at);
         $this->assertSame(604800, $tenant->subscription->trial_ends_at->getTimestamp() - $tenant->subscription->trial_started_at->getTimestamp());
-        $this->assertDatabaseHas('license_trial_history', ['tenant_id' => $tenant->id], 'central');
+        $this->assertDatabaseHas('license_trial_history', [
+            'tenant_id' => $tenant->id,
+            'subscription_id' => $tenant->subscription->id,
+            'started_epoch' => $tenant->subscription->trial_started_at->getTimestamp(),
+            'ends_epoch' => $tenant->subscription->trial_ends_at->getTimestamp(),
+        ], 'central');
         $this->assertSame(SubscriptionHealth::Trial, app(SubscriptionHealthService::class)->forTenant($tenant));
 
         $this->post("/platform/tenants/{$tenant->id}/trial/start")
