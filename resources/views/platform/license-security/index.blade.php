@@ -10,6 +10,19 @@
         @if ($canReviewTrials)
             <a class="underline" href="{{ route('platform.license-security.trial-reviews.index') }}">{{ __('license_security.trial_reviews') }}</a>
         @endif
+        <form method="GET" action="{{ route('platform.license-security.index') }}" class="mt-4 flex flex-wrap items-end gap-2">
+            <label class="block text-sm font-semibold">
+                {{ __('license_security.subscription_id') }}
+                <input name="subscription_id" value="{{ $subscriptionScope }}" required maxlength="26" autocomplete="off" class="mt-1 block rounded-lg border border-slate-300 p-2">
+            </label>
+            <button class="rounded-lg bg-slate-800 px-4 py-2 text-white">{{ __('license_security.view_subscription') }}</button>
+            @if ($subscriptionScope !== null)
+                <a class="rounded-lg border px-4 py-2" href="{{ route('platform.license-security.index') }}">{{ __('license_security.clear_scope') }}</a>
+            @endif
+        </form>
+        @if ($subscriptionScope !== null)
+            <p class="mt-2 text-sm font-semibold">{{ __('license_security.scope_note') }}</p>
+        @endif
     </header>
 
     <section class="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
