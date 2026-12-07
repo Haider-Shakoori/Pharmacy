@@ -5,6 +5,7 @@ namespace Tests\Feature\Licensing;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str;
+use Symfony\Component\Console\Output\BufferedOutput;
 use Tests\TestCase;
 
 final class VerifyReleaseArtifactTest extends TestCase
@@ -37,9 +38,10 @@ final class VerifyReleaseArtifactTest extends TestCase
                 '--platform' => 'windows', '--channel' => 'stable', '--release-version' => '2.0.5',
                 '--minimum-version' => '2.0.4',
             ];
-            self::assertSame(0, Artisan::call('release:prepare', $prepare), Artisan::output());
+            $output = new BufferedOutput;
+            self::assertSame(0, Artisan::call('release:prepare', $prepare, $output));
             self::assertFileExists($manifest);
-            self::assertStringContainsString('Unsigned canonical manifest prepared.', Artisan::output());
+            self::assertStringContainsString('Unsigned canonical manifest prepared.', $output->fetch());
             self::assertSame($json, file_get_contents($manifest));
             self::assertSame(1, Artisan::call('release:prepare', $prepare), Artisan::output());
             file_put_contents($signature, sodium_crypto_sign_detached("darmaltoon:release-manifest:v1\0".$json, $secret));
@@ -48,10 +50,12 @@ final class VerifyReleaseArtifactTest extends TestCase
                 '--platform' => 'windows', '--channel' => 'stable', '--release-version' => '2.0.5',
                 '--minimum-version' => '2.0.4',
             ];
-            self::assertSame(0, Artisan::call('release:verify', $args), Artisan::output());
-            self::assertStringContainsString('Release manifest and local artifact verified:', Artisan::output());
-            self::assertSame(1, Artisan::call('release:verify', array_replace($args, ['--minimum-version' => '2.0.6'])), Artisan::output());
-            self::assertStringContainsString('Release rollback is not permitted.', Artisan::output());
+            $output = new BufferedOutput;
+            self::assertSame(0, Artisan::call('release:verify', $args, $output));
+            self::assertStringContainsString('Release manifest and local artifact verified:', $output->fetch());
+            $output = new BufferedOutput;
+            self::assertSame(1, Artisan::call('release:verify', array_replace($args, ['--minimum-version' => '2.0.6']), $output));
+            self::assertStringContainsString('Release rollback is not permitted.', $output->fetch());
             self::assertSame(1, Artisan::call('release:verify', [...$args, '--known-version' => '2.0.5', '--known-digest' => str_repeat('0', 64)]), Artisan::output());
             self::assertSame(1, Artisan::call('release:verify', array_replace($args, ['--channel' => 'beta'])), Artisan::output());
             file_put_contents($artifact, 'evil');

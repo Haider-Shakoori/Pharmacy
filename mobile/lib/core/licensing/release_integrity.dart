@@ -7,26 +7,34 @@ import 'package:cryptography/cryptography.dart';
 /// Local verification only. No download, installation or licensing side effects.
 /// The key and minimum version must come from trusted build configuration.
 class ReleaseIntegrity {
-  ReleaseIntegrity({
-    SecureStore? store,
-    String? publicKey,
-  }) : _store = store ?? EncryptedSecureStore(),
-       _publicKey =
-           publicKey ?? const String.fromEnvironment('DARMALTOON_RELEASE_PUBLIC_KEY_B64');
+  ReleaseIntegrity({SecureStore? store, String? publicKey})
+    : _store = store ?? EncryptedSecureStore(),
+      _publicKey =
+          publicKey ??
+          const String.fromEnvironment('DARMALTOON_RELEASE_PUBLIC_KEY_B64');
 
   final SecureStore _store;
   final String _publicKey;
   static Future<void> _tail = Future<void>.value();
   static const _fields = [
-    'schema_version', 'product', 'platform', 'channel', 'version',
-    'file_name', 'byte_size', 'sha256', 'download_url',
+    'schema_version',
+    'product',
+    'platform',
+    'channel',
+    'version',
+    'file_name',
+    'byte_size',
+    'sha256',
+    'download_url',
   ];
   static const _extensions = {
     'android': ['apk', 'aab'],
     'ios': ['ipa'],
     'windows': ['exe', 'msi'],
   };
-  static final _version = RegExp(r'^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$');
+  static final _version = RegExp(
+    r'^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$',
+  );
   static final _digest = RegExp(r'^[a-f0-9]{64}$');
   static final _filename = RegExp(r'^darmaltoon-[a-z0-9]+(?:[._-][a-z0-9]+)*$');
 
@@ -66,9 +74,14 @@ class ReleaseIntegrity {
       throw const FormatException('Invalid release verification inputs.');
     }
     final valid = await Ed25519().verify(
-      [...utf8.encode('darmaltoon:release-manifest:v1\u0000'), ...canonicalManifest],
-      signature: Signature(detachedSignature,
-          publicKey: SimplePublicKey(pinned, type: KeyPairType.ed25519)),
+      [
+        ...utf8.encode('darmaltoon:release-manifest:v1\u0000'),
+        ...canonicalManifest,
+      ],
+      signature: Signature(
+        detachedSignature,
+        publicKey: SimplePublicKey(pinned, type: KeyPairType.ed25519),
+      ),
     );
     if (!valid) throw const FormatException('Invalid release signature.');
     final raw = utf8.decode(canonicalManifest);
@@ -112,7 +125,9 @@ class ReleaseIntegrity {
       }
       final order = _compare(expectedVersion, parts[0]);
       if (order < 0 || (order == 0 && parts[1] != hash)) {
-        throw const FormatException('Release rollback or replacement rejected.');
+        throw const FormatException(
+          'Release rollback or replacement rejected.',
+        );
       }
     }
 
@@ -152,7 +167,8 @@ class ReleaseIntegrity {
       var count = 0;
       await for (final chunk in artifact.openRead()) {
         count += chunk.length;
-        if (count > size) throw const FormatException('Release file exceeds signed size.');
+        if (count > size)
+          throw const FormatException('Release file exceeds signed size.');
         sink.add(chunk);
       }
       sink.close();
@@ -165,7 +181,9 @@ class ReleaseIntegrity {
       final accepted = '$expectedVersion:$hash';
       await _store.write(key, accepted);
       if (await _store.read(key) != accepted) {
-        throw const FormatException('Trusted release identity could not be saved.');
+        throw const FormatException(
+          'Trusted release identity could not be saved.',
+        );
       }
     });
     _tail = result.then<void>((_) {}, onError: (Object _, StackTrace __) {});

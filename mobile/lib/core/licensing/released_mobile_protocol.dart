@@ -162,7 +162,8 @@ class ReleasedMobileProtocol {
         challenge['intent'] != intent ||
         challenge['device_id'] != device ||
         challenge['platform'] != platform ||
-        (migrationDigest != null && challenge['request_digest'] != migrationDigest) ||
+        (migrationDigest != null &&
+            challenge['request_digest'] != migrationDigest) ||
         (challenge['request_digest'] != null &&
             challenge['request_digest'] != expectedRequestDigest) ||
         challenge['key_algorithm'] != key.algorithm ||
@@ -324,9 +325,11 @@ class ReleasedMobileProtocol {
       (await Sha256().hash(utf8.encode(current.accessToken))).bytes,
     );
     final digest = _hex(
-      (await Sha256().hash(utf8.encode(
-        'darmaltoon.mobile-migration-decision.v1\u0000$scope\n$decision\n$tokenDigest',
-      ))).bytes,
+      (await Sha256().hash(
+        utf8.encode(
+          'darmaltoon.mobile-migration-decision.v1\u0000$scope\n$decision\n$tokenDigest',
+        ),
+      )).bytes,
     );
     final device = current.deviceId!;
     final key = await _key(device, create: false);
@@ -398,7 +401,8 @@ class ReleasedMobileProtocol {
         before is! Map ||
         after is! Map ||
         before['entitlement_version'] is! int ||
-        after['entitlement_version'] != (before['entitlement_version'] as int) + 1 ||
+        after['entitlement_version'] !=
+            (before['entitlement_version'] as int) + 1 ||
         review['transfer_authorized'] != false ||
         review['publication_authorized'] != false) {
       throw const FormatException('Invalid migration review.');

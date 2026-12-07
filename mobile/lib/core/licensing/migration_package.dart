@@ -47,11 +47,10 @@ class MigrationPackage {
     final salt = SecretKeyData.random(length: 32).bytes;
     final cipher = AesGcm.with256bits();
     final nonce = cipher.newNonce();
-    final key = await Hkdf(hmac: Hmac.sha256(), outputLength: 32).deriveKey(
-      secretKey: shared,
-      nonce: salt,
-      info: utf8.encode(format),
-    );
+    final key = await Hkdf(
+      hmac: Hmac.sha256(),
+      outputLength: 32,
+    ).deriveKey(secretKey: shared, nonce: salt, info: utf8.encode(format));
     final header = <String, Object>{
       'format': format,
       'scope': scope,

@@ -50,7 +50,7 @@ class MedicineDuplicatePreflight {
               const Duration(seconds: 15),
             )
           : await client
-                      .post(
+                .post(
                   uri,
                   headers: <String, String>{
                     'Authorization': 'Bearer ${registration.accessToken}',

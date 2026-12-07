@@ -55,7 +55,7 @@ class MedicineRegistrationApi {
               const Duration(seconds: 25),
             )
           : await client
-                      .post(
+                .post(
                   base.resolve('api/v1/mobile/medicines'),
                   headers: <String, String>{
                     'Authorization': 'Bearer ${registration.accessToken}',

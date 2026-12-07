@@ -35,30 +35,36 @@ void main() {
         store: store,
         publicKey: base64Encode(publicKey.bytes),
       );
-      Future<void> verify(String version, String content,
-          {String expectedChannel = 'stable', bool tamper = false}) async {
+      Future<void> verify(
+        String version,
+        String content, {
+        String expectedChannel = 'stable',
+        bool tamper = false,
+      }) async {
         final name = 'darmaltoon-$version.apk';
         final artifact = File('${directory.path}/$name');
         final bytes = utf8.encode(content);
         final digest = (await Sha256().hash(bytes)).bytes
             .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
             .join();
-        final manifest = utf8.encode(jsonEncode({
-          'schema_version': 1,
-          'product': 'darmaltoon',
-          'platform': 'android',
-          'channel': 'stable',
-          'version': version,
-          'file_name': name,
-          'byte_size': bytes.length,
-          'sha256': digest,
-          'download_url':
-              'https://downloads.darmaltoon.com/releases/android/stable/$name',
-        }));
-        final signature = await algorithm.sign(
-          [...utf8.encode('darmaltoon:release-manifest:v1\u0000'), ...manifest],
-          keyPair: keyPair,
+        final manifest = utf8.encode(
+          jsonEncode({
+            'schema_version': 1,
+            'product': 'darmaltoon',
+            'platform': 'android',
+            'channel': 'stable',
+            'version': version,
+            'file_name': name,
+            'byte_size': bytes.length,
+            'sha256': digest,
+            'download_url':
+                'https://downloads.darmaltoon.com/releases/android/stable/$name',
+          }),
         );
+        final signature = await algorithm.sign([
+          ...utf8.encode('darmaltoon:release-manifest:v1\u0000'),
+          ...manifest,
+        ], keyPair: keyPair);
         await artifact.writeAsBytes(tamper ? utf8.encode('evil') : bytes);
         await verifier.verifyLocal(
           canonicalManifest: manifest,

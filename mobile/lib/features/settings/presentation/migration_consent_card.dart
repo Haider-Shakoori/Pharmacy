@@ -10,10 +10,13 @@ import 'package:http/http.dart' as http;
 class MigrationConsentCard extends ConsumerStatefulWidget {
   const MigrationConsentCard({super.key});
 
-  static const enabled = bool.fromEnvironment('DARMALTOON_MOBILE_MIGRATION_REVIEW');
+  static const enabled = bool.fromEnvironment(
+    'DARMALTOON_MOBILE_MIGRATION_REVIEW',
+  );
 
   @override
-  ConsumerState<MigrationConsentCard> createState() => _MigrationConsentCardState();
+  ConsumerState<MigrationConsentCard> createState() =>
+      _MigrationConsentCardState();
 }
 
 class _MigrationConsentCardState extends ConsumerState<MigrationConsentCard> {
@@ -29,7 +32,9 @@ class _MigrationConsentCardState extends ConsumerState<MigrationConsentCard> {
 
   String _t(String en, String fa, String ps) =>
       switch (Localizations.localeOf(context).languageCode) {
-        'fa' => fa, 'ps' => ps, _ => en,
+        'fa' => fa,
+        'ps' => ps,
+        _ => en,
       };
 
   Future<void> _review() async {
@@ -37,7 +42,10 @@ class _MigrationConsentCardState extends ConsumerState<MigrationConsentCard> {
     if (_busy || current == null || !current.releasedProtocol) return;
     final manifest = _manifest.text.trim();
     if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(manifest)) return;
-    setState(() { _busy = true; _status = null; });
+    setState(() {
+      _busy = true;
+      _status = null;
+    });
     final client = http.Client();
     try {
       final protocol = ReleasedMobileProtocol();
@@ -52,24 +60,44 @@ class _MigrationConsentCardState extends ConsumerState<MigrationConsentCard> {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(_t(
-                  'Consent records your decision only. No pharmacy data is uploaded and no edition is activated.',
-                  'رضایت فقط تصمیم شما را ثبت می‌کند. داده‌ها ارسال نمی‌شوند و اشتراک فعال نمی‌شود.',
-                  'رضایت یوازې پرېکړه ثبتوي. معلومات نه لېږل کېږي او ګډون نه فعالېږي.',
-                )),
+                Text(
+                  _t(
+                    'Consent records your decision only. No pharmacy data is uploaded and no edition is activated.',
+                    'رضایت فقط تصمیم شما را ثبت می‌کند. داده‌ها ارسال نمی‌شوند و اشتراک فعال نمی‌شود.',
+                    'رضایت یوازې پرېکړه ثبتوي. معلومات نه لېږل کېږي او ګډون نه فعالېږي.',
+                  ),
+                ),
                 const SizedBox(height: 12),
                 Text(_t('Current policy', 'شرایط فعلی', 'اوسنۍ پالیسي')),
-                SelectableText(const JsonEncoder.withIndent('  ').convert(review['current'])),
-                Text(_t('Proposed policy', 'شرایط پیشنهادی', 'وړاندیز شوې پالیسي')),
-                SelectableText(const JsonEncoder.withIndent('  ').convert(review['proposed'])),
+                SelectableText(
+                  const JsonEncoder.withIndent('  ').convert(review['current']),
+                ),
+                Text(
+                  _t('Proposed policy', 'شرایط پیشنهادی', 'وړاندیز شوې پالیسي'),
+                ),
+                SelectableText(
+                  const JsonEncoder.withIndent('  ')
+                      .convert(review['proposed']),
+                ),
                 SelectableText(manifest),
               ],
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(dialogContext), child: Text(_t('Cancel', 'لغو', 'لغوه'))),
-            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: Text(_t('Withdraw', 'پس‌گرفتن رضایت', 'رضایت بېرته واخلئ'))),
-            FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: Text(_t('Consent', 'رضایت', 'رضایت'))),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Text(_t('Cancel', 'لغو', 'لغوه')),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(
+                _t('Withdraw', 'پس‌گرفتن رضایت', 'رضایت بېرته واخلئ'),
+              ),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(_t('Consent', 'رضایت', 'رضایت')),
+            ),
           ],
         ),
       );
@@ -77,7 +105,11 @@ class _MigrationConsentCardState extends ConsumerState<MigrationConsentCard> {
       final password = await showDialog<String>(
         context: context,
         builder: (dialogContext) => _OwnerPasswordDialog(
-          title: _t('Confirm owner password', 'تأیید رمز مالک', 'د مالک پټنوم تایید کړئ'),
+          title: _t(
+            'Confirm owner password',
+            'تأیید رمز مالک',
+            'د مالک پټنوم تایید کړئ',
+          ),
           cancel: _t('Cancel', 'لغو', 'لغوه'),
           confirm: _t('Confirm', 'تأیید', 'تایید'),
         ),
@@ -87,18 +119,30 @@ class _MigrationConsentCardState extends ConsumerState<MigrationConsentCard> {
       if (active == null || active.accessToken != current.accessToken) {
         throw const FormatException('Session changed.');
       }
-      await protocol.decideMigration(client, current, review, decision, password);
-      if (mounted) setState(() => _status = _t(
-        'Decision recorded. No data transfer or subscription change.',
-        'تصمیم ثبت شد. داده‌ها ارسال نشدند و اشتراک تغییر نکرد.',
-        'پرېکړه ثبت شوه. معلومات نه لېږل کېږي او ګډون نه بدلېږي.',
-      ));
+      await protocol.decideMigration(
+        client,
+        current,
+        review,
+        decision,
+        password,
+      );
+      if (mounted)
+        setState(
+          () => _status = _t(
+            'Decision recorded. No data transfer or subscription change.',
+            'تصمیم ثبت شد. داده‌ها ارسال نشدند و اشتراک تغییر نکرد.',
+            'پرېکړه ثبت شوه. معلومات نه لېږل کېږي او ګډون نه بدلېږي.',
+          ),
+        );
     } on Object {
-      if (mounted) setState(() => _status = _t(
-        'Decision could not be confirmed. Contact support before retrying.',
-        'تصمیم تأیید نشد. پیش از تلاش دوباره با پشتیبانی تماس بگیرید.',
-        'پرېکړه تایید نه شوه. له بیا هڅې مخکې له ملاتړ سره اړیکه ونیسئ.',
-      ));
+      if (mounted)
+        setState(
+          () => _status = _t(
+            'Decision could not be confirmed. Contact support before retrying.',
+            'تصمیم تأیید نشد. پیش از تلاش دوباره با پشتیبانی تماس بگیرید.',
+            'پرېکړه تایید نه شوه. له بیا هڅې مخکې له ملاتړ سره اړیکه ونیسئ.',
+          ),
+        );
     } finally {
       client.close();
       if (mounted) setState(() => _busy = false);
@@ -108,7 +152,8 @@ class _MigrationConsentCardState extends ConsumerState<MigrationConsentCard> {
   @override
   Widget build(BuildContext context) {
     final current = ref.watch(mobileRegistrationProvider).asData?.value;
-    if (!MigrationConsentCard.enabled || current?.releasedProtocol != true ||
+    if (!MigrationConsentCard.enabled ||
+        current?.releasedProtocol != true ||
         current?.permissions.contains('settings.manage') != true) {
       return const SizedBox.shrink();
     }
@@ -118,8 +163,17 @@ class _MigrationConsentCardState extends ConsumerState<MigrationConsentCard> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(_t('Subscription transition', 'تغییر اشتراک', 'د ګډون بدلون'), style: Theme.of(context).textTheme.titleMedium),
-            Text(_t('Enter the source manifest digest supplied by support.', 'شناسه داده ارائه‌شده توسط پشتیبانی را وارد کنید.', 'د ملاتړ له خوا ورکړل شوی پېژند دننه کړئ.')),
+            Text(
+              _t('Subscription transition', 'تغییر اشتراک', 'د ګډون بدلون'),
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            Text(
+              _t(
+                'Enter the source manifest digest supplied by support.',
+                'شناسه داده ارائه‌شده توسط پشتیبانی را وارد کنید.',
+                'د ملاتړ له خوا ورکړل شوی پېژند دننه کړئ.',
+              ),
+            ),
             TextField(
               controller: _manifest,
               enabled: !_busy,
@@ -129,7 +183,9 @@ class _MigrationConsentCardState extends ConsumerState<MigrationConsentCard> {
             ),
             FilledButton(
               onPressed: _busy ? null : _review,
-              child: Text(_t('Review transition', 'بررسی تغییر', 'بدلون وڅېړئ')),
+              child: Text(
+                _t('Review transition', 'بررسی تغییر', 'بدلون وڅېړئ'),
+              ),
             ),
             if (_status != null) Text(_status!),
           ],
@@ -140,7 +196,11 @@ class _MigrationConsentCardState extends ConsumerState<MigrationConsentCard> {
 }
 
 class _OwnerPasswordDialog extends StatefulWidget {
-  const _OwnerPasswordDialog({required this.title, required this.cancel, required this.confirm});
+  const _OwnerPasswordDialog({
+    required this.title,
+    required this.cancel,
+    required this.confirm,
+  });
   final String title;
   final String cancel;
   final String confirm;
@@ -161,12 +221,25 @@ class _OwnerPasswordDialogState extends State<_OwnerPasswordDialog> {
   @override
   Widget build(BuildContext context) => AlertDialog(
     title: Text(widget.title),
-    content: TextField(controller: _controller, obscureText: true, maxLength: 200, autocorrect: false, enableSuggestions: false),
+    content: TextField(
+      controller: _controller,
+      obscureText: true,
+      maxLength: 200,
+      autocorrect: false,
+      enableSuggestions: false,
+    ),
     actions: [
-      TextButton(onPressed: () => Navigator.pop(context), child: Text(widget.cancel)),
-      FilledButton(onPressed: () {
-        if (_controller.text.isNotEmpty) Navigator.pop(context, _controller.text);
-      }, child: Text(widget.confirm)),
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: Text(widget.cancel),
+      ),
+      FilledButton(
+        onPressed: () {
+          if (_controller.text.isNotEmpty)
+            Navigator.pop(context, _controller.text);
+        },
+        child: Text(widget.confirm),
+      ),
     ],
   );
 }

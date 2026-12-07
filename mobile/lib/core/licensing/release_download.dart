@@ -46,23 +46,33 @@ class ReleaseDownload {
     const limit = Duration(minutes: 5);
 
     try {
-      final request = await client.getUrl(uri).timeout(const Duration(seconds: 15));
+      final request = await client
+          .getUrl(uri)
+          .timeout(const Duration(seconds: 15));
       request.followRedirects = false;
       request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
-      final response = await request.close().timeout(const Duration(seconds: 30));
+      final response = await request.close().timeout(
+        const Duration(seconds: 30),
+      );
       if (response.statusCode != 200 ||
           (response.contentLength >= 0 && response.contentLength != size) ||
-          (response.headers.value(HttpHeaders.contentEncodingHeader) ?? 'identity') != 'identity') {
+          (response.headers.value(HttpHeaders.contentEncodingHeader) ??
+                  'identity') !=
+              'identity') {
         throw const FormatException('Unexpected release download response.');
       }
 
       final target = await artifact.open(mode: FileMode.writeOnly);
       try {
         var received = 0;
-        await for (final chunk in response.timeout(const Duration(seconds: 20))) {
+        await for (final chunk in response.timeout(
+          const Duration(seconds: 20),
+        )) {
           received += chunk.length;
           if (received > size || elapsed.elapsed > limit) {
-            throw const FormatException('Release download exceeded its signed size or timeout.');
+            throw const FormatException(
+              'Release download exceeded its signed size or timeout.',
+            );
           }
           await target.writeFrom(chunk);
         }

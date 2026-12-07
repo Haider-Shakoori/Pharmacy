@@ -176,7 +176,11 @@ class _ReleaseVerificationCardState extends State<ReleaseVerificationCard> {
               enabled: !_busy,
               maxLength: 29,
               decoration: InputDecoration(
-                labelText: _t('Release version', 'نسخه انتشار', 'د خپرونې نسخه'),
+                labelText: _t(
+                  'Release version',
+                  'نسخه انتشار',
+                  'د خپرونې نسخه',
+                ),
               ),
             ),
             TextField(
@@ -216,7 +220,11 @@ class _ReleaseVerificationCardState extends State<ReleaseVerificationCard> {
               label: Text(
                 _busy
                     ? _t('Verifying…', 'در حال تأیید…', 'تایید روان دی…')
-                    : _t('Download and verify', 'دانلود و تأیید', 'ډاونلوډ او تایید'),
+                    : _t(
+                        'Download and verify',
+                        'دانلود و تأیید',
+                        'ډاونلوډ او تایید',
+                      ),
               ),
             ),
             if (_verified != null) ...[
