@@ -42,4 +42,10 @@ return [
     'action_standalone_allocation_reserved' => 'د خپلواک نصب ظرفیت ځانګړی شو',
     'action_standalone_allocation_key_issued' => 'د خپلواک نصب د فعالولو کیلي صادره شوه',
     'action_standalone_allocation_transferred' => 'د خپلواک نصب ځانګړی شوی ظرفیت ولېږدول شو',
+    'subscription_scope' => 'د ګډون ساحه',
+    'subscription_id' => 'د ګډون پېژند',
+    'view_subscription' => 'ګډون وګورئ',
+    'clear_scope' => 'ساحه پاکه کړئ',
+    'scope_note' => 'کتنه ټاکلي ګډون پورې محدوده ده. د ازمایښتي ارزونو شمېر د همدې درملتون لپاره دی.',
+    'action_released_device_revoked' => 'د خپاره شوي تړون د وسیلې ثبت لغوه شو',
 ];
