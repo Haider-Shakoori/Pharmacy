@@ -149,6 +149,11 @@
                 <input type="checkbox" name="allow_credit_sales" value="1" @checked(old('allow_credit_sales', $sales['allow_credit_sales']))>
                 <span>{{ __('settings.allow_credit_sales') }}</span>
             </label>
+            <label class="mt-4 flex items-center gap-3 rounded-xl border border-slate-200 px-3 py-3 text-sm font-medium">
+                <input type="hidden" name="show_available_medicines" value="0">
+                <input type="checkbox" name="show_available_medicines" value="1" @checked(old('show_available_medicines', $sales['show_available_medicines']))>
+                <span>{{ __('settings.show_available_medicines') }}</span>
+            </label>
         </section>
 
         <button class="rounded-xl bg-blue-700 px-5 py-3 text-sm font-bold text-white">{{ __('settings.save') }}</button>
