@@ -45,7 +45,7 @@ class HeldPosInvoiceController extends Controller
     {
         $rules = (new StorePosSaleRequest)->rules();
         foreach (array_keys($rules) as $key) {
-            if ($key === 'idempotency_key' || str_starts_with($key, 'payments')) {
+            if (in_array($key, ['idempotency_key', 'prescription_reviewed'], true) || str_starts_with($key, 'payments')) {
                 unset($rules[$key]);
             }
         }
@@ -145,7 +145,7 @@ class HeldPosInvoiceController extends Controller
             } else {
                 abort_unless((int) $row->version === (int) $version, 409, 'Held invoice changed; resume the latest draft.');
                 abort_unless($data['stock_location_id'] === $row->stock_location_id, 422, 'Held stock location changed.');
-                $sale = $sales->checkout($request->user(), $data);
+                $sale = $sales->checkout($request->user(), $data, requireWebPrescriptionReview: true);
                 abort_unless((string) $sale->created_by === (string) $request->user()->id, 409, 'Checkout key already used.');
                 $this->owned($request)->where('id', $invoice)->update(['completed_sale_id' => $sale->id, 'updated_at' => now()]);
             }
