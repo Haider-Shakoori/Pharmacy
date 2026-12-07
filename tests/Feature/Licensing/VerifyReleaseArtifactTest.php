@@ -31,7 +31,14 @@ final class VerifyReleaseArtifactTest extends TestCase
                 'byte_size' => 4, 'sha256' => hash('sha256', 'demo'),
                 'download_url' => 'https://downloads.darmaltoon.com/releases/windows/stable/'.$file,
             ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
-            file_put_contents($manifest, $json);
+            $prepare = [
+                'artifact' => $artifact, 'output' => $manifest,
+                '--platform' => 'windows', '--channel' => 'stable', '--version' => '2.0.5',
+                '--minimum-version' => '2.0.4',
+            ];
+            $this->artisan('release:prepare', $prepare)->assertExitCode(0);
+            self::assertSame($json, file_get_contents($manifest));
+            $this->artisan('release:prepare', $prepare)->assertExitCode(1);
             file_put_contents($signature, sodium_crypto_sign_detached("darmaltoon:release-manifest:v1\0".$json, $secret));
             $args = [
                 'manifest' => $manifest, 'signature' => $signature, 'artifact' => $artifact,
