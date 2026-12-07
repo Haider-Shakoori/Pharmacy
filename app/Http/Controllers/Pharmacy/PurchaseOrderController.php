@@ -38,9 +38,18 @@ class PurchaseOrderController extends Controller
         ]);
     }
 
-    public function create(): View
+    public function create(Request $request): View
     {
+        $copy = null;
+        if ($request->filled('corrected_from')) {
+            $source = PurchaseOrder::query()->with('lines')->findOrFail($request->validate(['corrected_from' => ['required', 'ulid']])['corrected_from']);
+            abort_unless($source->status === 'cancelled' && $source->receipts()->whereNotNull('inventory_posted_at')->exists()
+                && $source->invoices()->where('status', 'cancelled')->exists(), 422, 'Only reversed posted purchases can be copied for correction.');
+            $copy = $source;
+        }
+
         return view('pharmacy.purchasing.orders.create', [
+            'copyPurchase' => $copy,
             'suppliers' => Supplier::query()->where('is_active', true)->orderBy('name')->get(['id', 'name', 'code']),
             'medicines' => Medicine::query()->where('is_active', true)->orderBy('brand_name')->get(['id', 'brand_name', 'generic_name', 'strength', 'purchase_unit']),
         ]);
@@ -154,6 +163,9 @@ class PurchaseOrderController extends Controller
 
         return view('pharmacy.purchasing.orders.show', [
             'order' => $purchaseOrder,
+            'returnHistory' => \App\Models\StockMovement::query()->where('source_type', \App\Models\GoodsReceipt::class)
+                ->whereIn('source_id', $purchaseOrder->receipts->pluck('id'))
+                ->where('movement_type', 'purchase_return')->with('medicine:id,brand_name')->latest('occurred_at')->get(),
             'stockLocations' => StockLocation::query()
                 ->with('branch')
                 ->where('is_active', true)
