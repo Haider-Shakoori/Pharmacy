@@ -29,6 +29,33 @@
             </tbody>
         </table>
     </section>
+    <section data-successor-impact class="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+        <h2 class="text-lg font-bold">{{ __('license_security.impact_title') }}</h2>
+        <table class="w-full text-sm">
+            <thead><tr><th class="p-2 text-start">{{ __('released_quota.resource') }}</th><th class="p-2 text-start">{{ __('released_quota.used') }}</th><th class="p-2 text-start">{{ __('license_security.proposed') }}</th></tr></thead>
+            <tbody>
+                @foreach ($review['impact']->resources as $resource => $row)
+                    <tr class="border-t border-slate-200">
+                        <th scope="row" class="p-2 text-start">{{ __('entitlement_admin.' . $resource) }}</th>
+                        <td class="p-2">{{ $row['observed'] ?? __('license_security.unavailable') }}</td>
+                        <td class="p-2">
+                            {{ $row['proposed'] }}
+                            @if ($row['observed'] !== null && $row['observed'] > $row['proposed'])
+                                <span class="font-semibold text-red-700">{{ __('released_quota.over', ['count' => $row['observed'] - $row['proposed']]) }}</span>
+                            @endif
+                        </td>
+                    </tr>
+                @endforeach
+            </tbody>
+        </table>
+        @if ($review['impact']->requiresDataMigrationReview)
+            <p class="text-sm text-amber-800">{{ __('license_security.impact_migration') }}</p>
+        @endif
+        <p class="font-semibold {{ $review['publishable'] ? 'text-teal-800' : 'text-red-700' }}">
+            {{ __('license_security.' . ($review['publishable'] ? 'impact_ready' : 'impact_blocked')) }}
+        </p>
+    </section>
+    @if ($review['publishable'])
     <form method="POST" action="{{ route('platform.entitlements.customers.publish-successor', $tenant) }}" class="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
         @csrf
         @foreach (['publication_id', 'prior_revision', 'review_digest', 'plan_digest'] as $field)
@@ -37,5 +64,6 @@
         <label class="flex items-start gap-2"><input type="checkbox" name="confirmed" value="1" required><span>{{ __('license_security.successor_confirm') }}</span></label>
         <button class="rounded-lg bg-teal-700 px-4 py-2 font-bold text-white">{{ __('license_security.publish_successor') }}</button>
     </form>
+    @endif
 </div>
 @endsection
