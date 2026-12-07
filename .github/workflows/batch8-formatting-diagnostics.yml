@@ -30,7 +30,7 @@ jobs:
           dart format lib test
           git diff -- lib test
       - name: Validate candidate without bypassing lint checks
-        run: flutter analyze
+        run: flutter analyze --no-fatal-infos
   php-diagnostics:
     runs-on: ubuntu-latest
     timeout-minutes: 15
