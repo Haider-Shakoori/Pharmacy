@@ -71,18 +71,18 @@ class RecordPurchaseReturn
             $location = StockLocation::query()->lockForUpdate()->findOrFail($batch->stock_location_id);
             $date = $this->closing->businessDate();
             $this->check(! $this->closing->salesBlocked($location, $date), 'Current business day is closed.');
-            $this->check($batch->goods_receipt_id === $receipt->id && $original->source_type === GoodsReceipt::class
+            $this->check($original->source_type === GoodsReceipt::class
                 && $original->source_id === $receipt->id && $original->source_line_id === $line->id
                 && $original->stock_location_id === $batch->stock_location_id
                 && ($receipt->stock_location_id === null || $batch->stock_location_id === $receipt->stock_location_id)
-                && $batch->movements()->where('movement_type', 'purchase_receipt')->count() === 1
-                && $batch->movements()->whereNotIn('movement_type', ['purchase_receipt', 'sale', 'purchase_return'])->doesntExist()
-                && $original->unit_cost !== null && BigDecimal::of($batch->purchase_cost)->isEqualTo($original->unit_cost), 'Mixed or adjusted stock requires manual reconciliation.');
-
+                && $original->unit_cost !== null && BigDecimal::of($batch->purchase_cost)->isEqualTo($original->unit_cost)
+                && BigDecimal::of($original->quantity_delta)->isEqualTo(BigDecimal::of($line->received_quantity)->plus($line->bonus_quantity)), 'Original receipt provenance or valuation does not match.');
             $quantity = BigDecimal::of((string) $data['quantity'])->toScale(4);
             $returned = BigDecimal::of((string) $batch->movements()->where('movement_type', 'purchase_return')->where('source_line_id', $line->id)->sum('quantity_delta'))->negated();
+            $guaranteed = $this->guaranteedRemaining($batch, $original);
             $this->check($quantity->isPositive() && ! $quantity->isGreaterThan($batch->available_quantity)
-                && ! $returned->plus($quantity)->isGreaterThan(BigDecimal::of($line->received_quantity)->plus($line->bonus_quantity)), 'Quantity exceeds remaining eligible stock.');
+                && ! $quantity->isGreaterThan($guaranteed)
+                && ! $returned->plus($quantity)->isGreaterThan(BigDecimal::of($line->received_quantity)->plus($line->bonus_quantity)), 'Quantity exceeds provable remaining receipt stock; reconcile mixed lots first.');
             $allocation = PurchaseReturnCostAllocation::calculate(
                 $line->received_quantity, $line->bonus_quantity, $line->orderLine->ordered_quantity,
                 $line->unit_cost, $line->orderLine->discount_amount, $line->orderLine->landed_cost_allocated,
@@ -170,6 +170,50 @@ class RecordPurchaseReturn
                 'status' => $netDue->isZero() ? 'paid' : ($netPaid->isZero() ? 'open' : 'partially_paid'),
             ]);
         }, 3);
+    }
+
+    /**
+     * For merged historical lots, attribute every outflow to the selected
+     * receipt as a conservative lower bound. Never assume a FIFO allocation
+     * that was not recorded. Only identical, reconciled receipt costs qualify.
+     */
+    private function guaranteedRemaining(ProductBatch $batch, StockMovement $original): BigDecimal
+    {
+        $movements = $batch->movements()->get();
+        $receipts = $movements->where('movement_type', 'purchase_receipt');
+        $incoming = BigDecimal::zero();
+        $outgoing = BigDecimal::zero();
+        foreach ($movements as $movement) {
+            $delta = BigDecimal::of($movement->quantity_delta);
+            $this->check($movement->stock_location_id === $batch->stock_location_id && $movement->medicine_id === $batch->medicine_id,
+                'Movement identity requires reconciliation.');
+            if ($movement->movement_type === 'purchase_receipt') {
+                $this->check($delta->isPositive() && $movement->unit_cost !== null
+                    && BigDecimal::of($movement->unit_cost)->isEqualTo($batch->purchase_cost)
+                    && $movement->source_type === GoodsReceipt::class, 'Mixed receipt costs require reconciliation.');
+                if ($receipts->count() > 1) {
+                    $source = GoodsReceiptLine::query()->with('receipt')->find($movement->source_line_id);
+                    $this->check($source !== null && $source->receipt?->id === $movement->source_id
+                        && $source->receipt->status === 'posted' && $source->receipt->inventory_posted_at !== null
+                        && $source->receipt->stock_location_id === $batch->stock_location_id
+                        && $source->medicine_id === $batch->medicine_id
+                        && filled($batch->batch_number) && filled($source->batch_number)
+                        && mb_strtolower(trim($source->batch_number)) === mb_strtolower(trim($batch->batch_number))
+                        && $source->expires_at?->toDateString() === $batch->expires_at?->toDateString()
+                        && $delta->isEqualTo(BigDecimal::of($source->received_quantity)->plus($source->bonus_quantity)),
+                        'Historical receipt identity requires reconciliation.');
+                }
+                $incoming = $incoming->plus($delta);
+            } else {
+                $this->check(in_array($movement->movement_type, ['sale', 'purchase_return'], true) && $delta->isNegative(),
+                    'Adjusted or restocked historical lots require reconciliation.');
+                $outgoing = $outgoing->plus($delta->abs());
+            }
+        }
+        $this->check($incoming->isEqualTo($batch->received_quantity) && $incoming->minus($outgoing)->isEqualTo($batch->available_quantity),
+            'Historical batch movement totals require reconciliation.');
+
+        return BigDecimal::of($original->quantity_delta)->minus($outgoing);
     }
 
     private function check(bool $condition, string $message): void
