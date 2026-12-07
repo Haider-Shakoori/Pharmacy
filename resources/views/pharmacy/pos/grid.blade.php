@@ -6,23 +6,23 @@
 
 @section('content')
 <style>
-.dt-pos-root.pos-shell{display:block!important;grid-template-columns:none!important;width:100%;height:100dvh;overflow:hidden}
-.dt-pos-root .pos-workspace{width:100%!important;max-width:none!important;margin-inline:0!important;min-width:0;height:100%;display:flex;flex-direction:column}
+body.dt-pos-body .dt-pos-root.pos-shell{display:block!important;grid-template-columns:none!important;width:100%;height:100dvh;overflow:hidden}
+body.dt-pos-body .dt-pos-root .pos-workspace{width:100%!important;max-width:none!important;margin-inline:0!important;min-width:0;height:100%;display:flex;flex-direction:column}
 .dt-pos-root .pos-content{display:grid!important;grid-template-columns:minmax(0,1fr) minmax(340px,28%);min-height:0;flex:1;overflow:hidden}
 .dt-pos-root .pos-left{min-width:0;min-height:0;display:flex;flex-direction:column}
 .dt-pos-root .pos-cart-scroll{flex:1;min-height:0;overflow-y:auto}
 .dt-pos-root .pos-results{max-height:none!important;overflow:visible!important}
 .dt-medicine-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(158px,100%),1fr));gap:10px;padding:12px}
 .dt-medicine-card{display:flex;flex-direction:column;gap:5px;min-width:0;min-height:150px;text-align:start;padding:12px;border:1px solid #dce4ec;border-radius:13px;background:var(--dt-surface,#fff);color:inherit;box-shadow:0 2px 7px #1c35500a;transition:border-color .15s,box-shadow .15s}
-.dt-medicine-card:hover,.dt-medicine-card:focus-visible{border-color:var(--dt-primary,#087f8c);box-shadow:0 4px 12px #1c35501a;outline:none}
+.dt-medicine-card:hover,.dt-medicine-card:focus-visible{border-color:var(--dt-primary,#316bff);box-shadow:0 4px 12px #1c35501a;outline:none}
 .dt-medicine-card:disabled{opacity:.6;cursor:not-allowed}
 .dt-medicine-top,.dt-medicine-bottom{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .dt-medicine-top small,.dt-medicine-detail{font-size:11px;opacity:.76;overflow:hidden;text-overflow:ellipsis}
-.dt-medicine-icon,.dt-add-icon{display:grid;place-items:center;border-radius:9px;background:var(--dt-primary-soft,#e8f3f5);color:var(--dt-primary,#087f8c);width:34px;height:34px;flex:none}
+.dt-medicine-icon,.dt-add-icon{display:grid;place-items:center;border-radius:9px;background:var(--dt-primary-soft,#e6eeff);color:var(--dt-primary,#316bff);width:34px;height:34px;flex:none}
 .dt-add-icon{font-size:22px;font-weight:700}
 .dt-medicine-name{font-size:14px;line-height:1.3;overflow-wrap:anywhere}
 .dt-stock-count{font-size:11px;opacity:.85}
-.dt-medicine-bottom{margin-top:auto;padding-top:5px;font-size:15px;color:var(--dt-primary,#087f8c)}
+.dt-medicine-bottom{margin-top:auto;padding-top:5px;font-size:15px;color:var(--dt-primary,#316bff)}
 .dt-pos-root .dt-pos-checkout-rail{display:flex!important;flex-direction:column;min-height:0;overflow:hidden!important;padding:10px;gap:8px}
 .dt-pos-rail-scroll{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
 .dt-pos-rail-footer{flex:none;max-height:48%;overflow-y:auto;display:flex;flex-direction:column;gap:7px}
