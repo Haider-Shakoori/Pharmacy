@@ -44,6 +44,7 @@ class ImportMedicineCatalog
                 }
                 if (count($row) !== count($header) || ! mb_check_encoding(implode('', $row), 'UTF-8')) {
                     $errors[] = __('catalog_import.row_error', ['row' => $number, 'message' => __('catalog_import.invalid_row')]);
+
                     continue;
                 }
                 $data = array_combine($header, array_map(fn ($v) => trim((string) $v) === '' ? null : trim((string) $v), $row));
@@ -70,6 +71,7 @@ class ImportMedicineCatalog
                 ]);
                 if ($validator->fails()) {
                     $errors[] = __('catalog_import.row_error', ['row' => $number, 'message' => $validator->errors()->first()]);
+
                     continue;
                 }
                 $rows[$number] = $validator->validated();
@@ -101,6 +103,7 @@ class ImportMedicineCatalog
                             throw ValidationException::withMessages(['csv' => __('catalog_import.row_error', ['row' => $number, 'message' => __('catalog_import.conflict')])]);
                         }
                         $skipped++;
+
                         continue;
                     }
                     if (! $explicit) {
@@ -114,6 +117,7 @@ class ImportMedicineCatalog
                                 throw ValidationException::withMessages(['csv' => __('catalog_import.row_error', ['row' => $number, 'message' => __('catalog_import.conflict')])]);
                             }
                             $skipped++;
+
                             continue;
                         }
                     }

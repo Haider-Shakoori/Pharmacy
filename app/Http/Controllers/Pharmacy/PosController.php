@@ -105,7 +105,6 @@ class PosController extends Controller
             ->orderBy('id')
             ->simplePaginate($browse ? 30 : 20);
 
-
         return response()->json([
             'has_more' => $browse && $medicines->hasMorePages(),
             'data' => $medicines->getCollection()->map(function (Medicine $medicine): array {

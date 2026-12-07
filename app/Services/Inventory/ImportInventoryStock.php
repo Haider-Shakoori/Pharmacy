@@ -127,6 +127,7 @@ class ImportInventoryStock
                             $this->fail($number, __('inventory_import.changed_row'));
                         }
                         $skipped++;
+
                         continue;
                     }
                     $batch = ProductBatch::query()->create([

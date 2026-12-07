@@ -4,11 +4,18 @@ namespace App\Http\Controllers\Pharmacy;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Pharmacy\StorePurchaseOrderRequest;
+use App\Models\GoodsReceipt;
 use App\Models\Medicine;
+use App\Models\PurchaseInvoice;
 use App\Models\PurchaseOrder;
 use App\Models\StockLocation;
+use App\Models\StockMovement;
 use App\Models\Supplier;
+use App\Services\Purchasing\ApplySupplierCredit;
 use App\Services\Purchasing\PurchaseTotalsCalculator;
+use App\Services\Purchasing\RecordPurchaseReturn;
+use App\Services\Purchasing\ReverseUnpaidPurchase;
+use Brick\Math\BigDecimal;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -161,19 +168,19 @@ class PurchaseOrderController extends Controller
     {
         $purchaseOrder->load(['supplier', 'lines.medicine', 'receipts.lines.medicine', 'invoices.payments']);
 
-        $returnHistory = \App\Models\StockMovement::query()->where('source_type', \App\Models\GoodsReceipt::class)
+        $returnHistory = StockMovement::query()->where('source_type', GoodsReceipt::class)
             ->whereIn('source_id', $purchaseOrder->receipts->pluck('id'))
             ->where('movement_type', 'purchase_return')->with('medicine:id,brand_name')->latest('occurred_at')->get();
-        $credits = app(\App\Services\Purchasing\ApplySupplierCredit::class);
+        $credits = app(ApplySupplierCredit::class);
         $availableCredits = $returnHistory->filter(fn ($movement) => ($movement->metadata['settlement_method'] ?? null) === 'credit')
             ->map(fn ($movement) => ['movement' => $movement, 'remaining' => (string) $credits->remaining($movement)])
-            ->filter(fn ($item) => \Brick\Math\BigDecimal::of($item['remaining'])->isPositive());
+            ->filter(fn ($item) => BigDecimal::of($item['remaining'])->isPositive());
 
         return view('pharmacy.purchasing.orders.show', [
             'order' => $purchaseOrder,
             'returnHistory' => $returnHistory,
             'availableCredits' => $availableCredits,
-            'creditTargets' => $availableCredits->isEmpty() ? collect() : \App\Models\PurchaseInvoice::query()
+            'creditTargets' => $availableCredits->isEmpty() ? collect() : PurchaseInvoice::query()
                 ->where('supplier_id', $purchaseOrder->supplier_id)->where('currency', 'AFN')
                 ->whereIn('status', ['open', 'partially_paid'])->where('balance_due', '>', 0)
                 ->where('purchase_order_id', '!=', $purchaseOrder->id)->orderBy('invoice_date')->get(['id', 'invoice_number', 'balance_due']),
@@ -209,7 +216,7 @@ class PurchaseOrderController extends Controller
         return back()->with('success', 'Purchase order approved.');
     }
 
-    public function returnLine(Request $request, PurchaseOrder $purchaseOrder, \App\Services\Purchasing\RecordPurchaseReturn $returns): RedirectResponse
+    public function returnLine(Request $request, PurchaseOrder $purchaseOrder, RecordPurchaseReturn $returns): RedirectResponse
     {
         abort_unless($request->user()->hasPermission('purchases.manage')
             && $request->user()->hasPermission('inventory.adjust')
@@ -228,7 +235,7 @@ class PurchaseOrderController extends Controller
         return back()->with('success', 'Supplier return recorded.');
     }
 
-    public function applySupplierCredit(Request $request, PurchaseOrder $purchaseOrder, \App\Services\Purchasing\ApplySupplierCredit $credits): RedirectResponse
+    public function applySupplierCredit(Request $request, PurchaseOrder $purchaseOrder, ApplySupplierCredit $credits): RedirectResponse
     {
         abort_unless($request->user()->hasPermission('purchases.manage')
             && $request->user()->hasPermission('purchases.pay')
@@ -245,7 +252,7 @@ class PurchaseOrderController extends Controller
         return back()->with('success', 'Supplier credit applied.');
     }
 
-    public function reverseUnpaid(Request $request, PurchaseOrder $purchaseOrder, \App\Services\Purchasing\ReverseUnpaidPurchase $reversal): RedirectResponse
+    public function reverseUnpaid(Request $request, PurchaseOrder $purchaseOrder, ReverseUnpaidPurchase $reversal): RedirectResponse
     {
         abort_unless($request->user()->hasPermission('purchases.manage')
             && $request->user()->hasPermission('inventory.adjust')

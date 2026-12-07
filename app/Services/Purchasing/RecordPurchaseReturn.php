@@ -5,7 +5,6 @@ namespace App\Services\Purchasing;
 use App\Models\CashierShift;
 use App\Models\GoodsReceipt;
 use App\Models\GoodsReceiptLine;
-use App\Models\JournalEntry;
 use App\Models\ProductBatch;
 use App\Models\PurchaseInvoice;
 use App\Models\PurchaseOrder;

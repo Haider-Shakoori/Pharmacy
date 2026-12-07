@@ -33,6 +33,7 @@ final class WalkInTotalAllocator
             $result[$id] = (string) $next->minus($assigned)->toScale(4);
             $assigned = $next;
         }
+
         return $result;
     }
 }

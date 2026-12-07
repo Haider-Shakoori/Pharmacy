@@ -3,12 +3,16 @@
 namespace App\Http\Controllers\Pharmacy;
 
 use App\Http\Controllers\Controller;
+use App\Models\Medicine;
 use App\Models\ProductBatch;
 use App\Models\StockLocation;
+use App\Services\Inventory\ImportInventoryStock;
 use App\Services\Settings\PharmacySettings;
 use App\Support\Tenancy\TenantContext;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class InventoryController extends Controller
 {
@@ -65,7 +69,7 @@ class InventoryController extends Controller
         ]);
     }
 
-    public function template(Request $request, \App\Services\Inventory\ImportInventoryStock $importer): \Symfony\Component\HttpFoundation\StreamedResponse
+    public function template(Request $request, ImportInventoryStock $importer): StreamedResponse
     {
         abort_unless($request->user()->hasPermission('inventory.adjust'), 403);
         $data = $request->validate(['stock_location_id' => ['required', 'ulid']]);
@@ -75,19 +79,20 @@ class InventoryController extends Controller
         return response()->streamDownload(function () use ($token): void {
             $output = fopen('php://output', 'wb');
             fwrite($output, "\xEF\xBB\xBF");
-            fputcsv($output, \App\Services\Inventory\ImportInventoryStock::HEADERS, ',', '"', '');
+            fputcsv($output, ImportInventoryStock::HEADERS, ',', '"', '');
             $safe = static function (?string $value): string {
                 $value = $value ?? '';
+
                 return preg_match('/^[=+@\-\t\r\n]/u', $value) ? "'".$value : $value;
             };
-            foreach (\App\Models\Medicine::query()->where('is_active', true)->select(['id', 'medicine_code', 'brand_name', 'strength'])->lazyById(500) as $medicine) {
+            foreach (Medicine::query()->where('is_active', true)->select(['id', 'medicine_code', 'brand_name', 'strength'])->lazyById(500) as $medicine) {
                 fputcsv($output, [$medicine->id, $safe($medicine->medicine_code), $safe($medicine->brand_name), $safe($medicine->strength), '', '', '', '', '', $token], ',', '"', '');
             }
             fclose($output);
         }, 'inventory-stock-template.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 
-    public function import(Request $request, \App\Services\Inventory\ImportInventoryStock $importer): \Illuminate\Http\RedirectResponse
+    public function import(Request $request, ImportInventoryStock $importer): RedirectResponse
     {
         abort_unless($request->user()->hasPermission('inventory.adjust') && $request->user()->hasPermission('accounting.manage'), 403);
         $data = $request->validate([

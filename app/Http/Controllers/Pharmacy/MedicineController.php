@@ -8,9 +8,11 @@ use App\Http\Requests\Pharmacy\UpdateMedicineRequest;
 use App\Models\Manufacturer;
 use App\Models\Medicine;
 use App\Models\MedicineCategory;
+use App\Services\Inventory\ImportMedicineCatalog;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class MedicineController extends Controller
 {
@@ -47,17 +49,17 @@ class MedicineController extends Controller
         ]);
     }
 
-    public function template(): \Symfony\Component\HttpFoundation\StreamedResponse
+    public function template(): StreamedResponse
     {
         return response()->streamDownload(function (): void {
             $output = fopen('php://output', 'wb');
             fwrite($output, "\xEF\xBB\xBF");
-            fputcsv($output, \App\Services\Inventory\ImportMedicineCatalog::HEADERS, ',', '"', '');
+            fputcsv($output, ImportMedicineCatalog::HEADERS, ',', '"', '');
             fclose($output);
         }, 'medicine-import-template.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 
-    public function import(Request $request, \App\Services\Inventory\ImportMedicineCatalog $importer): RedirectResponse
+    public function import(Request $request, ImportMedicineCatalog $importer): RedirectResponse
     {
         $request->validate(['csv' => ['required', 'file', 'max:5120', 'extensions:csv']]);
         $result = $importer->import($request->file('csv')->getRealPath());
