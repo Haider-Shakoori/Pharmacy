@@ -208,6 +208,7 @@ class PurchaseOrderController extends Controller
             'receipt_line_id' => ['required', 'ulid'],
             'quantity' => ['required', 'numeric', 'gt:0', 'decimal:0,4', 'max:999999999'],
             'reason' => ['required', 'string', 'max:160'],
+            'settlement_method' => ['required', 'in:bank,cash,credit'],
             'refund_reference' => ['nullable', 'string', 'max:120'],
             'idempotency_key' => ['required', 'uuid'],
         ]);
