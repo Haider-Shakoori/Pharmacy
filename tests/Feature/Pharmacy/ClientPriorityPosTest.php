@@ -5,7 +5,6 @@ namespace Tests\Feature\Pharmacy;
 use App\Models\Medicine;
 use App\Models\ProductBatch;
 use App\Models\Sale;
-use App\Models\User;
 use App\Services\Access\RbacProvisioner;
 use App\Services\Inventory\InventoryProvisioner;
 use App\Services\Sales\PosSaleService;
@@ -56,6 +55,10 @@ class ClientPriorityPosTest extends TestCase
             $settings->record($tenant)->update(['sales_policy' => [
                 ...$settings->sales($tenant), 'allow_walk_in_total_override' => true,
             ]]);
+            // A new checkout request resolves a fresh settings service.
+            $service = app(PosSaleService::class);
+            $this->assertTrue(app(PharmacySettings::class)->sales($tenant)['allow_walk_in_total_override']);
+            $this->assertTrue($owner->hasPermission('pos.price_override'));
             $sale = $service->checkout($owner, $data);
             $this->assertSame('600.0000', $sale->grand_total);
             $this->assertSame(['300.0000', '180.0000', '120.0000'], $sale->lines->sortByDesc('line_total')->pluck('line_total')->values()->all());
