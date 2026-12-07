@@ -37,7 +37,7 @@ return [
     'saved' => 'Pharmacy settings saved.',
     'allow_walk_in_total_override' => 'Allow walk-in invoice total adjustment',
     'walk_in_total' => 'Adjusted walk-in total',
-    'walk_in_total_help' => 'Increase the total by up to 10% and enter a reason.',
+    'walk_in_total_help' => 'Increase the total as needed and enter a reason.',
     'walk_in_total_reason' => 'Adjustment reason',
     'walk_in_total_reset' => 'Reset total',
 ];
