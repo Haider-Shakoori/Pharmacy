@@ -1,3 +1,322 @@
+<?php
+
+namespace App\Services\Branches;
+
+use App\Models\GoodsReceipt;
+use App\Models\DailyClosing;
+use App\Models\CustomerSettlement;
+use App\Models\SupplierPayment;
+use App\Models\PurchaseInvoice;
+use App\Services\Accounting\OperationalAccountingService;
+use App\Models\Medicine;
+use App\Models\ProductBatch;
+use App\Models\PurchaseOrder;
+use App\Models\Sale;
+use App\Models\SaleReturn;
+use App\Models\StockLocation;
+use App\Models\StockMovement;
+use App\Models\Supplier;
+use App\Models\User;
+use App\Services\DailyClosing\DailyClosingService;
+use App\Services\Inventory\InventoryAdjustmentService;
+use App\Services\Inventory\PostGoodsReceiptToInventory;
+use App\Services\Mobile\MobileGoodsReceiptService;
+use App\Services\Purchasing\PurchaseTotalsCalculator;
+use App\Services\Sales\SaleReturnService;
+use App\Services\Sync\SyncAccessContext;
+use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
+
+final class MobileBranchCommandService
+{
+    public const TYPES = [
+        'mobile.branch.purchase.create',
+        'mobile.branch.purchase.transition',
+        'mobile.branch.purchase.invoice',
+        'mobile.branch.receipt.capture',
+        'mobile.branch.receipt.post',
+        'mobile.branch.inventory.adjust',
+        'mobile.branch.sale.return',
+        'mobile.branch.closing.transition',
+        'mobile.branch.payment.reverse',
+    ];
+
+    public function __construct(
+        private readonly PurchaseTotalsCalculator $totals,
+        private readonly MobileGoodsReceiptService $receipts,
+        private readonly PostGoodsReceiptToInventory $poster,
+        private readonly InventoryAdjustmentService $adjustments,
+        private readonly SaleReturnService $returns,
+        private readonly DailyClosingService $closing,
+    ) {}
+
+    public function execute(SyncAccessContext $session, array $scope, array $event): array
+    {
+        $key = $event['idempotency_key'];
+        try {
+            // This savepoint rolls back reservation, stock, journals and result
+            // together even if a caller handles a rejected acknowledgement.
+            return DB::connection('tenant')->transaction(function () use ($session, $scope, $event, $key): array {
+                $type = $event['event_type'];
+                $payload = $event['payload'];
+                $identity = Validator::make($payload, [
+                    'idempotency_key' => ['required', 'uuid', Rule::in([$key])],
+                    'actor_id' => ['required', 'string', Rule::in([(string) $session->userId])],
+                    'stock_location_id' => ['required', 'ulid', Rule::in($scope['location_ids'])],
+                ])->validate();
+                $location = StockLocation::query()->where('is_active', true)
+                    ->whereIn('branch_id', $scope['branch_ids'])->lockForUpdate()->findOrFail($identity['stock_location_id']);
+                $permission = match ($type) {
+                    'mobile.branch.purchase.create', 'mobile.branch.receipt.capture' => 'purchases.manage',
+                    'mobile.branch.purchase.transition' => ($payload['operation'] ?? null) === 'approve' ? 'purchases.approve' : 'purchases.manage',
+                    'mobile.branch.receipt.post' => 'inventory.manage',
+                    'mobile.branch.purchase.invoice' => 'purchases.manage',
+                    'mobile.branch.inventory.adjust' => 'inventory.adjust',
+                    'mobile.branch.sale.return' => 'returns.manage',
+                    'mobile.branch.closing.transition' => 'daily_closing.approve',
+                    'mobile.branch.payment.reverse' => 'accounting.manage',
+                    default => null,
+                };
+                abort_unless($permission !== null && in_array($permission, $scope['permissions'], true), 403);
+                $user = User::query()->where('is_active', true)->lockForUpdate()->findOrFail($session->userId);
+
+                $hash = hash('sha256', json_encode($this->canonical($payload), JSON_THROW_ON_ERROR));
+                $journal = DB::connection('tenant')->table('mobile_branch_command_receipts');
+                $journal->insertOrIgnore([
+                    'idempotency_key' => $key, 'actor_id' => $user->id, 'stock_location_id' => $location->id,
+                    'event_type' => $type, 'payload_hash' => $hash, 'created_at' => now(), 'updated_at' => now(),
+                ]);
+                $receipt = (clone $journal)->where('idempotency_key', $key)->lockForUpdate()->first();
+                abort_unless($receipt !== null && (int) $receipt->actor_id === $user->id
+                    && $receipt->stock_location_id === $location->id && $receipt->event_type === $type
+                    && hash_equals($receipt->payload_hash, $hash), 409);
+                if ($receipt->server_id !== null) {
+                    return $this->accepted($key, $receipt->server_id);
+                }
+
+                $id = match ($type) {
+                    'mobile.branch.purchase.create' => $this->createPurchase($payload, $location, $user),
+                    'mobile.branch.purchase.transition' => $this->transitionPurchase($payload, $location, $user),
+                    'mobile.branch.receipt.capture' => $this->capture($payload, $location, $user, $key),
+                    'mobile.branch.receipt.post' => $this->postReceipt($payload, $location, $user),
+                    'mobile.branch.purchase.invoice' => $this->invoice($payload, $location, $user),
+                    'mobile.branch.inventory.adjust' => $this->adjust($payload, $location, $user, $key),
+                    'mobile.branch.sale.return' => $this->returnSale($payload, $location, $user, $key),
+                    'mobile.branch.closing.transition' => $this->closingTransition($payload, $location, $user),
+                    'mobile.branch.payment.reverse' => $this->reversePayment($session, $payload, $location),
+                };
+                (clone $journal)->where('idempotency_key', $key)->update(['server_id' => $id, 'updated_at' => now()]);
+
+                return $this->accepted($key, $id);
+            });
+        } catch (ValidationException $exception) {
+            return $this->rejected($key, 'branch_validation_failed', (string) collect($exception->errors())->flatten()->first());
+        } catch (ModelNotFoundException) {
+            return $this->rejected($key, 'branch_reference_denied', 'Exact branch reference is unavailable.');
+        } catch (HttpExceptionInterface $exception) {
+            return $this->rejected($key, $exception->getStatusCode() === 409 ? 'branch_idempotency_conflict' : 'branch_operation_denied', 'Branch operation is not authorized or the original request conflicts.');
+        }
+    }
+
+    private function closingTransition(array $payload, StockLocation $location, User $user): string
+    {
+        $data = Validator::make($payload, [
+            'closing_id' => ['required', 'ulid'], 'operation' => ['required', Rule::in(['approve', 'reopen'])],
+            'reason' => ['required_if:operation,reopen', 'nullable', 'string', 'max:500'],
+        ])->validate();
+        $closing = DailyClosing::query()->where('stock_location_id', $location->id)->lockForUpdate()->findOrFail($data['closing_id']);
+        $result = $data['operation'] === 'approve' ? $this->closing->approve($closing, $user)
+            : $this->closing->reopen($closing, $user, $data['reason']);
+
+        return $result->id;
+    }
+
+    private function reversePayment(SyncAccessContext $session, array $payload, StockLocation $location): string
+    {
+        $data = Validator::make($payload, [
+            'kind' => ['required', Rule::in(['customer', 'supplier'])], 'payment_id' => ['required', 'ulid'],
+        ])->validate();
+        if ($data['kind'] === 'customer') {
+            CustomerSettlement::query()->whereHas('sale', fn ($q) => $q->where('stock_location_id', $location->id))
+                ->lockForUpdate()->findOrFail($data['payment_id']);
+        } else {
+            SupplierPayment::query()->where('stock_location_id', $location->id)
+                ->whereHas('invoice.goodsReceipt', fn ($q) => $q->where('stock_location_id', $location->id))
+                ->lockForUpdate()->findOrFail($data['payment_id']);
+        }
+
+        return app(\App\Services\Mobile\MobilePaymentReversalService::class)->reverse(
+            $session, 'mobile-reversal:'.$data['kind'].':'.$data['payment_id'], $payload);
+    }
+
+    private function canonical(array $data): array
+    {
+        if (! array_is_list($data)) {
+            ksort($data, SORT_STRING);
+        }
+        foreach ($data as $key => $value) {
+            if (is_array($value)) {
+                $data[$key] = $this->canonical($value);
+            }
+        }
+
+        return $data;
+    }
+
+    private function createPurchase(array $payload, StockLocation $location, User $user): string
+    {
+        $data = Validator::make($payload, [
+            'supplier_id' => ['required', 'ulid'],
+            'order_date' => ['required', 'date_format:Y-m-d'],
+            'expected_date' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:order_date'],
+            'currency' => ['required', Rule::in(['AFN'])],
+            'notes' => ['nullable', 'string', 'max:2000'],
+            'lines' => ['required', 'array', 'min:1', 'max:250'],
+            'lines.*.medicine_id' => ['required', 'ulid', 'distinct:strict'],
+            'lines.*.ordered_quantity' => ['required', 'numeric', 'decimal:0,4', 'gt:0', 'max:999999999'],
+            'lines.*.unit_cost' => ['required', 'numeric', 'decimal:0,4', 'min:0', 'max:999999999999'],
+            'lines.*.discount_amount' => ['nullable', 'numeric', 'decimal:0,4', 'min:0', 'max:999999999999'],
+            'lines.*.landed_cost_allocated' => ['nullable', 'numeric', 'decimal:0,4', 'min:0', 'max:999999999999'],
+        ])->validate();
+        $supplier = Supplier::query()->where('is_active', true)->findOrFail($data['supplier_id']);
+        $medicines = Medicine::query()->where('is_active', true)->whereIn('id', collect($data['lines'])->pluck('medicine_id'))
+            ->get()->keyBy('id');
+        if ($medicines->count() !== count($data['lines'])) {
+            throw ValidationException::withMessages(['lines' => 'An ordered medicine is unavailable.']);
+        }
+        try {
+            $totals = $this->totals->calculate($data['lines']);
+        } catch (\InvalidArgumentException $exception) {
+            throw ValidationException::withMessages(['lines' => $exception->getMessage()]);
+        }
+        $order = PurchaseOrder::query()->create([
+            'supplier_id' => $supplier->id, 'stock_location_id' => $location->id,
+            'number' => 'PO-'.now()->format('Ymd').'-'.Str::upper(Str::ulid()->toBase32()),
+            'status' => 'draft', 'order_date' => $data['order_date'], 'expected_date' => $data['expected_date'] ?? null,
+            'currency' => 'AFN', ...$totals, 'notes' => $data['notes'] ?? null, 'created_by' => $user->id,
+        ]);
+        foreach ($data['lines'] as $line) {
+            $medicine = $medicines->get($line['medicine_id']);
+            $order->lines()->create([
+                'medicine_id' => $medicine->id, 'description' => trim($medicine->brand_name.' '.($medicine->strength ?? '')),
+                'ordered_quantity' => $line['ordered_quantity'], 'unit_cost' => $line['unit_cost'],
+                'discount_amount' => $line['discount_amount'] ?? '0', 'landed_cost_allocated' => $line['landed_cost_allocated'] ?? '0',
+                'line_total' => $this->totals->lineTotal($line),
+            ]);
+        }
+
+        return $order->id;
+    }
+
+    private function order(array $payload, StockLocation $location): PurchaseOrder
+    {
+        $data = Validator::make($payload, ['purchase_order_id' => ['required', 'ulid']])->validate();
+
+        return PurchaseOrder::query()->where('stock_location_id', $location->id)->lockForUpdate()->findOrFail($data['purchase_order_id']);
+    }
+
+    private function transitionPurchase(array $payload, StockLocation $location, User $user): string
+    {
+        $data = Validator::make($payload, ['operation' => ['required', Rule::in(['submit', 'approve', 'cancel'])]])->validate();
+        $order = $this->order($payload, $location);
+        $changes = match ($data['operation']) {
+            'submit' => $order->status === 'draft' ? ['status' => 'submitted', 'submitted_at' => now()] : null,
+            'approve' => $order->status === 'submitted' ? ['status' => 'approved', 'approved_at' => now(), 'approved_by' => $user->id] : null,
+            'cancel' => in_array($order->status, ['draft', 'submitted', 'approved'], true) && ! $order->receipts()->exists()
+                ? ['status' => 'cancelled', 'cancelled_at' => now()] : null,
+        };
+        if ($changes === null) {
+            throw ValidationException::withMessages(['operation' => 'Purchase order state changed.']);
+        }
+        $order->update($changes);
+
+        return $order->id;
+    }
+
+    private function capture(array $payload, StockLocation $location, User $user, string $key): string
+    {
+        $this->order($payload, $location);
+        abort_if(GoodsReceipt::query()->where('idempotency_key', $key)->exists(), 409);
+
+        return $this->receipts->capture($user, $payload, $key)->id;
+    }
+
+    private function postReceipt(array $payload, StockLocation $location, User $user): string
+    {
+        $data = Validator::make($payload, ['goods_receipt_id' => ['required', 'ulid']])->validate();
+        $receipt = GoodsReceipt::query()->where('stock_location_id', $location->id)
+            ->whereHas('purchaseOrder', fn ($query) => $query->where('stock_location_id', $location->id))
+            ->lockForUpdate()->findOrFail($data['goods_receipt_id']);
+
+        return $this->poster->post($receipt, $location, $user->id)->id;
+    }
+
+    private function invoice(array $payload, StockLocation $location, User $user): string
+    {
+        $data = Validator::make($payload, [
+            'goods_receipt_id' => ['required', 'ulid'],
+            'invoice_date' => ['required', 'date_format:Y-m-d'],
+            'due_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:invoice_date'],
+            'supplier_invoice_number' => ['nullable', 'string', 'max:80'],
+            'notes' => ['nullable', 'string', 'max:2000'],
+        ])->validate();
+        $order = $this->order($payload, $location);
+        GoodsReceipt::query()->where('stock_location_id', $location->id)
+            ->where('purchase_order_id', $order->id)->where('supplier_id', $order->supplier_id)
+            ->where('status', 'posted')->lockForUpdate()->findOrFail($data['goods_receipt_id']);
+        // This contract invoices a completed order exactly once; partial
+        // receipts cannot be used to assign an entire unreceived liability.
+        if ($order->status !== 'received' || $order->invoices()->where('status', '!=', 'cancelled')->exists()) {
+            throw ValidationException::withMessages(['purchase_order_id' => 'Complete receipt of the order before invoicing; an active invoice must not already exist.']);
+        }
+        if (! empty($data['supplier_invoice_number']) && PurchaseInvoice::query()
+            ->where('supplier_id', $order->supplier_id)->where('supplier_invoice_number', $data['supplier_invoice_number'])->exists()) {
+            throw ValidationException::withMessages(['supplier_invoice_number' => 'Supplier invoice is already recorded.']);
+        }
+        $invoice = PurchaseInvoice::query()->create([
+            'supplier_id' => $order->supplier_id, 'purchase_order_id' => $order->id,
+            'goods_receipt_id' => $data['goods_receipt_id'],
+            'invoice_number' => 'PINV-'.Str::upper(Str::ulid()->toBase32()),
+            'supplier_invoice_number' => $data['supplier_invoice_number'] ?? null,
+            'invoice_date' => $data['invoice_date'], 'due_date' => $data['due_date'],
+            'currency' => $order->currency, 'status' => 'open',
+            'subtotal' => $order->subtotal, 'discount_total' => $order->discount_total,
+            'landed_cost_total' => $order->landed_cost_total, 'grand_total' => $order->grand_total,
+            'paid_total' => '0', 'balance_due' => $order->grand_total,
+            'created_by' => $user->id, 'notes' => $data['notes'] ?? null,
+        ]);
+        app(OperationalAccountingService::class)->postPurchaseInvoice($invoice);
+
+        return $invoice->id;
+    }
+
+    private function adjust(array $payload, StockLocation $location, User $user, string $key): string
+    {
+        $data = Validator::make($payload, [
+            'batch_id' => ['required', 'ulid'],
+            'expected_quantity' => ['required', 'numeric', 'decimal:0,4', 'min:0'],
+            'quantity_delta' => ['required', 'numeric', 'decimal:0,4', 'min:-999999999', 'max:999999999'],
+            'reason_code' => ['required', Rule::in(['count_correction', 'damage', 'wastage', 'found_stock', 'other'])],
+            'reason' => ['required', 'string', 'max:500'],
+            'business_date' => ['required', 'date_format:Y-m-d'],
+        ])->validate();
+        $batch = ProductBatch::query()->where('stock_location_id', $location->id)->where('branch_id', $location->branch_id)
+            ->lockForUpdate()->findOrFail($data['batch_id']);
+        $delta = BigDecimal::of($data['quantity_delta']);
+        if ($delta->isZero() || ! BigDecimal::of($batch->available_quantity)->isEqualTo($data['expected_quantity'])
+            || BigDecimal::of($batch->available_quantity)->plus($delta)->isNegative()
+            || ($delta->isPositive() && ($batch->isExpired() || ! in_array($batch->status, ['active', 'depleted'], true)))
+            || $data['business_date'] !== $this->closing->businessDate()
+            || $this->closing->salesBlocked($location, $data['business_date'])) {
+            throw ValidationException::withMessages(['quantity_delta' => 'Stock or business date changed. Review before retrying.']);
+        }
         abort_if(StockMovement::query()->where('idempotency_key', $key)->exists(), 409);
 
         return $this->adjustments->post($batch, (string) $delta, $data['reason_code'], $data['reason'], $user->id, $key)->id;
@@ -49,3 +368,41 @@
 
         $available = ['cash' => BigDecimal::zero()->minus($sale->change_total), 'bank' => BigDecimal::zero(), 'mobile' => BigDecimal::zero()];
         foreach ($sale->payments()->lockForUpdate()->get() as $payment) {
+            if (isset($available[$payment->method])) {
+                $available[$payment->method] = $available[$payment->method]->plus($payment->amount);
+            }
+        }
+        $settlements = \App\Models\CustomerSettlement::query()->where('sale_id', $sale->id)
+            ->whereHas('paymentJournal', fn ($q) => $q->where('status', 'posted'))->lockForUpdate()->get();
+        foreach ($settlements as $payment) {
+            if (isset($available[$payment->method])) {
+                $available[$payment->method] = $available[$payment->method]->plus($payment->amount);
+            }
+        }
+        $prior = \App\Models\SaleReturnRefund::query()
+            ->whereIn('sale_return_id', SaleReturn::query()->select('id')->where('sale_id', $sale->id)->where('status', 'completed'))
+            ->lockForUpdate()->get();
+        foreach ($prior as $refund) {
+            if (isset($available[$refund->method])) {
+                $available[$refund->method] = $available[$refund->method]->minus($refund->amount);
+            }
+        }
+        $allocation = app(BranchRefundAllocator::class)->allocate((string) $returnTotal, (string) $sale->due_total, $available);
+        $returned = $this->returns->process($sale, $user, [...$data, 'refunds' => $allocation['refunds'], 'idempotency_key' => $key]);
+        $due = BigDecimal::of($sale->due_total)->minus($allocation['credit']);
+        $sale->update(['due_total' => (string) $due, 'payment_status' => $due->isZero() ? 'paid' : 'partial']);
+
+        return $returned->id;
+    }
+
+    private function accepted(string $key, string $id): array
+    {
+        return ['idempotency_key' => $key, 'status' => 'accepted', 'server_id' => $id];
+    }
+
+    private function rejected(string $key, string $code, string $message): array
+    {
+        return ['idempotency_key' => $key, 'status' => 'rejected', 'code' => $code, 'message' => $message,
+            'retryable' => true, 'requires_reconciliation' => true];
+    }
+}
