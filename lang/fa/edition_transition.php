@@ -1,0 +1,26 @@
+<?php
+
+return [
+    'title' => 'تغییر نوع اشتراک',
+    'manifest' => 'هش SHA-256 فهرست منبع',
+    'review' => 'بررسی تغییر مشخص',
+    'customer_decision' => 'تصمیم تأییدشده مشتری',
+    'attestation_warning' => 'تصدیق اداری تأیید مستقل نیست. انتقال داده و انتشار همچنان مسدود است.',
+    'gate_customer_consent' => 'تصدیق رضایت',
+    'gate_source_backup_verified' => 'تأیید نسخه پشتیبان',
+    'gate_tenant_mapping_verified' => 'تطبیق دواخانه',
+    'gate_dry_run_reconciled' => 'تطبیق آزمایشی داده‌ها',
+    'gate_conflict_resolution_reviewed' => 'بررسی رفع اختلاف‌ها',
+    'gate_rollback_verified' => 'تأیید بازگشت',
+    'status_unavailable' => 'در دسترس نیست',
+    'status_missing' => 'موجود نیست',
+    'status_withdrawn' => 'پس گرفته شده',
+    'status_expired' => 'منقضی شده',
+    'status_consented' => 'رضایت داده شده',
+    'status_attested' => 'تصدیق شده',
+    'status_failed' => 'ناموفق',
+    'consent' => 'ثبت رضایت',
+    'withdraw' => 'پس گرفتن رضایت',
+    'password' => 'تأیید رمز عبور',
+    'notice' => 'رضایت تنها برای تغییر اشتراک و فهرست نمایش‌داده‌شده است. اجازه ارسال داده یا فعال‌سازی اشتراک جدید نیست.',
+];
