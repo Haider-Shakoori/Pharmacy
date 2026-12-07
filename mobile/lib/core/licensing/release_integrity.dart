@@ -48,6 +48,77 @@ class ReleaseIntegrity {
     return 0;
   }
 
+  /// Authenticate the exact target before an explicit download. This does
+  /// not advance the accepted-version floor or authorize an installation.
+  Future<(String, int, String)> verifyMetadata({
+    required List<int> canonicalManifest,
+    required List<int> detachedSignature,
+    required String platform,
+    required String channel,
+    required String expectedVersion,
+    required String minimumVersion,
+  }) async {
+    final pinned = base64Decode(_publicKey);
+    if (pinned.length != 32 ||
+        base64Encode(pinned) != _publicKey ||
+        canonicalManifest.length > 16384 ||
+        detachedSignature.length != 64) {
+      throw const FormatException('Invalid release verification inputs.');
+    }
+    final valid = await Ed25519().verify(
+      [...utf8.encode('darmaltoon:release-manifest:v1\u0000'), ...canonicalManifest],
+      signature: Signature(detachedSignature,
+          publicKey: SimplePublicKey(pinned, type: KeyPairType.ed25519)),
+    );
+    if (!valid) throw const FormatException('Invalid release signature.');
+    final raw = utf8.decode(canonicalManifest);
+    final value = jsonDecode(raw);
+    if (value is! Map<String, dynamic> ||
+        value.keys.join(',') != _fields.join(',') ||
+        jsonEncode(value) != raw ||
+        value['schema_version'] is! int ||
+        value['schema_version'] != 1 ||
+        value['product'] != 'darmaltoon' ||
+        value['platform'] != platform ||
+        value['channel'] != channel ||
+        value['version'] != expectedVersion ||
+        !_extensions.containsKey(platform) ||
+        !['stable', 'beta', 'internal'].contains(channel)) {
+      throw const FormatException('Invalid or unexpected release manifest.');
+    }
+    final name = value['file_name'];
+    final size = value['byte_size'];
+    final hash = value['sha256'];
+    if (name is! String ||
+        name.length > 120 ||
+        !_matches(_filename, name) ||
+        !_extensions[platform]!.contains(name.split('.').last) ||
+        size is! int ||
+        size < 1 ||
+        size > 536870912 ||
+        hash is! String ||
+        !_matches(_digest, hash) ||
+        value['download_url'] !=
+            'https://downloads.darmaltoon.com/releases/$platform/$channel/$name' ||
+        _compare(expectedVersion, minimumVersion) < 0) {
+      throw const FormatException('Release artifact policy rejected.');
+    }
+    final key = 'darmaltoon.release.accepted.v1.$platform.$channel';
+    final known = await _store.read(key);
+    if (known != null) {
+      final parts = known.split(':');
+      if (parts.length != 2 || !_matches(_digest, parts[1])) {
+        throw const FormatException('Invalid stored release identity.');
+      }
+      final order = _compare(expectedVersion, parts[0]);
+      if (order < 0 || (order == 0 && parts[1] != hash)) {
+        throw const FormatException('Release rollback or replacement rejected.');
+      }
+    }
+
+    return (name, size, hash);
+  }
+
   /// Use a protected local spool. Verification does not authorize a later
   /// install or guarantee the file cannot be replaced after this call.
   Future<void> verifyLocal({
@@ -60,63 +131,16 @@ class ReleaseIntegrity {
     required String minimumVersion,
   }) {
     final result = _tail.then((_) async {
-      final pinned = base64Decode(_publicKey);
-      if (pinned.length != 32 ||
-          base64Encode(pinned) != _publicKey ||
-          canonicalManifest.length > 16384 ||
-          detachedSignature.length != 64) {
-        throw const FormatException('Invalid release verification inputs.');
-      }
-      final valid = await Ed25519().verify(
-        [...utf8.encode('darmaltoon:release-manifest:v1\u0000'), ...canonicalManifest],
-        signature: Signature(detachedSignature,
-            publicKey: SimplePublicKey(pinned, type: KeyPairType.ed25519)),
+      final metadata = await verifyMetadata(
+        canonicalManifest: canonicalManifest,
+        detachedSignature: detachedSignature,
+        platform: platform,
+        channel: channel,
+        expectedVersion: expectedVersion,
+        minimumVersion: minimumVersion,
       );
-      if (!valid) throw const FormatException('Invalid release signature.');
-      final raw = utf8.decode(canonicalManifest);
-      final value = jsonDecode(raw);
-      if (value is! Map<String, dynamic> ||
-          value.keys.join(',') != _fields.join(',') ||
-          jsonEncode(value) != raw ||
-          value['schema_version'] is! int ||
-          value['schema_version'] != 1 ||
-          value['product'] != 'darmaltoon' ||
-          value['platform'] != platform ||
-          value['channel'] != channel ||
-          value['version'] != expectedVersion ||
-          !_extensions.containsKey(platform) ||
-          !['stable', 'beta', 'internal'].contains(channel)) {
-        throw const FormatException('Invalid or unexpected release manifest.');
-      }
-      final name = value['file_name'];
-      final size = value['byte_size'];
-      final hash = value['sha256'];
-      if (name is! String ||
-          name.length > 120 ||
-          !_matches(_filename, name) ||
-          !_extensions[platform]!.contains(name.split('.').last) ||
-          size is! int ||
-          size < 1 ||
-          size > 536870912 ||
-          hash is! String ||
-          !_matches(_digest, hash) ||
-          value['download_url'] !=
-              'https://downloads.darmaltoon.com/releases/$platform/$channel/$name' ||
-          _compare(expectedVersion, minimumVersion) < 0) {
-        throw const FormatException('Release artifact policy rejected.');
-      }
+      final (name, size, hash) = metadata;
       final key = 'darmaltoon.release.accepted.v1.$platform.$channel';
-      final known = await _store.read(key);
-      if (known != null) {
-        final parts = known.split(':');
-        if (parts.length != 2 || !_matches(_digest, parts[1])) {
-          throw const FormatException('Invalid stored release identity.');
-        }
-        final order = _compare(expectedVersion, parts[0]);
-        if (order < 0 || (order == 0 && parts[1] != hash)) {
-          throw const FormatException('Release rollback or replacement rejected.');
-        }
-      }
 
       if (artifact.uri.pathSegments.last != name ||
           await FileSystemEntity.type(artifact.path, followLinks: false) !=
