@@ -15,6 +15,19 @@
         </div>
     </div>
 
+    @if ($order->status === 'received' && $order->invoices->count() === 1 && $order->invoices->first()->status === 'open' && (float) $order->invoices->first()->paid_total === 0.0 && auth()->user()->hasPermission('purchases.manage') && auth()->user()->hasPermission('inventory.adjust') && auth()->user()->hasPermission('accounting.manage'))
+        <details class="rounded-2xl border border-amber-200 bg-white p-4">
+            <summary class="cursor-pointer font-bold text-amber-900">Return entire unpaid purchase</summary>
+            <p class="mt-2 text-sm text-slate-600">Only untouched, exclusively sourced stock is eligible. The system checks inventory and accounting before reversing the purchase.</p>
+            <form method="POST" action="{{ route('pharmacy.purchase-orders.reverse-unpaid', $order) }}" class="mt-3 space-y-3" onsubmit="return confirm('Reverse this entire purchase and cancel its unpaid supplier invoice?')">
+                @csrf
+                <label class="block text-sm font-semibold">Reason <textarea name="reason" required maxlength="1000" class="mt-1 w-full rounded-xl border border-slate-300 p-3">{{ old('reason') }}</textarea></label>
+                <button class="rounded-xl bg-red-700 px-4 py-2.5 text-sm font-bold text-white">Confirm full reversal</button>
+            </form>
+        </details>
+    @endif
+    @error('purchase_return')<div role="alert" class="rounded-xl bg-red-50 p-3 text-sm text-red-700">{{ $message }}</div>@enderror
+
     <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         @foreach ([['Subtotal',$order->subtotal],['Discount',$order->discount_total],['Landed cost',$order->landed_cost_total],['Grand total',$order->grand_total]] as [$label,$value])
             <div class="rounded-2xl border border-slate-200 bg-white p-4"><p class="text-xs font-semibold uppercase text-slate-500">{{ $label }}</p><p class="mt-2 text-xl font-bold">{{ number_format((float) $value, 2) }} {{ $order->currency }}</p></div>
@@ -47,7 +60,7 @@
     @foreach ($order->invoices as $invoice)
     <section class="rounded-2xl border border-slate-200 bg-white p-5">
         <div class="flex flex-col justify-between gap-2 sm:flex-row"><div><h2 class="font-bold">{{ $invoice->invoice_number }}</h2><p class="text-sm text-slate-500">Supplier ref: {{ $invoice->supplier_invoice_number ?: '—' }} · {{ str($invoice->status)->headline() }}</p></div><div class="text-end"><p class="text-sm text-slate-500">Balance</p><p class="text-xl font-bold">{{ $invoice->balance_due }} {{ $invoice->currency }}</p></div></div>
-        @if (auth()->user()->hasPermission('purchases.pay') && $invoice->status !== 'paid')
+        @if (auth()->user()->hasPermission('purchases.pay') && ! in_array($invoice->status, ['paid', 'cancelled'], true))
         <form method="POST" action="{{ route('pharmacy.supplier-payments.store', $invoice) }}" class="mt-4 grid gap-3 md:grid-cols-6">
             @csrf
             <input type="number" step="0.0001" min="0.0001" max="{{ $invoice->balance_due }}" name="amount" placeholder="Amount" required class="rounded-xl border border-slate-300 px-3 py-2.5">
