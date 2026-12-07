@@ -53,8 +53,8 @@ final class LicenseLeaseObservations
 
     private function enabled(LicenseEntitlementClaims $claims): bool
     {
-        return config('license_security.lease_observations_enabled') === true
-            && isset($claims->toArray()['device_key_fingerprint']);
+        return isset($claims->toArray()['device_key_fingerprint'])
+            && config('license_security.lease_observations_enabled') === true;
     }
 
     private function transaction(): Connection
