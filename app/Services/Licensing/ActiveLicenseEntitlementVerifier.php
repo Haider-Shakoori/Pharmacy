@@ -50,6 +50,10 @@ final readonly class ActiveLicenseEntitlementVerifier
             throw $this->reject();
         }
 
+        // This records a canonical server verification, not proof that a
+        // disconnected client currently possesses or accepts the lease.
+        app(LicenseLeaseObservations::class)->verified($expected, $trustedNow);
+
         return $expected;
     }
 
