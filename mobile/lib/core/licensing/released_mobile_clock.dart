@@ -20,9 +20,9 @@ class ReleasedMobileClock {
       final prior = int.tryParse(await store.read(key) ?? '');
       final stamp = _elapsed.elapsed.inSeconds;
       final process = _anchors[key];
-      final monotonic = process == null ? 0 : process.$1 + max(0, stamp - process.$2);
-      final floor = [prior ?? 0, databaseEpoch ?? 0, issuedEpoch ?? 0, monotonic].reduce(max);
-      final high = max(floor, wallEpoch);
+      final int monotonic = process == null ? 0 : process.$1 + max<int>(0, stamp - process.$2);
+      final int floor = <int>[prior ?? 0, databaseEpoch ?? 0, issuedEpoch ?? 0, monotonic].reduce(max<int>);
+      final int high = max<int>(floor, wallEpoch);
       await store.write(key, high.toString());
       _anchors[key] = (high, stamp);
       return floor;
