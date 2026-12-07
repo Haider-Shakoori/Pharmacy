@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Pharmacy;
 
 use App\Http\Controllers\Controller;
+use App\Services\Access\BranchAccess;
 use App\Http\Requests\Pharmacy\StorePosSaleRequest;
 use App\Models\Customer;
 use App\Models\Medicine;
@@ -24,9 +25,9 @@ class PosController extends Controller
         $showAvailableMedicines = (bool) $sales['show_available_medicines'];
 
         return view($showAvailableMedicines ? 'pharmacy.pos.grid' : 'pharmacy.pos.index', [
-            'locations' => StockLocation::query()->with('branch:id,name')->where('is_active', true)->orderByDesc('is_default')->orderBy('name')->get(),
+            'locations' => BranchAccess::locations(auth()->user())->with('branch:id,name')->where('is_active', true)->orderByDesc('is_default')->orderBy('name')->get(),
             'customers' => Customer::query()->where('is_active', true)->orderBy('name')->limit(500)->get(),
-            'recentSales' => Sale::query()->with('customer:id,name')->where('status', 'completed')->latest('completed_at')->limit(10)->get(),
+            'recentSales' => BranchAccess::scope(Sale::query(), auth()->user())->with('customer:id,name')->where('status', 'completed')->latest('completed_at')->limit(10)->get(),
             'showProfitInCheckout' => $settings->dailyClosing($tenantContext->tenant())['show_profit_in_checkout'] ?? false,
             'allowCreditSales' => $sales['allow_credit_sales'],
             'showAvailableMedicines' => $showAvailableMedicines,
@@ -41,7 +42,7 @@ class PosController extends Controller
         $to = (string) $request->query('to', today()->toDateString());
         $paymentStatus = (string) $request->query('payment_status');
 
-        $query = Sale::query()
+        $query = BranchAccess::scope(Sale::query(), $request->user())
             ->with(['customer:id,name,phone', 'cashier:id,name', 'location:id,name', 'lines:id,sale_id,line_total,cost_total'])
             ->where('status', 'completed')
             ->whereDate('business_date', '>=', $from)
@@ -75,6 +76,7 @@ class PosController extends Controller
             'location' => ['required', 'string', 'exists:stock_locations,id'],
         ]);
 
+        BranchAccess::demand($request->user(), $validated['location']);
         $search = trim((string) ($validated['q'] ?? ''));
         $browse = $settings->sales($tenantContext->tenant())['show_available_medicines'];
         if ($search === '' && ! $browse) {
@@ -204,7 +206,7 @@ class PosController extends Controller
             'keys.*' => ['required', 'string', 'max:191'],
         ]);
         $keys = array_values(array_unique($data['keys'] ?? []));
-        $confirmed = count($keys) ? Sale::query()
+        $confirmed = count($keys) ? BranchAccess::scope(Sale::query(), $request->user())
             ->where('created_by', $request->user()->id)
             ->where('status', 'completed')
             ->whereIn('idempotency_key', $keys)
@@ -227,6 +229,7 @@ class PosController extends Controller
     public function store(StorePosSaleRequest $request, PosSaleService $sales): JsonResponse
     {
         abort_if(str_starts_with($request->validated('idempotency_key'), 'held:'), 422, 'Use the held invoice checkout endpoint.');
+        BranchAccess::demand($request->user(), $request->validated('stock_location_id'));
         $sale = $sales->checkout($request->user(), $request->validated(), requireWebPrescriptionReview: true);
 
         return response()->json([
@@ -238,6 +241,7 @@ class PosController extends Controller
 
     public function receipt(Sale $sale): View
     {
+        BranchAccess::demand(auth()->user(), $sale->stock_location_id);
         abort_unless($sale->status === 'completed', 404);
 
         return view('pharmacy.pos.receipt', [
