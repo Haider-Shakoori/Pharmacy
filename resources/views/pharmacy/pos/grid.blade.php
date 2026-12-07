@@ -105,6 +105,22 @@ body.dt-pos-body .dt-pos-root .pos-cart-scroll{background:#f2f6fc}
 .dt-add-icon{flex:none;width:34px;height:34px;background:#316bff;color:#fff;border-radius:10px;box-shadow:0 2px 5px #316bff24}.dt-added-count{flex:none;background:#e6eeff;color:#2453a6;font-size:10px}
 @media(max-width:800px){.dt-medicine-grid{grid-template-columns:repeat(auto-fill,minmax(min(145px,100%),1fr));gap:8px}}
 </style>
+<style>
+.dt-pos-root .pos-search-input-wrap{position:relative;min-width:0}.dt-pos-root .pos-search-input-wrap input{position:relative;z-index:1;min-width:0;pointer-events:auto!important;padding-inline-end:42px!important}
+.dt-pos-root .pos-search-input-wrap>svg{pointer-events:none}
+.dt-clear-search{position:absolute;inset-inline-end:9px;top:50%;transform:translateY(-50%);z-index:3;display:grid;place-items:center;width:28px;height:28px;border-radius:8px;background:#edf3ff;color:#365585;font-size:20px;line-height:1}
+.dt-medicine-grid{grid-template-columns:repeat(auto-fill,minmax(min(145px,100%),1fr));gap:10px}
+.dt-medicine-card{min-height:138px;padding:10px 11px;gap:4px;border-radius:12px}
+.dt-medicine-icon{width:29px;height:29px;border-radius:9px}
+.dt-medicine-top{align-items:center;min-height:29px;margin-bottom:3px}
+.dt-medicine-name{font-size:14px;font-weight:750;line-height:1.25;min-height:18px}
+.dt-medicine-detail{font-size:11px;min-height:14px;white-space:nowrap;display:block;text-overflow:ellipsis}
+.dt-card-stock{font-size:11px;margin:2px 0 3px}
+.dt-medicine-bottom{padding-top:7px}.dt-price-stack{flex-direction:row;align-items:baseline;flex-wrap:wrap;gap:3px}
+.dt-price-stack strong{font-size:15px}.dt-price-stack small{font-size:9px}
+.dt-add-icon{width:30px;height:30px;border-radius:8px;font-size:20px}
+@media(max-width:800px){.dt-medicine-grid{grid-template-columns:repeat(auto-fill,minmax(min(130px,100%),1fr))}}
+</style>
 <div class="dt-shell dt-pos-root pos-shell" x-data="pharmacyPos()" x-init="$nextTick(() => { $refs.search?.focus(); if(browseEnabled)search(false); loadHeld() })"
      @keydown.window.f1.prevent="$refs.search?.focus()"
      @keydown.window.f2.prevent="$refs.customer?.focus()"
@@ -144,10 +160,10 @@ body.dt-pos-body .dt-pos-root .pos-cart-scroll{background:#f2f6fc}
                     <div class="pos-search-row">
                         <div class="pos-search-input-wrap">
                             <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/></svg>
-                            <input x-ref="search" x-model="query" @input.debounce.300ms="if(browseEnabled)search(false)" @keydown.enter.prevent="search()" autocomplete="off" aria-label="{{ __('pharmacy_ui.pos_search_label') }}" placeholder="{{ __('pharmacy_ui.pos_search_placeholder') }}">
-                            <span class="pos-scanner-status">{{ __('pharmacy_ui.pos_scanner_ready') }}</span>
+                            <input x-ref="search" x-model="query" @input="queueSearch($event.target.value)" @keydown.enter.prevent="submitSearch()" autocomplete="off" aria-label="{{ __('pharmacy_ui.pos_search_label') }}" placeholder="{{ __('pharmacy_ui.pos_search_placeholder') }}">
+                            <button type="button" x-show="query.length" x-cloak class="dt-clear-search" @click="resetSearch()" aria-label="{{ __('pos_rx.clear_search') }}">×</button>
                         </div>
-                        <button type="button" class="pos-search-button" @click="search()" :disabled="searching || (!browseEnabled && !query.trim())">
+                        <button type="button" class="pos-search-button" @click="submitSearch()" :disabled="busy || !location">
                             <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/></svg> {{ __('pharmacy_ui.pos_search') }}
                         </button>
                     </div>
@@ -175,13 +191,13 @@ body.dt-pos-body .dt-pos-root .pos-cart-scroll{background:#f2f6fc}
                             <template x-for="item in results" :key="item.id">
                                 <button type="button" class="dt-medicine-card" :class="{'dt-card-rx':item.prescription_required,'dt-card-selected':cartQuantity(item.id)>0}" @click="add(item)" :disabled="busy || searching || checkoutKey || remaining(item)<1">
                                     <span class="dt-medicine-top">
-                                        <span class="dt-medicine-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="7" y="3" width="10" height="18" rx="5" transform="rotate(45 12 12)"/><path d="m8.5 8.5 7 7"/></svg></span>
-                                        <span class="dt-card-meta"><span x-show="item.prescription_required" class="dt-rx-badge" title="{{ __('pharmacy_ui.pos_prescription_required') }}">Rx</span><small x-text="item.code"></small></span>
+                                        <span class="dt-medicine-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="7" y="3" width="10" height="18" rx="5" transform="rotate(45 12 12)"/><path d="m8.5 8.5 7 7"/></svg></span>
+                                        <span x-show="item.prescription_required" class="dt-rx-badge" title="{{ __('pharmacy_ui.pos_prescription_required') }}">Rx</span>
                                     </span>
-                                    <strong class="dt-medicine-name" x-text="item.name"></strong>
-                                    <span class="dt-medicine-detail" x-text="[item.strength,item.generic_name].filter(Boolean).join(' · ')"></span>
-                                    <span class="dt-card-stock"><span class="dt-stock-dot" :class="remaining(item)<=5?'is-low':''"></span><small x-text="moneyQuantity(remaining(item))+' '+item.sale_unit+' · '+@js(__('pos_rx.available'))"></small></span>
-                                    <span class="dt-medicine-bottom"><span class="dt-price-stack"><small>AFN</small><strong x-text="priceRange(item)"></strong></span><span class="dt-added-count" x-show="cartQuantity(item.id)>0" :title="@js(__('pos_rx.added'))" x-text="moneyQuantity(cartQuantity(item.id))"></span><span class="dt-add-icon" aria-hidden="true">+</span></span>
+                                    <strong class="dt-medicine-name" x-text="item.name" :title="[item.name,item.strength,item.generic_name,item.code].filter(Boolean).join(' · ')"></strong>
+                                    <span class="dt-medicine-detail" x-text="item.strength || item.sale_unit"></span>
+                                    <span class="dt-card-stock"><span class="dt-stock-dot" :class="remaining(item)<=5?'is-low':''"></span><small x-text="moneyQuantity(remaining(item))+' '+@js(__('pos_rx.available'))"></small></span>
+                                    <span class="dt-medicine-bottom"><span class="dt-price-stack"><strong x-text="priceRange(item)"></strong><small>AFN</small></span><span class="dt-added-count" x-show="cartQuantity(item.id)>0" :title="@js(__('pos_rx.added'))" x-text="moneyQuantity(cartQuantity(item.id))"></span><span class="dt-add-icon" aria-hidden="true">+</span></span>
                                 </button>
                             </template>
                         </div>
@@ -344,7 +360,7 @@ body.dt-pos-body .dt-pos-root .pos-cart-scroll{background:#f2f6fc}
 function pharmacyPos() {
     return {
         location: @js((string) ($locations->first()?->id ?? '')),
-        browseEnabled: @js($showAvailableMedicines), page: 1, hasMore: false, searchSequence: 0,
+        browseEnabled: @js($showAvailableMedicines), page: 1, hasMore: false, searchSequence: 0, searchTimer: null,
         allowWalkInOverride: @js($allowWalkInTotalOverride && auth()->user()->hasPermission('pos.price_override')), walkInTotal: null, walkInReason: '',
         showProfitInCheckout: @js($showProfitInCheckout),
         customerId: '', query: '', results: [], warnings: [], cart: [], compact: false, mobileNav: false, paymentOpen: false, saleNotes: '', recentBusy: false,
@@ -393,7 +409,7 @@ function pharmacyPos() {
                 this.saleNotes=d.notes||'';this.prescriptionReference=d.prescription_reference||'';this.prescriberName=d.prescriber_name||'';this.prescriptionDate=d.prescription_date||'';this.prescriptionReviewed=false;
                 this.walkInTotal=d.walk_in_total??null;this.walkInReason=d.walk_in_total_reason||'';
                 this.heldId=data.id;this.heldVersion=data.version;this.pendingHoldId=null;this.payments=[{method:'cash',amount:0,reference:''}];this.fillCash();
-                if(changedLocation){this.query='';this.results=[];this.page=1;await this.search(false)}
+                if(changedLocation){clearTimeout(this.searchTimer);this.searchTimer=null;this.query='';this.results=[];this.page=1;await this.search(false)}
             }catch(e){this.error=e.message}finally{this.busy=false}
         },
         abandonCart(){if(this.checkoutKey||this.busy)return;if(this.heldId&&!confirm(@js(__('pos_held.abandon'))))return;this.clearCart();this.customerId=''},
@@ -455,8 +471,24 @@ function pharmacyPos() {
         moneyQuantity(v){return Number(v||0).toLocaleString(undefined,{maximumFractionDigits:4})},
         removeLine(index){if(this.busy||this.checkoutKey)return;this.cart.splice(index,1);this.fillCash()},
         stepQuantity(item,delta){if(this.busy||this.checkoutKey)return;const value=Math.max(0.0001,Math.round((Number(item.quantity||0)+delta)*10000)/10000);if(value>Number(item.available)){this.error=this.i18n.stock_error;return}item.quantity=value;this.fillCash()},
-        clearCart(reloadCatalog=false){ this.heldId=null; this.heldVersion=0; this.pendingHoldId=null; this.walkInTotal=null; this.walkInReason=''; this.cart=[]; this.prescriptionReference=''; this.prescriberName=''; this.prescriptionDate=''; this.prescriptionReviewed=false; this.payments=[{method:'cash',amount:0,reference:''}]; this.error=''; this.checkoutKey=null; this.paymentOpen=false; this.saleNotes='';this.railTab='cart'; if(reloadCatalog){++this.searchSequence;this.searching=false;this.page=1;this.hasMore=false;this.results=[];this.warnings=[];this.query='';if(this.browseEnabled)this.search(false)} },
+        clearCart(reloadCatalog=false){ this.heldId=null; this.heldVersion=0; this.pendingHoldId=null; this.walkInTotal=null; this.walkInReason=''; this.cart=[]; this.prescriptionReference=''; this.prescriberName=''; this.prescriptionDate=''; this.prescriptionReviewed=false; this.payments=[{method:'cash',amount:0,reference:''}]; this.error=''; this.checkoutKey=null; this.paymentOpen=false; this.saleNotes='';this.railTab='cart'; if(reloadCatalog){clearTimeout(this.searchTimer);this.searchTimer=null;++this.searchSequence;this.searching=false;this.page=1;this.hasMore=false;this.results=[];this.warnings=[];this.query='';if(this.browseEnabled)this.search(false)} },
         async changePage(page){await this.search(false,page);this.$refs.catalogScroll?.scrollTo({top:0})},
+        queueSearch(value){
+            this.query=String(value ?? '');
+            clearTimeout(this.searchTimer);
+            ++this.searchSequence;
+            this.searching=true;
+            this.searchTimer=setTimeout(()=>{this.searchTimer=null;this.search(false)},250);
+        },
+        submitSearch(){
+            clearTimeout(this.searchTimer);this.searchTimer=null;
+            this.query=this.$refs.search?.value ?? this.query;
+            return this.search(true);
+        },
+        resetSearch(){
+            clearTimeout(this.searchTimer);this.searchTimer=null;this.query='';
+            this.search(false);this.$nextTick(()=>this.$refs.search?.focus());
+        },
         async search(autoAdd=true,page=1){
             const sequence=++this.searchSequence, term=this.query.trim(), location=this.location;
             this.error='';
@@ -464,12 +496,14 @@ function pharmacyPos() {
             const url=@js(route('pharmacy.pos.search'))+'?'+new URLSearchParams({q:term,location,page});
             this.searching=true;this.warnings=[];
             try{
-                const response=await fetch(url,{headers:{Accept:'application/json'}});
+                const response=await fetch(url,{headers:{Accept:'application/json'},credentials:'same-origin',cache:'no-store'});
                 const data=await response.json();
                 if(sequence!==this.searchSequence||this.query.trim()!==term||this.location!==location)return;
                 if(!response.ok){this.error=data.message||this.i18n.search_failed;return}
                 this.results=data.data||[];this.warnings=data.warnings||[];this.page=page;this.hasMore=!!data.has_more;
-                if(autoAdd&&term&&this.results.length===1&&(this.results[0].barcode===term||this.results[0].code===term))this.add(this.results[0]);
+                if(page===1)this.$refs.catalogScroll?.scrollTo({top:0});
+                const exact=this.results.filter(x=>[x.barcode,x.code].some(v=>v && String(v).toLowerCase()===term.toLowerCase()));
+                if(autoAdd&&term&&exact.length===1)this.add(exact[0]);
                 else if(term&&!this.results.length&&!this.warnings.length)this.error=this.i18n.no_match;
             }catch(e){if(sequence===this.searchSequence)this.error=this.i18n.search_failed}
             finally{if(sequence===this.searchSequence)this.searching=false}
