@@ -1,0 +1,41 @@
+@extends('layouts.platform')
+
+@section('title', __('license_security.review_successor'))
+
+@section('content')
+<div class="mx-auto max-w-5xl space-y-4">
+    <a class="font-semibold text-teal-700" href="{{ route('platform.license-security.index', ['subscription_id' => $subscription->id]) }}">{{ __('license_security.title') }}</a>
+    <h1 class="text-2xl font-bold">{{ __('license_security.review_successor') }}</h1>
+    <p class="text-sm text-slate-700">{{ __('license_security.successor_warning') }}</p>
+    <section class="overflow-x-auto rounded-xl border border-slate-200 bg-white p-4">
+        <table class="w-full text-sm">
+            <thead><tr><th class="p-2 text-start">{{ __('entitlement_admin.title') }}</th><th class="p-2 text-start">{{ __('entitlement_admin.current') }}</th><th class="p-2 text-start">{{ __('license_security.proposed') }}</th></tr></thead>
+            <tbody>
+                @foreach (['entitlement_version', 'edition', ...\App\Http\Requests\Platform\SaveEntitlementConfigurationRequest::CHANNELS, ...\App\Http\Requests\Platform\SaveEntitlementConfigurationRequest::LIMITS, 'features'] as $field)
+                    <tr class="border-t border-slate-200">
+                        <th scope="row" class="p-2 text-start">{{ $field === 'entitlement_version' ? __('license_security.revision') : __('entitlement_admin.' . $field) }}</th>
+                        @foreach (['current', 'proposed'] as $side)
+                            @php($value = $review[$side][$field])
+                            <td class="p-2 {{ $review['current'][$field] !== $review['proposed'][$field] ? 'font-semibold' : '' }}">
+                                @if ($field === 'edition') {{ __('entitlement_admin.edition_' . $value) }}
+                                @elseif (is_bool($value)) {{ __('entitlement_admin.' . ($value ? 'yes' : 'no')) }}
+                                @elseif (is_array($value)) {{ implode(', ', $value) ?: '—' }}
+                                @else {{ $value }}
+                                @endif
+                            </td>
+                        @endforeach
+                    </tr>
+                @endforeach
+            </tbody>
+        </table>
+    </section>
+    <form method="POST" action="{{ route('platform.entitlements.customers.publish-successor', $tenant) }}" class="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+        @csrf
+        @foreach (['publication_id', 'prior_revision', 'review_digest', 'plan_digest'] as $field)
+            <input type="hidden" name="{{ $field }}" value="{{ $review[$field] }}">
+        @endforeach
+        <label class="flex items-start gap-2"><input type="checkbox" name="confirmed" value="1" required><span>{{ __('license_security.successor_confirm') }}</span></label>
+        <button class="rounded-lg bg-teal-700 px-4 py-2 font-bold text-white">{{ __('license_security.publish_successor') }}</button>
+    </form>
+</div>
+@endsection
