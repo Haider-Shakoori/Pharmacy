@@ -212,7 +212,7 @@ class PosController extends Controller
     public function store(StorePosSaleRequest $request, PosSaleService $sales): JsonResponse
     {
         abort_if(str_starts_with($request->validated('idempotency_key'), 'held:'), 422, 'Use the held invoice checkout endpoint.');
-        $sale = $sales->checkout($request->user(), $request->validated());
+        $sale = $sales->checkout($request->user(), $request->validated(), requireWebPrescriptionReview: true);
 
         return response()->json([
             'sale_id' => $sale->id,
