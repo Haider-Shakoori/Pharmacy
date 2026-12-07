@@ -145,6 +145,8 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
 
             Route::middleware('permission:inventory.manage')->group(function (): void {
                 Route::get('/inventory', [InventoryController::class, 'index'])->name('inventory.index');
+                Route::get('/inventory/import-template', [InventoryController::class, 'template'])->name('inventory.import-template');
+                Route::post('/inventory/import', [InventoryController::class, 'import'])->name('inventory.import');
                 Route::get('/inventory/locations', [InventoryLocationController::class, 'index'])->name('inventory.locations');
                 Route::post('/inventory/branches', [InventoryLocationController::class, 'storeBranch'])->name('inventory.branches.store');
                 Route::post('/inventory/locations', [InventoryLocationController::class, 'storeLocation'])->name('inventory.locations.store');
