@@ -342,6 +342,15 @@ class DesktopBranchAdjustmentSyncTest extends TestCase
         $newRevision = $this->getJson('/api/v1/desktop/access/branch-scope')->assertOk()->json('data.revision');
         $this->getJson($url.'/'.$id, ['X-Darmaltoon-Branch-Scope' => $newRevision])->assertForbidden();
         $this->postJson($url, $input, ['X-Darmaltoon-Branch-Scope' => $newRevision])->assertForbidden();
+        $this->tenant->run(function () use ($actor): void {
+            $user = User::query()->findOrFail($actor);
+            $permission = Permission::query()->where('code', 'users.manage')->value('id');
+            $user->roles->first()->permissions()->syncWithoutDetaching([$permission]);
+        });
+        $restored = $this->getJson('/api/v1/desktop/access/branch-scope')->assertOk()->json('data.revision');
+        $this->getJson($url.'/'.$id, ['X-Darmaltoon-Branch-Scope' => $restored])->assertOk()->assertJsonPath('data.source_record', $id);
+        $this->tenant->business->forceFill(['desktop_cloud_sync_enabled' => false])->save();
+        $this->getJson($url.'/'.$id, ['X-Darmaltoon-Branch-Scope' => $restored])->assertForbidden();
     }
 
     public function test_batch_approval_rejects_other_branch_and_medicine_but_preserves_historical_linkage(): void
@@ -375,8 +384,8 @@ class DesktopBranchAdjustmentSyncTest extends TestCase
                 'BatchNumber' => $batch->batch_number, 'BatchKey' => $batch->batch_key, 'ManufacturedAt' => null,
                 'ExpiresAt' => null, 'Status' => 'active', 'ReceivedQuantity' => 10, 'AvailableQuantity' => 10,
                 'PurchaseCost' => 3, 'SalePrice' => 5, 'LastMovementAt' => null,
-                'CreatedAt' => $batch->created_at->format('Y-m-d\\TH:i:s').'+00:00',
-                'UpdatedAt' => $batch->updated_at->format('Y-m-d\\TH:i:s').'+00:00',
+                'CreatedAt' => rtrim(rtrim($batch->created_at->copy()->utc()->format('Y-m-d\\TH:i:s.u'), '0'), '.').'+00:00',
+                'UpdatedAt' => rtrim(rtrim($batch->updated_at->copy()->utc()->format('Y-m-d\\TH:i:s.u'), '0'), '.').'+00:00',
             ];
 
             return [
