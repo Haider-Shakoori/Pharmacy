@@ -53,7 +53,6 @@
             @if($canReturnLine)
                 <div x-cloak x-show="action==='return'" class="mt-4 border-t pt-4">
                     <p class="mb-3 text-sm text-slate-600">{{ __('purchase_returns.return_help') }}</p>
-                                    <p class="my-2 text-xs text-slate-600">{{ __('purchase_returns.return_help') }}</p>
                                     <form method="POST" action="{{ route('pharmacy.purchase-orders.return-line', $order) }}" class="grid gap-2 sm:grid-cols-2" onsubmit="return confirm(this.dataset.confirm)" data-confirm="{{ __('purchase_returns.confirm_return') }}">
                                         @csrf
                                         <input type="hidden" name="idempotency_key" value="{{ old('idempotency_key', (string) str()->uuid()) }}">

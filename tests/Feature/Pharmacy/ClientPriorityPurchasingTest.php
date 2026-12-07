@@ -11,12 +11,14 @@ use App\Models\PurchaseOrder;
 use App\Models\StockMovement;
 use App\Models\Supplier;
 use App\Models\User;
+use App\Services\Access\RbacProvisioner;
 use App\Services\Accounting\OperationalAccountingService;
 use App\Services\Inventory\InventoryProvisioner;
 use App\Services\Inventory\PostGoodsReceiptToInventory;
 use App\Services\Inventory\StockMovementService;
 use App\Services\Purchasing\RecordPurchaseReturn;
 use App\Services\Purchasing\ReverseUnpaidPurchase;
+use App\Services\Subscriptions\TrialProvisioner;
 use App\Support\Tenancy\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
@@ -146,6 +148,68 @@ class ClientPriorityPurchasingTest extends TestCase
             $this->assertSame('10.0000', $batch->fresh()->available_quantity);
             $this->assertSame('60.0000', $invoice->fresh()->balance_due);
             $this->assertSame(1, StockMovement::query()->where('movement_type', 'purchase_return')->count());
+        });
+    }
+
+    public function test_received_purchase_correction_creates_one_editable_draft_and_preserves_original_history(): void
+    {
+        $this->withoutVite();
+        $tenant = $this->createTenant(['slug' => 'po-correction-test']);
+        app(TrialProvisioner::class)->provision($tenant);
+        $location = app(InventoryProvisioner::class)->ensureDefaults($tenant);
+        $owner = app(RbacProvisioner::class)->provisionOwner($tenant, 'Owner', 'owner@correction.test', 'password123');
+        [$order, $receipt, $invoice] = app(TenantContext::class)->run($tenant, fn () => $this->purchase($location));
+        $this->actingAs($owner);
+        $this->onTenantDomain($tenant)->get('/purchase-orders/'.$order->id)->assertOk()
+            ->assertSee(__('purchase_returns.correct_purchase'))->assertSee(__('purchase_returns.purchase_return'));
+        $this->onTenantDomain($tenant)->get('/purchase-orders/'.$order->id.'/edit')->assertStatus(422);
+        $payload = ['reason' => 'Correct purchase quantities', 'correct_purchase' => '1'];
+        $this->onTenantDomain($tenant)->post('/purchase-orders/'.$order->id.'/reverse-unpaid', $payload)->assertRedirect();
+        $replacement = app(TenantContext::class)->run($tenant, function () use ($order, $receipt, $invoice): PurchaseOrder {
+            $this->assertSame('cancelled', $order->fresh()->status);
+            $this->assertSame('cancelled', $invoice->fresh()->status);
+            $this->assertSame('posted', $receipt->fresh()->status);
+            $this->assertSame('0.0000', ProductBatch::query()->firstOrFail()->available_quantity);
+            $replacement = PurchaseOrder::query()->where('status', 'draft')->sole();
+            $this->assertSame('Correction of '.$order->number, $replacement->notes);
+            $this->assertSame('100.0000', $replacement->grand_total);
+            $this->assertSame('10.0000', $replacement->lines()->firstOrFail()->ordered_quantity);
+            $this->assertSame('0.0000', $replacement->lines()->firstOrFail()->received_quantity);
+            $this->assertSame(0, $replacement->receipts()->count());
+            $this->assertSame(0, $replacement->invoices()->count());
+            $this->assertSame(2, JournalEntry::query()->count());
+
+            return $replacement;
+        });
+        $this->onTenantDomain($tenant)->get('/purchase-orders/'.$replacement->id.'/edit')->assertOk();
+        $this->onTenantDomain($tenant)->postJson('/purchase-orders/'.$order->id.'/reverse-unpaid', $payload)->assertUnprocessable();
+        app(TenantContext::class)->run($tenant, function (): void {
+            $this->assertSame(2, PurchaseOrder::query()->count());
+            $this->assertSame(2, StockMovement::query()->count());
+            $this->assertSame(2, JournalEntry::query()->count());
+        });
+    }
+
+    public function test_received_purchase_correction_with_sold_stock_leaves_all_records_unchanged(): void
+    {
+        $tenant = $this->createTenant(['slug' => 'po-correction-blocked-test']);
+        app(TrialProvisioner::class)->provision($tenant);
+        $location = app(InventoryProvisioner::class)->ensureDefaults($tenant);
+        $owner = app(RbacProvisioner::class)->provisionOwner($tenant, 'Owner', 'owner@blocked.test', 'password123');
+        [$order, $receipt, $invoice] = app(TenantContext::class)->run($tenant, function () use ($location): array {
+            $records = $this->purchase($location);
+            app(StockMovementService::class)->record(ProductBatch::query()->firstOrFail(), '-1', 'sale', 'test-sale', 'test-sale', 'correction-blocked-sale', $records[3]->id, null, null, '10');
+
+            return $records;
+        });
+        $this->actingAs($owner);
+        $this->onTenantDomain($tenant)->postJson('/purchase-orders/'.$order->id.'/reverse-unpaid', ['reason' => 'Incorrect purchase', 'correct_purchase' => '1'])->assertUnprocessable();
+        app(TenantContext::class)->run($tenant, function () use ($order, $invoice): void {
+            $this->assertSame('received', $order->fresh()->status);
+            $this->assertSame('open', $invoice->fresh()->status);
+            $this->assertSame('9.0000', ProductBatch::query()->firstOrFail()->available_quantity);
+            $this->assertSame(1, PurchaseOrder::query()->count());
+            $this->assertSame(1, JournalEntry::query()->count());
         });
     }
 
