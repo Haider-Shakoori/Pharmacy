@@ -5,6 +5,9 @@
     <div class="flex flex-col justify-between gap-3 lg:flex-row lg:items-end">
         <div><p class="text-sm font-semibold text-teal-700">Purchase order</p><h1 class="text-3xl font-bold">{{ $order->number }}</h1><p class="mt-1 text-sm text-slate-500">{{ $order->supplier->name }} · {{ str($order->status)->headline() }}</p></div>
         <div class="flex flex-wrap gap-2">
+            @if ($order->status === 'cancelled' && $order->receipts->contains(fn ($receipt) => $receipt->inventory_posted_at !== null) && $order->invoices->contains('status', 'cancelled') && auth()->user()->hasPermission('purchases.manage'))
+                <a href="{{ route('pharmacy.purchase-orders.create', ['corrected_from' => $order->id]) }}" class="rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white">Create corrected purchase</a>
+            @endif
             @if (in_array($order->status, ['draft','approved'], true) && $order->receipts->isEmpty() && $order->invoices->isEmpty() && auth()->user()->hasPermission('purchases.manage'))
                 <a href="{{ route('pharmacy.purchase-orders.edit', $order) }}" class="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold">{{ $order->status === 'approved' ? 'Edit and reapprove' : 'Edit purchase' }}</a>
             @endif
@@ -123,6 +126,18 @@
             @endforeach
         </div>
     </section>
+    @endif
+    @if ($returnHistory->isNotEmpty())
+        <section class="rounded-2xl border border-slate-200 bg-white p-5">
+            <h2 class="font-bold">Purchase return history</h2>
+            <div class="mt-3 overflow-x-auto">
+                <table class="w-full text-sm"><thead><tr class="text-start text-slate-500"><th class="p-2 text-start">Medicine</th><th class="p-2 text-start">Returned quantity</th><th class="p-2 text-start">Reason</th><th class="p-2 text-start">Supplier credit</th><th class="p-2 text-start">Bank refund</th><th class="p-2 text-start">Date / user ID</th></tr></thead>
+                    <tbody>@foreach ($returnHistory as $movement)
+                        <tr class="border-t border-slate-100"><td class="p-2">{{ $movement->medicine?->brand_name }}</td><td class="p-2">{{ ltrim($movement->quantity_delta, '-') }}</td><td class="p-2">{{ $movement->reason }}</td><td class="p-2">{{ $movement->metadata['credit_amount'] ?? '—' }}</td><td class="p-2">{{ $movement->metadata['bank_refund'] ?? '—' }} {{ $movement->metadata['refund_reference'] ?? '' }}</td><td class="p-2">{{ $movement->occurred_at->format('Y-m-d H:i') }} / {{ $movement->actor_id }}</td></tr>
+                    @endforeach</tbody>
+                </table>
+            </div>
+        </section>
     @endif
 </div>
 @endsection
