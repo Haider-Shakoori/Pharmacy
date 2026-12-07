@@ -125,6 +125,7 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
                 Route::post('/purchase-orders/{purchaseOrder}/submit', [PurchaseOrderController::class, 'submit'])->name('purchase-orders.submit');
                 Route::post('/purchase-orders/{purchaseOrder}/cancel', [PurchaseOrderController::class, 'cancel'])->name('purchase-orders.cancel');
                 Route::post('/purchase-orders/{purchaseOrder}/reverse-unpaid', [PurchaseOrderController::class, 'reverseUnpaid'])->name('purchase-orders.reverse-unpaid');
+                Route::post('/purchase-orders/{purchaseOrder}/return-line', [PurchaseOrderController::class, 'returnLine'])->name('purchase-orders.return-line');
 
                 Route::get('/purchase-orders/{purchaseOrder}/receipts/create', [GoodsReceiptController::class, 'create'])->name('purchase-receipts.create');
                 Route::post('/purchase-orders/{purchaseOrder}/receipts', [GoodsReceiptController::class, 'store'])->name('purchase-receipts.store');
