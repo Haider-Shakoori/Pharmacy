@@ -135,7 +135,7 @@ class DarmaltoonCommercialBillingService
             if (! app(HostedLegacyActivationGuard::class)->allowsLocked(DB::connection('central'), (string) $subscription->id)
                 && ($released === null || $released->subscriptionId !== (string) $subscription->id
                     || ! ReleasedSubscriptionSupport::allows($admin)
-                    || ! in_array($subscription->status, [SubscriptionStatus::Active, SubscriptionStatus::Expired], true))) {
+                    || ! in_array($subscription->status, [SubscriptionStatus::Active, SubscriptionStatus::Expired, SubscriptionStatus::Suspended], true))) {
                 throw ValidationException::withMessages(['payment_reference' => 'Use confirmed released subscription renewal.']);
             }
             if ($subscription->plan?->code !== Pricing::PLAN_CODE) {
@@ -149,7 +149,8 @@ class DarmaltoonCommercialBillingService
                 ? $subscription->ends_at->copy() : $now->copy();
 
             $subscription->forceFill([
-                'status' => SubscriptionStatus::Active,
+                'status' => $released !== null && $subscription->status === SubscriptionStatus::Suspended
+                    ? SubscriptionStatus::Suspended : SubscriptionStatus::Active,
                 'ends_at' => $start->addYearNoOverflow(),
             ])->save();
 
