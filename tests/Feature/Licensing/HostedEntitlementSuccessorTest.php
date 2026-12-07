@@ -12,6 +12,7 @@ use App\Services\Licensing\LicenseKeyService;
 use App\Services\Licensing\LicenseLeaseObservations;
 use App\Services\Licensing\ReleasedSubscriptionSupport;
 use App\Services\Licensing\SignedTokenVerifier;
+use App\Services\Subscriptions\EditionTransitionEvidence;
 use App\Services\Subscriptions\EntitlementPolicy;
 use App\Services\Subscriptions\HostedCentralRolloutReservation;
 use App\Services\Subscriptions\HostedCentralWriteHoldRehearsal;
@@ -27,6 +28,7 @@ use App\Services\Subscriptions\HostedRolloutStoreObservation;
 use App\Services\Subscriptions\HostedTenantFenceReservation;
 use App\Services\Subscriptions\HostedTenantShadowInstaller;
 use App\Services\Subscriptions\HostedTenantWriteHoldRehearsal;
+use App\Services\Subscriptions\ReleasedPolicyExecutionScope;
 use App\Services\Subscriptions\ReleasedQuotaUsage;
 use Carbon\Carbon;
 use DateTimeImmutable;
@@ -148,6 +150,29 @@ final class HostedEntitlementSuccessorTest extends TestCase
             ->assertJsonPath('impact.resources.max_windows_devices.observed', 1)
             ->assertJsonPath('impact.resources.max_windows_devices.proposed', 3)
             ->assertJsonPath('impact.resources.max_lan_terminals.observed', null);
+        self::assertFalse(tenancy()->initialized);
+
+        self::assertFalse(config('edition_transition_evidence.enabled'));
+        config(['edition_transition_evidence.enabled' => true, 'edition_transition_evidence.admin_ids' => [(string) $admin->id]]);
+        $tenant->run(fn () => app(HostedReleasedPolicyAuthority::class)->withReleased($tenant->id, $subscription->id,
+            function (EntitlementPolicy $active, $lockedCentral) use ($tenant, $subscription, $newPolicy): void {
+                $local = DB::connection('tenant');
+                $prior = app(ReleasedPolicyExecutionScope::class)->currentPublication($lockedCentral, $local, $tenant->id, $subscription->id);
+                self::assertNotNull($prior);
+                $ledger = app(EditionTransitionEvidence::class);
+                $manifest = str_repeat('a', 64);
+                $otherManifest = str_repeat('b', 64);
+                $ledger->recordLocked($prior, $newPolicy, $lockedCentral, $local, $manifest,
+                    'source_backup_verified', str_repeat('c', 64), (string) Str::ulid(), true);
+                $review = $ledger->reviewLocked($prior, $newPolicy, $lockedCentral, $local, $manifest);
+                self::assertSame('attested', $review['source_backup_verified']);
+                self::assertSame('missing', $review['customer_consent']);
+                self::assertSame('missing', $ledger->reviewLocked($prior, $newPolicy, $lockedCentral, $local, $otherManifest)['source_backup_verified']);
+                $ledger->recordLocked($prior, $newPolicy, $lockedCentral, $local, $manifest,
+                    'source_backup_verified', str_repeat('d', 64), (string) Str::ulid(), false);
+                self::assertSame('failed', $ledger->reviewLocked($prior, $newPolicy, $lockedCentral, $local, $manifest)['source_backup_verified']);
+                self::assertSame(2, $lockedCentral->table(EditionTransitionEvidence::TABLE)->count());
+            }));
         self::assertFalse(tenancy()->initialized);
 
         $released = $publish($planDigest);
