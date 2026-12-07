@@ -460,6 +460,95 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
     if (mounted && choice != null) setState(() => _customer = choice.customer);
   }
 
+  Future<void> _showCartPanel() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, updateSheet) {
+          final strings = AppStrings.of(sheetContext);
+          return SafeArea(
+            child: SizedBox(
+              height: MediaQuery.sizeOf(sheetContext).height * 0.72,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text('${strings.posCart} (${_cart.length})',
+                      style: Theme.of(sheetContext).textTheme.titleLarge),
+                    TextButton.icon(
+                      icon: const Icon(Icons.person_outline),
+                      label: Text(_customer?.name ?? strings.receiptWalkIn),
+                      onPressed: () async {
+                        await _chooseCustomer();
+                        if (sheetContext.mounted) updateSheet(() {});
+                      },
+                    ),
+                    Expanded(
+                      child: ListView(
+                        children: [
+                          for (final entry in _cart)
+                            Card(
+                              child: ListTile(
+                                title: Text(entry.item.brandName),
+                                subtitle: Text(
+                                  '${FixedDecimal.parse(entry.quantity).compact} × AFN ${FixedDecimal.parse(entry.unitPrice).compact}',
+                                ),
+                                onTap: () async {
+                                  await _edit(entry);
+                                  if (sheetContext.mounted) updateSheet(() {});
+                                },
+                                trailing: IconButton(
+                                  tooltip: strings.posRemove,
+                                  onPressed: () {
+                                    setState(() => _cart.remove(entry));
+                                    updateSheet(() {});
+                                  },
+                                  icon: const Icon(Icons.close),
+                                ),
+                              ),
+                            ),
+                          if (_cart.isNotEmpty)
+                            Text(_posText(sheetContext,
+                              'Drug interaction checking is not available. Pharmacist review is required.',
+                              'بررسی تداخل دوا در دسترس نیست؛ بررسی داروساز ضروری است.',
+                              'د درملو تداخل نه کتل کېږي؛ د درملپوه کتنه اړینه ده.')),
+                        ],
+                      ),
+                    ),
+                    Text('AFN ${_total.compact}',
+                      style: Theme.of(sheetContext).textTheme.headlineSmall),
+                    Row(
+                      children: [
+                        Expanded(child: OutlinedButton(
+                          onPressed: _cart.isEmpty ? null : () {
+                            Navigator.pop(sheetContext);
+                            _hold();
+                          },
+                          child: Text(ModuleStrings.of(sheetContext).hold),
+                        )),
+                        const SizedBox(width: 8),
+                        Expanded(child: FilledButton(
+                          onPressed: _cart.isEmpty ? null : () {
+                            Navigator.pop(sheetContext);
+                            _openCheckout();
+                          },
+                          child: Text(_posText(sheetContext, 'Checkout', 'پرداخت', 'تادیه')),
+                        )),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Future<void> _hold() async {
     final location = _locationId;
     if (location == null || _cart.isEmpty || _working || _checkingOut) return;
@@ -1112,39 +1201,6 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
                   },
                 ),
               ],
-              if (_cart.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text(
-                  strings.posCart,
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                for (final entry in _cart)
-                  Card(
-                    child: ListTile(
-                      title: Text(entry.item.brandName),
-                      subtitle: Text(
-                        '${FixedDecimal.parse(entry.quantity).compact} × AFN ${FixedDecimal.parse(entry.unitPrice).compact}',
-                      ),
-                      onTap: busy ? null : () => _edit(entry),
-                      trailing: IconButton(
-                        tooltip: strings.posRemove,
-                        onPressed: busy
-                            ? null
-                            : () => setState(() => _cart.remove(entry)),
-                        icon: const Icon(Icons.close),
-                      ),
-                    ),
-                  ),
-                const SizedBox(height: 8),
-                Text(
-                  _posText(
-                    context,
-                    'Drug interaction checking is not available. Pharmacist review is required.',
-                    'بررسی تداخل دوا در دسترس نیست؛ بررسی داروساز ضروری است.',
-                    'د درملو تداخل نه کتل کېږي؛ د درملپوه کتنه اړینه ده.',
-                  ),
-                ),
-              ],
               if (_recentReceipts.isNotEmpty)
                 ExpansionTile(
                   title: Text(strings.receiptRecent),
@@ -1194,13 +1250,20 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                '${_cart.length} ${strings.posCart} · ${_cart.fold(FixedDecimal.zero, (sum, entry) => sum + FixedDecimal.parse(entry.quantity)).compact} ${strings.posQuantity}',
-              ),
-              Text(
-                'AFN ${_total.compact}',
-                style: Theme.of(context).textTheme.titleLarge
-                    ?.copyWith(fontWeight: FontWeight.w900),
+              TextButton(
+                key: const ValueKey('pos-open-cart'),
+                onPressed: busy ? null : _showCartPanel,
+                child: Row(
+                  children: [
+                    const Icon(Icons.shopping_cart_outlined),
+                    const SizedBox(width: 8),
+                    Expanded(child: Text('${_cart.length} ${strings.posCart}')),
+                    Text('AFN ${_total.compact}',
+                      style: Theme.of(context).textTheme.titleLarge
+                          ?.copyWith(fontWeight: FontWeight.w900)),
+                    const Icon(Icons.keyboard_arrow_up),
+                  ],
+                ),
               ),
               const SizedBox(height: 8),
               Row(
