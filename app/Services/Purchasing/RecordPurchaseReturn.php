@@ -2,6 +2,7 @@
 
 namespace App\Services\Purchasing;
 
+use App\Models\CashierShift;
 use App\Models\GoodsReceipt;
 use App\Models\GoodsReceiptLine;
 use App\Models\JournalEntry;
@@ -31,13 +32,15 @@ class RecordPurchaseReturn
 
     /**
      * Return remaining stock from an exclusively sourced lot.
-     * Paid excess must be a confirmed bank refund, not an assumed cash receipt.
+     * Paid excess is either a confirmed refund or documented unapplied supplier credit.
      */
     public function record(PurchaseOrder $order, array $data, int $actor): void
     {
         DB::transaction(function () use ($order, $data, $actor): void {
             $order = PurchaseOrder::query()->lockForUpdate()->findOrFail($order->id);
             $key = 'supplier-return:'.$data['idempotency_key'];
+            $method = $data['settlement_method'] ?? 'bank';
+            $this->check(in_array($method, ['bank', 'cash', 'credit'], true), 'Unsupported supplier settlement method.');
             $existing = StockMovement::query()->where('idempotency_key', $key)->first();
             if ($existing) {
                 $this->check(($existing->metadata['purchase_order_id'] ?? null) === $order->id
@@ -45,7 +48,8 @@ class RecordPurchaseReturn
                     && BigDecimal::of($existing->quantity_delta)->negated()->isEqualTo((string) $data['quantity'])
                     && (int) $existing->actor_id === $actor
                     && $existing->reason === $data['reason']
-                    && ($existing->metadata['refund_reference'] ?? null) === ($data['refund_reference'] ?? null), 'Return request conflicts with a previous operation.');
+                    && ($existing->metadata['refund_reference'] ?? null) === ($data['refund_reference'] ?? null)
+                    && ($existing->metadata['settlement_method'] ?? 'bank') === $method, 'Return request conflicts with a previous operation.');
 
                 return;
             }
@@ -84,14 +88,23 @@ class RecordPurchaseReturn
                 && $total->isEqualTo($invoice->subtotal) && ! $amount->isGreaterThan($total), 'Invoice balance requires reconciliation.');
 
             $refund = $amount->isGreaterThan($due) ? $amount->minus($due) : BigDecimal::zero();
-            $this->check($refund->isZero() || filled($data['refund_reference'] ?? null), 'Enter a confirmed bank refund reference for the paid portion before recording this return.');
+            $this->check($refund->isZero() || filled($data['refund_reference'] ?? null), 'Enter the confirmed refund or supplier credit note reference.');
+            if ($refund->isPositive() && $method === 'cash') {
+                $shift = CashierShift::query()->where('stock_location_id', $location->id)->where('user_id', $actor)
+                    ->whereDate('business_date', $date)->where('status', 'open')->lockForUpdate()->first();
+                $this->check($shift !== null, 'An open cashier shift is required to receive a cash refund.');
+            }
             $this->check(! $refund->isGreaterThan($paid), 'Refund exceeds recorded payments.');
 
             $this->movements->record($batch, (string) $quantity->negated(), 'purchase_return', GoodsReceipt::class,
                 $receipt->id, $key, $actor, $line->id, $data['reason'], $batch->purchase_cost, [
                     'purchase_order_id' => $order->id, 'purchase_invoice_id' => $invoice->id,
                     'original_movement_id' => $original->id, 'credit_amount' => (string) $amount,
-                    'bank_refund' => (string) $refund, 'refund_reference' => $data['refund_reference'] ?? null,
+                    'settlement_method' => $method,
+                    'bank_refund' => $method === 'bank' ? (string) $refund : '0.0000',
+                    'cash_refund' => $method === 'cash' ? (string) $refund : '0.0000',
+                    'supplier_credit' => $method === 'credit' ? (string) $refund : '0.0000',
+                    'refund_reference' => $data['refund_reference'] ?? null,
                     'invoice_total_before' => (string) $total, 'invoice_paid_before' => (string) $paid,
                 ]);
 
@@ -102,8 +115,8 @@ class RecordPurchaseReturn
                     ['account' => $payable, 'debit' => (string) $amount, ...$party],
                     ['account' => $this->accounts->account('inventory'), 'credit' => (string) $amount, 'stock_location_id' => $location->id, ...$party],
                 ];
-                if (! $refund->isZero()) {
-                    $lines[] = ['account' => $this->accounts->account('bank'), 'debit' => (string) $refund, ...$party];
+                if (! $refund->isZero() && $method !== 'credit') {
+                    $lines[] = ['account' => $this->accounts->account($method === 'cash' ? 'cash_on_hand' : 'bank'), 'debit' => (string) $refund, 'stock_location_id' => $location->id, ...$party];
                     $lines[] = ['account' => $payable, 'credit' => (string) $refund, ...$party];
                 }
                 $this->ledger->post([
