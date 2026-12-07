@@ -21,16 +21,55 @@
         </div>
     </div>
 
-    @if ($order->status === 'received' && $order->invoices->count() === 1 && $order->invoices->first()->status === 'open' && (float) $order->invoices->first()->paid_total === 0.0 && auth()->user()->hasPermission('purchases.manage') && auth()->user()->hasPermission('inventory.adjust') && auth()->user()->hasPermission('accounting.manage'))
-        <details class="rounded-2xl border border-amber-200 bg-white p-4">
-            <summary class="cursor-pointer font-bold text-amber-900">{{ __('purchase_returns.return_entire') }}</summary>
-            <p class="mt-2 text-sm text-slate-600">{{ __('purchase_returns.reverse_help') }}</p>
-            <form method="POST" action="{{ route('pharmacy.purchase-orders.reverse-unpaid', $order) }}" class="mt-3 space-y-3" onsubmit="return confirm(this.dataset.confirm)" data-confirm="{{ __('purchase_returns.confirm_reverse') }}">
-                @csrf
-                <label class="block text-sm font-semibold">{{ __('purchase_returns.reason') }} <textarea name="reason" required maxlength="1000" class="mt-1 w-full rounded-xl border border-slate-300 p-3">{{ old('reason') }}</textarea></label>
-                <button class="rounded-xl bg-red-700 px-4 py-2.5 text-sm font-bold text-white">{{ __('purchase_returns.full_reversal') }}</button>
-            </form>
-        </details>
+    @php
+        $postedReceipts = $order->receipts->filter(fn ($receipt) => $receipt->status === 'posted' && $receipt->inventory_posted_at !== null);
+        $invoice = $order->invoices->count() === 1 ? $order->invoices->first() : null;
+        $canManageReturn = auth()->user()->hasPermission('purchases.manage') && auth()->user()->hasPermission('inventory.adjust') && auth()->user()->hasPermission('accounting.manage');
+        $canReturnLine = $canManageReturn && auth()->user()->hasPermission('purchases.pay') && $invoice && in_array($invoice->status, ['open','partially_paid','paid'], true) && $invoice->currency === 'AFN' && $postedReceipts->isNotEmpty();
+        $canReverse = $canManageReturn && $invoice && $invoice->status === 'open' && (float) $invoice->paid_total === 0.0 && $invoice->payments->isEmpty() && $postedReceipts->isNotEmpty() && $postedReceipts->count() === $order->receipts->count();
+    @endphp
+    @if($order->status === 'received' && $canManageReturn)
+        <section class="rounded-2xl border border-slate-200 bg-white p-4" x-data="{ action: @js($errors->any() ? (old('correct_purchase') ? 'correct' : (old('receipt_line_id') ? 'return' : (old('reason') ? 'full' : ''))) : '') }">
+            <div class="flex flex-wrap items-center gap-2">
+                <button type="button" class="rounded-xl bg-blue-700 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50" @click="action=action==='correct'?'':'correct'" :aria-expanded="(action==='correct').toString()" @disabled(!$canReverse)>{{ __('purchase_returns.correct_purchase') }}</button>
+                <button type="button" class="rounded-xl border border-red-200 bg-white px-4 py-2.5 text-sm font-bold text-red-700 disabled:opacity-50" @click="action=action==='return'?'':'return'" :aria-expanded="(action==='return').toString()" @disabled(!$canReturnLine)>{{ __('purchase_returns.purchase_return') }}</button>
+                <button type="button" class="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold disabled:opacity-50" @click="action=action==='full'?'':'full'" :aria-expanded="(action==='full').toString()" @disabled(!$canReverse)>{{ __('purchase_returns.return_entire') }}</button>
+            </div>
+            @if(!$canReverse || !$canReturnLine)
+                <p class="mt-2 text-xs text-slate-500">{{ __('purchase_returns.action_requirements') }}</p>
+            @endif
+            @if($canReverse)
+                <div x-cloak x-show="action==='correct' || action==='full'" class="mt-4 border-t pt-4">
+                    <p class="mb-3 text-sm text-slate-600" x-show="action==='correct'">{{ __('purchase_returns.correct_help') }}</p>
+                    <p class="mb-3 text-sm text-slate-600" x-show="action==='full'">{{ __('purchase_returns.reverse_help') }}</p>
+                    <form method="POST" action="{{ route('pharmacy.purchase-orders.reverse-unpaid', $order) }}" class="space-y-3" onsubmit="return confirm(this.dataset.confirm)" :data-confirm="action==='correct'?@js(__('purchase_returns.confirm_correct')):@js(__('purchase_returns.confirm_reverse'))">
+                        @csrf
+                        <input type="hidden" name="correct_purchase" :value="action==='correct'?1:0">
+                        <label class="block text-sm font-semibold">{{ __('purchase_returns.reason') }}<textarea name="reason" required maxlength="1000" class="mt-1 w-full rounded-xl border border-slate-300 p-3">{{ old('reason') }}</textarea></label>
+                        <button class="rounded-xl bg-red-700 px-4 py-2.5 text-sm font-bold text-white" x-text="action==='correct'?@js(__('purchase_returns.correct_purchase')):@js(__('purchase_returns.full_reversal'))"></button>
+                    </form>
+                </div>
+            @endif
+            @if($canReturnLine)
+                <div x-cloak x-show="action==='return'" class="mt-4 border-t pt-4">
+                    <p class="mb-3 text-sm text-slate-600">{{ __('purchase_returns.return_help') }}</p>
+                                    <p class="my-2 text-xs text-slate-600">{{ __('purchase_returns.return_help') }}</p>
+                                    <form method="POST" action="{{ route('pharmacy.purchase-orders.return-line', $order) }}" class="grid gap-2 sm:grid-cols-2" onsubmit="return confirm(this.dataset.confirm)" data-confirm="{{ __('purchase_returns.confirm_return') }}">
+                                        @csrf
+                                        <input type="hidden" name="idempotency_key" value="{{ old('idempotency_key', (string) str()->uuid()) }}">
+                                        <label>{{ __('purchase_returns.medicine') }}<select name="receipt_line_id" required class="block w-full rounded-lg border border-slate-300 p-2">@foreach($postedReceipts as $receipt) @foreach($receipt->lines as $line)<option value="{{ $line->id }}" @selected(old('receipt_line_id') === $line->id)>{{ $receipt->receipt_number }} · {{ $line->medicine->brand_name }} · {{ $line->batch_number ?: '—' }} · {{ __('purchase_returns.received') }} {{ $line->received_quantity }}</option>@endforeach @endforeach</select></label>
+                                        <label>{{ __('purchase_returns.quantity') }}<input type="number" name="quantity" value="{{ old('quantity') }}" min="0.0001" step="0.0001" required class="block w-full rounded-lg border border-slate-300 p-2"></label>
+                                        <label>{{ __('purchase_returns.reason') }}<input name="reason" value="{{ old('reason') }}" required maxlength="160" class="block w-full rounded-lg border border-slate-300 p-2"></label>
+                                        @if((float) $order->landed_cost_total > 0)
+                                            <label>{{ __('purchase_returns.landed_treatment') }}<select name="landed_cost_treatment" required class="block w-full rounded-lg border border-slate-300 p-2"><option value="">{{ __('purchase_returns.choose') }}</option><option value="refundable">{{ __('purchase_returns.refundable') }}</option><option value="non_refundable">{{ __('purchase_returns.non_refundable') }}</option></select><small class="text-slate-500">{{ __('purchase_returns.landed_help') }}</small></label>
+                                        @endif
+                                        <label>{{ __('purchase_returns.settlement') }}<select name="settlement_method" required class="block w-full rounded-lg border border-slate-300 p-2"><option value="bank">{{ __('purchase_returns.bank_refund') }}</option><option value="cash">{{ __('purchase_returns.cash_refund') }}</option><option value="credit">{{ __('purchase_returns.supplier_credit') }}</option></select></label>
+                                        <label>{{ __('purchase_returns.refund_reference') }}<input name="refund_reference" maxlength="120" class="block w-full rounded-lg border border-slate-300 p-2"></label>
+                                        <button class="rounded-lg bg-red-700 px-3 py-2 font-bold text-white">{{ __('purchase_returns.record_return') }}</button>
+                                    </form>
+                </div>
+            @endif
+        </section>
     @endif
     @error('purchase_return')<div role="alert" class="rounded-xl bg-red-50 p-3 text-sm text-red-700">{{ $message }}</div>@enderror
 
@@ -96,25 +135,7 @@
                         </div>
                         @if ($receipt->inventory_posted_at)
                             <span class="rounded-lg bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800">Posted {{ $receipt->inventory_posted_at->format('Y-m-d H:i') }}</span>
-                            @if ($order->status === 'received' && $order->invoices->count() === 1 && in_array($order->invoices->first()->status, ['open','partially_paid','paid'], true) && auth()->user()->hasPermission('purchases.manage') && auth()->user()->hasPermission('inventory.adjust') && auth()->user()->hasPermission('accounting.manage') && auth()->user()->hasPermission('purchases.pay'))
-                                <details class="w-full rounded-xl border border-slate-200 p-3">
-                                    <summary class="cursor-pointer font-bold">{{ __('purchase_returns.return_selected') }}</summary>
-                                    <p class="my-2 text-xs text-slate-600">{{ __('purchase_returns.return_help') }}</p>
-                                    <form method="POST" action="{{ route('pharmacy.purchase-orders.return-line', $order) }}" class="grid gap-2 sm:grid-cols-2" onsubmit="return confirm(this.dataset.confirm)" data-confirm="{{ __('purchase_returns.confirm_return') }}">
-                                        @csrf
-                                        <input type="hidden" name="idempotency_key" value="{{ (string) str()->uuid() }}">
-                                        <label>{{ __('purchase_returns.medicine') }}<select name="receipt_line_id" required class="block w-full rounded-lg border border-slate-300 p-2">@foreach($receipt->lines as $line)<option value="{{ $line->id }}">{{ $line->medicine->brand_name }} · {{ $line->batch_number ?: '—' }} · {{ __('purchase_returns.received') }} {{ $line->received_quantity }}</option>@endforeach</select></label>
-                                        <label>{{ __('purchase_returns.quantity') }}<input type="number" name="quantity" min="0.0001" step="0.0001" required class="block w-full rounded-lg border border-slate-300 p-2"></label>
-                                        <label>{{ __('purchase_returns.reason') }}<input name="reason" required maxlength="160" class="block w-full rounded-lg border border-slate-300 p-2"></label>
-                                        @if((float) $order->landed_cost_total > 0)
-                                            <label>{{ __('purchase_returns.landed_treatment') }}<select name="landed_cost_treatment" required class="block w-full rounded-lg border border-slate-300 p-2"><option value="">{{ __('purchase_returns.choose') }}</option><option value="refundable">{{ __('purchase_returns.refundable') }}</option><option value="non_refundable">{{ __('purchase_returns.non_refundable') }}</option></select><small class="text-slate-500">{{ __('purchase_returns.landed_help') }}</small></label>
-                                        @endif
-                                        <label>{{ __('purchase_returns.settlement') }}<select name="settlement_method" required class="block w-full rounded-lg border border-slate-300 p-2"><option value="bank">{{ __('purchase_returns.bank_refund') }}</option><option value="cash">{{ __('purchase_returns.cash_refund') }}</option><option value="credit">{{ __('purchase_returns.supplier_credit') }}</option></select></label>
-                                        <label>{{ __('purchase_returns.refund_reference') }}<input name="refund_reference" maxlength="120" class="block w-full rounded-lg border border-slate-300 p-2"></label>
-                                        <button class="rounded-lg bg-red-700 px-3 py-2 font-bold text-white">{{ __('purchase_returns.record_return') }}</button>
-                                    </form>
-                                </details>
-                            @endif
+
                         @elseif (auth()->user()->hasPermission('inventory.manage'))
                             <form method="POST" action="{{ route('pharmacy.inventory.receipts.post', $receipt) }}" class="flex gap-2">
                                 @csrf

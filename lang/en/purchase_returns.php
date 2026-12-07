@@ -28,4 +28,10 @@ return [
     'reverse_help' => 'Only untouched, exclusively sourced stock is eligible. The system checks inventory and accounting before reversing the purchase.',
     'confirm_reverse' => 'Reverse this entire purchase and cancel its unpaid supplier invoice?',
     'full_reversal' => 'Confirm full reversal',
+    'correct_purchase' => 'Correct purchase',
+    'purchase_return' => 'Purchase return',
+    'correct_help' => 'Reverses an eligible unpaid purchase and opens an editable replacement draft. Original records remain in history. Reapprove and receive the replacement with corrected quantities, prices and batch dates.',
+    'confirm_correct' => 'Reverse this unpaid purchase and create a replacement draft?',
+    'action_requirements' => 'Returns require a posted receipt, an active AFN invoice and return permissions. Full correction requires an unpaid purchase with untouched stock; final eligibility is checked on submission.',
+    'correction_created' => 'Original purchase reversed. Correct the replacement draft, then approve and receive it.',
 ];

@@ -261,7 +261,46 @@ class PurchaseOrderController extends Controller
             && $request->user()->hasPermission('inventory.adjust')
             && $request->user()->hasPermission('accounting.manage'), 403);
 
-        $data = $request->validate(['reason' => ['required', 'string', 'max:1000']]);
+        $data = $request->validate([
+            'reason' => ['required', 'string', 'max:1000'],
+            'correct_purchase' => ['sometimes', 'boolean'],
+        ]);
+
+        if ($request->boolean('correct_purchase')) {
+            $replacement = DB::transaction(function () use ($purchaseOrder, $data, $request, $reversal): PurchaseOrder {
+                $source = PurchaseOrder::query()->with('lines')->lockForUpdate()->findOrFail($purchaseOrder->id);
+                $reversal->reverse($source, $data['reason'], $request->user()->id);
+                $orderDate = now()->format('ymd');
+                $sequence = PurchaseOrder::query()->where('number', 'like', "PO-{$orderDate}-%")->lockForUpdate()->count() + 1;
+                $replacement = PurchaseOrder::query()->create([
+                    'supplier_id' => $source->supplier_id,
+                    'number' => sprintf('PO-%s-%04d', $orderDate, $sequence),
+                    'status' => 'draft',
+                    'order_date' => today()->toDateString(),
+                    'expected_date' => null,
+                    'currency' => $source->currency,
+                    'subtotal' => $source->subtotal,
+                    'discount_total' => $source->discount_total,
+                    'landed_cost_total' => $source->landed_cost_total,
+                    'grand_total' => $source->grand_total,
+                    'notes' => 'Correction of '.$source->number,
+                    'created_by' => $request->user()->id,
+                ]);
+
+                foreach ($source->lines as $line) {
+                    $replacement->lines()->create($line->only([
+                        'medicine_id', 'description', 'ordered_quantity', 'unit_cost',
+                        'discount_amount', 'landed_cost_allocated', 'line_total',
+                    ]));
+                }
+
+                return $replacement;
+            }, 3);
+
+            return redirect()->route('pharmacy.purchase-orders.edit', $replacement)
+                ->with('success', __('purchase_returns.correction_created'));
+        }
+
         $reversal->reverse($purchaseOrder, $data['reason'], $request->user()->id);
 
         return back()->with('success', 'Purchase reversed and supplier liability cancelled.');
