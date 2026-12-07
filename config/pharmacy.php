@@ -7,6 +7,7 @@ return [
         'desktop_read_models' => false,
         'desktop_transfer_commands' => false,
         'desktop_adjustment_sync' => false,
+        'desktop_batch_import_approvals' => false,
     ],
 
     'marketing_leads' => [

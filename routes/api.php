@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\BranchScopeController;
 use App\Http\Controllers\Api\DarmaltoonLaunchOfferController;
 use App\Http\Controllers\Api\DesktopAccessManagementController;
 use App\Http\Controllers\Api\DesktopBranchReadController;
+use App\Http\Controllers\Api\DesktopBatchImportApprovalController;
 use App\Http\Controllers\Api\DesktopBranchTransferCommandController;
 use App\Http\Controllers\Api\DesktopLicenseRefreshController;
 use App\Http\Controllers\Api\DesktopSessionLoginController;
@@ -53,6 +54,9 @@ Route::prefix('/v1/desktop')
         Route::get('/update/manifest', DesktopUpdateManifestController::class);
         Route::get('/sync/status', DesktopSyncStatusController::class);
         Route::get('/access/branch-scope', [BranchScopeController::class, 'desktop']);
+        Route::post('/branches/{branch}/batch-import-approvals', [DesktopBatchImportApprovalController::class, 'store'])->whereUlid('branch');
+        Route::get('/branches/{branch}/batch-import-approvals/{approval}', [DesktopBatchImportApprovalController::class, 'show'])->whereUlid(['branch', 'approval']);
+        Route::post('/branches/{branch}/batch-import-approvals/{approval}/revoke', [DesktopBatchImportApprovalController::class, 'revoke'])->whereUlid(['branch', 'approval']);
         Route::get('/branches/{branch}/locations/{location}/inventory-batches/{batch}/identity',
             [DesktopBranchReadController::class, 'batchIdentity'])->whereUlid(['branch', 'location', 'batch']);
         Route::get('/branches/{branch}/financial-report', [DesktopBranchReadController::class, 'finances'])->whereUlid('branch');
