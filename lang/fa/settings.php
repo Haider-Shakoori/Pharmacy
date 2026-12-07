@@ -33,5 +33,6 @@ return [
     'available_medicines' => 'ادویه موجود',
     'next_page' => 'صفحه بعدی',
     'previous_page' => 'صفحه قبلی',
+    'optional' => 'اختیاری',
     'saved' => 'تنظیمات دواخانه ذخیره شد.',
 ];
