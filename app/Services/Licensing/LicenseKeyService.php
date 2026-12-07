@@ -6,6 +6,7 @@ use App\Enums\LicenseStatus;
 use App\Models\License;
 use App\Models\LicenseActivation;
 use App\Models\Subscription;
+use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -25,6 +26,7 @@ class LicenseKeyService
     public function rotate(Subscription $subscription): string
     {
         $central = DB::connection('central');
+
         return $central->transaction(function () use ($subscription, $central): string {
             $subscription = $this->locks->subscription($central, (string) $subscription->id);
             $this->requireLegacyRotation($central, $subscription);
@@ -70,6 +72,7 @@ class LicenseKeyService
     public function reissueWindowsActivationKey(Subscription $subscription): string
     {
         $central = DB::connection('central');
+
         return $central->transaction(function () use ($subscription, $central): string {
             $subscription = $this->locks->subscription($central, (string) $subscription->id);
             $this->requireLegacyRotation($central, $subscription);
@@ -166,7 +169,7 @@ class LicenseKeyService
             ->first();
     }
 
-    private function requireLegacyRotation(\Illuminate\Database\Connection $central, Subscription $subscription): void
+    private function requireLegacyRotation(Connection $central, Subscription $subscription): void
     {
         if (! $this->legacy->allowsLocked($central, (string) $subscription->id)) {
             throw ValidationException::withMessages(['license' => 'Released licenses require a scoped recovery action; global key rotation is disabled.']);

@@ -5,12 +5,14 @@ namespace Tests\Feature\Licensing;
 use App\Models\LicenseActivation;
 use App\Models\Plan;
 use App\Models\PlatformAdmin;
+use App\Models\Role;
 use App\Models\Subscription;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\Access\RbacProvisioner;
 use App\Services\Licensing\ConnectedWindowsActivationGrant;
 use App\Services\Licensing\DevicePublicKey;
+use App\Services\Licensing\HostedChannelAccess;
 use App\Services\Licensing\HostedReleasedLicenseAuthority;
 use App\Services\Licensing\LicenseKeyService;
 use App\Services\Licensing\OfflineLeaseSigner;
@@ -30,9 +32,12 @@ use App\Services\Subscriptions\HostedRolloutStoreObservation;
 use App\Services\Subscriptions\HostedTenantFenceReservation;
 use App\Services\Subscriptions\HostedTenantShadowInstaller;
 use App\Services\Subscriptions\HostedTenantWriteHoldRehearsal;
+use App\Services\Subscriptions\HostedUserQuotaWriter;
 use DateTimeImmutable;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
 final class StandaloneDeviceActivationApiTest extends TestCase
@@ -182,7 +187,7 @@ final class StandaloneDeviceActivationApiTest extends TestCase
 
         // Restore the fixture release and exercise actual legacy bearer and
         // browser entry points. Neither may bypass Desktop Only.
-        $tenant->run(function () use ($tenant): void {
+        $tenant->run(function (): void {
             $db = DB::connection('tenant');
             $confirmation = $db->table('tenant_entitlement_publication_receipts')->value('confirmation_id');
             $db->table('tenant_entitlement_rehearsal_holds')->update(['released_confirmation_id' => $confirmation]);
@@ -220,7 +225,7 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         try {
             $replace();
             self::fail('A revoked installation still occupies its offline capacity.');
-        } catch (\Illuminate\Auth\AuthenticationException) {
+        } catch (AuthenticationException) {
             self::assertSame($request['device_id'], DB::connection('central')->table(StandaloneInstallationAllocation::TABLE)->value('device_id'));
         }
         $this->travel(8)->days();
@@ -394,30 +399,33 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         ]));
         config(['license_channel_access.enabled' => true, 'tenant_quotas.enabled' => false]);
         $tenant->run(function (): void {
-            $access = app(\App\Services\Licensing\HostedChannelAccess::class);
-            $users = app(\App\Services\Subscriptions\HostedUserQuotaWriter::class);
-            $role = \App\Models\Role::query()->where('code', 'cashier')->firstOrFail();
+            $access = app(HostedChannelAccess::class);
+            $users = app(HostedUserQuotaWriter::class);
+            $role = Role::query()->where('code', 'cashier')->firstOrFail();
             $create = fn ($email) => $users->create([
                 'name' => 'Fixture', 'email' => $email, 'password' => 'fixture-password', 'is_active' => true,
             ], [$role->id]);
             $response = $access->mutateWeb(function () use ($create) {
                 $create('rollback@example.test');
+
                 return response('Rejected', 409);
             });
             self::assertSame(409, $response->getStatusCode());
             self::assertSame(1, User::query()->count());
             $access->mutateWeb(function () use ($create) {
                 $create('cashier@example.test');
+
                 return response('Saved');
             });
             self::assertSame(2, User::query()->count());
             try {
                 $access->mutateWeb(function () use ($create) {
                     $create('over-quota@example.test');
+
                     return response('Saved');
                 });
                 self::fail('The released quota must apply even if the legacy quota flag is off.');
-            } catch (\Illuminate\Validation\ValidationException) {
+            } catch (ValidationException) {
                 self::assertSame(2, User::query()->count());
             }
             self::assertSame(0, DB::connection('central')->transactionLevel());
@@ -595,7 +603,7 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         try {
             $issue($devices[0]);
             self::fail('Connected grants are default off.');
-        } catch (\Illuminate\Auth\AuthenticationException) {
+        } catch (AuthenticationException) {
             $this->assertDatabaseCount(ConnectedWindowsActivationGrant::TABLE, 0, 'central');
         }
         config(['license_standalone_activation.connected_windows_grants_enabled' => true]);

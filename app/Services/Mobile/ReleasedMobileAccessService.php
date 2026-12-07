@@ -10,6 +10,7 @@ use App\Models\Tenant;
 use App\Models\User;
 use App\Services\Licensing\CentralDeviceQuotaRuntime;
 use App\Services\Licensing\CentralDeviceQuotaSubject;
+use App\Services\Licensing\CentralDeviceQuotaUnavailable;
 use App\Services\Licensing\DatabaseDeviceChallengeStore;
 use App\Services\Licensing\DeviceKeyChallenge;
 use App\Services\Licensing\DeviceKeyProofVerifier;
@@ -36,7 +37,9 @@ use LogicException;
 final readonly class ReleasedMobileAccessService
 {
     public const ACCESS = 'released_mobile_access';
+
     private const REGISTER = 'released_mobile_register_challenge';
+
     private const REFRESH = 'released_mobile_refresh_challenge';
 
     public function __construct(
@@ -84,6 +87,7 @@ final readonly class ReleasedMobileAccessService
                 $now = now()->getTimestamp();
                 if ($challengeToken === null) {
                     $id = $activation?->id ?? (string) Str::ulid();
+
                     return $this->challenge($db, $active, $key, 'register_device_key', self::REGISTER,
                         $id, $deviceId, $platform, (int) $user->id, $now);
                 }
@@ -111,6 +115,7 @@ final readonly class ReleasedMobileAccessService
                         'public_key' => $key->transportMaterial(), 'registered_at_epoch' => $now,
                     ]);
                 }
+
                 // Re-authentication by another user invalidates older sessions
                 // for this installation. It does not consume another slot.
                 return $this->issue($active, $tenant, $activation, $key, $user, $now, true);
@@ -250,7 +255,7 @@ final readonly class ReleasedMobileAccessService
                 });
 
             return $previous?->id === $tenant->id ? $callback() : $this->tenancy->run($tenant, $callback);
-        } catch (LogicException|\App\Services\Licensing\CentralDeviceQuotaUnavailable) {
+        } catch (LogicException|CentralDeviceQuotaUnavailable) {
             throw $this->denied();
         } finally {
             if ($this->tenancy->has() && $this->tenancy->id() !== $previous?->id) {

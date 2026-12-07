@@ -14,10 +14,10 @@ use App\Services\Subscriptions\HostedReleasedPolicyAuthority;
 use App\Services\Subscriptions\HostedRolloutPlanner;
 use App\Services\Subscriptions\ReleasedPolicyExecutionScope;
 use Illuminate\Database\Connection;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use LogicException;
 
 final class HostedEntitlementSuccessorController extends Controller
