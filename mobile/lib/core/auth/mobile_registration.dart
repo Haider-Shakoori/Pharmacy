@@ -29,6 +29,7 @@ class MobileRegistration {
     this.supportsInventoryWriteOff = false,
     this.supportsCreditSales = false,
     this.allowCreditSales = false,
+    this.showAvailableMedicines = false,
     this.supportsPaymentReversal = false,
     this.supportsNativeShifts = false,
     this.supportsDailyClosing = false,
@@ -91,6 +92,7 @@ class MobileRegistration {
             'mobile_credit_sale_v1',
           ),
       allowCreditSales: data['allow_credit_sales'] == true,
+      showAvailableMedicines: data['show_available_medicines'] == true,
       supportsSupplierCredit:
           data['mobile_capabilities'] is List &&
           (data['mobile_capabilities'] as List).contains(
@@ -175,6 +177,7 @@ class MobileRegistration {
       supportsInventoryWriteOff: json['supports_inventory_write_off'] == true,
       supportsCreditSales: json['supports_credit_sales'] == true,
       allowCreditSales: json['allow_credit_sales'] == true,
+      showAvailableMedicines: json['show_available_medicines'] == true,
       supportsPaymentReversal: json['supports_payment_reversal'] == true,
       supportsNativeShifts: json['supports_native_shifts'] == true,
       supportsDailyClosing: json['supports_daily_closing'] == true,
@@ -335,6 +338,7 @@ class MobileRegistration {
             'mobile_credit_sale_v1',
           ),
       allowCreditSales: data['allow_credit_sales'] == true,
+      showAvailableMedicines: data['show_available_medicines'] == true,
       supportsSupplierCredit:
           data['mobile_capabilities'] is List &&
           (data['mobile_capabilities'] as List).contains(
@@ -401,6 +405,7 @@ class MobileRegistration {
       supportsCatalogRequests,
       supportsInventoryWriteOff;
   final bool supportsCreditSales, allowCreditSales, supportsPaymentReversal;
+  final bool showAvailableMedicines;
   final bool supportsNativeShifts,
       supportsStockTransfers,
       supportsDailyClosing,
@@ -447,6 +452,7 @@ class MobileRegistration {
       'supports_inventory_write_off': supportsInventoryWriteOff,
       'supports_credit_sales': supportsCreditSales,
       'allow_credit_sales': allowCreditSales,
+      'show_available_medicines': showAvailableMedicines,
       'supports_payment_reversal': supportsPaymentReversal,
       'supports_native_shifts': supportsNativeShifts,
       'supports_daily_closing': supportsDailyClosing,
