@@ -5,7 +5,7 @@
 @section('body_class', 'bg-slate-100 text-slate-900 antialiased overflow-hidden')
 
 @section('content')
-<div class="flex h-screen min-h-0 flex-col" x-data="pharmacyPos()" x-init="$nextTick(() => $refs.search?.focus())" @keydown.window.f2.prevent="$refs.search?.focus()">
+<div class="flex h-screen min-h-0 flex-col" x-data="pharmacyPos()" x-init="$nextTick(() => $refs.search?.focus()); if (browseEnabled) search(false)" @keydown.window.f2.prevent="$refs.search?.focus()">
     <header class="z-20 flex h-16 shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-white px-3 shadow-sm sm:px-5">
         <div class="flex min-w-0 items-center gap-3">
             <a href="{{ route('pharmacy.dashboard') }}" class="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-slate-900 font-black text-white">Rx</a>
@@ -43,7 +43,7 @@
                         </select>
                     </div>
                     <div class="flex gap-2">
-                        <input x-ref="search" x-model="query" @keydown.enter.prevent="search()" autocomplete="off" aria-label="Scan barcode or search medicine" placeholder="Scan barcode or search medicine, generic, code, strength…" class="min-w-0 flex-1 rounded-xl border border-slate-300 px-4 py-3 text-base outline-none ring-teal-200 focus:ring-4">
+                        <input x-ref="search" x-model="query" @input.debounce.300ms="if (browseEnabled) search(false)" @keydown.enter.prevent="search()" autocomplete="off" aria-label="Scan barcode or search medicine" placeholder="Scan barcode or search medicine, generic, code, strength…" class="min-w-0 flex-1 rounded-xl border border-slate-300 px-4 py-3 text-base outline-none ring-teal-200 focus:ring-4">
                         <button type="button" @click="search()" class="rounded-xl bg-teal-700 px-5 py-3 font-black text-white">Search</button>
                     </div>
                     <p x-show="error" x-text="error" role="alert" aria-live="assertive" class="mt-2 text-sm font-semibold text-red-600"></p><p class="mt-1 text-xs text-slate-500">F2: focus search · Enter: search or add matching barcode.</p>
@@ -51,7 +51,7 @@
 
                 <div class="min-h-0 flex-1 overflow-y-auto p-3 sm:p-4">
                     <div x-show="results.length" class="mb-4 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-                        <div class="border-b border-slate-100 bg-slate-50 px-4 py-2 text-xs font-bold uppercase tracking-wide text-slate-500">Search results</div>
+                        <div class="border-b border-slate-100 bg-slate-50 px-4 py-2 text-xs font-bold uppercase tracking-wide text-slate-500"><span x-show="!browseEnabled || query.trim()">Search results</span><span x-show="browseEnabled && !query.trim()">{{ __('settings.available_medicines') }}</span></div>
                         <template x-for="item in results" :key="item.id">
                             <button type="button" @click="add(item)" class="grid w-full gap-2 border-b border-slate-100 px-4 py-3 text-start last:border-0 hover:bg-teal-50 sm:grid-cols-[1fr_auto] sm:items-center">
                                 <span>
@@ -62,6 +62,10 @@
                                 <span class="shrink-0 text-end"><strong class="block text-teal-700" x-text="priceRange(item)"></strong><span class="text-xs text-slate-500">AFN / unit</span></span>
                             </button>
                         </template>
+                        <div x-show="browseEnabled && (page > 1 || hasMore)" class="flex justify-between gap-3 p-3">
+                            <button type="button" :disabled="page <= 1 || loading" @click="search(false, page - 1)" class="text-sm font-semibold disabled:opacity-40">{{ __('settings.previous_page') }}</button>
+                            <button type="button" :disabled="!hasMore || loading" @click="search(false, page + 1)" class="text-sm font-semibold disabled:opacity-40">{{ __('settings.next_page') }}</button>
+                        </div>
                     </div>
 
                     <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
@@ -153,6 +157,7 @@ function pharmacyPos() {
     return {
         location: @js((string) ($locations->first()?->id ?? '')),
         customerId: '', query: '', results: [], cart: [],
+        browseEnabled: @js($showAvailableMedicines), page: 1, hasMore: false, loading: false, searchSequence: 0,
         payments: [{method:'cash',amount:0,reference:''}],
         prescriptionReference: '', prescriberName: '', prescriptionDate: new Date().toISOString().slice(0,10),
         canPriceOverride: @js(auth()->user()->hasPermission('pos.price_override')),
@@ -170,9 +175,25 @@ function pharmacyPos() {
         lineTotal(item){ return Math.max(0,this.lineSubtotal(item)-(Number(item.discount_amount)||0)) },
         batchPlan(item){ let remaining=Number(item.quantity)||0, parts=[]; for(const batch of (item.batches||[])){if(remaining<=0)break;const take=Math.min(remaining,Number(batch.available)||0);if(take>0){parts.push((batch.batch_number||'Unbatched')+': '+take+' × '+this.money(batch.sale_price)+(batch.expires_at?' · exp '+batch.expires_at:''));remaining-=take}} if(remaining>0)parts.push('Short '+remaining); return parts.join(' | ')||'No eligible batch' },
         prepareOverride(item){ if(item.override_price)item.unit_price=Number(this.standardAverage(item).toFixed(2)); this.fillCash() },
-        clearCart(){ this.cart=[]; this.results=[]; this.query=''; this.prescriptionReference=''; this.prescriberName=''; this.payments=[{method:'cash',amount:0,reference:''}]; this.error=''; this.checkoutKey=null },
-        async search(){ this.error=''; if(!this.query.trim()||!this.location)return; const url=@js(route('pharmacy.pos.search'))+'?'+new URLSearchParams({q:this.query,location:this.location}); const r=await fetch(url,{headers:{Accept:'application/json'}}); const j=await r.json(); if(!r.ok){this.error=j.message||'Search failed.';return} this.results=j.data||[]; if(this.results.length===1&&(this.results[0].barcode===this.query||this.results[0].code===this.query))this.add(this.results[0]) },
-        add(item){ const existing=this.cart.find(v=>v.id===item.id); if(existing)existing.quantity=Number(existing.quantity)+1; else this.cart.push({...item,quantity:1,unit_price:Number(item.price||0),override_price:false,discount_amount:0}); this.query=''; this.results=[]; this.fillCash(); this.$nextTick(()=>this.$refs.search?.focus()) },
+        clearCart(){ this.cart=[]; this.results=[]; this.query=''; this.prescriptionReference=''; this.prescriberName=''; this.payments=[{method:'cash',amount:0,reference:''}]; this.error=''; this.checkoutKey=null; ++this.searchSequence; this.loading=false; this.page=1; this.hasMore=false; if(this.browseEnabled)this.search(false) },
+        async search(autoAdd = true, page = 1){
+            const sequence = ++this.searchSequence;
+            const query = this.query.trim(), location = this.location;
+            this.error = '';
+            if ((!query && !this.browseEnabled) || !location) { this.loading = false; this.results = []; return; }
+            this.loading = true;
+            try {
+                const url = @js(route('pharmacy.pos.search'))+'?'+new URLSearchParams({q:query,location,page});
+                const r = await fetch(url,{headers:{Accept:'application/json'}});
+                const j = await r.json();
+                if (sequence !== this.searchSequence || query !== this.query.trim() || location !== this.location) return;
+                if (!r.ok) { this.error = j.message || 'Search failed.'; return; }
+                this.results = j.data || []; this.page = page; this.hasMore = !!j.has_more;
+                if (autoAdd && query && this.results.length===1 && (this.results[0].barcode===query || this.results[0].code===query)) this.add(this.results[0]);
+            } catch (_) { if(sequence === this.searchSequence) this.error = 'Search failed.'; }
+            finally { if(sequence === this.searchSequence) this.loading = false; }
+        },
+        add(item){ const existing=this.cart.find(v=>v.id===item.id); if(existing)existing.quantity=Number(existing.quantity)+1; else this.cart.push({...item,quantity:1,unit_price:Number(item.price||0),override_price:false,discount_amount:0}); this.query=''; this.results=[]; ++this.searchSequence; this.loading=false; this.page=1; this.hasMore=false; if(this.browseEnabled)this.search(false); this.fillCash(); this.$nextTick(()=>this.$refs.search?.focus()) },
         fillCash(force=false){ if(this.payments.length===1&&this.payments[0].method==='cash'&&(force||true))this.payments[0].amount=Number(this.grandTotal.toFixed(2)) },
         async toggleFullscreen(){ try{ if(!document.fullscreenElement)await document.documentElement.requestFullscreen(); else await document.exitFullscreen() }catch(e){} },
         async checkout(){
