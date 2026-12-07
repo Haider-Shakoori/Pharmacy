@@ -35,7 +35,7 @@
             </div>
         </header>
         @php($layoutTenant = app(\App\Support\Tenancy\TenantContext::class)->tenant())
-        @include('pharmacy.partials.workflow-bar')
+        @includeIf('pharmacy.partials.workflow-bar')
 
         @if ($locations->isEmpty())
             <div class="pos-empty-location" role="alert">{{ __('pharmacy_ui.pos_no_location') }}</div>
