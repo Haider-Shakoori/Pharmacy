@@ -12,6 +12,7 @@ use App\Http\Controllers\Pharmacy\BatchStatusController;
 use App\Http\Controllers\Pharmacy\CustomerController;
 use App\Http\Controllers\Pharmacy\DailyClosingController;
 use App\Http\Controllers\Pharmacy\DashboardController as PharmacyDashboardController;
+use App\Http\Controllers\Pharmacy\EditionTransitionConsentController;
 use App\Http\Controllers\Pharmacy\ExpenseController;
 use App\Http\Controllers\Pharmacy\GoodsReceiptController;
 use App\Http\Controllers\Pharmacy\GoodsReceiptInventoryController;
@@ -64,6 +65,11 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
         Route::post('/logout', [PharmacyLoginController::class, 'destroy'])->name('logout');
 
         Route::middleware([RequirePharmacyWebChannel::class, 'subscription.operational'])->group(function (): void {
+            Route::get('/subscription/edition-transition', [EditionTransitionConsentController::class, 'review'])
+                ->middleware('throttle:15,1')->name('subscription.edition-transition.review');
+            Route::post('/subscription/edition-transition', [EditionTransitionConsentController::class, 'decide'])
+                ->middleware('throttle:5,1')->name('subscription.edition-transition.decide');
+
             Route::get('/', PharmacyDashboardController::class)
                 ->middleware('permission:dashboard.view')
                 ->name('dashboard');
