@@ -7,8 +7,8 @@ use App\Enums\SubscriptionStatus;
 use App\Enums\TenantStatus;
 use App\Models\CommercialEnrollment;
 use App\Models\CommercialPaymentReceipt;
-use App\Models\Plan;
 use App\Models\LicenseSupportAction;
+use App\Models\Plan;
 use App\Models\PlatformAdmin;
 use App\Models\Subscription;
 use App\Models\Tenant;
@@ -49,7 +49,7 @@ final readonly class ReleasedSubscriptionSupport
 
     public function apply(Subscription $subscription, PlatformAdmin $actor, array $input): void
     {
-        if (! self::allows($actor)) {
+        if (! self::allows($actor) || tenancy()->initialized) {
             throw new AuthorizationException;
         }
         $action = $input['action'];
@@ -57,7 +57,8 @@ final readonly class ReleasedSubscriptionSupport
         if (! in_array($input['confirm'] ?? null, [true, 1, '1', 'yes', 'on', 'true'], true)
             || ! is_string($input['request_id'] ?? null) || ! Str::isUlid($input['request_id'])
             || ! in_array($action, self::ACTIONS, true) || ! in_array($reason, self::REASONS, true)
-            || ($action === 'renew' && ! in_array($reason, ['payment_confirmed', 'contract_change'], true))) {
+            || ($action === 'renew' && ! in_array($reason, ['payment_confirmed', 'contract_change'], true))
+            || ($action !== 'renew' && $reason === 'payment_confirmed')) {
             throw ValidationException::withMessages(['action' => __('license_security.lifecycle_unavailable')]);
         }
 
@@ -66,7 +67,8 @@ final readonly class ReleasedSubscriptionSupport
             throw ValidationException::withMessages(['action' => __('license_security.lifecycle_unavailable')]);
         }
 
-        $tenant->run(fn () => $this->authority->withReleased((string) $tenant->id, (string) $subscription->id,
+        try {
+            $tenant->run(fn () => $this->authority->withReleased((string) $tenant->id, (string) $subscription->id,
             function (EntitlementPolicy $policy, Connection $central) use ($subscription, $actor, $input, $action, $reason, $tenant): void {
                 $current = Subscription::query()->lockForUpdate()->findOrFail($subscription->id);
                 $license = $current->license()->lockForUpdate()->firstOrFail();
@@ -164,5 +166,10 @@ final readonly class ReleasedSubscriptionSupport
                 $audit->id = $input['request_id'];
                 $audit->save();
             }));
+        } finally {
+            if (tenancy()->initialized) {
+                tenancy()->end();
+            }
+        }
     }
 }
