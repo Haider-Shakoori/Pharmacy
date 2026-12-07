@@ -24,25 +24,30 @@ final class LicenseSecuritySummary
         'windows_reassigned',
         'force_sign_out',
         'device_revoked',
+        'released_device_revoked',
         'standalone_allocation_reserved',
         'standalone_allocation_key_issued',
         'standalone_allocation_transferred',
     ];
 
-    public function read(int $page, bool $canReviewTrials = false): array
+    public function read(int $page, bool $canReviewTrials = false, ?Subscription $subscription = null): array
     {
+        $subscriptionId = $subscription === null ? null : (string) $subscription->getKey();
         $statuses = [];
         foreach (SubscriptionStatus::cases() as $status) {
             $statuses[$status->value] = 0;
         }
-        $statusCounts = Subscription::query()->toBase()
+        $statusCounts = Subscription::query()
+            ->when($subscriptionId !== null, fn (Builder $query) => $query->whereKey($subscriptionId))->toBase()
             ->whereIn('status', array_keys($statuses))
             ->selectRaw('status, COUNT(*) as total')->groupBy('status')->pluck('total', 'status');
         foreach ($statusCounts as $status => $count) {
             $statuses[$status] = (int) $count;
         }
 
-        $registrations = LicenseActivation::query()->whereNull('revoked_at')
+        $registrations = LicenseActivation::query()
+            ->when($subscriptionId !== null, fn (Builder $query) => $query->whereHas('license', fn (Builder $license) => $license->where('subscription_id', $subscriptionId)))
+            ->whereNull('revoked_at')
             ->whereHas('license', fn (Builder $query) => $query
                 ->where('status', LicenseStatus::Active->value)->whereNull('revoked_at'));
         $registrationCount = (clone $registrations)->count();
@@ -57,6 +62,7 @@ final class LicenseSecuritySummary
 
         $audits = EntitlementConfigurationAudit::query()
             ->whereIn('target_type', ['plan', 'subscription'])
+            ->when($subscriptionId !== null, fn (Builder $query) => $query->where('target_type', 'subscription')->where('target_id', $subscriptionId))
             ->orderByDesc('id')
             ->simplePaginate(25, [
                 'target_type', 'previous_revision', 'new_revision',
@@ -75,10 +81,14 @@ final class LicenseSecuritySummary
 
         $audits->hasMorePagesWhen($page < self::MAX_PAGE && $audits->hasMorePages());
 
-        $devicePlatforms = $this->devicePlatforms($registrations);
-        $supportEvents = $this->supportEvents();
-        $allocationSummary = $this->allocationSummary();
-        $trialSummary = $canReviewTrials ? $this->trialSummary() : null;
+        if ($subscriptionId !== null) {
+            $audits->appends(['subscription_id' => $subscriptionId]);
+        }
+
+        $devicePlatforms = $this->devicePlatforms($registrations, $subscriptionId);
+        $supportEvents = $this->supportEvents($subscriptionId);
+        $allocationSummary = $this->allocationSummary($subscriptionId);
+        $trialSummary = $canReviewTrials ? $this->trialSummary($subscription) : null;
 
         return compact(
             'statuses', 'registrationCount', 'staleCount', 'audits',
@@ -86,11 +96,13 @@ final class LicenseSecuritySummary
         );
     }
 
-    private function devicePlatforms(Builder $registrations): array
+    private function devicePlatforms(Builder $registrations, ?string $subscriptionId): array
     {
         $active = (clone $registrations)->toBase()
             ->selectRaw('platform, COUNT(*) as total')->groupBy('platform')->pluck('total', 'platform');
-        $revoked = LicenseActivation::query()->whereNotNull('revoked_at')->toBase()
+        $revoked = LicenseActivation::query()
+            ->when($subscriptionId !== null, fn (Builder $query) => $query->whereHas('license', fn (Builder $license) => $license->where('subscription_id', $subscriptionId)))
+            ->whereNotNull('revoked_at')->toBase()
             ->selectRaw('platform, COUNT(*) as total')->groupBy('platform')->pluck('total', 'platform');
         $enrolled = Schema::connection('central')->hasTable('license_device_keys')
             ? (clone $registrations)->toBase()
@@ -114,9 +126,10 @@ final class LicenseSecuritySummary
         return $platforms;
     }
 
-    private function supportEvents(): array
+    private function supportEvents(?string $subscriptionId): array
     {
         return LicenseSupportAction::query()
+            ->when($subscriptionId !== null, fn (Builder $query) => $query->whereHas('license', fn (Builder $license) => $license->where('subscription_id', $subscriptionId)))
             ->whereIn('action', self::SUPPORT_ACTIONS)->orderByDesc('id')->limit(25)
             ->get(['action', 'created_at'])
             ->map(static fn (LicenseSupportAction $event): array => [
@@ -125,13 +138,14 @@ final class LicenseSecuritySummary
             ])->all();
     }
 
-    private function allocationSummary(): ?array
+    private function allocationSummary(?string $subscriptionId): ?array
     {
         if (! Schema::connection('central')->hasTable(StandaloneInstallationAllocation::TABLE)) {
             return null;
         }
 
         $row = DB::connection('central')->table(StandaloneInstallationAllocation::TABLE)
+            ->when($subscriptionId !== null, fn ($query) => $query->where('subscription_id', $subscriptionId))
             ->selectRaw('COUNT(*) as installations, SUM(max_active_users) as users, SUM(max_branches) as branches, SUM(max_lan_terminals) as lan')
             ->first();
 
@@ -143,7 +157,7 @@ final class LicenseSecuritySummary
         ];
     }
 
-    private function trialSummary(): ?array
+    private function trialSummary(?Subscription $subscription): ?array
     {
         $schema = Schema::connection('central');
         if (! $schema->hasTable('license_trial_history') || ! $schema->hasTable('license_trial_reviews')) {
@@ -152,9 +166,20 @@ final class LicenseSecuritySummary
 
         $central = DB::connection('central');
 
+        $history = $central->table('license_trial_history');
+        $reviews = $central->table('license_trial_reviews')->where('status', 'pending');
+        if ($subscription !== null) {
+            $tenantId = $subscription->business?->tenant_id;
+            if ($tenantId === null) {
+                return null;
+            }
+            $history->where('subscription_id', $subscription->getKey())->where('tenant_id', $tenantId);
+            $reviews->where('tenant_id', $tenantId);
+        }
+
         return [
-            'trials_recorded' => $central->table('license_trial_history')->count(),
-            'trials_pending_review' => $central->table('license_trial_reviews')->where('status', 'pending')->count(),
+            'trials_recorded' => $history->count(),
+            'trials_pending_review' => $reviews->count(),
         ];
     }
 }
