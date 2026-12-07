@@ -94,4 +94,8 @@ return [
     'action_released_subscription_reactivate' => 'Subscription reactivated',
     'action_released_subscription_renew' => 'Subscription renewed',
     'action_connected_windows_key_issued' => 'Connected Windows activation grant issued',
+    'proposed' => 'Proposed configuration',
+    'successor_warning' => 'Only an eligible reviewed successor may be published. Topology changes and capacity reductions require the separate transition workflow; this action does not authorize data uploads.',
+    'successor_confirm' => 'I confirm publishing this exact reviewed revision.',
+    'publish_successor' => 'Publish reviewed successor',
 ];
