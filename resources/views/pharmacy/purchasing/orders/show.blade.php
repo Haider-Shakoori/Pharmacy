@@ -5,6 +5,9 @@
     <div class="flex flex-col justify-between gap-3 lg:flex-row lg:items-end">
         <div><p class="text-sm font-semibold text-teal-700">Purchase order</p><h1 class="text-3xl font-bold">{{ $order->number }}</h1><p class="mt-1 text-sm text-slate-500">{{ $order->supplier->name }} · {{ str($order->status)->headline() }}</p></div>
         <div class="flex flex-wrap gap-2">
+            @if ($order->status === 'draft' && $order->receipts->isEmpty() && $order->invoices->isEmpty() && auth()->user()->hasPermission('purchases.manage'))
+                <a href="{{ route('pharmacy.purchase-orders.edit', $order) }}" class="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold">Edit purchase</a>
+            @endif
             @if ($order->status === 'draft')<form method="POST" action="{{ route('pharmacy.purchase-orders.submit', $order) }}">@csrf<button class="rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white">Submit</button></form>@endif
             @if ($order->status === 'submitted' && auth()->user()->hasPermission('purchases.approve'))<form method="POST" action="{{ route('pharmacy.purchase-orders.approve', $order) }}">@csrf<button class="rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white">Approve</button></form>@endif
             @if (in_array($order->status, ['approved','partially_received'], true) && auth()->user()->hasPermission('purchases.manage'))<a href="{{ route('pharmacy.purchase-receipts.create', $order) }}" class="rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white">Capture goods receipt</a>@endif
