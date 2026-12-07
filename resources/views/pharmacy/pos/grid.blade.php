@@ -64,7 +64,7 @@ body.dt-pos-body .dt-pos-root .pos-cart-line{position:relative!important;min-wid
 .dt-line-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;padding:8px 0}
 .dt-line-fields input[type=number]{width:100%;border:1px solid #d4e0f2;padding:7px;border-radius:7px}.dt-line-fields label{font-size:11px;color:#64748b}
 body.dt-pos-body .dt-pos-root .pos-right-card{border:1px solid #dce6f4;border-radius:13px;background:white}
-.dt-pos-root .dt-pos-rail-footer{flex:0 0 auto;max-height:52%;min-height:0;overflow:auto;overscroll-behavior:contain;gap:8px}
+.dt-pos-root .dt-pos-rail-footer{flex:0 0 auto;max-height:none;min-height:0;overflow:visible;gap:8px}
 body.dt-pos-body .dt-pos-root .pos-totals{padding:10px 12px}.dt-pos-root .pos-totals>div{margin-bottom:5px!important}.dt-pos-root .pos-totals .pos-grand-total{margin:6px 0 0!important;padding-top:8px!important}
 .dt-adjust-total{border-top:1px solid #e2e8f0;margin-top:5px;padding:3px 0}
 .dt-checkout-actions{display:flex;gap:8px;flex:0 0 auto}.dt-checkout-actions .pos-pay-primary{flex:1;min-width:0;width:auto;min-height:52px!important;font-size:13px!important}
@@ -72,7 +72,7 @@ body.dt-pos-body .dt-pos-root .pos-totals{padding:10px 12px}.dt-pos-root .pos-to
 .dt-grid-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}.dt-search-indicator{font-size:10px;font-weight:600;text-transform:none}
 .dt-grid-empty{padding:26px;background:#fff;border-radius:12px;border:1px solid #dce6f4;color:#64748b;text-align:center}
 .dt-medicine-card{min-height:140px}.dt-medicine-bottom{gap:5px}.dt-medicine-bottom>strong{margin-inline-end:auto}.dt-added-count{font-size:11px;font-weight:800;background:#e4edff;padding:3px 6px;border-radius:6px}
-@media(max-width:800px){body.dt-pos-body .dt-pos-root .pos-content{grid-template-columns:minmax(0,1fr)!important;grid-template-rows:minmax(0,1fr) minmax(0,50%)}body.dt-pos-body .dt-pos-root .pos-topbar{flex-wrap:wrap}.dt-pos-root .dt-pos-rail-footer{max-height:54%}}
+@media(max-width:800px){body.dt-pos-body .dt-pos-root .pos-content{grid-template-columns:minmax(0,1fr)!important;grid-template-rows:minmax(0,1fr) minmax(0,50%)}body.dt-pos-body .dt-pos-root .pos-topbar{flex-wrap:wrap}.dt-pos-root .dt-pos-rail-footer{max-height:none}}
 </style>
 <div class="dt-shell dt-pos-root pos-shell" x-data="pharmacyPos()" x-init="$nextTick(() => { $refs.search?.focus(); if(browseEnabled)search(false); loadHeld() })"
      @keydown.window.f1.prevent="$refs.search?.focus()"
@@ -120,7 +120,7 @@ body.dt-pos-body .dt-pos-root .pos-totals{padding:10px 12px}.dt-pos-root .pos-to
                             <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/></svg> {{ __('pharmacy_ui.pos_search') }}
                         </button>
                     </div>
-                    <div class="pos-search-help"><span>{{ __('pharmacy_ui.pos_search_help') }}</span><span class="pos-shortcuts"><kbd>F1</kbd> {{ __('pharmacy_ui.pos_search') }} <kbd>F2</kbd> {{ __('pharmacy_ui.pos_customer') }} <kbd>F4</kbd> {{ __('pharmacy_ui.pos_pay') }}</span></div>
+                    <div class="pos-search-help"><span>{{ __('pharmacy_ui.pos_search_help') }}</span><span class="pos-shortcuts"><kbd>F1</kbd> {{ __('pharmacy_ui.pos_search') }} <kbd>F2</kbd> {{ __('pharmacy_ui.pos_customer') }} <kbd>F7</kbd> {{ __('pos_held.hold') }} <kbd>F9</kbd> {{ __('pharmacy_ui.pos_pay') }}</span></div>
                     <p x-show="error" x-cloak x-text="error" role="alert" aria-live="assertive" class="pos-error"></p>
                     <template x-for="(warning,index) in warnings" :key="index">
                         <div class="pos-stock-warning" role="alert" :data-severity="['expired','recalled'].includes(warning.status)?'danger':'warning'">
@@ -227,6 +227,12 @@ body.dt-pos-body .dt-pos-root .pos-totals{padding:10px 12px}.dt-pos-root .pos-to
 
 
 
+                <details x-show="railTab==='cart' && allowWalkInOverride && !customerId && cart.length" x-cloak class="pos-right-card dt-adjust-total" :open="adjustedTotal ? true : undefined"><summary>{{ __('settings.walk_in_total') }}</summary><div class="space-y-2 py-2">
+                        <label class="block text-xs font-bold">{{ __('settings.walk_in_total') }}<input type="number" step="0.01" :min="baseTotal" x-model.number="walkInTotal" @input="fillCash()" class="mt-1 w-full rounded-lg border p-2"></label>
+                        <p class="text-xs">{{ __('settings.walk_in_total_help') }}</p>
+                        <input x-show="adjustedTotal" x-model="walkInReason" maxlength="160" placeholder="{{ __('settings.walk_in_total_reason') }}" class="w-full rounded-lg border p-2">
+                        <button type="button" @click="walkInTotal=null; walkInReason=''; fillCash()">{{ __('settings.walk_in_total_reset') }}</button>
+                    </div></details>
                 <details class="pos-right-card pos-notes dt-extra" x-show="railTab==='cart'" x-cloak>
                     <summary>{{ __('pharmacy_ui.pos_sale_notes') }}</summary>
                     <textarea x-model="saleNotes" maxlength="1000" rows="2" aria-label="{{ __('pharmacy_ui.pos_sale_notes') }}"></textarea>
@@ -260,12 +266,6 @@ body.dt-pos-body .dt-pos-root .pos-totals{padding:10px 12px}.dt-pos-root .pos-to
                 <section class="pos-right-card pos-totals">
                     <div><span>{{ __('pharmacy_ui.pos_subtotal') }}</span><strong x-text="'AFN '+money(subtotal)"></strong></div>
                     <div><span>{{ __('pharmacy_ui.pos_discount') }}</span><strong x-text="'AFN '+money(discountTotal)"></strong></div>
-                    <details x-show="allowWalkInOverride && !customerId && cart.length" x-cloak class="dt-adjust-total" :open="adjustedTotal ? true : undefined"><summary>{{ __('settings.walk_in_total') }}</summary><div class="space-y-2 py-2">
-                        <label class="block text-xs font-bold">{{ __('settings.walk_in_total') }}<input type="number" step="0.01" :min="baseTotal" x-model.number="walkInTotal" @input="fillCash()" class="mt-1 w-full rounded-lg border p-2"></label>
-                        <p class="text-xs">{{ __('settings.walk_in_total_help') }}</p>
-                        <input x-show="adjustedTotal" x-model="walkInReason" maxlength="160" placeholder="{{ __('settings.walk_in_total_reason') }}" class="w-full rounded-lg border p-2">
-                        <button type="button" @click="walkInTotal=null; walkInReason=''; fillCash()">{{ __('settings.walk_in_total_reset') }}</button>
-                    </div></details>
                     <div class="pos-grand-total"><b>{{ __('pharmacy_ui.pos_total') }}</b><strong x-text="'AFN '+money(grandTotal)"></strong></div>
                 </section>
                 <div class="dt-checkout-actions"><button type="button" class="dt-hold-action" @click="holdInvoice()" :disabled="busy || !cart.length || checkoutKey || paymentOpen">{{ __('pos_held.hold') }} <small>F7</small></button><button type="button" class="pos-pay-primary" @click="openPayment()" :disabled="busy || !cart.length || hasShortage"><span>{{ __('pharmacy_ui.pos_pay') }}</span><span><small>F9</small> <strong x-text="'AFN '+money(grandTotal)"></strong></span></button></div>
@@ -384,7 +384,7 @@ function pharmacyPos() {
         get requiresPrescription(){ return this.cart.some(i=>i.prescription_required) },
         get hasShortage(){ return this.cart.some(i=>Number(i.quantity||0)>Number(i.available||0)) },
         toggleSidebar(){ this.compact=!this.compact; },
-        openPayment(){ if(this.busy || !this.cart.length || this.hasShortage)return; this.error=''; this.paymentOpen=true; },
+        openPayment(){ if(this.busy || !this.cart.length || this.hasShortage)return; if(this.adjustedTotal && (!this.walkInReason.trim() || this.grandTotal < this.baseTotal-0.00005)){this.railTab='cart';this.error=@js(__('settings.walk_in_total_help'));this.$nextTick(()=>{const el=this.$root.querySelector('.dt-adjust-total');if(el){el.open=true;el.scrollIntoView({block:'nearest'})}});return} this.error=''; this.paymentOpen=true; },
         async refreshRecent(){
             if(this.recentBusy)return;
             this.recentBusy=true;
