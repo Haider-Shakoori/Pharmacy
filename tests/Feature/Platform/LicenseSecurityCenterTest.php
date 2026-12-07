@@ -11,6 +11,7 @@ use App\Models\Plan;
 use App\Models\PlatformAdmin;
 use App\Models\Subscription;
 use App\Models\Tenant;
+use App\Services\Subscriptions\ReleasedQuotaUsage;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Facades\DB;
@@ -160,6 +161,7 @@ class LicenseSecurityCenterTest extends TestCase
 
         $route = route('platform.license-security.index');
         $this->actingAs($admin, 'platform')->get($route)->assertOk()
+            ->assertDontSee('data-released-quota-usage', false)
             ->assertViewHas('devicePlatforms', [
                 'windows' => ['active' => 1, 'revoked' => 0, 'enrolled' => 1],
                 'android' => ['active' => 0, 'revoked' => 0, 'enrolled' => 0],
@@ -230,6 +232,9 @@ class LicenseSecurityCenterTest extends TestCase
         $scoped = route('platform.license-security.index', ['subscription_id' => $subscription->id]);
         $this->get($scoped)->assertOk()
             ->assertViewHas('subscriptionScope', $subscription->id)
+            ->assertViewHas('releasedUsage', static fn ($value): bool => $value === null)
+            ->assertSee(__('released_quota.unverified'))
+            ->assertSee(__('license_security.offline_lease_note'))
             ->assertViewHas('registrationCount', 2)
             ->assertViewHas('devicePlatforms', fn (array $platforms): bool => $platforms['android']['active'] === 0)
             ->assertViewHas('allocationSummary', ['installations' => 1, 'users' => 4, 'branches' => 2, 'lan' => 3])
@@ -238,6 +243,9 @@ class LicenseSecurityCenterTest extends TestCase
             ->assertSee(__('license_security.action_released_device_revoked'))
             ->assertDontSee(__('license_security.action_force_sign_out'))
             ->assertDontSee('other-private-secret')->assertDontSee('released-private-secret');
+        $this->assertFalse(tenancy()->initialized);
+        $this->assertNull(app(ReleasedQuotaUsage::class)->read($otherTenant, $subscription));
+        $this->assertFalse(tenancy()->initialized);
         $this->get(route('platform.license-security.index', ['subscription_id' => (string) Str::ulid()]))->assertNotFound();
         $this->get(route('platform.license-security.index', ['subscription_id' => 'invalid']))->assertNotFound();
         config(['license_security.read_admin_ids' => []]);
