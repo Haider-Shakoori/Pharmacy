@@ -10,4 +10,11 @@ return [
     'workspace_help' => 'You can view and operate only within assigned branches.',
     'no_branches' => 'No active branch is assigned. Contact your administrator.',
     'stock_batches' => 'Stock batches',
+    'from' => 'From',
+    'to' => 'To',
+    'filter' => 'Filter',
+    'sales' => 'Sales',
+    'returns' => 'Returns',
+    'movements' => 'Stock movements',
+    'no_records' => 'No records found',
 ];
