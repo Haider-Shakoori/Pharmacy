@@ -69,7 +69,10 @@ class RecordPurchaseReturn
             $location = StockLocation::query()->lockForUpdate()->findOrFail($batch->stock_location_id);
             $date = $this->closing->businessDate();
             $this->check(! $this->closing->salesBlocked($location, $date), 'Current business day is closed.');
-            $this->check($batch->goods_receipt_id === $receipt->id && $batch->stock_location_id === $receipt->stock_location_id
+            $this->check($batch->goods_receipt_id === $receipt->id && $original->source_type === GoodsReceipt::class
+                && $original->source_id === $receipt->id && $original->source_line_id === $line->id
+                && $original->stock_location_id === $batch->stock_location_id
+                && ($receipt->stock_location_id === null || $batch->stock_location_id === $receipt->stock_location_id)
                 && $batch->movements()->where('movement_type', 'purchase_receipt')->count() === 1
                 && $batch->movements()->whereNotIn('movement_type', ['purchase_receipt', 'sale', 'purchase_return'])->doesntExist()
                 && $original->unit_cost !== null && BigDecimal::of($batch->purchase_cost)->isEqualTo($original->unit_cost), 'Mixed or adjusted stock requires manual reconciliation.');
