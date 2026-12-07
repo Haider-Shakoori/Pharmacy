@@ -13,7 +13,9 @@
         <p class="dt-nav-label">Workspace</p>
         @if (auth()->user()->hasPermission('dashboard.view'))
             <a href="{{ route('pharmacy.dashboard') }}" aria-current="{{ request()->routeIs('pharmacy.dashboard') ? 'page' : 'false' }}" class="block rounded-lg px-3 py-2.5 text-sm font-semibold {{ request()->routeIs('pharmacy.dashboard') ? 'bg-blue-50 text-blue-800' : 'text-slate-600 hover:bg-slate-50' }}">{{ __('pharmacy.nav.dashboard') }}</a>
-            <a href="{{ route('pharmacy.alerts.index') }}" aria-current="{{ request()->routeIs('pharmacy.alerts.*') ? 'page' : 'false' }}" class="block rounded-lg px-3 py-2.5 text-sm font-semibold {{ request()->routeIs('pharmacy.alerts.*') ? 'bg-blue-50 text-blue-800' : 'text-slate-600 hover:bg-slate-50' }}">{{ __('pharmacy.nav.alerts') }}</a>
+            @if (!auth()->user()->branch_access_restricted)
+                <a href="{{ route('pharmacy.alerts.index') }}" aria-current="{{ request()->routeIs('pharmacy.alerts.*') ? 'page' : 'false' }}" class="block rounded-lg px-3 py-2.5 text-sm font-semibold {{ request()->routeIs('pharmacy.alerts.*') ? 'bg-blue-50 text-blue-800' : 'text-slate-600 hover:bg-slate-50' }}">{{ __('pharmacy.nav.alerts') }}</a>
+            @endif
         @endif
         @if (auth()->user()->hasPermission('pos.sell'))
             <a href="{{ route('pharmacy.pos.index') }}" aria-current="{{ request()->routeIs('pharmacy.pos.index') ? 'page' : 'false' }}" class="block rounded-lg px-3 py-2.5 text-sm font-bold {{ request()->routeIs('pharmacy.pos.index') ? 'bg-blue-50 text-blue-800' : 'text-emerald-700 hover:bg-blue-50' }}">{{ __('pharmacy.nav.pos') }}</a>
@@ -22,25 +24,25 @@
         @if (auth()->user()->hasPermission('customers.manage'))
             <a href="{{ route('pharmacy.customers.index') }}" aria-current="{{ request()->routeIs('pharmacy.customers.*') ? 'page' : 'false' }}" class="block rounded-lg px-3 py-2.5 text-sm font-medium {{ request()->routeIs('pharmacy.customers.*') ? 'bg-blue-50 text-blue-800' : 'text-slate-600 hover:bg-slate-50' }}">{{ __('pharmacy.nav.customers') }}</a>
         @endif
-        @if (auth()->user()->hasPermission('users.manage'))
+        @if (!auth()->user()->branch_access_restricted && auth()->user()->hasPermission('users.manage'))
             <a href="{{ route('pharmacy.users.index') }}" aria-current="{{ request()->routeIs('pharmacy.users.*') ? 'page' : 'false' }}" class="block rounded-lg px-3 py-2.5 text-sm font-medium {{ request()->routeIs('pharmacy.users.*') ? 'bg-blue-50 text-blue-800' : 'text-slate-600 hover:bg-slate-50' }}">{{ __('pharmacy.nav.users') }}</a>
         @endif
-        @if (auth()->user()->hasPermission('roles.manage'))
+        @if (!auth()->user()->branch_access_restricted && auth()->user()->hasPermission('roles.manage'))
             <a href="{{ route('pharmacy.roles.index') }}" aria-current="{{ request()->routeIs('pharmacy.roles.*') ? 'page' : 'false' }}" class="block rounded-lg px-3 py-2.5 text-sm font-medium {{ request()->routeIs('pharmacy.roles.*') ? 'bg-blue-50 text-blue-800' : 'text-slate-600 hover:bg-slate-50' }}">Roles & Permissions</a>
         @endif
-        @if (auth()->user()->hasPermission('settings.manage'))
+        @if (!auth()->user()->branch_access_restricted && auth()->user()->hasPermission('settings.manage'))
             <a href="{{ route('pharmacy.settings.edit') }}" aria-current="{{ request()->routeIs('pharmacy.settings.*') ? 'page' : 'false' }}" class="block rounded-lg px-3 py-2.5 text-sm font-medium {{ request()->routeIs('pharmacy.settings.*') ? 'bg-blue-50 text-blue-800' : 'text-slate-600 hover:bg-slate-50' }}">{{ __('pharmacy.nav.settings') }}</a>
         @endif
 
         <div class="my-3 border-t border-slate-100"></div>
         <p class="dt-nav-label">Operations</p>
-        @if (auth()->user()->hasPermission('medicines.manage'))
+        @if (!auth()->user()->branch_access_restricted && auth()->user()->hasPermission('medicines.manage'))
             <a href="{{ route('pharmacy.medicines.index') }}" aria-current="{{ request()->routeIs('pharmacy.medicines.*') ? 'page' : 'false' }}" class="block rounded-lg px-3 py-2.5 text-sm font-medium {{ request()->routeIs('pharmacy.medicines.*') || request()->routeIs('pharmacy.medicine-references.*') ? 'bg-blue-50 text-blue-800' : 'text-slate-600 hover:bg-slate-50' }}">{{ __('pharmacy.nav.medicines') }}</a>
         @endif
-        @if (auth()->user()->hasAnyPermission(['purchases.manage', 'purchases.approve', 'purchases.pay']))
+        @if (!auth()->user()->branch_access_restricted && auth()->user()->hasAnyPermission(['purchases.manage', 'purchases.approve', 'purchases.pay']))
             <a href="{{ route('pharmacy.purchase-orders.index') }}" aria-current="{{ request()->routeIs('pharmacy.purchase-*') ? 'page' : 'false' }}" class="block rounded-lg px-3 py-2.5 text-sm font-medium {{ request()->routeIs('pharmacy.purchase-*') || request()->routeIs('pharmacy.supplier-payments.*') ? 'bg-blue-50 text-blue-800' : 'text-slate-600 hover:bg-slate-50' }}">Purchasing</a>
         @endif
-        @if (auth()->user()->hasPermission('purchases.manage'))
+        @if (!auth()->user()->branch_access_restricted && auth()->user()->hasPermission('purchases.manage'))
             <a href="{{ route('pharmacy.suppliers.index') }}" aria-current="{{ request()->routeIs('pharmacy.suppliers.*') ? 'page' : 'false' }}" class="block rounded-lg px-3 py-2.5 text-sm font-medium {{ request()->routeIs('pharmacy.suppliers.*') ? 'bg-blue-50 text-blue-800' : 'text-slate-600 hover:bg-slate-50' }}">Suppliers</a>
         @endif
         @if (auth()->user()->hasPermission('inventory.manage'))
@@ -55,7 +57,7 @@
         @if (auth()->user()->hasPermission('reports.view'))
             <a href="{{ route('pharmacy.reports.index') }}" aria-current="{{ request()->routeIs('pharmacy.reports.*') ? 'page' : 'false' }}" class="block rounded-lg px-3 py-2.5 text-sm font-medium {{ request()->routeIs('pharmacy.reports.*') ? 'bg-blue-50 text-blue-800' : 'text-slate-600 hover:bg-slate-50' }}">Reports</a>
         @endif
-        @if (auth()->user()->hasPermission('accounting.manage'))
+        @if (!auth()->user()->branch_access_restricted && auth()->user()->hasPermission('accounting.manage'))
             <a href="{{ route('pharmacy.accounting.index') }}" aria-current="{{ request()->routeIs('pharmacy.accounting.*') ? 'page' : 'false' }}" class="block rounded-lg px-3 py-2.5 text-sm font-medium {{ request()->routeIs('pharmacy.accounting.*') ? 'bg-blue-50 text-blue-800' : 'text-slate-600 hover:bg-slate-50' }}">Accounting</a>
         @endif
 
