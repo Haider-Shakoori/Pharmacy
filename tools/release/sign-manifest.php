@@ -17,12 +17,13 @@ if (PHP_SAPI !== 'cli') {
     exit(1);
 }
 
-if ($argc !== 8 || ! extension_loaded('sodium')) {
-    fwrite(STDERR, "Usage: php sign-manifest.php manifest.json artifact manifest.sig approved-public-key-base64 platform channel minimum-version < protected-secret-key\n");
+if ($argc !== 9 || ! extension_loaded('sodium')) {
+    fwrite(STDERR, "Usage: php sign-manifest.php manifest.json artifact manifest.sig approved-public-key-base64 platform channel approved-version minimum-version < protected-secret-key\n");
     exit(1);
 }
-[, $manifestPath, $artifactPath, $signaturePath, $publicKeyText, $platform, $channel, $minimumVersion] = $argv;
+[, $manifestPath, $artifactPath, $signaturePath, $publicKeyText, $platform, $channel, $approvedVersion, $minimumVersion] = $argv;
 $secret = null;
+$status = 0;
 try {
     foreach ([$manifestPath, $artifactPath] as $path) {
         if (str_contains($path, '://') || is_link($path) || ! is_file($path)) {
@@ -37,7 +38,7 @@ try {
         throw new InvalidArgumentException('Manifest is unreadable.');
     }
     $manifest = ReleaseManifest::fromCanonicalJson($json);
-    if ($manifest->platform !== $platform || $manifest->channel !== $channel || basename($artifactPath) !== $manifest->fileName) {
+    if ($manifest->platform !== $platform || $manifest->channel !== $channel || $manifest->version !== $approvedVersion || basename($artifactPath) !== $manifest->fileName) {
         throw new InvalidArgumentException('Manifest differs from the approved artifact target.');
     }
     (new ReleaseVersionPolicy)->assertAllowed($manifest, $minimumVersion);
@@ -85,9 +86,11 @@ try {
     fwrite(STDOUT, "Detached release signature created. No release was published.\n");
 } catch (Throwable $error) {
     fwrite(STDERR, "Release signing failed. Review local inputs and key authorization.\n");
-    exit(1);
+    $status = 1;
 } finally {
     if (is_string($secret)) {
         sodium_memzero($secret);
     }
 }
+
+exit($status);
