@@ -76,7 +76,7 @@ class ClientPriorityPosTest extends TestCase
         $owner = app(RbacProvisioner::class)->provisionOwner($tenant, 'Owner', 'owner@browse.test', 'password123');
         app(TenantContext::class)->run($tenant, function () use ($location): void {
             foreach (['active', 'expired', 'empty'] as $status) {
-                $medicine = Medicine::query()->create(['medicine_code' => $status, 'brand_name' => $status]);
+                $medicine = Medicine::query()->create(['medicine_code' => $status, 'brand_name' => $status === 'active' ? 'Panadol' : $status, 'strength' => '500 mg', 'generic_name' => $status === 'active' ? 'Paracetamol' : null, 'barcode' => $status === 'active' ? '1234567890123' : null]);
                 ProductBatch::query()->create([
                     'medicine_id' => $medicine->id, 'branch_id' => $location->branch_id,
                     'stock_location_id' => $location->id, 'batch_key' => $status,
@@ -98,6 +98,15 @@ class ClientPriorityPosTest extends TestCase
         });
         $this->onTenantDomain($tenant)->get('/pos')->assertOk()->assertViewIs('pharmacy.pos.grid')->assertViewHas('showAvailableMedicines', true);
         $this->onTenantDomain($tenant)->getJson('/pos/search?location='.$location->id)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.code', 'active');
+
+        foreach (['panadol', 'PANADOL 500 mg', 'paracetamol', 'ACTIVE', '1234567890123'] as $term) {
+            $this->onTenantDomain($tenant)->getJson('/pos/search?'.http_build_query(['location' => $location->id, 'q' => $term]))
+                ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.code', 'active');
+        }
+        foreach (['not-found', 'expired', 'empty'] as $term) {
+            $this->onTenantDomain($tenant)->getJson('/pos/search?'.http_build_query(['location' => $location->id, 'q' => $term]))
+                ->assertOk()->assertJsonCount(0, 'data');
+        }
 
         app(TenantContext::class)->run($tenant, function () use ($tenant): void {
             $settings = app(PharmacySettings::class);
