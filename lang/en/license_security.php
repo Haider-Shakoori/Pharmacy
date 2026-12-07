@@ -58,4 +58,10 @@ return [
     'revocation_warning' => 'Revocation prevents future authorized access. Previously issued offline leases may remain valid until expiry; reserved offline capacity is not released by this action.',
     'revocation_saved' => 'Device registration revoked. Offline capacity reservations remain unchanged.',
     'offline_lease_note' => 'Device registration, key enrollment and quota usage do not establish whether a client still holds a valid cached offline lease. The current offline lease status is not observed centrally.',
+    'lease_history' => 'Recent signed lease observations (UTC)',
+    'lease_issued' => 'Issued',
+    'lease_expires' => 'Signed expiry',
+    'lease_verified' => 'Last server verification',
+    'lease_empty' => 'No lease observations recorded.',
+    'lease_history_note' => 'Observation history is not a live client status. A recorded lease may no longer authorize access after revocation or policy changes.',
 ];
