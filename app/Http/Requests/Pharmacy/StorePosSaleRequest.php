@@ -19,6 +19,8 @@ class StorePosSaleRequest extends FormRequest
             'customer_id' => ['nullable', 'string', Rule::exists('customers', 'id')->where('is_active', true)],
             'idempotency_key' => ['required', 'string', 'max:191'],
             'notes' => ['nullable', 'string', 'max:1000'],
+            'walk_in_total' => ['nullable', 'numeric', 'gt:0', 'decimal:0,4', 'max:999999999999'],
+            'walk_in_total_reason' => ['required_with:walk_in_total', 'nullable', 'string', 'max:160'],
             'prescription_reference' => ['nullable', 'string', 'max:120'],
             'prescriber_name' => ['nullable', 'string', 'max:160'],
             'prescription_date' => ['nullable', 'date'],

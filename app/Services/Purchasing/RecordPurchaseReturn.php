@@ -1,0 +1,163 @@
+<?php
+
+namespace App\Services\Purchasing;
+
+use App\Models\CashierShift;
+use App\Models\GoodsReceipt;
+use App\Models\GoodsReceiptLine;
+use App\Models\ProductBatch;
+use App\Models\PurchaseInvoice;
+use App\Models\PurchaseOrder;
+use App\Models\StockLocation;
+use App\Models\StockMovement;
+use App\Models\Supplier;
+use App\Services\Accounting\AccountingProvisioner;
+use App\Services\Accounting\LedgerPostingService;
+use App\Services\DailyClosing\DailyClosingService;
+use App\Services\Inventory\StockMovementService;
+use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+class RecordPurchaseReturn
+{
+    public function __construct(
+        private readonly StockMovementService $movements,
+        private readonly LedgerPostingService $ledger,
+        private readonly AccountingProvisioner $accounts,
+        private readonly DailyClosingService $closing,
+    ) {}
+
+    /**
+     * Return remaining stock from an exclusively sourced lot.
+     * Paid excess is either a confirmed refund or documented unapplied supplier credit.
+     */
+    public function record(PurchaseOrder $order, array $data, int $actor): void
+    {
+        DB::transaction(function () use ($order, $data, $actor): void {
+            $order = PurchaseOrder::query()->lockForUpdate()->findOrFail($order->id);
+            $key = 'supplier-return:'.$data['idempotency_key'];
+            $method = $data['settlement_method'] ?? 'bank';
+            $this->check(in_array($method, ['bank', 'cash', 'credit'], true), 'Unsupported supplier settlement method.');
+            $existing = StockMovement::query()->where('idempotency_key', $key)->first();
+            if ($existing) {
+                $this->check(($existing->metadata['purchase_order_id'] ?? null) === $order->id
+                    && $existing->source_line_id === $data['receipt_line_id']
+                    && BigDecimal::of($existing->quantity_delta)->negated()->isEqualTo((string) $data['quantity'])
+                    && (int) $existing->actor_id === $actor
+                    && $existing->reason === $data['reason']
+                    && ($existing->metadata['refund_reference'] ?? null) === ($data['refund_reference'] ?? null)
+                    && ($existing->metadata['settlement_method'] ?? 'bank') === $method, 'Return request conflicts with a previous operation.');
+
+                return;
+            }
+            $this->check($order->status === 'received', 'Only fully received purchases can use this return workflow.');
+            $invoices = $order->invoices()->lockForUpdate()->get();
+            $this->check($invoices->count() === 1, 'Exactly one supplier invoice is required.');
+            $invoice = $invoices->first();
+            $this->check(in_array($invoice->status, ['open', 'partially_paid', 'paid'], true) && $invoice->currency === 'AFN', 'An active AFN supplier invoice is required.');
+            $this->check(BigDecimal::of($order->landed_cost_total)->isZero(), 'Landed costs require confirmation of which charges are refundable.');
+            $this->check(BigDecimal::of($invoice->landed_cost_total)->isZero(), 'Invoice landed costs require review.');
+
+            $line = GoodsReceiptLine::query()->with(['receipt', 'orderLine'])->findOrFail($data['receipt_line_id']);
+            $receipt = $line->receipt;
+            $this->check($receipt->purchase_order_id === $order->id && $receipt->status === 'posted' && $receipt->inventory_posted_at !== null, 'Receipt does not belong to this posted purchase.');
+            $this->check(BigDecimal::of($line->unit_cost)->isEqualTo($line->orderLine->unit_cost), 'Receipt price differences require a separate cost allocation review.');
+            $original = StockMovement::query()->where('idempotency_key', "grn:{$receipt->id}:{$line->id}")->firstOrFail();
+            $batch = ProductBatch::query()->lockForUpdate()->findOrFail($original->product_batch_id);
+            $location = StockLocation::query()->lockForUpdate()->findOrFail($batch->stock_location_id);
+            $date = $this->closing->businessDate();
+            $this->check(! $this->closing->salesBlocked($location, $date), 'Current business day is closed.');
+            $this->check($batch->goods_receipt_id === $receipt->id && $original->source_type === GoodsReceipt::class
+                && $original->source_id === $receipt->id && $original->source_line_id === $line->id
+                && $original->stock_location_id === $batch->stock_location_id
+                && ($receipt->stock_location_id === null || $batch->stock_location_id === $receipt->stock_location_id)
+                && $batch->movements()->where('movement_type', 'purchase_receipt')->count() === 1
+                && $batch->movements()->whereNotIn('movement_type', ['purchase_receipt', 'sale', 'purchase_return'])->doesntExist()
+                && $original->unit_cost !== null && BigDecimal::of($batch->purchase_cost)->isEqualTo($original->unit_cost), 'Mixed or adjusted stock requires manual reconciliation.');
+
+            $quantity = BigDecimal::of((string) $data['quantity'])->toScale(4);
+            $returned = BigDecimal::of((string) $batch->movements()->where('movement_type', 'purchase_return')->where('source_line_id', $line->id)->sum('quantity_delta'))->negated();
+            $this->check($quantity->isPositive() && ! $quantity->isGreaterThan($batch->available_quantity)
+                && ! $returned->plus($quantity)->isGreaterThan(BigDecimal::of($line->received_quantity)->plus($line->bonus_quantity)), 'Quantity exceeds remaining eligible stock.');
+            $allocation = PurchaseReturnCostAllocation::calculate(
+                $line->received_quantity, $line->bonus_quantity, $line->orderLine->ordered_quantity,
+                $line->unit_cost, $line->orderLine->discount_amount, $line->orderLine->landed_cost_allocated,
+                (string) $returned, (string) $quantity,
+            );
+            $amount = BigDecimal::of($allocation['total']);
+            $this->check($amount->isEqualTo($quantity->multipliedBy($batch->purchase_cost)->toScale(4, RoundingMode::HalfUp)),
+                'Allocated return value differs from recorded stock valuation; accounting review required.');
+            $subtotal = BigDecimal::of($invoice->subtotal)->minus($allocation['subtotal']);
+            $discount = BigDecimal::of($invoice->discount_total)->minus($allocation['discount']);
+            $this->check(! $subtotal->isNegative() && ! $discount->isNegative(), 'Return exceeds remaining invoice components.');
+            $total = BigDecimal::of($invoice->grand_total);
+            $paid = BigDecimal::of($invoice->paid_total);
+            $due = BigDecimal::of($invoice->balance_due);
+            $this->check($total->minus($paid)->isEqualTo($due) && ! $due->isNegative()
+                && $total->isEqualTo(BigDecimal::of($invoice->subtotal)->minus($invoice->discount_total)) && ! $amount->isGreaterThan($total), 'Invoice balance requires reconciliation.');
+
+            $settlement = PurchaseReturnSettlement::calculate((string) $total, (string) $paid, (string) $amount);
+            $refund = BigDecimal::of($settlement['excess']);
+            $this->check($refund->isZero() || filled($data['refund_reference'] ?? null), 'Enter the confirmed refund or supplier credit note reference.');
+            if ($refund->isPositive() && $method === 'cash') {
+                $shift = CashierShift::query()->where('stock_location_id', $location->id)->where('user_id', $actor)
+                    ->whereDate('business_date', $date)->where('status', 'open')->lockForUpdate()->first();
+                $this->check($shift !== null, 'An open cashier shift is required to receive a cash refund.');
+            }
+            $this->check(! $refund->isGreaterThan($paid), 'Refund exceeds recorded payments.');
+
+            $this->movements->record($batch, (string) $quantity->negated(), 'purchase_return', GoodsReceipt::class,
+                $receipt->id, $key, $actor, $line->id, $data['reason'], $batch->purchase_cost, [
+                    'purchase_order_id' => $order->id, 'purchase_invoice_id' => $invoice->id,
+                    'original_movement_id' => $original->id, 'credit_amount' => (string) $amount,
+                    'settlement_method' => $method,
+                    'bank_refund' => $method === 'bank' ? (string) $refund : '0.0000',
+                    'cash_refund' => $method === 'cash' ? (string) $refund : '0.0000',
+                    'supplier_credit' => $method === 'credit' ? (string) $refund : '0.0000',
+                    'refund_reference' => $data['refund_reference'] ?? null,
+                    'invoice_total_before' => (string) $total, 'invoice_paid_before' => (string) $paid,
+                    'cost_allocation' => $allocation,
+                ]);
+
+            if (! $amount->isZero()) {
+                $payable = $this->accounts->account('accounts_payable');
+                $party = ['counterparty_type' => Supplier::class, 'counterparty_id' => $invoice->supplier_id];
+                $lines = [
+                    ['account' => $payable, 'debit' => (string) $amount, ...$party],
+                    ['account' => $this->accounts->account('inventory'), 'credit' => (string) $amount, 'stock_location_id' => $location->id, ...$party],
+                ];
+                if (! $refund->isZero() && $method !== 'credit') {
+                    $lines[] = ['account' => $this->accounts->account($method === 'cash' ? 'cash_on_hand' : 'bank'), 'debit' => (string) $refund, 'stock_location_id' => $location->id, ...$party];
+                    $lines[] = ['account' => $payable, 'credit' => (string) $refund, ...$party];
+                }
+                $this->ledger->post([
+                    'business_date' => $date, 'currency' => $invoice->currency,
+                    'source_type' => PurchaseInvoice::class, 'source_id' => $invoice->id,
+                    'source_event' => 'return:'.$data['idempotency_key'],
+                    'source_number' => $invoice->invoice_number,
+                    'idempotency_key' => 'accounting:'.$key,
+                    'description' => 'Supplier return: '.$data['reason'],
+                    'reference' => $data['refund_reference'] ?? null, 'posted_by' => $actor,
+                ], $lines);
+            }
+
+            $netTotal = BigDecimal::of($settlement['total']);
+            $netPaid = BigDecimal::of($settlement['paid']);
+            $netDue = BigDecimal::of($settlement['due']);
+            $invoice->update([
+                'subtotal' => (string) $subtotal, 'discount_total' => (string) $discount, 'grand_total' => (string) $netTotal,
+                'paid_total' => (string) $netPaid, 'balance_due' => (string) $netDue,
+                'status' => $netDue->isZero() ? 'paid' : ($netPaid->isZero() ? 'open' : 'partially_paid'),
+            ]);
+        }, 3);
+    }
+
+    private function check(bool $condition, string $message): void
+    {
+        if (! $condition) {
+            throw ValidationException::withMessages(['purchase_return' => $message]);
+        }
+    }
+}

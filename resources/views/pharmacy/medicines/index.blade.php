@@ -15,6 +15,23 @@
         </div>
     </div>
 
+    <section class="rounded-2xl border border-slate-200 bg-white p-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+            <div><h2 class="font-bold">{{ __('catalog_import.title') }}</h2><p class="mt-1 text-sm text-slate-500">{{ __('catalog_import.help') }}</p></div>
+            <a href="{{ route('pharmacy.medicines.import-template') }}" class="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-bold">{{ __('catalog_import.download') }}</a>
+        </div>
+        <form method="POST" action="{{ route('pharmacy.medicines.import') }}" enctype="multipart/form-data" class="mt-3 flex flex-wrap items-center gap-3">
+            @csrf
+            <input type="file" name="csv" accept=".csv,text/csv" required class="max-w-full text-sm">
+            <button class="rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white">{{ __('catalog_import.upload') }}</button>
+        </form>
+        @if ($errors->has('csv'))
+            <div role="alert" class="mt-3 rounded-xl bg-red-50 p-3 text-sm text-red-800">
+                @foreach ($errors->get('csv') as $message)<p>{{ $message }}</p>@endforeach
+            </div>
+        @endif
+    </section>
+
     <form method="GET" class="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 md:grid-cols-[1fr_220px_160px_auto]">
         <input name="search" value="{{ $search }}" placeholder="Brand, generic, code, barcode or strength"
                class="rounded-xl border border-slate-300 px-3 py-2.5 text-sm">

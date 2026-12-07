@@ -84,6 +84,8 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
                 ->except(['show', 'destroy'])
                 ->middleware('permission:roles.manage');
 
+            Route::get('/medicines/import-template', [PharmacyMedicineController::class, 'template'])->middleware('permission:medicines.manage')->name('medicines.import-template');
+            Route::post('/medicines/import', [PharmacyMedicineController::class, 'import'])->middleware('permission:medicines.manage')->name('medicines.import');
             Route::resource('medicines', PharmacyMedicineController::class)
                 ->except(['show', 'destroy'])
                 ->middleware('permission:medicines.manage');
@@ -120,8 +122,13 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
                 Route::get('/purchase-orders/create', [PurchaseOrderController::class, 'create'])->name('purchase-orders.create');
                 Route::post('/purchase-orders', [PurchaseOrderController::class, 'store'])->name('purchase-orders.store');
                 Route::get('/purchase-orders/{purchaseOrder}', [PurchaseOrderController::class, 'show'])->name('purchase-orders.show');
+                Route::get('/purchase-orders/{purchaseOrder}/edit', [PurchaseOrderController::class, 'edit'])->name('purchase-orders.edit');
+                Route::put('/purchase-orders/{purchaseOrder}', [PurchaseOrderController::class, 'update'])->name('purchase-orders.update');
                 Route::post('/purchase-orders/{purchaseOrder}/submit', [PurchaseOrderController::class, 'submit'])->name('purchase-orders.submit');
                 Route::post('/purchase-orders/{purchaseOrder}/cancel', [PurchaseOrderController::class, 'cancel'])->name('purchase-orders.cancel');
+                Route::post('/purchase-orders/{purchaseOrder}/reverse-unpaid', [PurchaseOrderController::class, 'reverseUnpaid'])->name('purchase-orders.reverse-unpaid');
+                Route::post('/purchase-orders/{purchaseOrder}/return-line', [PurchaseOrderController::class, 'returnLine'])->name('purchase-orders.return-line');
+                Route::post('/purchase-orders/{purchaseOrder}/apply-supplier-credit', [PurchaseOrderController::class, 'applySupplierCredit'])->name('purchase-orders.apply-supplier-credit');
 
                 Route::get('/purchase-orders/{purchaseOrder}/receipts/create', [GoodsReceiptController::class, 'create'])->name('purchase-receipts.create');
                 Route::post('/purchase-orders/{purchaseOrder}/receipts', [GoodsReceiptController::class, 'store'])->name('purchase-receipts.store');
@@ -138,6 +145,8 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
 
             Route::middleware('permission:inventory.manage')->group(function (): void {
                 Route::get('/inventory', [InventoryController::class, 'index'])->name('inventory.index');
+                Route::get('/inventory/import-template', [InventoryController::class, 'template'])->name('inventory.import-template');
+                Route::post('/inventory/import', [InventoryController::class, 'import'])->name('inventory.import');
                 Route::get('/inventory/locations', [InventoryLocationController::class, 'index'])->name('inventory.locations');
                 Route::post('/inventory/branches', [InventoryLocationController::class, 'storeBranch'])->name('inventory.branches.store');
                 Route::post('/inventory/locations', [InventoryLocationController::class, 'storeLocation'])->name('inventory.locations.store');

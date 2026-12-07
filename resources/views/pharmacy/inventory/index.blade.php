@@ -20,6 +20,29 @@
         <div class="rounded-2xl border border-slate-200 bg-white p-4"><p class="text-xs font-semibold uppercase text-slate-500">Expired sales</p><p class="mt-2 text-xl font-bold">{{ $policy['block_expired_sales'] ? 'Blocked' : 'Policy review' }}</p></div>
     </div>
 
+    @if(auth()->user()->hasPermission('inventory.adjust') && auth()->user()->hasPermission('accounting.manage'))
+        <section class="rounded-2xl border border-slate-200 bg-white p-4" x-data="{ location: @js($location ?: ($locations->first()?->id ?? '')) }">
+            <h2 class="font-bold">{{ __('inventory_import.title') }}</h2>
+            <p class="mt-1 text-sm text-slate-500">{{ __('inventory_import.help') }}</p>
+            <form method="GET" action="{{ route('pharmacy.inventory.import-template') }}" class="mt-3 flex flex-wrap items-center gap-3">
+                <select name="stock_location_id" x-model="location" required class="rounded-xl border border-slate-300 px-3 py-2 text-sm">
+                    @foreach($locations as $item)<option value="{{ $item->id }}">{{ $item->branch->name }} · {{ $item->name }}</option>@endforeach
+                </select>
+                <button :disabled="!location" class="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold disabled:opacity-50">{{ __('catalog_import.download') }}</button>
+            </form>
+            <form method="POST" action="{{ route('pharmacy.inventory.import') }}" enctype="multipart/form-data" class="mt-4 flex flex-wrap items-center gap-3">
+                @csrf
+                <input type="hidden" name="stock_location_id" :value="location">
+                <input type="file" name="csv" accept=".csv,text/csv" required class="max-w-full text-sm">
+                <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="confirm_add_stock" value="1" required>{{ __('inventory_import.confirm') }}</label>
+                <button :disabled="!location" class="rounded-xl bg-teal-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{{ __('catalog_import.upload') }}</button>
+            </form>
+            @if($errors->has('csv'))
+                <div role="alert" class="mt-3 rounded-xl bg-red-50 p-3 text-sm text-red-800">@foreach($errors->get('csv') as $message)<p>{{ $message }}</p>@endforeach</div>
+            @endif
+        </section>
+    @endif
+
     <form method="GET" class="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 lg:grid-cols-[minmax(0,1fr)_150px_150px_170px_150px_auto]">
         <input name="search" value="{{ $search }}" placeholder="Medicine, code or batch" class="rounded-xl border border-slate-300 px-3 py-2.5 text-sm">
         <select name="status" class="rounded-xl border border-slate-300 px-3 py-2.5 text-sm">

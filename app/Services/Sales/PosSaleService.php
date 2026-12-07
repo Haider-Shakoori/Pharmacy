@@ -201,6 +201,61 @@ class PosSaleService
                 $discountTotal = $discountTotal->plus($discount);
             }
 
+            if (isset($data['walk_in_total'])) {
+                if ($customer !== null || ! $this->settings->sales($tenant)['allow_walk_in_total_override']
+                    || ! $user->hasPermission('pos.price_override') || blank($data['walk_in_total_reason'] ?? null)) {
+                    throw ValidationException::withMessages(['walk_in_total' => 'Walk-in total adjustment is not authorized or the reason is missing.']);
+                }
+
+                $lines = $sale->lines()->with('allocations')->orderBy('id')->get();
+                $base = BigDecimal::zero();
+                $discountTotal = BigDecimal::zero();
+                $weights = [];
+                foreach ($lines as $line) {
+                    $weights[$line->id] = $line->line_total;
+                    $base = $base->plus($line->line_total);
+                    $discountTotal = $discountTotal->plus($line->discount_amount);
+                }
+                $target = BigDecimal::of((string) $data['walk_in_total'])->toScale(4);
+                $extra = $target->minus($base);
+                if (! $base->isPositive() || $extra->isNegative()) {
+                    throw ValidationException::withMessages(['walk_in_total' => 'The adjusted total cannot be below the original walk-in sale total.']);
+                }
+
+                $shares = WalkInTotalAllocator::distribute($weights, (string) $extra);
+                foreach ($lines as $line) {
+                    $net = BigDecimal::of($line->line_total)->plus($shares[$line->id]);
+                    $gross = $net->plus($line->discount_amount);
+                    $allocationWeights = $line->allocations->sortBy('id')->pluck('line_total', 'id')->all();
+                    $allocatedBase = BigDecimal::zero();
+                    foreach ($allocationWeights as $weight) {
+                        $allocatedBase = $allocatedBase->plus($weight);
+                    }
+                    if (! $allocatedBase->isPositive() && ! $gross->isZero()) {
+                        throw ValidationException::withMessages(['walk_in_total' => 'A line has no positive batch price to allocate.']);
+                    }
+                    $allocationTotals = WalkInTotalAllocator::distribute($allocationWeights, (string) $gross);
+                    foreach ($line->allocations as $allocation) {
+                        $allocationTotal = BigDecimal::of($allocationTotals[$allocation->id]);
+                        $allocation->update([
+                            'line_total' => (string) $allocationTotal,
+                            'unit_price' => $this->decimal($allocationTotal->dividedBy($allocation->quantity, 4, RoundingMode::HalfUp)),
+                        ]);
+                    }
+                    $line->update([
+                        'line_total' => (string) $net,
+                        'unit_price' => $this->decimal($gross->dividedBy($line->quantity, 4, RoundingMode::HalfUp)),
+                    ]);
+                }
+                $subtotal = $target->plus($discountTotal);
+                $audit = 'Walk-in total adjustment: '.$base.' -> '.$target.' AFN; reason: '.trim($data['walk_in_total_reason']);
+                $notes = trim(($sale->notes ?? '')."\n".$audit);
+                if (mb_strlen($notes) > 1000) {
+                    throw ValidationException::withMessages(['notes' => 'Sale notes and adjustment audit exceed 1000 characters.']);
+                }
+                $sale->update(['notes' => $notes]);
+            }
+
             $grandTotal = $subtotal->minus($discountTotal);
             [$paidTotal, $dueTotal, $changeTotal] = $this->postSettlements(
                 $sale,

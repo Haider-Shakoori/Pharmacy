@@ -86,9 +86,6 @@ class GoodsReceiptController extends Controller
                 }
 
                 $medicine = $orderLine->medicine;
-                if ($medicine->batch_tracking_required && blank($line['batch_number'] ?? null)) {
-                    throw ValidationException::withMessages(['lines' => "{$medicine->brand_name} requires a batch number."]);
-                }
                 if ($medicine->expiry_tracking_required && blank($line['expires_at'] ?? null)) {
                     throw ValidationException::withMessages(['lines' => "{$medicine->brand_name} requires an expiry date."]);
                 }

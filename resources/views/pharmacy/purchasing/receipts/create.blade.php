@@ -20,7 +20,7 @@
                         <td class="p-3"><p class="font-semibold">{{ $line->description }}</p><p class="text-xs text-slate-500">Ordered {{ $line->ordered_quantity }}</p><input type="hidden" name="lines[{{ $index }}][purchase_order_line_id]" value="{{ $line->id }}"></td>
                         <td class="p-3"><input type="number" step="0.0001" min="0" name="lines[{{ $index }}][received_quantity]" value="0" class="w-24 rounded-lg border border-slate-300 px-2 py-2"></td>
                         <td class="p-3"><input type="number" step="0.0001" min="0" name="lines[{{ $index }}][bonus_quantity]" value="0" class="w-24 rounded-lg border border-slate-300 px-2 py-2"></td>
-                        <td class="p-3"><input name="lines[{{ $index }}][batch_number]" class="w-36 rounded-lg border border-slate-300 px-2 py-2" placeholder="{{ $line->medicine->batch_tracking_required ? 'Required' : 'Optional' }}"></td>
+                        <td class="p-3"><input name="lines[{{ $index }}][batch_number]" class="w-36 rounded-lg border border-slate-300 px-2 py-2" placeholder="{{ __('settings.optional') }}"></td>
                         <td class="p-3"><input type="date" name="lines[{{ $index }}][manufactured_at]" class="w-36 rounded-lg border border-slate-300 px-2 py-2"></td>
                         <td class="p-3"><input type="date" name="lines[{{ $index }}][expires_at]" class="w-36 rounded-lg border border-slate-300 px-2 py-2"></td>
                         <td class="p-3"><input type="number" step="0.0001" min="0" name="lines[{{ $index }}][unit_cost]" value="{{ $line->unit_cost }}" required class="w-28 rounded-lg border border-slate-300 px-2 py-2"></td>

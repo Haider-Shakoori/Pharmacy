@@ -25,6 +25,8 @@ class PosController extends Controller
             'customers' => Customer::query()->where('is_active', true)->orderBy('name')->limit(500)->get(),
             'recentSales' => Sale::query()->with('customer:id,name')->where('status', 'completed')->latest('completed_at')->limit(10)->get(),
             'allowCreditSales' => $settings->sales($tenantContext->tenant())['allow_credit_sales'],
+            'showAvailableMedicines' => $settings->sales($tenantContext->tenant())['show_available_medicines'],
+            'allowWalkInTotalOverride' => $settings->sales($tenantContext->tenant())['allow_walk_in_total_override'],
         ]);
     }
 
@@ -61,24 +63,29 @@ class PosController extends Controller
         ]);
     }
 
-    public function search(Request $request): JsonResponse
+    public function search(Request $request, TenantContext $tenantContext, PharmacySettings $settings): JsonResponse
     {
         $validated = $request->validate([
-            'q' => ['required', 'string', 'max:120'],
+            'q' => ['nullable', 'string', 'max:120'],
+            'page' => ['nullable', 'integer', 'min:1', 'max:10000'],
             'location' => ['required', 'string', 'exists:stock_locations,id'],
         ]);
 
-        $search = trim($validated['q']);
+        $search = trim((string) ($validated['q'] ?? ''));
+        $browse = $settings->sales($tenantContext->tenant())['show_available_medicines'];
+        if ($search === '' && ! $browse) {
+            return response()->json(['data' => [], 'has_more' => false]);
+        }
         $locationId = $validated['location'];
 
         $medicines = Medicine::query()
             ->where('is_active', true)
-            ->where(fn ($query) => $query
+            ->when($search !== '', fn ($query) => $query->where(fn ($query) => $query
                 ->where('barcode', $search)
                 ->orWhere('medicine_code', 'like', "%{$search}%")
                 ->orWhere('brand_name', 'like', "%{$search}%")
                 ->orWhere('generic_name', 'like', "%{$search}%")
-                ->orWhere('strength', 'like', "%{$search}%"))
+                ->orWhere('strength', 'like', "%{$search}%")))
             ->whereHas('batches', fn ($query) => $query
                 ->where('stock_location_id', $locationId)
                 ->where('status', 'active')
@@ -94,11 +101,13 @@ class PosController extends Controller
                 ->orderByRaw('CASE WHEN expires_at IS NULL THEN 1 ELSE 0 END')
                 ->orderBy('expires_at')
                 ->orderBy('created_at')])
-            ->limit(20)
-            ->get();
+            ->orderBy('brand_name')
+            ->orderBy('id')
+            ->simplePaginate($browse ? 30 : 20);
 
         return response()->json([
-            'data' => $medicines->map(function (Medicine $medicine): array {
+            'has_more' => $browse && $medicines->hasMorePages(),
+            'data' => $medicines->getCollection()->map(function (Medicine $medicine): array {
                 $stock = $medicine->batches->reduce(
                     fn (BigDecimal $carry, $batch) => $carry->plus(BigDecimal::of($batch->available_quantity)),
                     BigDecimal::zero(),
