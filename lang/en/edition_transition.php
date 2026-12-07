@@ -1,0 +1,26 @@
+<?php
+
+return [
+    'title' => 'Edition transition',
+    'manifest' => 'Source manifest SHA-256',
+    'review' => 'Review exact transition',
+    'customer_decision' => 'Authenticated customer decision',
+    'attestation_warning' => 'Administrative attestations are not independent verification. Migration and publication remain blocked.',
+    'gate_customer_consent' => 'Consent attestation',
+    'gate_source_backup_verified' => 'Backup verification',
+    'gate_tenant_mapping_verified' => 'Tenant mapping',
+    'gate_dry_run_reconciled' => 'Dry-run reconciliation',
+    'gate_conflict_resolution_reviewed' => 'Conflict resolution review',
+    'gate_rollback_verified' => 'Rollback verification',
+    'status_unavailable' => 'Unavailable',
+    'status_missing' => 'Missing',
+    'status_withdrawn' => 'Withdrawn',
+    'status_expired' => 'Expired',
+    'status_consented' => 'Consented',
+    'status_attested' => 'Attested',
+    'status_failed' => 'Failed',
+    'consent' => 'Record consent',
+    'withdraw' => 'Withdraw consent',
+    'password' => 'Confirm your password',
+    'notice' => 'Consent applies only to the displayed policy change and manifest. It does not authorize an upload or activate the new edition.',
+];
