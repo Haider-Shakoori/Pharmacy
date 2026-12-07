@@ -15,7 +15,9 @@ use App\Services\Subscriptions\HostedRolloutPlanner;
 use App\Services\Subscriptions\ReleasedPolicyExecutionScope;
 use Illuminate\Database\Connection;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use LogicException;
@@ -23,7 +25,7 @@ use LogicException;
 final class HostedEntitlementSuccessorController extends Controller
 {
     public function review(Request $request, Tenant $tenant, EntitlementResolver $resolver, HostedReleasedPolicyAuthority $authority,
-        HostedEntitlementSuccessors $successors, ReleasedPolicyExecutionScope $scope): JsonResponse
+        HostedEntitlementSuccessors $successors, ReleasedPolicyExecutionScope $scope): JsonResponse|Response
     {
         $this->authorizePreview($request);
         $subscription = $tenant->business?->subscription;
@@ -55,10 +57,15 @@ final class HostedEntitlementSuccessorController extends Controller
             abort(409, 'No current successor is available to review.');
         }
 
+        if ($request->acceptsHtml() && ! $request->expectsJson()) {
+            return response()->view('platform.entitlements.successor-review', compact('review', 'tenant', 'subscription'))
+                ->header('Cache-Control', 'private, no-store');
+        }
+
         return response()->json($review)->header('Cache-Control', 'private, no-store');
     }
 
-    public function __invoke(Request $request, Tenant $tenant, EntitlementResolver $resolver, HostedEntitlementSuccessorPublisher $publisher): JsonResponse
+    public function __invoke(Request $request, Tenant $tenant, EntitlementResolver $resolver, HostedEntitlementSuccessorPublisher $publisher): JsonResponse|RedirectResponse
     {
         $this->authorizePreview($request);
         $input = $request->validate([
@@ -81,6 +88,11 @@ final class HostedEntitlementSuccessorController extends Controller
             $releasedAt = $tenant->run(fn (): int => $publisher->publish($publication, $input['plan_digest']));
         } catch (LogicException) {
             abort(409, 'The approved successor no longer matches the current licensing evidence.');
+        }
+
+        if ($request->acceptsHtml() && ! $request->expectsJson()) {
+            return redirect()->route('platform.license-security.index', ['subscription_id' => $subscription->id])
+                ->with('success', __('license_security.lifecycle_saved'))->header('Cache-Control', 'private, no-store');
         }
 
         return response()->json(['revision' => $publication->revision, 'released_at' => $releasedAt])
