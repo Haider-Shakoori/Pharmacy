@@ -39,6 +39,40 @@ body.dt-pos-body .dt-pos-root .pos-workspace{width:100%!important;max-width:none
 .dt-held-row:disabled{opacity:.55;cursor:not-allowed}.dt-held-empty,.dt-held-active{font-size:12px;padding:6px 0}
 .dt-pos-history summary{cursor:pointer;font-weight:600;font-size:12px;padding:8px}
 @media(max-width:800px){.dt-pos-root .pos-content{grid-template-columns:minmax(0,1fr)!important;grid-template-rows:minmax(0,1fr) minmax(0,44%)}.dt-pos-root .dt-pos-checkout-rail{border-top:1px solid #dce4ec}.dt-pos-rail-footer{max-height:60%}.dt-medicine-grid{grid-template-columns:repeat(auto-fill,minmax(min(130px,100%),1fr))}}
+/* Isolate the grid workspace from the shared classic POS rules. */
+body.dt-pos-body .dt-pos-root .pos-topbar{display:flex!important;position:relative!important;inset:auto!important;flex:0 0 auto;min-height:56px;height:auto;padding:8px 14px;z-index:2}
+body.dt-pos-body .dt-pos-root .pos-content{flex:1 1 0;min-height:0;grid-template-columns:minmax(0,1fr) minmax(330px,29%);align-items:stretch}
+body.dt-pos-body .dt-pos-root .pos-left{overflow:hidden}
+body.dt-pos-body .dt-pos-root .pos-cart-scroll{min-height:0;overflow-y:auto!important;overscroll-behavior:contain;padding:12px}
+body.dt-pos-body .dt-pos-root .dt-pos-checkout-rail{min-height:0;min-width:0;overflow:hidden!important;background:#edf3fd;gap:10px;box-sizing:border-box}
+.dt-pos-root .dt-pos-rail-scroll{display:flex;flex:1 1 0;min-height:0;overflow:auto;overscroll-behavior:contain;gap:8px;padding-bottom:2px}
+.dt-pos-root .dt-pos-rail-scroll>section,.dt-pos-root .dt-pos-rail-scroll>details,.dt-pos-root .dt-rail-tabs{flex:0 0 auto!important;min-width:0;position:relative;box-sizing:border-box}
+body.dt-pos-body .dt-pos-root .pos-cart-panel{height:auto!important;max-height:none!important;min-height:0!important;flex-shrink:0!important;overflow:visible!important;padding:12px!important;background:#fff;border:1px solid #dce6f4;border-radius:13px}
+body.dt-pos-body .dt-pos-root .pos-cart-lines{height:auto!important;max-height:none!important;overflow:visible!important;margin-top:4px}
+body.dt-pos-body .dt-pos-root .pos-cart-line{position:relative!important;min-width:0;display:block;overflow:visible!important;padding:11px 0!important;border-top:1px solid #e2e8f0}
+.dt-rail-tabs{display:flex;gap:4px;padding:4px;background:#e2eaf7;border-radius:11px;position:sticky!important;top:0;z-index:3}
+.dt-rail-tabs button{flex:1;display:flex;justify-content:center;align-items:center;gap:6px;min-height:38px;border-radius:8px;font-weight:700;font-size:12px;color:#475569}
+.dt-rail-tabs button.is-active{background:white;color:#2058cb;box-shadow:0 1px 4px #243b6420}.dt-rail-tabs button span,.dt-count{border-radius:20px;background:#e5edff;padding:2px 7px;color:#2058cb;font-size:11px}
+.dt-cart-line-title,.dt-cart-line-controls{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}
+.dt-cart-line-title .pos-line-name{flex:1;min-width:0;overflow-wrap:anywhere}.dt-cart-line-title .pos-line-name strong{font-size:13px;color:#172b4d}
+.dt-remove{flex:none;display:grid;place-items:center;border:1px solid #f3d9da;border-radius:8px;width:32px;height:32px;color:#b42318;background:#fff7f7;font-size:20px}
+.dt-cart-line-controls{margin-top:9px}.dt-cart-line-controls .pos-quantity-stepper{flex:0 1 155px;min-width:0;margin:0}
+.dt-cart-line-controls .pos-quantity-stepper button{min-width:36px!important;min-height:36px!important;width:36px;height:36px;font-size:19px}
+.dt-cart-line-controls .pos-quantity-stepper input{min-width:0!important;max-width:70px;height:36px;min-height:36px!important;border:1px solid #d4e0f2;border-radius:7px;background:white;text-align:center;font-size:13px;font-weight:700;appearance:textfield}
+.dt-cart-price{text-align:end;white-space:nowrap}.dt-cart-price small{display:block;color:#64748b;font-size:10px}.dt-cart-price strong{display:block;color:#1b4eb7;font-size:14px;font-weight:800}
+.dt-line-details{margin-top:8px;font-size:11px;color:#536782}.dt-line-details summary,.dt-extra summary,.dt-adjust-total summary{cursor:pointer;font-weight:700;font-size:12px;color:#35527a;padding:5px 0}
+.dt-line-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;padding:8px 0}
+.dt-line-fields input[type=number]{width:100%;border:1px solid #d4e0f2;padding:7px;border-radius:7px}.dt-line-fields label{font-size:11px;color:#64748b}
+body.dt-pos-body .dt-pos-root .pos-right-card{border:1px solid #dce6f4;border-radius:13px;background:white}
+.dt-pos-root .dt-pos-rail-footer{flex:0 0 auto;max-height:52%;min-height:0;overflow:auto;overscroll-behavior:contain;gap:8px}
+body.dt-pos-body .dt-pos-root .pos-totals{padding:10px 12px}.dt-pos-root .pos-totals>div{margin-bottom:5px!important}.dt-pos-root .pos-totals .pos-grand-total{margin:6px 0 0!important;padding-top:8px!important}
+.dt-adjust-total{border-top:1px solid #e2e8f0;margin-top:5px;padding:3px 0}
+.dt-checkout-actions{display:flex;gap:8px;flex:0 0 auto}.dt-checkout-actions .pos-pay-primary{flex:1;min-width:0;width:auto;min-height:52px!important;font-size:13px!important}
+.dt-hold-action{flex:0 0 auto;border:1px solid #c6d7f5;background:#fff;border-radius:11px;color:#214d99;padding:0 12px;font-size:12px;font-weight:800}.dt-hold-action small{display:block;font-size:10px;opacity:.7}.dt-hold-action:disabled{opacity:.45}
+.dt-grid-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}.dt-search-indicator{font-size:10px;font-weight:600;text-transform:none}
+.dt-grid-empty{padding:26px;background:#fff;border-radius:12px;border:1px solid #dce6f4;color:#64748b;text-align:center}
+.dt-medicine-card{min-height:140px}.dt-medicine-bottom{gap:5px}.dt-medicine-bottom>strong{margin-inline-end:auto}.dt-added-count{font-size:11px;font-weight:800;background:#e4edff;padding:3px 6px;border-radius:6px}
+@media(max-width:800px){body.dt-pos-body .dt-pos-root .pos-content{grid-template-columns:minmax(0,1fr)!important;grid-template-rows:minmax(0,1fr) minmax(0,50%)}body.dt-pos-body .dt-pos-root .pos-topbar{flex-wrap:wrap}.dt-pos-root .dt-pos-rail-footer{max-height:54%}}
 </style>
 <div class="dt-shell dt-pos-root pos-shell" x-data="pharmacyPos()" x-init="$nextTick(() => { $refs.search?.focus(); if(browseEnabled)search(false); loadHeld() })"
      @keydown.window.f1.prevent="$refs.search?.focus()"
@@ -47,7 +81,7 @@ body.dt-pos-body .dt-pos-root .pos-workspace{width:100%!important;max-width:none
      @keydown.window.f4.prevent="openPayment()"
      @keydown.window.f7.prevent="holdInvoice()"
      @keydown.window.f9.prevent="openPayment()"
-     @keydown.window.escape="if(paymentOpen){paymentOpen=false}else{results=[];error=''}">
+     @keydown.window.escape="if(paymentOpen){paymentOpen=false}else{error=''}">
     <div class="pos-workspace">
         <header class="pos-topbar">
             <div class="pos-identity">
@@ -57,7 +91,7 @@ body.dt-pos-body .dt-pos-root .pos-workspace{width:100%!important;max-width:none
             <div class="pos-toolbar">
                 <button type="button" class="pos-toolbar-btn" @click="holdInvoice()" :disabled="busy || !cart.length || checkoutKey || paymentOpen">{{ __('pos_held.hold') }} (F7)</button>
                 <button type="button" class="pos-toolbar-btn" @click="openPayment()" :disabled="busy || !cart.length || hasShortage">{{ __('pharmacy_ui.pos_pay') }} (F9)</button>
-                <select x-model="location" @change="clearCart()" :disabled="busy || cart.length > 0 || heldId !== null" aria-label="{{ __('pharmacy_ui.pos_stock_location') }}" class="pos-stock-select">
+                <select x-model="location" @change="clearCart(true)" :disabled="busy || cart.length > 0 || heldId !== null" aria-label="{{ __('pharmacy_ui.pos_stock_location') }}" class="pos-stock-select">
                     @foreach ($locations as $stockLocation)
                         <option value="{{ $stockLocation->id }}">{{ $stockLocation->name }}</option>
                     @endforeach
@@ -101,28 +135,29 @@ body.dt-pos-body .dt-pos-root .pos-workspace{width:100%!important;max-width:none
                     </template>
                 </section>
 
-                <div class="pos-cart-scroll">
-                    <div x-show="searching" x-cloak role="status" class="pos-searching">{{ __('pharmacy_ui.pos_searching') }}</div>
+                <div class="pos-cart-scroll" x-ref="catalogScroll">
+                    <div x-show="searching && !results.length" x-cloak role="status" class="pos-searching">{{ __('pharmacy_ui.pos_searching') }}</div>
+                    <div x-show="!searching && !results.length && !error && !warnings.length && page===1" x-cloak class="dt-grid-empty">{{ __('pharmacy_ui.pos_no_match') }}</div>
                     <section x-show="results.length || (browseEnabled && page > 1)" x-cloak class="pos-results">
-                        <div class="pos-results-title"><span x-show="!browseEnabled || query.trim()">{{ __('pharmacy_ui.pos_search_results') }}</span><span x-show="browseEnabled && !query.trim()">{{ __('settings.available_medicines') }}</span></div>
+                        <div class="pos-results-title dt-grid-heading"><div><span x-show="query.trim()">{{ __('pharmacy_ui.pos_search_results') }}</span><span x-show="!query.trim()">{{ __('settings.available_medicines') }}</span> <span class="dt-count" x-text="results.length"></span></div><span x-show="searching" x-cloak role="status" class="dt-search-indicator">{{ __('pharmacy_ui.pos_searching') }}</span></div>
                         <div class="dt-medicine-grid">
                             <template x-for="item in results" :key="item.id">
-                                <button type="button" class="dt-medicine-card" @click="add(item)" :disabled="busy || searching || checkoutKey">
+                                <button type="button" class="dt-medicine-card" @click="add(item)" :disabled="busy || searching || checkoutKey || remaining(item)<1">
                                     <span class="dt-medicine-top">
                                         <span class="dt-medicine-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="7" y="3" width="10" height="18" rx="5" transform="rotate(45 12 12)"/><path d="m8.5 8.5 7 7"/></svg></span>
                                         <small x-text="item.code"></small>
                                     </span>
                                     <strong class="dt-medicine-name" x-text="item.name"></strong>
                                     <span class="dt-medicine-detail" x-text="[item.strength,item.generic_name].filter(Boolean).join(' · ')"></span>
-                                    <small class="dt-stock-count" x-text="@js(__('pharmacy_ui.pos_stock'))+' '+item.available+' '+item.sale_unit"></small>
+                                    <small class="dt-stock-count" x-text="@js(__('pharmacy_ui.pos_stock'))+' '+moneyQuantity(remaining(item))+' '+item.sale_unit"></small>
                                     <small x-show="item.prescription_required" class="pos-rx-required">{{ __('pharmacy_ui.pos_prescription_required') }}</small>
-                                    <span class="dt-medicine-bottom"><strong x-text="'AFN '+priceRange(item)"></strong><span class="dt-add-icon" aria-hidden="true">+</span></span>
+                                    <span class="dt-medicine-bottom"><strong x-text="'AFN '+priceRange(item)"></strong><span class="dt-added-count" x-show="cartQuantity(item.id)>0" x-text="moneyQuantity(cartQuantity(item.id))"></span><span class="dt-add-icon" aria-hidden="true">+</span></span>
                                 </button>
                             </template>
                         </div>
                         <div x-show="browseEnabled && (page > 1 || hasMore)" class="flex justify-between gap-3 p-3">
-                            <button type="button" :disabled="page <= 1 || searching" @click="search(false, page - 1)">{{ __('settings.previous_page') }}</button>
-                            <button type="button" :disabled="!hasMore || searching" @click="search(false, page + 1)">{{ __('settings.next_page') }}</button>
+                            <button type="button" :disabled="page <= 1 || searching" @click="changePage(page - 1)">{{ __('settings.previous_page') }}</button>
+                            <button type="button" :disabled="!hasMore || searching" @click="changePage(page + 1)">{{ __('settings.next_page') }}</button>
                         </div>
                     </section>
 
@@ -131,7 +166,11 @@ body.dt-pos-body .dt-pos-root .pos-workspace{width:100%!important;max-width:none
 
             <aside class="pos-right dt-pos-checkout-rail">
                 <div class="dt-pos-rail-scroll">
-                    <section class="pos-cart-panel">
+                    <div class="dt-rail-tabs" role="group" aria-label="{{ __('pharmacy_ui.pos_cart') }}">
+                        <button type="button" :class="railTab==='cart'?'is-active':''" :aria-pressed="railTab==='cart'" @click="railTab='cart'">{{ __('pharmacy_ui.pos_cart') }} <span x-text="cart.length"></span></button>
+                        <button type="button" :class="railTab==='held'?'is-active':''" :aria-pressed="railTab==='held'" @click="railTab='held'">{{ __('pos_held.title') }} <span x-text="held.length"></span></button>
+                    </div>
+                    <section class="pos-cart-panel" x-show="railTab==='cart'" x-cloak>
                         <header class="pos-cart-header">
                             <div><h1>{{ __('pharmacy_ui.pos_cart') }}</h1><small x-text="cart.length+' '+@js(__('pharmacy_ui.pos_item_lines'))"></small></div>
                             <button type="button" x-show="cart.length" x-cloak @click="abandonCart()" :disabled="busy || checkoutKey" class="pos-clear-cart">{{ __('pharmacy_ui.pos_clear_cart') }}</button>
@@ -143,26 +182,32 @@ body.dt-pos-body .dt-pos-root .pos-workspace{width:100%!important;max-width:none
                         <div x-show="cart.length>0" x-cloak class="pos-cart-lines">
                             <template x-for="(item,index) in cart" :key="item.id">
                                 <div class="pos-cart-line">
-                                    <div class="pos-cart-line-grid">
+                                    <div class="dt-cart-line-title">
                                         <div class="pos-line-name"><strong x-text="item.name + (item.strength ? ' · '+item.strength : '')"></strong><small x-text="item.code+' · '+item.sale_unit+' · '+@js(__('pharmacy_ui.pos_available'))+' '+item.available"></small><small x-show="item.prescription_required" class="pos-rx-required">{{ __('pharmacy_ui.pos_prescription_required') }}</small></div>
-                                        <label>{{ __('pharmacy_ui.pos_qty') }}
-                                            <span class="pos-quantity-stepper">
-                                                <button type="button" @click="item.quantity=Math.max(1,Number(item.quantity||1)-1);fillCash()" aria-label="{{ __('pharmacy_ui.pos_decrease_qty') }}">−</button>
-                                                <input type="number" min="0.0001" step="0.0001" x-model.number="item.quantity" @input="fillCash()">
-                                                <button type="button" @click="item.quantity=Number(item.quantity||0)+1;fillCash()" aria-label="{{ __('pharmacy_ui.pos_increase_qty') }}">+</button>
-                                            </span>
-                                        </label>
-                                        <div class="pos-price-cell"><label>{{ __('pharmacy_ui.pos_price') }}</label><strong x-show="!item.override_price" x-text="money(standardAverage(item))"></strong><input x-show="item.override_price" type="number" min="0" step="0.01" x-model.number="item.unit_price" @input="fillCash()"><label x-show="canPriceOverride" class="pos-override"><input type="checkbox" x-model="item.override_price" @change="prepareOverride(item)"> {{ __('pharmacy_ui.pos_override') }}</label></div>
-                                        <label>{{ __('pharmacy_ui.pos_discount') }}<input type="number" min="0" step="0.01" x-model.number="item.discount_amount" @input="fillCash()"></label>
-                                        <button type="button" @click="cart.splice(index,1);fillCash()" class="pos-remove-line" aria-label="{{ __('pharmacy_ui.pos_remove_item') }}">×</button>
+                                        <button type="button" @click="removeLine(index)" :disabled="busy || checkoutKey" class="dt-remove" aria-label="{{ __('pharmacy_ui.pos_remove_item') }}">×</button>
                                     </div>
-                                    <div class="pos-batch-row"><span><b>{{ __('pharmacy_ui.pos_fefo_batches') }}</b> <span x-text="batchPlan(item)"></span></span><strong x-text="'AFN '+money(lineTotal(item))"></strong></div>
+                                    <div class="dt-cart-line-controls">
+                                        <span class="pos-quantity-stepper">
+                                            <button type="button" @click="stepQuantity(item,-1)" :disabled="busy || checkoutKey" aria-label="{{ __('pharmacy_ui.pos_decrease_qty') }}">−</button>
+                                            <input type="number" min="0.0001" step="0.0001" x-model.number="item.quantity" @input="fillCash()" :disabled="busy || checkoutKey" aria-label="{{ __('pharmacy_ui.pos_qty') }}">
+                                            <button type="button" @click="stepQuantity(item,1)" :disabled="busy || checkoutKey || Number(item.quantity)>=Number(item.available)" aria-label="{{ __('pharmacy_ui.pos_increase_qty') }}">+</button>
+                                        </span>
+                                        <div class="dt-cart-price"><small x-text="'AFN '+money(item.override_price?item.unit_price:standardAverage(item))+' / '+item.sale_unit"></small><strong x-text="'AFN '+money(lineTotal(item))"></strong></div>
+                                    </div>
+                                    <details class="dt-line-details">
+                                        <summary>{{ __('pharmacy_ui.pos_price') }} · {{ __('pharmacy_ui.pos_discount') }} · FEFO</summary>
+                                        <div class="dt-line-fields">
+                                            <div class="pos-price-cell"><label>{{ __('pharmacy_ui.pos_price') }}</label><strong x-show="!item.override_price" x-text="money(standardAverage(item))"></strong><input x-show="item.override_price" type="number" min="0" step="0.01" x-model.number="item.unit_price" @input="fillCash()" :disabled="busy || checkoutKey"><label x-show="canPriceOverride" class="pos-override"><input type="checkbox" x-model="item.override_price" @change="prepareOverride(item)" :disabled="busy || checkoutKey"> {{ __('pharmacy_ui.pos_override') }}</label></div>
+                                            <label>{{ __('pharmacy_ui.pos_discount') }}<input type="number" min="0" step="0.01" x-model.number="item.discount_amount" @input="fillCash()" :disabled="busy || checkoutKey || !canDiscount"></label>
+                                        </div>
+                                        <div class="pos-batch-row"><span><b>{{ __('pharmacy_ui.pos_fefo_batches') }}</b> <span x-text="batchPlan(item)"></span></span></div>
+                                    </details>
                                     <p x-show="Number(item.quantity)>Number(item.available)" class="pos-error">{{ __('pharmacy_ui.pos_shortage') }}</p>
                                 </div>
                             </template>
                         </div>
                     </section>
-                <section class="pos-right-card pos-customer-card">
+                <section class="pos-right-card pos-customer-card" x-show="railTab==='cart'" x-cloak>
                     <h2>{{ __('pharmacy_ui.pos_customer') }}</h2>
                     <select x-model="customerId" @change="walkInTotal=null; walkInReason=''; fillCash()" x-ref="customer" aria-label="{{ __('pharmacy_ui.pos_customer') }}">
                         <option value="">{{ __('pharmacy_ui.pos_walk_in') }}</option>
@@ -182,11 +227,11 @@ body.dt-pos-body .dt-pos-root .pos-workspace{width:100%!important;max-width:none
 
 
 
-                <section class="pos-right-card pos-notes">
-                    <h2>{{ __('pharmacy_ui.pos_sale_notes') }}</h2>
+                <details class="pos-right-card pos-notes dt-extra" x-show="railTab==='cart'" x-cloak>
+                    <summary>{{ __('pharmacy_ui.pos_sale_notes') }}</summary>
                     <textarea x-model="saleNotes" maxlength="1000" rows="2" aria-label="{{ __('pharmacy_ui.pos_sale_notes') }}"></textarea>
-                </section>
-                    <section class="pos-right-card dt-held-panel">
+                </details>
+                    <section class="pos-right-card dt-held-panel" x-show="railTab==='held'" x-cloak>
                         <header><h2>{{ __('pos_held.title') }} (<span x-text="held.length"></span>)</h2><button type="button" @click="loadHeld()" :disabled="busy">{{ __('pharmacy_ui.pos_refresh') }}</button></header>
                         <p x-show="heldId" class="dt-held-active">{{ __('pos_held.resumed') }}</p>
                         <p x-show="!held.length" class="dt-held-empty">{{ __('pos_held.empty') }}</p>
@@ -197,7 +242,7 @@ body.dt-pos-body .dt-pos-root .pos-workspace{width:100%!important;max-width:none
                             </button>
                         </template>
                     </section>
-                    <details class="dt-pos-history"><summary>{{ __('pharmacy_ui.pos_recent_invoices') }}</summary>
+                    <details class="dt-pos-history" x-show="railTab==='held'" x-cloak><summary>{{ __('pharmacy_ui.pos_recent_invoices') }}</summary>
                 <section class="pos-right-card pos-recent">
                     <header><h2>{{ __('pharmacy_ui.pos_recent_invoices') }}</h2><button type="button" @click="refreshRecent()" :disabled="recentBusy">{{ __('pharmacy_ui.pos_refresh') }}</button></header>
                     <div class="pos-recent-scroll"><table><thead><tr><th>{{ __('pharmacy_ui.pos_invoice') }}</th><th>{{ __('pharmacy_ui.pos_total') }}</th><th>{{ __('pharmacy_ui.pos_status') }}</th></tr></thead><tbody class="pos-recent-table-body" x-ref="recentRows">
@@ -215,15 +260,15 @@ body.dt-pos-body .dt-pos-root .pos-workspace{width:100%!important;max-width:none
                 <section class="pos-right-card pos-totals">
                     <div><span>{{ __('pharmacy_ui.pos_subtotal') }}</span><strong x-text="'AFN '+money(subtotal)"></strong></div>
                     <div><span>{{ __('pharmacy_ui.pos_discount') }}</span><strong x-text="'AFN '+money(discountTotal)"></strong></div>
-                    <section x-show="allowWalkInOverride && !customerId && cart.length" x-cloak class="space-y-2 py-2">
+                    <details x-show="allowWalkInOverride && !customerId && cart.length" x-cloak class="dt-adjust-total" :open="adjustedTotal ? true : undefined"><summary>{{ __('settings.walk_in_total') }}</summary><div class="space-y-2 py-2">
                         <label class="block text-xs font-bold">{{ __('settings.walk_in_total') }}<input type="number" step="0.01" :min="baseTotal" x-model.number="walkInTotal" @input="fillCash()" class="mt-1 w-full rounded-lg border p-2"></label>
                         <p class="text-xs">{{ __('settings.walk_in_total_help') }}</p>
                         <input x-show="adjustedTotal" x-model="walkInReason" maxlength="160" placeholder="{{ __('settings.walk_in_total_reason') }}" class="w-full rounded-lg border p-2">
                         <button type="button" @click="walkInTotal=null; walkInReason=''; fillCash()">{{ __('settings.walk_in_total_reset') }}</button>
-                    </section>
+                    </div></details>
                     <div class="pos-grand-total"><b>{{ __('pharmacy_ui.pos_total') }}</b><strong x-text="'AFN '+money(grandTotal)"></strong></div>
                 </section>
-                <button type="button" class="pos-pay-primary" @click="openPayment()" :disabled="busy || !cart.length || hasShortage"><span>{{ __('pharmacy_ui.pos_pay') }}</span><span><small>F9</small> <strong x-text="'AFN '+money(grandTotal)"></strong></span></button>
+                <div class="dt-checkout-actions"><button type="button" class="dt-hold-action" @click="holdInvoice()" :disabled="busy || !cart.length || checkoutKey || paymentOpen">{{ __('pos_held.hold') }} <small>F7</small></button><button type="button" class="pos-pay-primary" @click="openPayment()" :disabled="busy || !cart.length || hasShortage"><span>{{ __('pharmacy_ui.pos_pay') }}</span><span><small>F9</small> <strong x-text="'AFN '+money(grandTotal)"></strong></span></button></div>
                 </div>
             </aside>
         </div>
@@ -266,6 +311,8 @@ function pharmacyPos() {
         payments: [{method:'cash',amount:0,reference:''}], printReceipt: false,
         prescriptionReference: '', prescriberName: '', prescriptionDate: new Date().toISOString().slice(0,10),
         canPriceOverride: @js(auth()->user()->hasPermission('pos.price_override')),
+        canDiscount: @js(auth()->user()->hasPermission('pos.discount')),
+        railTab: 'cart',
         busy: false, searching: false, error: '', checkoutKey: null,
         held: [], heldId: null, heldVersion: 0, pendingHoldId: null,
         heldBase: @js(route('pharmacy.pos.held.index')),
@@ -288,7 +335,7 @@ function pharmacyPos() {
             try{
                 if(!this.pendingHoldId)this.pendingHoldId=this.heldId||crypto.randomUUID();
                 await this.heldRequest(this.heldBase,'POST',{id:this.pendingHoldId,version:this.heldVersion,...this.draftPayload()});
-                this.clearCart();this.customerId='';await this.loadHeld();
+                this.clearCart();this.customerId='';this.railTab='held';await this.loadHeld();
             }catch(e){this.error=e.message}finally{this.busy=false}
         },
         async resumeInvoice(draft){
@@ -297,11 +344,12 @@ function pharmacyPos() {
             try{
                 const data=await this.heldRequest(this.heldBase+'/'+encodeURIComponent(draft.id));
                 const d=data.draft;
-                this.location=d.stock_location_id;this.customerId=d.customer_id||'';this.cart=data.cart;
+                const changedLocation=this.location!==d.stock_location_id;
+                this.location=d.stock_location_id;this.customerId=d.customer_id||'';this.cart=data.cart;this.railTab='cart';
                 this.saleNotes=d.notes||'';this.prescriptionReference=d.prescription_reference||'';this.prescriberName=d.prescriber_name||'';this.prescriptionDate=d.prescription_date||new Date().toISOString().slice(0,10);
                 this.walkInTotal=d.walk_in_total??null;this.walkInReason=d.walk_in_total_reason||'';
-                this.heldId=data.id;this.heldVersion=data.version;this.pendingHoldId=null;this.payments=[{method:'cash',amount:0,reference:''}];this.fillCash();this.query='';
-                await this.search(false);
+                this.heldId=data.id;this.heldVersion=data.version;this.pendingHoldId=null;this.payments=[{method:'cash',amount:0,reference:''}];this.fillCash();
+                if(changedLocation){this.query='';this.results=[];this.page=1;await this.search(false)}
             }catch(e){this.error=e.message}finally{this.busy=false}
         },
         abandonCart(){if(this.checkoutKey||this.busy)return;if(this.heldId&&!confirm(@js(__('pos_held.abandon'))))return;this.clearCart();this.customerId=''},
@@ -358,7 +406,13 @@ function pharmacyPos() {
         lineTotal(item){ return Math.max(0,this.lineSubtotal(item)-(Number(item.discount_amount)||0)) },
         batchPlan(item){ let remaining=Number(item.quantity)||0, parts=[]; for(const batch of (item.batches||[])){if(remaining<=0)break;const take=Math.min(remaining,Number(batch.available)||0);if(take>0){parts.push((batch.batch_number||this.i18n.unbatched)+': '+take+' × '+this.money(batch.sale_price)+(batch.expires_at?' · '+this.i18n.exp+' '+batch.expires_at:''));remaining-=take}} if(remaining>0)parts.push(this.i18n.short+' '+remaining); return parts.join(' | ')||this.i18n.no_eligible_batch },
         prepareOverride(item){ if(item.override_price)item.unit_price=Number(this.standardAverage(item).toFixed(2)); this.fillCash() },
-        clearCart(){ this.heldId=null; this.heldVersion=0; this.pendingHoldId=null; this.walkInTotal=null; this.walkInReason=''; ++this.searchSequence; this.searching=false; this.page=1; this.hasMore=false; this.cart=[]; this.results=[]; this.warnings=[]; this.query=''; this.prescriptionReference=''; this.prescriberName=''; this.payments=[{method:'cash',amount:0,reference:''}]; this.error=''; this.checkoutKey=null; this.paymentOpen=false; this.saleNotes=''; if(this.browseEnabled)this.search(false) },
+        cartQuantity(id){return Number(this.cart.find(v=>v.id===id)?.quantity)||0},
+        remaining(item){return Math.max(0,Number(item.available||0)-this.cartQuantity(item.id))},
+        moneyQuantity(v){return Number(v||0).toLocaleString(undefined,{maximumFractionDigits:4})},
+        removeLine(index){if(this.busy||this.checkoutKey)return;this.cart.splice(index,1);this.fillCash()},
+        stepQuantity(item,delta){if(this.busy||this.checkoutKey)return;const value=Math.max(0.0001,Math.round((Number(item.quantity||0)+delta)*10000)/10000);if(value>Number(item.available)){this.error=this.i18n.stock_error;return}item.quantity=value;this.fillCash()},
+        clearCart(reloadCatalog=false){ this.heldId=null; this.heldVersion=0; this.pendingHoldId=null; this.walkInTotal=null; this.walkInReason=''; this.cart=[]; this.prescriptionReference=''; this.prescriberName=''; this.payments=[{method:'cash',amount:0,reference:''}]; this.error=''; this.checkoutKey=null; this.paymentOpen=false; this.saleNotes='';this.railTab='cart'; if(reloadCatalog){++this.searchSequence;this.searching=false;this.page=1;this.hasMore=false;this.results=[];this.warnings=[];this.query='';if(this.browseEnabled)this.search(false)} },
+        async changePage(page){await this.search(false,page);this.$refs.catalogScroll?.scrollTo({top:0})},
         async search(autoAdd=true,page=1){
             const sequence=++this.searchSequence, term=this.query.trim(), location=this.location;
             this.error='';
@@ -376,7 +430,14 @@ function pharmacyPos() {
             }catch(e){if(sequence===this.searchSequence)this.error=this.i18n.search_failed}
             finally{if(sequence===this.searchSequence)this.searching=false}
         },
-        add(item){ if(this.busy||this.checkoutKey)return; const existing=this.cart.find(v=>v.id===item.id); if(Number(existing?.quantity||0)+1>Number(item.available)){this.error=this.i18n.stock_error;return} if(existing)existing.quantity=Number(existing.quantity)+1; else this.cart.push({...item,quantity:1,unit_price:Number(item.price||0),override_price:false,discount_amount:0}); this.query=''; this.results=[]; this.warnings=[]; ++this.searchSequence; this.searching=false; this.page=1; this.hasMore=false; if(this.browseEnabled)this.search(false); this.fillCash(); this.$nextTick(()=>this.$refs.search?.focus()) },
+        add(item){
+            if(this.busy||this.checkoutKey)return;
+            const existing=this.cart.find(v=>v.id===item.id);
+            if(Number(existing?.quantity||0)+1>Number(item.available)){this.error=this.i18n.stock_error;return}
+            if(existing){existing.quantity=Number(existing.quantity)+1}else{this.cart.push({...item,quantity:1,unit_price:Number(item.price||0),override_price:false,discount_amount:0})}
+            this.railTab='cart';this.error='';this.fillCash();
+            this.$nextTick(()=>{this.$refs.search?.focus();this.$refs.search?.select()});
+        },
         fillCash(force=false){ if(this.payments.length===1&&this.payments[0].method==='cash'&&(force||true))this.payments[0].amount=Number(this.grandTotal.toFixed(2)) },
         async toggleFullscreen(){ try{ if(!document.fullscreenElement)await document.documentElement.requestFullscreen(); else await document.exitFullscreen() }catch(e){} },
         async checkout(){
