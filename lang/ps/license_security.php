@@ -48,4 +48,13 @@ return [
     'clear_scope' => 'ساحه پاکه کړئ',
     'scope_note' => 'کتنه ټاکلي ګډون پورې محدوده ده. د ازمایښتي ارزونو شمېر د همدې درملتون لپاره دی.',
     'action_released_device_revoked' => 'د خپاره شوي تړون د وسیلې ثبت لغوه شو',
+    'revoke_selected' => 'د ټاکل شوې وسیلې ثبت لغوه کړئ',
+    'revocation_reason' => 'د لغوه کولو لامل',
+    'reason_device_lost' => 'ورکه شوې وسیله',
+    'reason_hardware_replacement' => 'د سخت‌افزار بدلول',
+    'reason_security_incident' => 'امنیتي پېښه',
+    'reason_customer_request' => 'د پېرودونکي غوښتنه',
+    'revocation_confirm' => 'د دې ثبت لغوه کول تاییدوم.',
+    'revocation_warning' => 'لغوه کول راتلونکی مجاز لاسرسی بندوي. پخواني آفلاین جوازونه تر پای نېټې معتبر پاتې کېدای شي؛ ځانګړی شوی آفلاین ظرفیت نه آزادېږي.',
+    'revocation_saved' => 'د وسیلې ثبت لغوه شو. ځانګړی شوی آفلاین ظرفیت بدل نه شو.',
 ];
