@@ -227,7 +227,10 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
     final int generation = _searchGate.begin();
     if (mounted) setState(() => _searching = true);
     final String? locationId = _locationId;
-    if (locationId == null) {
+    if (locationId == null ||
+        (_searchController.text.trim().isEmpty &&
+            !widget.registration.showAvailableMedicines &&
+            _filter == 'all')) {
       if (mounted) {
         setState(() {
           _results = <OfflinePosCatalogItem>[];
