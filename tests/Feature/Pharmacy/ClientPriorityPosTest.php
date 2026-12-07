@@ -74,7 +74,7 @@ class ClientPriorityPosTest extends TestCase
         app(TrialProvisioner::class)->provision($tenant);
         $location = app(InventoryProvisioner::class)->ensureDefaults($tenant);
         $owner = app(RbacProvisioner::class)->provisionOwner($tenant, 'Owner', 'owner@browse.test', 'password123');
-        app(TenantContext::class)->run($tenant, function () use ($tenant, $location): void {
+        app(TenantContext::class)->run($tenant, function () use ($location): void {
             foreach (['active', 'expired', 'empty'] as $status) {
                 $medicine = Medicine::query()->create(['medicine_code' => $status, 'brand_name' => $status]);
                 ProductBatch::query()->create([
