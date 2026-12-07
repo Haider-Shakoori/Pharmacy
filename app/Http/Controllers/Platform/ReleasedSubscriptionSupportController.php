@@ -27,8 +27,10 @@ final class ReleasedSubscriptionSupportController extends Controller
             'expected_expiry' => ['required', 'integer', 'min:0'],
             'expected_revision' => ['required', 'integer', 'min:1'],
             'expected_license_version' => ['required', 'integer', 'min:1'],
-            'payment_reference' => ['exclude_unless:action,renew', 'required', 'string', 'min:3', 'max:150'],
-            'amount' => ['exclude_unless:action,renew', 'required', 'numeric', 'min:1', 'max:100000'],
+            'expected_lifecycle_revision' => ['required', 'integer', 'min:0'],
+            'expected_term_months' => ['exclude_unless:action,renew', 'required', 'integer', Rule::in([1, 3, 12])],
+            'payment_reference' => ['exclude_unless:reason,payment_confirmed', 'required', 'string', 'min:3', 'max:150'],
+            'amount' => ['exclude_unless:reason,payment_confirmed', 'required', 'numeric', 'min:1', 'max:100000'],
         ]);
         try {
             $support->apply($subscription, $actor, $data);
