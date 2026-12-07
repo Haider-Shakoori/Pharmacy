@@ -90,6 +90,21 @@
                         </div>
                         @if ($receipt->inventory_posted_at)
                             <span class="rounded-lg bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800">Posted {{ $receipt->inventory_posted_at->format('Y-m-d H:i') }}</span>
+                            @if ($order->status === 'received' && $order->invoices->count() === 1 && in_array($order->invoices->first()->status, ['open','partially_paid','paid'], true) && auth()->user()->hasPermission('purchases.manage') && auth()->user()->hasPermission('inventory.adjust') && auth()->user()->hasPermission('accounting.manage') && auth()->user()->hasPermission('purchases.pay'))
+                                <details class="w-full rounded-xl border border-slate-200 p-3">
+                                    <summary class="cursor-pointer font-bold">Return selected medicine</summary>
+                                    <p class="my-2 text-xs text-slate-600">Only remaining eligible stock can be returned. If the return exceeds the unpaid balance, record the reference of the bank refund already received.</p>
+                                    <form method="POST" action="{{ route('pharmacy.purchase-orders.return-line', $order) }}" class="grid gap-2 sm:grid-cols-2" onsubmit="return confirm('Record this supplier return?')">
+                                        @csrf
+                                        <input type="hidden" name="idempotency_key" value="{{ (string) str()->uuid() }}">
+                                        <label>Medicine<select name="receipt_line_id" required class="block w-full rounded-lg border border-slate-300 p-2">@foreach($receipt->lines as $line)<option value="{{ $line->id }}">{{ $line->medicine->brand_name }} · {{ $line->batch_number ?: '—' }} · Received {{ $line->received_quantity }}</option>@endforeach</select></label>
+                                        <label>Quantity<input type="number" name="quantity" min="0.0001" step="0.0001" required class="block w-full rounded-lg border border-slate-300 p-2"></label>
+                                        <label>Reason<input name="reason" required maxlength="160" class="block w-full rounded-lg border border-slate-300 p-2"></label>
+                                        <label>Confirmed bank refund reference (if required)<input name="refund_reference" maxlength="120" class="block w-full rounded-lg border border-slate-300 p-2"></label>
+                                        <button class="rounded-lg bg-red-700 px-3 py-2 font-bold text-white">Record supplier return</button>
+                                    </form>
+                                </details>
+                            @endif
                         @elseif (auth()->user()->hasPermission('inventory.manage'))
                             <form method="POST" action="{{ route('pharmacy.inventory.receipts.post', $receipt) }}" class="flex gap-2">
                                 @csrf
