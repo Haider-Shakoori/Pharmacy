@@ -5,6 +5,7 @@ namespace App\Services\Licensing;
 use App\Enums\LicenseStatus;
 use App\Enums\SubscriptionStatus;
 use App\Enums\TenantStatus;
+use App\Models\CommercialPaymentReceipt;
 use App\Models\LicenseSupportAction;
 use App\Models\PlatformAdmin;
 use App\Models\Subscription;
@@ -14,6 +15,7 @@ use App\Services\Subscriptions\EntitlementPolicy;
 use App\Services\Subscriptions\HostedReleasedPolicyAuthority;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Connection;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 /** Central-only lifecycle changes under the exact released publication locks. */
@@ -43,7 +45,9 @@ final readonly class ReleasedSubscriptionSupport
         }
         $action = $input['action'];
         $reason = $input['reason'];
-        if (! in_array($action, self::ACTIONS, true) || ! in_array($reason, self::REASONS, true)
+        if (! in_array($input['confirm'] ?? null, [true, 1, '1', 'yes', 'on', 'true'], true)
+            || ! is_string($input['request_id'] ?? null) || ! Str::isUlid($input['request_id'])
+            || ! in_array($action, self::ACTIONS, true) || ! in_array($reason, self::REASONS, true)
             || ($action === 'renew' && $reason !== 'payment_confirmed')) {
             throw ValidationException::withMessages(['action' => __('license_security.lifecycle_unavailable')]);
         }
@@ -69,7 +73,14 @@ final readonly class ReleasedSubscriptionSupport
                 if ($previous !== null) {
                     if ((string) $previous->license_id === (string) $license->id
                         && (string) $previous->platform_admin_id === (string) $admin->id
-                        && $previous->action === $event && ($previous->metadata['reason_code'] ?? null) === $reason) {
+                        && $previous->action === $event && ($previous->metadata['reason_code'] ?? null) === $reason
+                        && ($previous->metadata['before_status'] ?? null) === $input['expected_status']
+                        && (int) ($previous->metadata['before_expiry'] ?? 0) === (int) $input['expected_expiry']
+                        && (int) ($previous->metadata['entitlement_version'] ?? 0) === (int) $input['expected_revision']
+                        && (int) ($previous->metadata['license_version'] ?? 0) === (int) $input['expected_license_version']
+                        && ($action !== 'renew' || CommercialPaymentReceipt::query()
+                            ->whereKey($previous->metadata['receipt_id'] ?? '')
+                            ->where('payment_reference', trim($input['payment_reference']))->where('amount', $input['amount'])->exists())) {
                         return;
                     }
                     throw ValidationException::withMessages(['action' => __('license_security.lifecycle_unavailable')]);
@@ -86,6 +97,7 @@ final readonly class ReleasedSubscriptionSupport
 
                 $before = $current->status->value;
                 $beforeExpiry = $current->ends_at?->getTimestamp();
+                $receipt = null;
                 if ($action === 'suspend' && $current->status === SubscriptionStatus::Active) {
                     $current->forceFill(['status' => SubscriptionStatus::Suspended])->save();
                     // Preserve registrations, keys, allocations and all audit rows.
@@ -102,7 +114,7 @@ final readonly class ReleasedSubscriptionSupport
                 } elseif ($action === 'renew' && in_array($current->status, [SubscriptionStatus::Active, SubscriptionStatus::Expired], true)) {
                     // Use the existing commercial receipt/pricing boundary. No
                     // arbitrary extension, payment collection or trial reset.
-                    $this->billing->recordRenewal($tenant, $admin, trim($input['payment_reference']), (string) $input['amount']);
+                    $receipt = $this->billing->recordRenewal($tenant, $admin, trim($input['payment_reference']), (string) $input['amount']);
                     $current->refresh();
                 } else {
                     throw ValidationException::withMessages(['action' => __('license_security.lifecycle_unavailable')]);
@@ -114,6 +126,8 @@ final readonly class ReleasedSubscriptionSupport
                         'reason_code' => $reason, 'before_status' => $before, 'after_status' => $current->status->value,
                         'before_expiry' => $beforeExpiry, 'after_expiry' => $current->ends_at?->getTimestamp(),
                         'entitlement_version' => $policy->toArray()['entitlement_version'],
+                        'license_version' => $license->version,
+                        'receipt_id' => $receipt?->id,
                     ],
                 ]);
                 $audit->id = $input['request_id'];
