@@ -23,4 +23,7 @@ return [
     'withdraw' => 'Withdraw consent',
     'password' => 'Confirm your password',
     'notice' => 'Consent applies only to the displayed policy change and manifest. It does not authorize an upload or activate the new edition.',
+    'access_losses' => 'Application access removed',
+    'feature_losses' => 'Features removed',
+    'offline_reduced' => 'Offline verification period reduced',
 ];
