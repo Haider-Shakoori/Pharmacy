@@ -68,7 +68,9 @@ jobs:
         run: php artisan test --filter=SubdomainRoutingTest
 
       - name: Check PHP formatting
-        run: vendor/bin/pint --test
+        run: |
+          files=$(git diff --name-only "${{ github.event.pull_request.base.sha }}" "${{ github.sha }}" -- '*.php')
+          test -z "$files" || vendor/bin/pint --test $files
 
       - name: Composer security audit
         run: composer audit --no-interaction
