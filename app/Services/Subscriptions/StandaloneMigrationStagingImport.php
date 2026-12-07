@@ -111,7 +111,7 @@ final class StandaloneMigrationStagingImport
 
         $conflicts = [];
         $stored = $db->query('SELECT table_name, identity, content, payload FROM stage_rows ORDER BY table_name, identity');
-        foreach ($stored->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        while (($row = $stored->fetch(PDO::FETCH_ASSOC)) !== false) {
             $table = $row['table_name'];
             $target[$table][] = ['identity' => $row['identity'], 'content' => hash('sha256', $row['payload'])];
             $fields = $this->fields($row['payload']);
