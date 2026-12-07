@@ -7,6 +7,7 @@ use App\Http\Requests\Pharmacy\StoreBranchRequest;
 use App\Http\Requests\Pharmacy\StoreStockLocationRequest;
 use App\Models\Branch;
 use App\Models\StockLocation;
+use App\Services\Access\BranchAccess;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\View\View;
 
@@ -14,13 +15,20 @@ class InventoryLocationController extends Controller
 {
     public function index(): View
     {
+        $user = auth()->user();
+        $branches = Branch::query();
+        if (BranchAccess::restricted($user)) {
+            $branches->whereIn('id', $user->branches()->where('branches.is_active', true)->select('branches.id'));
+        }
+
         return view('pharmacy.inventory.locations', [
-            'branches' => Branch::query()->with('locations')->orderByDesc('is_default')->orderBy('name')->get(),
+            'branches' => $branches->with('locations')->orderByDesc('is_default')->orderBy('name')->get(),
         ]);
     }
 
     public function storeBranch(StoreBranchRequest $request): RedirectResponse
     {
+        abort_if(BranchAccess::restricted($request->user()), 403);
         Branch::query()->create([
             ...$request->validated(),
             'is_default' => false,
@@ -32,6 +40,7 @@ class InventoryLocationController extends Controller
 
     public function storeLocation(StoreStockLocationRequest $request): RedirectResponse
     {
+        abort_if(BranchAccess::restricted($request->user()), 403);
         StockLocation::query()->create([
             ...$request->validated(),
             'is_default' => false,

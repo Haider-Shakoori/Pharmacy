@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Pharmacy;
 
 use App\Http\Controllers\Controller;
+use App\Services\Access\BranchAccess;
+use App\Models\Sale;
 use App\Models\Customer;
 use App\Models\CustomerSettlement;
 use App\Models\JournalLine;
@@ -30,6 +32,8 @@ class AccountStatementController extends Controller
     public function customerReceipt(Customer $customer, CustomerSettlement $payment): View
     {
         abort_unless($customer->sales()->whereKey($payment->sale_id)->exists(), 404);
+
+        BranchAccess::demand(auth()->user(), Sale::query()->findOrFail($payment->sale_id)->stock_location_id);
 
         return view('pharmacy.accounts.receipt', ['party' => $customer, 'payment' => $payment, 'supplier' => false]);
     }

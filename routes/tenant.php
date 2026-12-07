@@ -63,7 +63,7 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
     Route::middleware(['tenant.preferences', 'auth:web'])->group(function (): void {
         Route::post('/logout', [PharmacyLoginController::class, 'destroy'])->name('logout');
 
-        Route::middleware('subscription.operational')->group(function (): void {
+        Route::middleware(['subscription.operational', \App\Http\Middleware\EnforceWebBranchScope::class])->group(function (): void {
             Route::get('/', PharmacyDashboardController::class)
                 ->middleware('permission:dashboard.view')
                 ->name('dashboard');

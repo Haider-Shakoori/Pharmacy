@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\CashierShift;
 use App\Models\DailyClosing;
 use App\Models\StockLocation;
+use App\Services\Access\BranchAccess;
 use App\Services\DailyClosing\DailyClosingService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -15,7 +16,10 @@ class DailyClosingController extends Controller
 {
     public function index(Request $request, DailyClosingService $service): View
     {
-        $locations = StockLocation::query()->with('branch:id,name')->where('is_active', true)->orderByDesc('is_default')->orderBy('name')->get();
+        $locations = BranchAccess::locations($request->user())->with('branch:id,name')->where('is_active', true)->orderByDesc('is_default')->orderBy('name')->get();
+        if ($request->filled('location')) {
+            BranchAccess::demand($request->user(), $request->query('location'));
+        }
         $location = $locations->firstWhere('id', $request->query('location')) ?? $locations->first();
         $date = $service->businessDate();
 
@@ -37,6 +41,7 @@ class DailyClosingController extends Controller
             'opening_cash' => ['required', 'numeric', 'min:0'],
         ]);
 
+        BranchAccess::demand($request->user(), $validated['stock_location_id']);
         $service->openShift($request->user(), StockLocation::query()->findOrFail($validated['stock_location_id']), (string) $validated['opening_cash']);
 
         return back()->with('success', 'Cashier shift opened.');
@@ -49,6 +54,7 @@ class DailyClosingController extends Controller
             'notes' => ['nullable', 'string', 'max:1000'],
         ]);
 
+        BranchAccess::demand($request->user(), $cashierShift->stock_location_id);
         $service->closeShift($cashierShift, $request->user(), (string) $validated['counted_cash'], $validated['notes'] ?? null);
 
         return back()->with('success', 'Cashier shift closed.');
@@ -62,6 +68,7 @@ class DailyClosingController extends Controller
             'notes' => ['nullable', 'string', 'max:2000'],
         ]);
 
+        BranchAccess::demand($request->user(), $validated['stock_location_id']);
         $service->finalize(
             StockLocation::query()->findOrFail($validated['stock_location_id']),
             $request->user(),
@@ -74,6 +81,7 @@ class DailyClosingController extends Controller
 
     public function approve(DailyClosing $dailyClosing, Request $request, DailyClosingService $service): RedirectResponse
     {
+        BranchAccess::demand($request->user(), $dailyClosing->stock_location_id);
         $service->approve($dailyClosing, $request->user());
 
         return back()->with('success', 'Daily Closing approved.');
@@ -82,6 +90,7 @@ class DailyClosingController extends Controller
     public function reopen(DailyClosing $dailyClosing, Request $request, DailyClosingService $service): RedirectResponse
     {
         $validated = $request->validate(['reason' => ['required', 'string', 'max:2000']]);
+        BranchAccess::demand($request->user(), $dailyClosing->stock_location_id);
         $service->reopen($dailyClosing, $request->user(), $validated['reason']);
 
         return back()->with('success', 'Daily Closing reopened with audit history preserved.');

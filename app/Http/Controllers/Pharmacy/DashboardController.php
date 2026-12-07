@@ -9,7 +9,9 @@ use App\Models\ProductBatch;
 use App\Models\PurchaseOrder;
 use App\Models\Sale;
 use App\Models\Supplier;
+use App\Services\Access\BranchAccess;
 use App\Services\Alerts\OperationalAlertService;
+use App\Services\DailyClosing\BusinessDateResolver;
 use App\Services\Subscriptions\SubscriptionHealthService;
 use App\Support\Tenancy\TenantContext;
 use Carbon\CarbonImmutable;
@@ -25,6 +27,21 @@ class DashboardController extends Controller
         OperationalAlertService $alerts,
     ): View {
         $tenant = $tenantContext->tenant();
+        if (BranchAccess::restricted($request->user())) {
+            $date = app(BusinessDateResolver::class)->resolve($tenant);
+            $user = $request->user();
+            $locations = BranchAccess::locations($user)->with('branch')->where('is_active', true)->orderBy('name')->get();
+            $sales = BranchAccess::scope(Sale::query(), $user)->where('status', 'completed')->whereDate('business_date', $date);
+            $stock = BranchAccess::scope(ProductBatch::query(), $user)->where('available_quantity', '>', 0);
+
+            return view('pharmacy.branch-dashboard', [
+                'locations' => $locations,
+                'salesCount' => $sales->clone()->count(),
+                'salesTotal' => $sales->clone()->sum('grand_total'),
+                'stockCount' => $stock->clone()->count(),
+                'recentSales' => $sales->clone()->with('location')->latest('completed_at')->limit(10)->get(),
+            ]);
+        }
         $snapshot = $alerts->snapshot($tenant);
         $businessDate = $snapshot['business_date'];
         $todayTransactions = Sale::query()->where('status', 'completed')->whereDate('business_date', $businessDate)->count();
