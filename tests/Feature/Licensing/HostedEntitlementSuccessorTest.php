@@ -7,6 +7,7 @@ use App\Models\PlatformAdmin;
 use App\Models\Subscription;
 use App\Models\Tenant;
 use App\Services\Licensing\LicenseKeyService;
+use App\Services\Licensing\LicenseLeaseObservations;
 use App\Services\Licensing\SignedTokenVerifier;
 use App\Services\Subscriptions\EntitlementPolicy;
 use App\Services\Subscriptions\HostedCentralRolloutReservation;
@@ -47,6 +48,7 @@ final class HostedEntitlementSuccessorTest extends TestCase
         self::assertSame(':memory:', $central->getDatabaseName());
         $this->artisan('migrate:fresh', ['--database' => 'central', '--force' => true])->assertExitCode(0);
 
+        self::assertFalse(config('license_security.lease_observations_enabled'));
         $tenant = $this->createTenant(['slug' => 'successor-fixture']);
         $admin = PlatformAdmin::query()->create([
             'name' => 'Approver', 'email' => 'approver@fixture.test', 'password' => 'fixture-password', 'is_active' => true,
@@ -75,6 +77,7 @@ final class HostedEntitlementSuccessorTest extends TestCase
             'pharmacy.license.signing_private_key' => base64_encode(sodium_crypto_sign_secretkey($signing)),
             'pharmacy.license.signing_public_key' => base64_encode(sodium_crypto_sign_publickey($signing)),
             'license_standalone_activation.enabled' => true,
+            'license_security.lease_observations_enabled' => true,
             'license_standalone_activation.connected_windows_enabled' => true,
             'license_standalone_activation.connected_windows_grants_enabled' => true,
         ]);
@@ -90,6 +93,11 @@ final class HostedEntitlementSuccessorTest extends TestCase
         $challenge = $this->postJson('/api/v2/desktop/activation/challenge', $request)->assertOk()->json('data');
         $first = $this->postJson('/api/v2/desktop/activation/complete', [...$request, ...$signChallenge($challenge)])
             ->assertOk()->json('data');
+        $firstObservation = $central->table(LicenseLeaseObservations::TABLE)->sole();
+        self::assertSame($first['activation_id'], $firstObservation->activation_id);
+        self::assertSame(1, (int) $firstObservation->entitlement_version);
+        self::assertSame($first['expires_at'], (int) $firstObservation->expires_at_epoch);
+        self::assertNull($firstObservation->last_verified_at_epoch);
         $newPolicy = EntitlementPolicy::fromArray(array_replace($policy->toArray(), [
             'entitlement_version' => 2, 'max_windows_devices' => 3, 'max_branches' => 2,
         ]));
@@ -136,6 +144,15 @@ final class HostedEntitlementSuccessorTest extends TestCase
         self::assertSame(2, $claims['entitlement_version']);
         self::assertSame($first['activation_id'], $claims['activation_id']);
         self::assertSame(3, $claims['policy']['max_windows_devices']);
+        $observations = $central->table(LicenseLeaseObservations::TABLE)->where('subscription_id', $subscription->id);
+        self::assertSame(2, (clone $observations)->count());
+        self::assertNull((clone $observations)->where('entitlement_version', 1)->value('last_verified_at_epoch'));
+        $currentLease = ['entitlement_token' => $renewed['entitlement_token'], 'device_id' => $request['device_id'], 'email' => 'owner@fixture.test'];
+        $this->postJson('/api/v2/desktop/session/challenge', $currentLease)->assertOk();
+        $this->postJson('/api/v2/desktop/session/challenge', $currentLease)->assertOk();
+        self::assertSame(2, (clone $observations)->count());
+        self::assertNotNull((clone $observations)->where('entitlement_version', 2)->value('last_verified_at_epoch'));
+        self::assertNull((clone $observations)->where('entitlement_version', 1)->value('last_verified_at_epoch'));
         self::assertFalse(tenancy()->initialized);
         $usage = app(ReleasedQuotaUsage::class)->read($tenant, $subscription);
         self::assertNotNull($usage);
@@ -152,7 +169,19 @@ final class HostedEntitlementSuccessorTest extends TestCase
             'license_security.read_admin_ids' => [(string) $admin->id],
         ]);
         $url = route('platform.license-security.index', ['subscription_id' => $subscription->id]);
+        // Synthetic unrelated scope must never leak into the selected customer view.
+        $central->table(LicenseLeaseObservations::TABLE)->insert([
+            ...(array) $firstObservation,
+            'id' => str_repeat('a', 64), 'tenant_id' => (string) Str::ulid(),
+            'subscription_id' => (string) Str::ulid(), 'entitlement_version' => 99,
+        ]);
         $this->actingAs($admin, 'platform')->get($url)->assertOk()
+            ->assertViewHas('leaseObservations', static fn (array $rows): bool => count($rows) === 2
+                && collect($rows)->firstWhere('revision', 2)['verified'] !== null
+                && collect($rows)->firstWhere('revision', 1)['verified'] === null
+                && array_keys($rows[0]) === ['platform', 'revision', 'issued', 'expires', 'verified'])
+            ->assertSee('data-lease-observations', false)
+            ->assertDontSee($renewed['entitlement_token'])
             ->assertViewHas('releasedUsage', $usage)
             ->assertSee('data-released-quota-usage', false)
             ->assertSee(__('released_quota.revision', ['revision' => 2]));
