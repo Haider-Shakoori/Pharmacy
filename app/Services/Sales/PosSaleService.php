@@ -33,14 +33,18 @@ class PosSaleService
         private readonly PharmacySettings $settings,
     ) {}
 
-    public function checkout(User $user, array $data): Sale
+    public function checkout(User $user, array $data, bool $requireWebPrescriptionReview = false): Sale
     {
         $allowInactiveReferences = (bool) ($data['_allow_inactive_references'] ?? false);
 
-        return DB::transaction(function () use ($user, $data, $allowInactiveReferences): Sale {
+        return DB::transaction(function () use ($user, $data, $allowInactiveReferences, $requireWebPrescriptionReview): Sale {
             $existing = Sale::query()->where('idempotency_key', $data['idempotency_key'])->first();
 
             if ($existing) {
+                if ($requireWebPrescriptionReview && (string) $existing->created_by !== (string) $user->id) {
+                    throw ValidationException::withMessages(['idempotency_key' => __('pos_rx.checkout_conflict')]);
+                }
+
                 return $existing->load(['lines.allocations.batch', 'payments', 'customer', 'location']);
             }
 
@@ -71,6 +75,10 @@ class PosSaleService
                 ->where('prescription_required', true)
                 ->exists();
 
+            if ($hasPrescriptionItem && $requireWebPrescriptionReview) {
+                WebPrescriptionReview::validate($user, $data);
+            }
+
             if ($hasPrescriptionItem && blank($data['prescription_reference'] ?? null)) {
                 throw ValidationException::withMessages([
                     'prescription_reference' => 'A prescription reference is required for prescription-only medicines.',
@@ -99,6 +107,13 @@ class PosSaleService
                 'notes' => $data['notes'] ?? null,
                 'created_by' => $user->id,
             ]);
+
+            if ($hasPrescriptionItem && $requireWebPrescriptionReview) {
+                $sale->forceFill([
+                    'prescription_reviewed_by' => $user->id,
+                    'prescription_reviewed_at' => now(),
+                ])->save();
+            }
 
             $subtotal = BigDecimal::zero();
             $discountTotal = BigDecimal::zero();
