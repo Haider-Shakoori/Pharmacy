@@ -103,7 +103,8 @@ final class EntitlementChangePreview
         }
 
         $current = $prior->reviewedPolicy();
-        $standalone = $current->toArray()['edition'] === 'desktop_only';
+        $policy = $current->toArray();
+        $standalone = $policy['desktop'] && ! $policy['web'] && ! $policy['mobile'] && ! $policy['desktop_cloud_sync'];
         $devices = $central->table('licenses as l')->join('license_activations as a', 'a.license_id', '=', 'l.id')
             ->where('l.subscription_id', $prior->subscriptionId)->whereNull('a.revoked_at')
             ->whereIn('a.platform', ['windows', 'android', 'ios'])
