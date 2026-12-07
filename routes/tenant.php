@@ -15,6 +15,7 @@ use App\Http\Controllers\Pharmacy\DashboardController as PharmacyDashboardContro
 use App\Http\Controllers\Pharmacy\ExpenseController;
 use App\Http\Controllers\Pharmacy\GoodsReceiptController;
 use App\Http\Controllers\Pharmacy\GoodsReceiptInventoryController;
+use App\Http\Controllers\Pharmacy\HeldPosInvoiceController;
 use App\Http\Controllers\Pharmacy\InventoryAdjustmentController;
 use App\Http\Controllers\Pharmacy\InventoryController;
 use App\Http\Controllers\Pharmacy\InventoryLocationController;
@@ -165,10 +166,10 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
             Route::middleware('permission:pos.sell')->group(function (): void {
                 Route::get('/pos', [PosController::class, 'index'])->name('pos.index');
                 Route::get('/pos/search', [PosController::class, 'search'])->name('pos.search');
-                Route::get('/pos/held', [\App\Http\Controllers\Pharmacy\HeldPosInvoiceController::class, 'index'])->name('pos.held.index');
-                Route::post('/pos/held', [\App\Http\Controllers\Pharmacy\HeldPosInvoiceController::class, 'store'])->name('pos.held.store');
-                Route::get('/pos/held/{invoice}', [\App\Http\Controllers\Pharmacy\HeldPosInvoiceController::class, 'resume'])->whereUuid('invoice')->name('pos.held.resume');
-                Route::post('/pos/held/{invoice}/checkout', [\App\Http\Controllers\Pharmacy\HeldPosInvoiceController::class, 'checkout'])->whereUuid('invoice')->name('pos.held.checkout');
+                Route::get('/pos/held', [HeldPosInvoiceController::class, 'index'])->name('pos.held.index');
+                Route::post('/pos/held', [HeldPosInvoiceController::class, 'store'])->name('pos.held.store');
+                Route::get('/pos/held/{invoice}', [HeldPosInvoiceController::class, 'resume'])->whereUuid('invoice')->name('pos.held.resume');
+                Route::post('/pos/held/{invoice}/checkout', [HeldPosInvoiceController::class, 'checkout'])->whereUuid('invoice')->name('pos.held.checkout');
                 Route::get('/pos/invoices', [PosController::class, 'invoices'])->name('pos.invoices');
                 Route::post('/pos/sales', [PosController::class, 'store'])->name('pos.store');
                 Route::get('/pos/sales/{sale}/receipt', [PosController::class, 'receipt'])->name('pos.receipt');
