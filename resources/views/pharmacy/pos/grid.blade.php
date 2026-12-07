@@ -6,6 +6,17 @@
 
 @section('content')
 <style>
+.dt-rx-review{display:block;padding:16px!important;margin-top:16px;border:1px solid #e8c68f!important;border-radius:14px;background:#fffcf5!important;color:#493416;max-height:none!important}
+.dt-rx-review>header{display:flex!important;position:static!important;align-items:flex-start!important;gap:11px;padding:0!important;background:transparent!important;border:0!important}
+.dt-rx-mark{flex:none;display:grid;place-items:center;width:37px;height:37px;border-radius:10px;font-size:15px;font-weight:800;background:#ffedcb;color:#9a5809}
+.dt-rx-review h3{margin:0;font-size:15px;font-weight:800;color:#70420e}.dt-rx-review header p{margin:4px 0 0;font-size:12px;line-height:1.5;color:#775e3c}
+.dt-rx-medicines{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:12px 0;font-size:11px}.dt-rx-medicines>span:first-child{font-weight:700}.dt-rx-item{border-radius:6px;background:#fff1d8;padding:4px 7px;font-weight:600}
+.dt-rx-review .dt-rx-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.dt-rx-fields label{display:flex;flex-direction:column;gap:5px;font-size:12px;font-weight:700}.dt-rx-fields input{width:100%;min-width:0;padding:9px!important;border:1px solid #dcc9a9!important;background:white!important;border-radius:8px;font-size:13px}
+.dt-rx-review .dt-rx-confirm{display:flex!important;align-items:flex-start;gap:9px;padding-top:12px;font-size:12px;line-height:1.5;font-weight:600}.dt-rx-confirm input[type=checkbox]{width:18px!important;height:18px!important;flex:none;margin:1px 0 0!important;accent-color:#a36517}
+.dt-rx-alert{background:#fff0e8;color:#9a3412;border-radius:8px;padding:10px;font-size:12px;font-weight:600;margin:8px 0}
+@media(max-width:600px){.dt-rx-review .dt-rx-fields{grid-template-columns:minmax(0,1fr)}}
+</style>
+<style>
 body.dt-pos-body .dt-pos-root.pos-shell{display:block!important;grid-template-columns:none!important;width:100%;height:100dvh;overflow:hidden}
 body.dt-pos-body .dt-pos-root .pos-workspace{width:100%!important;max-width:none!important;margin-inline:0!important;min-width:0;height:100%;display:flex;flex-direction:column}
 .dt-pos-root .pos-content{display:grid!important;grid-template-columns:minmax(0,1fr) minmax(340px,28%);min-height:0;flex:1;overflow:hidden}
@@ -73,6 +84,26 @@ body.dt-pos-body .dt-pos-root .pos-totals{padding:10px 12px}.dt-pos-root .pos-to
 .dt-grid-empty{padding:26px;background:#fff;border-radius:12px;border:1px solid #dce6f4;color:#64748b;text-align:center}
 .dt-medicine-card{min-height:140px}.dt-medicine-bottom{gap:5px}.dt-medicine-bottom>strong{margin-inline-end:auto}.dt-added-count{font-size:11px;font-weight:800;background:#e4edff;padding:3px 6px;border-radius:6px}
 @media(max-width:800px){body.dt-pos-body .dt-pos-root .pos-content{grid-template-columns:minmax(0,1fr)!important;grid-template-rows:minmax(0,1fr) minmax(0,50%)}body.dt-pos-body .dt-pos-root .pos-topbar{flex-wrap:wrap}.dt-pos-root .dt-pos-rail-footer{max-height:none}}
+</style>
+<style>
+body.dt-pos-body .dt-pos-root .pos-cart-scroll{background:#f2f6fc}
+.dt-pos-root .pos-results{border:0;background:transparent;box-shadow:none}
+.dt-pos-root .dt-grid-heading{border:0;background:transparent;color:#233c63;padding:10px 6px 12px;font-size:13px;letter-spacing:.01em;text-transform:none}
+.dt-medicine-grid{grid-template-columns:repeat(auto-fill,minmax(min(170px,100%),1fr));gap:11px;padding:0 3px 12px}
+.dt-medicine-card{position:relative;min-height:158px;gap:7px;padding:12px 13px;border-radius:14px;background:#fff;border:1px solid #dfe7f2;box-shadow:0 2px 5px #223b6410;overflow:hidden}
+.dt-medicine-card:hover:not(:disabled){transform:translateY(-1px);border-color:#8baeff;box-shadow:0 6px 16px #204eaa17}
+.dt-medicine-card:focus-visible{outline:2px solid #316bff;outline-offset:2px}
+.dt-medicine-card.dt-card-selected{border-color:#80a6ff;box-shadow:inset 0 0 0 1px #dbe7ff}
+.dt-medicine-card.dt-card-rx:before{content:"";position:absolute;inset-block-start:0;inset-inline-start:0;width:3px;height:100%;background:#dba34a}
+.dt-medicine-top{gap:7px;align-items:flex-start}.dt-medicine-icon{width:35px;height:35px;border-radius:11px;background:#eaf1ff;color:#3567cf}.dt-card-rx .dt-medicine-icon{background:#fff1db;color:#9a621c}
+.dt-card-meta{min-width:0;display:flex;flex-direction:column;align-items:flex-end;gap:3px}.dt-card-meta small{max-width:100%;font-size:9px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;color:#71809a;opacity:1}
+.dt-rx-badge{display:inline-flex;align-items:center;justify-content:center;min-width:29px;padding:2px 6px;border-radius:6px;background:#fff0d5;color:#92570c;border:1px solid #f4d7a4;font-weight:800;font-size:10px;line-height:1.3}
+.dt-medicine-name{font-size:14px;line-height:1.25;font-weight:800;color:#182e4e;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:17px}
+.dt-medicine-detail{font-size:11px;line-height:1.35;color:#63738c;opacity:1;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.dt-card-stock{display:flex;align-items:center;gap:5px;color:#42614f;font-size:11px}.dt-stock-dot{width:6px;height:6px;flex:none;border-radius:50%;background:#32956c}.dt-stock-dot.is-low{background:#d9952f}
+.dt-medicine-bottom{margin-top:auto;border-top:1px solid #edf0f5;padding-top:8px;gap:5px;align-items:center}.dt-price-stack{min-width:0;flex:1;display:flex;flex-direction:column;gap:1px;color:#2059ce}.dt-price-stack small{font-size:9px;font-weight:700;color:#75839b;line-height:1}.dt-price-stack strong{font-size:15px;font-weight:850;line-height:1.15;overflow-wrap:anywhere}
+.dt-add-icon{flex:none;width:34px;height:34px;background:#316bff;color:#fff;border-radius:10px;box-shadow:0 2px 5px #316bff24}.dt-added-count{flex:none;background:#e6eeff;color:#2453a6;font-size:10px}
+@media(max-width:800px){.dt-medicine-grid{grid-template-columns:repeat(auto-fill,minmax(min(145px,100%),1fr));gap:8px}}
 </style>
 <div class="dt-shell dt-pos-root pos-shell" x-data="pharmacyPos()" x-init="$nextTick(() => { $refs.search?.focus(); if(browseEnabled)search(false); loadHeld() })"
      @keydown.window.f1.prevent="$refs.search?.focus()"
@@ -142,16 +173,15 @@ body.dt-pos-body .dt-pos-root .pos-totals{padding:10px 12px}.dt-pos-root .pos-to
                         <div class="pos-results-title dt-grid-heading"><div><span x-show="query.trim()">{{ __('pharmacy_ui.pos_search_results') }}</span><span x-show="!query.trim()">{{ __('settings.available_medicines') }}</span> <span class="dt-count" x-text="results.length"></span></div><span x-show="searching" x-cloak role="status" class="dt-search-indicator">{{ __('pharmacy_ui.pos_searching') }}</span></div>
                         <div class="dt-medicine-grid">
                             <template x-for="item in results" :key="item.id">
-                                <button type="button" class="dt-medicine-card" @click="add(item)" :disabled="busy || searching || checkoutKey || remaining(item)<1">
+                                <button type="button" class="dt-medicine-card" :class="{'dt-card-rx':item.prescription_required,'dt-card-selected':cartQuantity(item.id)>0}" @click="add(item)" :disabled="busy || searching || checkoutKey || remaining(item)<1">
                                     <span class="dt-medicine-top">
                                         <span class="dt-medicine-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="7" y="3" width="10" height="18" rx="5" transform="rotate(45 12 12)"/><path d="m8.5 8.5 7 7"/></svg></span>
-                                        <small x-text="item.code"></small>
+                                        <span class="dt-card-meta"><span x-show="item.prescription_required" class="dt-rx-badge" title="{{ __('pharmacy_ui.pos_prescription_required') }}">Rx</span><small x-text="item.code"></small></span>
                                     </span>
                                     <strong class="dt-medicine-name" x-text="item.name"></strong>
                                     <span class="dt-medicine-detail" x-text="[item.strength,item.generic_name].filter(Boolean).join(' · ')"></span>
-                                    <small class="dt-stock-count" x-text="@js(__('pharmacy_ui.pos_stock'))+' '+moneyQuantity(remaining(item))+' '+item.sale_unit"></small>
-                                    <small x-show="item.prescription_required" class="pos-rx-required">{{ __('pharmacy_ui.pos_prescription_required') }}</small>
-                                    <span class="dt-medicine-bottom"><strong x-text="'AFN '+priceRange(item)"></strong><span class="dt-added-count" x-show="cartQuantity(item.id)>0" x-text="moneyQuantity(cartQuantity(item.id))"></span><span class="dt-add-icon" aria-hidden="true">+</span></span>
+                                    <span class="dt-card-stock"><span class="dt-stock-dot" :class="remaining(item)<=5?'is-low':''"></span><small x-text="moneyQuantity(remaining(item))+' '+item.sale_unit+' · '+@js(__('pos_rx.available'))"></small></span>
+                                    <span class="dt-medicine-bottom"><span class="dt-price-stack"><small>AFN</small><strong x-text="priceRange(item)"></strong></span><span class="dt-added-count" x-show="cartQuantity(item.id)>0" :title="@js(__('pos_rx.added'))" x-text="moneyQuantity(cartQuantity(item.id))"></span><span class="dt-add-icon" aria-hidden="true">+</span></span>
                                 </button>
                             </template>
                         </div>
@@ -292,10 +322,20 @@ body.dt-pos-body .dt-pos-root .pos-totals{padding:10px 12px}.dt-pos-root .pos-to
                     </div>
                 </template>
                 <button type="button" class="pos-fill-cash" @click="fillCash(true)">{{ __('pharmacy_ui.pos_fill_cash') }}</button><label class="pos-print-receipt"><input type="checkbox" x-model="printReceipt"> Print receipt after payment</label>
-                <div x-show="requiresPrescription" class="pos-prescription"><h3>{{ __('pharmacy_ui.pos_prescription_details') }}</h3><input x-model="prescriptionReference" placeholder="{{ __('pharmacy_ui.pos_prescription_ref') }}"><input x-model="prescriberName" placeholder="{{ __('pharmacy_ui.pos_prescriber') }}"><input x-model="prescriptionDate" type="date"></div>
+                <section x-show="requiresPrescription" x-cloak class="pos-prescription dt-rx-review" aria-labelledby="rx-review-heading">
+                    <header><span class="dt-rx-mark">Rx</span><div><h3 id="rx-review-heading">{{ __('pos_rx.heading') }}</h3><p>{{ __('pos_rx.help') }}</p></div></header>
+                    <div class="dt-rx-medicines"><span>{{ __('pos_rx.rx_items') }}</span><template x-for="item in cart.filter(x=>x.prescription_required)" :key="item.id"><span class="dt-rx-item" x-text="item.name+' × '+item.quantity"></span></template></div>
+                    <p x-show="!canReviewPrescription" class="dt-rx-alert" role="alert">{{ __('pos_rx.pharmacist_required') }}</p>
+                    <div class="dt-rx-fields">
+                        <label>{{ __('pharmacy_ui.pos_prescription_ref') }} *<input x-model.trim="prescriptionReference" @input="prescriptionReviewed=false" maxlength="120" :disabled="!canReviewPrescription" autocomplete="off"></label>
+                        <label>{{ __('pharmacy_ui.pos_prescriber') }} *<input x-model.trim="prescriberName" @input="prescriptionReviewed=false" maxlength="160" :disabled="!canReviewPrescription" autocomplete="off"></label>
+                        <label>{{ __('pos_rx.date_required') }} *<input x-model="prescriptionDate" @change="prescriptionReviewed=false" type="date" :max="todayDate" :disabled="!canReviewPrescription"></label>
+                    </div>
+                    <label class="dt-rx-confirm"><input type="checkbox" x-model="prescriptionReviewed" :disabled="!canReviewPrescription || !rxFieldsComplete"> <span>{{ __('pos_rx.review_label') }}</span></label>
+                </section>
                 <p x-show="error" x-text="error" role="alert" class="pos-error"></p>
             </div>
-            <footer><button type="button" @click="paymentOpen=false">{{ __('pharmacy_ui.cancel') }}</button><button type="button" @click="checkout()" :disabled="busy || !cart.length || hasShortage"><span x-show="!busy" x-text="@js(__('pharmacy_ui.pos_complete_sale'))+' · AFN '+money(grandTotal)"></span><span x-show="busy">{{ __('pharmacy_ui.pos_processing') }}</span></button></footer>
+            <footer><button type="button" @click="paymentOpen=false">{{ __('pharmacy_ui.cancel') }}</button><button type="button" @click="checkout()" :disabled="busy || !cart.length || hasShortage || !rxReady"><span x-show="!busy" x-text="@js(__('pharmacy_ui.pos_complete_sale'))+' · AFN '+money(grandTotal)"></span><span x-show="busy">{{ __('pharmacy_ui.pos_processing') }}</span></button></footer>
         </section>
     </div>
 </div>
@@ -309,7 +349,11 @@ function pharmacyPos() {
         showProfitInCheckout: @js($showProfitInCheckout),
         customerId: '', query: '', results: [], warnings: [], cart: [], compact: false, mobileNav: false, paymentOpen: false, saleNotes: '', recentBusy: false,
         payments: [{method:'cash',amount:0,reference:''}], printReceipt: false,
-        prescriptionReference: '', prescriberName: '', prescriptionDate: new Date().toISOString().slice(0,10),
+        prescriptionReference: '', prescriberName: '', prescriptionDate: '', prescriptionReviewed: false,
+        canReviewPrescription: @js(\App\Services\Sales\WebPrescriptionReview::canReview(auth()->user())),
+        todayDate: @js(today()->toDateString()),
+        get rxFieldsComplete(){return !!this.prescriptionReference.trim() && !!this.prescriberName.trim() && !!this.prescriptionDate && this.prescriptionDate<=this.todayDate},
+        get rxReady(){return !this.requiresPrescription || (this.canReviewPrescription && this.rxFieldsComplete && this.prescriptionReviewed)},
         canPriceOverride: @js(auth()->user()->hasPermission('pos.price_override')),
         canDiscount: @js(auth()->user()->hasPermission('pos.discount')),
         railTab: 'cart',
@@ -346,7 +390,7 @@ function pharmacyPos() {
                 const d=data.draft;
                 const changedLocation=this.location!==d.stock_location_id;
                 this.location=d.stock_location_id;this.customerId=d.customer_id||'';this.cart=data.cart;this.railTab='cart';
-                this.saleNotes=d.notes||'';this.prescriptionReference=d.prescription_reference||'';this.prescriberName=d.prescriber_name||'';this.prescriptionDate=d.prescription_date||new Date().toISOString().slice(0,10);
+                this.saleNotes=d.notes||'';this.prescriptionReference=d.prescription_reference||'';this.prescriberName=d.prescriber_name||'';this.prescriptionDate=d.prescription_date||'';this.prescriptionReviewed=false;
                 this.walkInTotal=d.walk_in_total??null;this.walkInReason=d.walk_in_total_reason||'';
                 this.heldId=data.id;this.heldVersion=data.version;this.pendingHoldId=null;this.payments=[{method:'cash',amount:0,reference:''}];this.fillCash();
                 if(changedLocation){this.query='';this.results=[];this.page=1;await this.search(false)}
@@ -384,7 +428,7 @@ function pharmacyPos() {
         get requiresPrescription(){ return this.cart.some(i=>i.prescription_required) },
         get hasShortage(){ return this.cart.some(i=>Number(i.quantity||0)>Number(i.available||0)) },
         toggleSidebar(){ this.compact=!this.compact; },
-        openPayment(){ if(this.busy || !this.cart.length || this.hasShortage)return; if(this.adjustedTotal && (!this.walkInReason.trim() || this.grandTotal < this.baseTotal-0.00005)){this.railTab='cart';this.error=@js(__('settings.walk_in_total_help'));this.$nextTick(()=>{const el=this.$root.querySelector('.dt-adjust-total');if(el){el.open=true;el.scrollIntoView({block:'nearest'})}});return} this.error=''; this.paymentOpen=true; },
+        openPayment(){ if(this.busy || !this.cart.length || this.hasShortage)return; if(this.adjustedTotal && (!this.walkInReason.trim() || this.grandTotal < this.baseTotal-0.00005)){this.railTab='cart';this.error=@js(__('settings.walk_in_total_help'));this.$nextTick(()=>{const el=this.$root.querySelector('.dt-adjust-total');if(el){el.open=true;el.scrollIntoView({block:'nearest'})}});return} this.error=''; this.prescriptionReviewed=false; this.paymentOpen=true; },
         async refreshRecent(){
             if(this.recentBusy)return;
             this.recentBusy=true;
@@ -411,7 +455,7 @@ function pharmacyPos() {
         moneyQuantity(v){return Number(v||0).toLocaleString(undefined,{maximumFractionDigits:4})},
         removeLine(index){if(this.busy||this.checkoutKey)return;this.cart.splice(index,1);this.fillCash()},
         stepQuantity(item,delta){if(this.busy||this.checkoutKey)return;const value=Math.max(0.0001,Math.round((Number(item.quantity||0)+delta)*10000)/10000);if(value>Number(item.available)){this.error=this.i18n.stock_error;return}item.quantity=value;this.fillCash()},
-        clearCart(reloadCatalog=false){ this.heldId=null; this.heldVersion=0; this.pendingHoldId=null; this.walkInTotal=null; this.walkInReason=''; this.cart=[]; this.prescriptionReference=''; this.prescriberName=''; this.payments=[{method:'cash',amount:0,reference:''}]; this.error=''; this.checkoutKey=null; this.paymentOpen=false; this.saleNotes='';this.railTab='cart'; if(reloadCatalog){++this.searchSequence;this.searching=false;this.page=1;this.hasMore=false;this.results=[];this.warnings=[];this.query='';if(this.browseEnabled)this.search(false)} },
+        clearCart(reloadCatalog=false){ this.heldId=null; this.heldVersion=0; this.pendingHoldId=null; this.walkInTotal=null; this.walkInReason=''; this.cart=[]; this.prescriptionReference=''; this.prescriberName=''; this.prescriptionDate=''; this.prescriptionReviewed=false; this.payments=[{method:'cash',amount:0,reference:''}]; this.error=''; this.checkoutKey=null; this.paymentOpen=false; this.saleNotes='';this.railTab='cart'; if(reloadCatalog){++this.searchSequence;this.searching=false;this.page=1;this.hasMore=false;this.results=[];this.warnings=[];this.query='';if(this.browseEnabled)this.search(false)} },
         async changePage(page){await this.search(false,page);this.$refs.catalogScroll?.scrollTo({top:0})},
         async search(autoAdd=true,page=1){
             const sequence=++this.searchSequence, term=this.query.trim(), location=this.location;
@@ -444,7 +488,7 @@ function pharmacyPos() {
             if (this.busy) return;
             this.error='';
             if(this.hasShortage){this.error=this.i18n.stock_error;return}
-            if(this.requiresPrescription&&!this.prescriptionReference.trim()){this.error=this.i18n.required_rx;return}
+            if(!this.rxReady){this.error=!this.canReviewPrescription?@js(__('pos_rx.pharmacist_required')):@js(__('pos_rx.review_required'));return}
             if(this.cart.some(i=>Number(i.quantity||0)<=0)){this.error=this.i18n.invalid_qty;return}
             if(this.adjustedTotal && (!this.walkInReason.trim() || this.grandTotal < this.baseTotal-0.00005)){this.error=@js(__('settings.walk_in_total_help'));return}
             this.busy=true;
@@ -459,6 +503,7 @@ function pharmacyPos() {
                 prescription_reference:this.prescriptionReference||null,
                 prescriber_name:this.prescriberName||null,
                 prescription_date:this.requiresPrescription?this.prescriptionDate:null,
+                prescription_reviewed:this.requiresPrescription && this.prescriptionReviewed,
                 idempotency_key:this.checkoutKey,
                 lines:this.cart.map(x=>({medicine_id:x.id,quantity:x.quantity,unit_price:x.override_price?x.unit_price:null,override_price:!!x.override_price,discount_amount:x.discount_amount||0})),
                 payments:this.payments
