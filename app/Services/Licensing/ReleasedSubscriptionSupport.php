@@ -5,7 +5,9 @@ namespace App\Services\Licensing;
 use App\Enums\LicenseStatus;
 use App\Enums\SubscriptionStatus;
 use App\Enums\TenantStatus;
+use App\Models\CommercialEnrollment;
 use App\Models\CommercialPaymentReceipt;
+use App\Models\Plan;
 use App\Models\LicenseSupportAction;
 use App\Models\PlatformAdmin;
 use App\Models\Subscription;
@@ -23,6 +25,8 @@ final readonly class ReleasedSubscriptionSupport
 {
     public const ACTIONS = ['suspend', 'reactivate', 'renew'];
 
+    public const EVENTS = ['released_subscription_suspend', 'released_subscription_reactivate', 'released_subscription_renew'];
+
     public const REASONS = ['customer_request', 'security_incident', 'contract_change', 'payment_confirmed'];
 
     public function __construct(
@@ -38,6 +42,11 @@ final readonly class ReleasedSubscriptionSupport
             && in_array((string) $actor->id, (array) config('license_security.write_admin_ids', []), true);
     }
 
+    public static function revision(string $licenseId): int
+    {
+        return LicenseSupportAction::query()->where('license_id', $licenseId)->whereIn('action', self::EVENTS)->count();
+    }
+
     public function apply(Subscription $subscription, PlatformAdmin $actor, array $input): void
     {
         if (! self::allows($actor)) {
@@ -48,7 +57,7 @@ final readonly class ReleasedSubscriptionSupport
         if (! in_array($input['confirm'] ?? null, [true, 1, '1', 'yes', 'on', 'true'], true)
             || ! is_string($input['request_id'] ?? null) || ! Str::isUlid($input['request_id'])
             || ! in_array($action, self::ACTIONS, true) || ! in_array($reason, self::REASONS, true)
-            || ($action === 'renew' && $reason !== 'payment_confirmed')) {
+            || ($action === 'renew' && ! in_array($reason, ['payment_confirmed', 'contract_change'], true))) {
             throw ValidationException::withMessages(['action' => __('license_security.lifecycle_unavailable')]);
         }
 
@@ -78,9 +87,11 @@ final readonly class ReleasedSubscriptionSupport
                         && (int) ($previous->metadata['before_expiry'] ?? 0) === (int) $input['expected_expiry']
                         && (int) ($previous->metadata['entitlement_version'] ?? 0) === (int) $input['expected_revision']
                         && (int) ($previous->metadata['license_version'] ?? 0) === (int) $input['expected_license_version']
-                        && ($action !== 'renew' || CommercialPaymentReceipt::query()
+                        && (int) ($previous->metadata['lifecycle_revision'] ?? -1) === (int) $input['expected_lifecycle_revision']
+                        && ($action !== 'renew' || ((int) ($previous->metadata['term_months'] ?? 0) === (int) ($input['expected_term_months'] ?? 0)
+                            && ($reason === 'contract_change' || CommercialPaymentReceipt::query()
                             ->whereKey($previous->metadata['receipt_id'] ?? '')
-                            ->where('payment_reference', trim($input['payment_reference']))->where('amount', $input['amount'])->exists())) {
+                            ->where('payment_reference', trim($input['payment_reference'] ?? ''))->where('amount', $input['amount'] ?? 0)->exists()))) {
                         return;
                     }
                     throw ValidationException::withMessages(['action' => __('license_security.lifecycle_unavailable')]);
@@ -91,7 +102,8 @@ final readonly class ReleasedSubscriptionSupport
                     || $current->status->value !== $input['expected_status']
                     || ($current->ends_at?->getTimestamp() ?? 0) !== (int) $input['expected_expiry']
                     || $policy->toArray()['entitlement_version'] !== (int) $input['expected_revision']
-                    || $license->version !== (int) $input['expected_license_version']) {
+                    || $license->version !== (int) $input['expected_license_version']
+                    || self::revision((string) $license->id) !== (int) $input['expected_lifecycle_revision']) {
                     throw ValidationException::withMessages(['action' => __('license_security.lifecycle_unavailable')]);
                 }
 
@@ -111,11 +123,28 @@ final readonly class ReleasedSubscriptionSupport
                 } elseif ($action === 'reactivate' && $current->status === SubscriptionStatus::Suspended
                     && $current->ends_at?->isFuture() && ! $current->starts_at?->isFuture()) {
                     $current->forceFill(['status' => SubscriptionStatus::Active])->save();
-                } elseif ($action === 'renew' && in_array($current->status, [SubscriptionStatus::Active, SubscriptionStatus::Expired], true)) {
-                    // Use the existing commercial receipt/pricing boundary. No
-                    // arbitrary extension, payment collection or trial reset.
-                    $receipt = $this->billing->recordRenewal($tenant, $admin, trim($input['payment_reference']), (string) $input['amount']);
-                    $current->refresh();
+                } elseif ($action === 'renew' && in_array($current->status, [SubscriptionStatus::Active, SubscriptionStatus::Expired, SubscriptionStatus::Suspended], true)
+                    && $current->ends_at !== null && $current->trial_started_at === null && $current->trial_ends_at === null) {
+                    $enrollment = CommercialEnrollment::query()->where('business_id', $current->business_id)->lockForUpdate()->first();
+                    $plan = Plan::query()->lockForUpdate()->findOrFail($current->plan_id);
+                    $months = $enrollment === null ? $plan->billing_period->months() : 12;
+                    if ($months !== (int) ($input['expected_term_months'] ?? 0)) {
+                        throw ValidationException::withMessages(['action' => __('license_security.lifecycle_unavailable')]);
+                    }
+                    if ($enrollment !== null && $reason === 'payment_confirmed') {
+                        $receipt = $this->billing->recordRenewal($tenant, $admin, trim($input['payment_reference'] ?? ''), (string) ($input['amount'] ?? ''));
+                        $current->refresh();
+                    } elseif ($enrollment === null && $reason === 'contract_change') {
+                        // Noncommercial contracts have no payment receipt workflow.
+                        // Confirm one existing plan term, never fabricate a receipt.
+                        $start = $current->ends_at->isFuture() ? $current->ends_at->copy() : now();
+                        $current->forceFill([
+                            'status' => $current->status === SubscriptionStatus::Suspended ? SubscriptionStatus::Suspended : SubscriptionStatus::Active,
+                            'ends_at' => $start->addMonthsNoOverflow($months),
+                        ])->save();
+                    } else {
+                        throw ValidationException::withMessages(['action' => __('license_security.lifecycle_unavailable')]);
+                    }
                 } else {
                     throw ValidationException::withMessages(['action' => __('license_security.lifecycle_unavailable')]);
                 }
@@ -127,6 +156,8 @@ final readonly class ReleasedSubscriptionSupport
                         'before_expiry' => $beforeExpiry, 'after_expiry' => $current->ends_at?->getTimestamp(),
                         'entitlement_version' => $policy->toArray()['entitlement_version'],
                         'license_version' => $license->version,
+                        'lifecycle_revision' => (int) $input['expected_lifecycle_revision'],
+                        'term_months' => $action === 'renew' ? (int) $input['expected_term_months'] : null,
                         'receipt_id' => $receipt?->id,
                     ],
                 ]);
