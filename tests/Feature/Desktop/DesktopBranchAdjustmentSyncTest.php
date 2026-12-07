@@ -5,17 +5,22 @@ namespace Tests\Feature\Desktop;
 use App\Models\Branch;
 use App\Models\InventoryAdjustment;
 use App\Models\Medicine;
+use App\Models\Permission;
 use App\Models\Plan;
 use App\Models\ProductBatch;
 use App\Models\StockMovement;
 use App\Models\Subscription;
 use App\Models\Tenant;
+use App\Models\User;
 use App\Services\Access\RbacProvisioner;
 use App\Services\Inventory\InventoryAdjustmentService;
+use App\Services\Inventory\InventoryBatchSnapshot;
 use App\Services\Inventory\InventoryProvisioner;
 use App\Services\Licensing\LicenseKeyService;
 use App\Services\Licensing\SignedTokenVerifier;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class DesktopBranchAdjustmentSyncTest extends TestCase
@@ -306,15 +311,16 @@ class DesktopBranchAdjustmentSyncTest extends TestCase
         $this->getJson($url.'/'.$id, $headers)->assertForbidden();
         $this->postJson($url, $input, $headers)->assertConflict();
         $this->tenant->run(function () use ($batch): void {
-            $this->assertSame(1, \Illuminate\Support\Facades\DB::table('desktop_batch_import_approvals')->count());
-            $this->assertGreaterThanOrEqual(2, \Illuminate\Support\Facades\DB::table('desktop_batch_import_approval_issuances')->count());
+            $this->assertSame(1, DB::table('desktop_batch_import_approvals')->count());
+            $this->assertGreaterThanOrEqual(2, DB::table('desktop_batch_import_approval_issuances')->count());
             $this->assertSame('10.0000', $batch->fresh()->available_quantity);
             $this->assertSame(0, StockMovement::query()->count());
         });
         // Public synthetic fixture consumed by the Desktop interoperability regression.
         fwrite(STDOUT, "\nBATCH_APPROVAL_CONTRACT=".base64_encode(json_encode([
             'public_key' => config('pharmacy.license.signing_public_key'), 'token' => $token,
-            'expected' => $claims,
+            'expected' => $claims, 'remote_payload_json' => $input['remote_payload_json'],
+            'batch_content_json' => $input['batch_content_json'],
         ], JSON_THROW_ON_ERROR))."\n");
     }
 
@@ -328,9 +334,9 @@ class DesktopBranchAdjustmentSyncTest extends TestCase
         $this->withToken($access)->postJson($url, $input, ['X-Darmaltoon-Branch-Scope' => str_repeat('0', 64)])->assertForbidden();
         $id = $this->postJson($url, $input, $headers)->assertOk()->json('data.source_record');
         $this->tenant->run(function () use ($actor): void {
-            $user = \App\Models\User::query()->findOrFail($actor);
+            $user = User::query()->findOrFail($actor);
             foreach ($user->roles as $role) {
-                $role->permissions()->detach(\App\Models\Permission::query()->where('code', 'users.manage')->value('id'));
+                $role->permissions()->detach(Permission::query()->where('code', 'users.manage')->value('id'));
             }
         });
         $newRevision = $this->getJson('/api/v1/desktop/access/branch-scope')->assertOk()->json('data.revision');
@@ -346,7 +352,7 @@ class DesktopBranchAdjustmentSyncTest extends TestCase
         $headers = ['X-Darmaltoon-Branch-Scope' => $revision];
         $input = $this->approvalInput($batch, $main->id);
         $this->withToken($access)->postJson($url, [...$input, 'server_batch_id' => $otherBatch->id], $headers)->assertConflict();
-        $this->postJson($url, [...$input, 'server_medicine_id' => (string) \Illuminate\Support\Str::ulid()], $headers)->assertConflict();
+        $this->postJson($url, [...$input, 'server_medicine_id' => (string) Str::ulid()], $headers)->assertConflict();
         $id = $this->postJson($url, $input, $headers)->assertOk()->json('data.source_record');
         $this->tenant->run(fn () => $batch->forceFill(['available_quantity' => 9])->save());
         $this->getJson($url.'/'.$id, $headers)->assertOk()->assertJsonPath('data.source_record', $id);
@@ -361,7 +367,7 @@ class DesktopBranchAdjustmentSyncTest extends TestCase
     {
         return $this->tenant->run(function () use ($batch, $location): array {
             $batch = $batch->fresh();
-            $remote = \App\Services\Inventory\InventoryBatchSnapshot::forBatch($batch);
+            $remote = InventoryBatchSnapshot::forBatch($batch);
             $local = [
                 'Id' => '11111111-2222-4333-8444-555555555555', 'MedicineId' => '22222222-2222-4333-8444-555555555555',
                 'SupplierId' => null, 'PurchaseOrderId' => null, 'GoodsReceiptId' => null,
@@ -369,7 +375,8 @@ class DesktopBranchAdjustmentSyncTest extends TestCase
                 'BatchNumber' => $batch->batch_number, 'BatchKey' => $batch->batch_key, 'ManufacturedAt' => null,
                 'ExpiresAt' => null, 'Status' => 'active', 'ReceivedQuantity' => 10, 'AvailableQuantity' => 10,
                 'PurchaseCost' => 3, 'SalePrice' => 5, 'LastMovementAt' => null,
-                'CreatedAt' => $batch->created_at->toISOString(), 'UpdatedAt' => $batch->updated_at->toISOString(),
+                'CreatedAt' => $batch->created_at->format('Y-m-d\\TH:i:s').'+00:00',
+                'UpdatedAt' => $batch->updated_at->format('Y-m-d\\TH:i:s').'+00:00',
             ];
 
             return [
@@ -383,7 +390,6 @@ class DesktopBranchAdjustmentSyncTest extends TestCase
             ];
         });
     }
-
 
     private function fixture(): array
     {

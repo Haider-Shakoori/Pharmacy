@@ -47,8 +47,7 @@ final readonly class DesktopBatchImportApprovalController
         ]);
 
         try {
-            return $this->run($request, $branch, fn (SyncAccessContext $session, array $scope, int $expires): array =>
-                $this->approvals->approve($session, $scope, $branch, $input, $expires));
+            return $this->run($request, $branch, fn (SyncAccessContext $session, array $scope, int $expires): array => $this->approvals->approve($session, $scope, $branch, $input, $expires));
         } catch (UniqueConstraintViolationException) {
             abort(409, 'The exact batch mapping already has an approval. Retry the original request.');
         }
@@ -56,14 +55,12 @@ final readonly class DesktopBatchImportApprovalController
 
     public function show(Request $request, string $branch, string $approval): JsonResponse
     {
-        return $this->run($request, $branch, fn (SyncAccessContext $session, array $scope, int $expires): array =>
-            $this->approvals->current($session, $scope, $branch, $approval, $expires));
+        return $this->run($request, $branch, fn (SyncAccessContext $session, array $scope, int $expires): array => $this->approvals->current($session, $scope, $branch, $approval, $expires));
     }
 
     public function revoke(Request $request, string $branch, string $approval): JsonResponse
     {
-        return $this->run($request, $branch, fn (SyncAccessContext $session): array =>
-            $this->approvals->revoke($branch, $approval, $session->userId), requireInventory: false);
+        return $this->run($request, $branch, fn (SyncAccessContext $session): array => $this->approvals->revoke($branch, $approval, $session->userId), requireInventory: false);
     }
 
     private function run(Request $request, string $branch, Closure $command, bool $requireInventory = true): JsonResponse

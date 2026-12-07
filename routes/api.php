@@ -3,8 +3,8 @@
 use App\Http\Controllers\Api\BranchScopeController;
 use App\Http\Controllers\Api\DarmaltoonLaunchOfferController;
 use App\Http\Controllers\Api\DesktopAccessManagementController;
-use App\Http\Controllers\Api\DesktopBranchReadController;
 use App\Http\Controllers\Api\DesktopBatchImportApprovalController;
+use App\Http\Controllers\Api\DesktopBranchReadController;
 use App\Http\Controllers\Api\DesktopBranchTransferCommandController;
 use App\Http\Controllers\Api\DesktopLicenseRefreshController;
 use App\Http\Controllers\Api\DesktopSessionLoginController;

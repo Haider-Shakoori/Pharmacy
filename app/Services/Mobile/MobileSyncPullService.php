@@ -21,6 +21,7 @@ use App\Models\Supplier;
 use App\Models\SupplierPayment;
 use App\Models\User;
 use App\Services\Branches\BranchSyncGateway;
+use App\Services\Inventory\InventoryBatchSnapshot;
 use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
@@ -463,7 +464,7 @@ class MobileSyncPullService
                     'server_created_at' => $row->created_at->toISOString(),
                     'server_updated_at' => $row->updated_at->toISOString(),
                 ],
-                'inventory' => \App\Services\Inventory\InventoryBatchSnapshot::forBatch($row),
+                'inventory' => InventoryBatchSnapshot::forBatch($row),
                 'sales' => [
                     'id' => $row->id,
                     'sale_number' => $row->sale_number,
