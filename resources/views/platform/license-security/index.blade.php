@@ -25,6 +25,10 @@
         @endif
     </header>
 
+    @if ($subscriptionScope !== null)
+        @include('platform.entitlements.released-usage')
+    @endif
+
     <section class="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
         <h2 class="font-semibold">{{ __('license_security.subscriptions') }}</h2>
         <dl class="grid grid-cols-2 gap-3 md:grid-cols-3">
@@ -64,6 +68,7 @@
             </table>
         </div>
         <p class="text-sm text-slate-700">{{ __('license_security.enrollment_note') }}</p>
+        <p class="text-sm text-slate-700">{{ __('license_security.offline_lease_note') }}</p>
     </section>
 
     <section class="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
