@@ -11,7 +11,7 @@ class EnforceWebBranchScope
 {
     // Explicit allowlist: new or pharmacy-wide routes require a scope review.
     private const SCOPED_ROUTES = [
-        'pharmacy.dashboard',
+        'pharmacy.dashboard', 'pharmacy.reports.index', 'pharmacy.reports.export',
         'pharmacy.pos.index', 'pharmacy.pos.search', 'pharmacy.pos.invoices',
         'pharmacy.pos.store', 'pharmacy.pos.receipt',
         'pharmacy.pos.held.index', 'pharmacy.pos.held.store',
