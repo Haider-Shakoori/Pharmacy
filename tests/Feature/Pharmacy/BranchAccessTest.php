@@ -70,6 +70,23 @@ class BranchAccessTest extends TestCase
         ])->assertForbidden();
         $this->onTenantDomain($tenant)->get('/users')->assertForbidden();
         $this->onTenantDomain($tenant)->postJson('/pos/sales', $payload($first, 'allowed'))->assertCreated();
+        $this->onTenantDomain($tenant)->get('/')->assertOk()->assertViewIs('pharmacy.branch-dashboard')->assertViewHas('salesCount', 1);
+        $this->onTenantDomain($tenant)->get('/reports')->assertOk()->assertViewIs('pharmacy.reports.branch')->assertViewHas('sales', fn ($sales) => $sales->count() === 1 && $sales->first()->stock_location_id === $first->id);
+        $csv = $this->onTenantDomain($tenant)->get('/reports/export?type=sales')->assertOk()->streamedContent();
+        $this->assertStringNotContainsString(app(TenantContext::class)->run($tenant, fn () => Sale::query()->findOrFail($otherSale)->sale_number), $csv);
+        $this->onTenantDomain($tenant)->get('/reports/export?type=purchases')->assertForbidden();
+        foreach (['/purchase-orders', '/suppliers', '/accounting', '/settings', '/roles', '/alerts'] as $route) {
+            $this->onTenantDomain($tenant)->get($route)->assertForbidden();
+        }
+        $this->onTenantDomain($tenant)->get('/inventory/locations')->assertOk()->assertViewHas('branches', fn ($branches) => $branches->pluck('id')->all() === [$first->branch_id]);
+        $this->onTenantDomain($tenant)->get('/daily-closing?location='.$second->id)->assertForbidden();
+        $this->onTenantDomain($tenant)->get('/daily-closing?location='.$first->id)->assertOk()->assertViewHas('locations', fn ($locations) => $locations->pluck('id')->all() === [$first->id]);
+        $this->onTenantDomain($tenant)->postJson('/daily-closing/shifts/open', ['stock_location_id' => $second->id, 'opening_cash' => 0])->assertForbidden();
+        $this->onTenantDomain($tenant)->postJson('/daily-closing/finalize', ['stock_location_id' => $second->id])->assertForbidden();
+        $this->onTenantDomain($tenant)->postJson('/safe/safes', ['stock_location_id' => $second->id, 'name' => 'Other safe', 'code' => 'DENIED'])->assertForbidden();
+        $safeB = app(TenantContext::class)->run($tenant, fn () => \App\Models\CashSafe::query()->create(['stock_location_id' => $second->id, 'name' => 'Other safe', 'code' => 'SAFE-B', 'is_active' => true]));
+        $this->onTenantDomain($tenant)->get('/safe?safe='.$safeB->id)->assertForbidden();
+        $this->onTenantDomain($tenant)->get('/safe')->assertOk()->assertViewHas('safes', fn ($safes) => ! $safes->contains('id', $safeB->id));
         app(TenantContext::class)->run($tenant, function () use ($staff, $batchA, $batchB): void {
             $this->assertSame(2, Sale::query()->count());
             $this->assertSame('9.0000', $batchA->fresh()->available_quantity);
