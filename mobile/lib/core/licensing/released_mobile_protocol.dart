@@ -293,260 +293,7 @@ class ReleasedMobileProtocol {
     String manifest,
   ) async {
     await verifyRegistration(current, requireOffline: false, liveAccess: true);
-    if (!RegExp(r'^[0-9a-f]{64}
-    http.Client client,
-    MobileRegistration current,
-    Duration timeout,
-  ) async {
-    final device = current.deviceId ?? '';
-    try {
-      final key = await _key(device, create: false);
-      final body = <String, Object?>{'device_id': device};
-      final challenge = await _post(
-        client,
-        '/api/v2/mobile/activation/refresh/challenge',
-        body,
-        token: current.accessToken,
-        timeout: timeout,
-      );
-      final proof = await _prove(
-        challenge,
-        key,
-        device,
-        'released_mobile_refresh_challenge',
-        'refresh_entitlement',
-        current: current,
-      );
-      final result = current.withRefreshedSession(
-        await _post(
-          client,
-          '/api/v2/mobile/activation/refresh/complete',
-          {
-            ...body,
-            'challenge_token': challenge['challenge_token'],
-            'signature': proof,
-          },
-          token: current.accessToken,
-          timeout: timeout,
-        ),
-      );
-      await verifyRegistration(result, requireOffline: false, liveAccess: true);
-      await store.delete(_denialKey(result));
-      return result;
-    } on ReleasedMobileFailure catch (error) {
-      if (!error.temporary) await markDenied(current);
-      rethrow;
-    } on FormatException {
-      await markDenied(current);
-      rethrow;
-    } on TypeError {
-      await markDenied(current);
-      rethrow;
-    }
-  }
-
-  Future<Map<String, dynamic>> verifyRegistration(
-    MobileRegistration value, {
-    required bool requireOffline,
-    bool liveAccess = false,
-  }) async {
-    if (!value.releasedProtocol ||
-        value.deviceId == null ||
-        (requireOffline && await store.read(_denialKey(value)) != null)) {
-      throw const FormatException('Released device authority is unavailable.');
-    }
-    final fingerprint = await _fingerprint(
-      await _key(value.deviceId!, create: false),
-    );
-    final access = await _signed(value.accessToken, 'released_mobile_access');
-    bool belongs(Map<String, dynamic> claims) =>
-        claims['tenant_id'] == value.tenantId &&
-        claims['activation_id'] == value.activationId &&
-        claims['device_id'] == value.deviceId &&
-        claims['platform'] == platform &&
-        claims['device_key_fingerprint'] == fingerprint &&
-        claims['license_version'] is int &&
-        (claims['license_version'] as int) > 0 &&
-        claims['entitlement_version'] is int &&
-        (claims['entitlement_version'] as int) > 0;
-    bool permissionsMatch(Object? raw) {
-      if (raw is! List || raw.any((x) => x is! String)) return false;
-      final signed = raw.cast<String>().toSet();
-      return signed.length == raw.length &&
-          signed.length == value.permissions.length &&
-          signed.containsAll(value.permissions);
-    }
-
-    if (!belongs(access) ||
-        access['user_id'].toString() != value.userId ||
-        !permissionsMatch(access['permissions']) ||
-        (access['expires_at'] as int) - (access['issued_at'] as int) > 900 ||
-        (liveAccess &&
-            ((access['issued_at'] as int) > _now + 60 ||
-                (access['expires_at'] as int) <= _now)) ||
-        value.accessExpiresAt.millisecondsSinceEpoch ~/ 1000 !=
-            access['expires_at']) {
-      throw const FormatException('Invalid signed mobile session.');
-    }
-    if (value.leaseToken.isEmpty &&
-        !requireOffline &&
-        value.offlineSessionToken == null)
-      return access;
-    final entitlement = await _signed(value.leaseToken, 'license_entitlements');
-    final session = await _signed(
-      value.offlineSessionToken ?? '',
-      'released_mobile_offline_session',
-    );
-    final policy = entitlement['policy'];
-    final cap = entitlement['subscription_status'] == 'trial'
-        ? 86400
-        : entitlement['subscription_status'] == 'active'
-        ? 604800
-        : 0;
-    final platformLimit = platform == 'android'
-        ? 'max_android_devices'
-        : 'max_ios_devices';
-    if (!belongs(entitlement) ||
-        !belongs(session) ||
-        session['user_id'].toString() != value.userId ||
-        !permissionsMatch(session['permissions']) ||
-        session['session_version'] != access['session_version'] ||
-        session['entitlement_sha256'] !=
-            _hex((await Sha256().hash(utf8.encode(value.leaseToken))).bytes) ||
-        session['expires_at'] != entitlement['expires_at'] ||
-        session['issued_at'] != entitlement['issued_at'] ||
-        ![
-          'license_id',
-          'license_version',
-          'subscription_id',
-          'entitlement_version',
-        ].every(
-          (field) =>
-              access[field] == entitlement[field] &&
-              session[field] == entitlement[field],
-        ) ||
-        policy is! Map ||
-        policy['schema_version'] != 1 ||
-        policy['entitlement_version'] != entitlement['entitlement_version'] ||
-        policy['mobile'] != true ||
-        !['mobile_only', 'all_in_one', 'custom'].contains(policy['edition']) ||
-        policy[platformLimit] is! int ||
-        (policy[platformLimit] as int) < 1 ||
-        policy['offline_verification_seconds'] is! int ||
-        cap == 0 ||
-        (entitlement['expires_at'] as int) - (entitlement['issued_at'] as int) >
-            min(cap, policy['offline_verification_seconds'] as int) ||
-        entitlement['subscription_expires_at'] is! int ||
-        (entitlement['expires_at'] as int) >
-            (entitlement['subscription_expires_at'] as int) ||
-        value.leaseExpiresAt.millisecondsSinceEpoch ~/ 1000 !=
-            entitlement['expires_at']) {
-      throw const FormatException(
-        'Invalid signed offline device or user allowance.',
-      );
-    }
-    return entitlement;
-  }
-}
-
-abstract interface class _ProofKey {
-  String get algorithm;
-  Future<String> publicMaterial();
-  Future<List<int>> fingerprintMaterial();
-  Future<String> sign(String payload);
-}
-
-class _SoftwareProofKey implements _ProofKey {
-  _SoftwareProofKey(this.key);
-  final SimpleKeyPair key;
-  @override
-  String get algorithm => 'ed25519';
-  @override
-  Future<List<int>> fingerprintMaterial() async =>
-      (await key.extractPublicKey()).bytes;
-  @override
-  Future<String> publicMaterial() async =>
-      base64Encode(await fingerprintMaterial());
-  @override
-  Future<String> sign(String payload) async => base64Encode(
-    (await Ed25519().sign(utf8.encode(payload), keyPair: key)).bytes,
-  );
-}
-
-class _NativeProofKey implements _ProofKey {
-  _NativeProofKey(this.device, this.pem);
-  static const _channel = MethodChannel('darmaltoon/device-key-v2');
-  final String device;
-  final String pem;
-
-  static Future<_NativeProofKey> open(
-    String device, {
-    required bool create,
-  }) async {
-    try {
-      final result = await _channel.invokeMapMethod<String, dynamic>('open', {
-        'device': device,
-        'create': create,
-      });
-      final spki = result?['spki'];
-      if (spki is! String || base64Decode(spki).length != 91) {
-        throw const FormatException('The native P-256 device key is invalid.');
-      }
-      final encoded = base64Encode(base64Decode(spki));
-      final lines = <String>[];
-      for (int i = 0; i < encoded.length; i += 64) {
-        lines.add(encoded.substring(i, min(i + 64, encoded.length)));
-      }
-      return _NativeProofKey(
-        device,
-        '-----BEGIN PUBLIC KEY-----\n' +
-            lines.join('\n') +
-            '\n-----END PUBLIC KEY-----\n',
-      );
-    } on PlatformException {
-      throw const FormatException(
-        'The enrolled native device key is unavailable.',
-      );
-    } on MissingPluginException {
-      throw const FormatException(
-        'The platform does not provide released device-key support.',
-      );
-    }
-  }
-
-  @override
-  String get algorithm => 'ecdsa-p256-sha256';
-  @override
-  Future<String> publicMaterial() async => pem;
-  @override
-  Future<List<int>> fingerprintMaterial() async => utf8.encode(pem);
-  @override
-  Future<String> sign(String payload) async {
-    try {
-      final result = await _channel.invokeMethod<String>('sign', {
-        'device': device,
-        'payload': payload,
-      });
-      if (result == null || base64Decode(result).length > 72)
-        throw const FormatException('Invalid device signature.');
-      return result;
-    } on PlatformException {
-      throw const FormatException(
-        'The enrolled native device key cannot sign.',
-      );
-    }
-  }
-}
-
-class ReleasedMobileFailure implements Exception {
-  const ReleasedMobileFailure(this.status);
-  final int status;
-  bool get temporary => status == 408 || status == 429 || status >= 500;
-  @override
-  String toString() =>
-      'Released mobile verification failed (' + status.toString() + ').';
-}
-).hasMatch(manifest)) {
+    if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(manifest)) {
       throw const FormatException('Invalid manifest digest.');
     }
     final review = await _post(
@@ -567,17 +314,20 @@ class ReleasedMobileFailure implements Exception {
     bool consent,
     String password,
   ) async {
-    final access = await verifyRegistration(
-      current, requireOffline: false, liveAccess: true,
-    );
+    await verifyRegistration(current, requireOffline: false, liveAccess: true);
+    final access = await _signed(current.accessToken, 'released_mobile_access');
     final manifest = review['source_manifest_digest'] as String;
     _checkMigrationReview(review, manifest);
     final scope = review['scope_digest'] as String;
     final decision = consent ? 'consent' : 'withdraw';
-    final tokenDigest = _hex((await Sha256().hash(utf8.encode(current.accessToken))).bytes);
-    final digest = _hex((await Sha256().hash(utf8.encode(
-      'darmaltoon.mobile-migration-decision.v1\u0000$scope\n$decision\n$tokenDigest',
-    ))).bytes);
+    final tokenDigest = _hex(
+      (await Sha256().hash(utf8.encode(current.accessToken))).bytes,
+    );
+    final digest = _hex(
+      (await Sha256().hash(utf8.encode(
+        'darmaltoon.mobile-migration-decision.v1\u0000$scope\n$decision\n$tokenDigest',
+      ))).bytes,
+    );
     final device = current.deviceId!;
     final key = await _key(device, create: false);
     final body = <String, Object?>{
@@ -586,30 +336,47 @@ class ReleasedMobileFailure implements Exception {
       'decision': decision,
     };
     final challenge = await _post(
-      client, '/api/v2/mobile/migration/challenge', body,
-      token: current.accessToken, timeout: const Duration(seconds: 20),
+      client,
+      '/api/v2/mobile/migration/challenge',
+      body,
+      token: current.accessToken,
+      timeout: const Duration(seconds: 20),
     );
     final envelope = await _signed(
-      challenge['challenge_token'] as String, 'released_mobile_migration_challenge',
+      challenge['challenge_token'] as String,
+      'released_mobile_migration_challenge',
     );
-    for (final field in ['license_id', 'license_version', 'entitlement_version', 'session_version', 'user_id']) {
+    for (final field in [
+      'license_id',
+      'license_version',
+      'entitlement_version',
+      'session_version',
+      'user_id',
+    ]) {
       if (envelope[field] != access[field]) {
         throw const FormatException('Migration authority changed.');
       }
     }
     final proof = await _prove(
-      challenge, key, device, 'released_mobile_migration_challenge',
-      'mobile_migration_decision', current: current, migrationDigest: digest,
+      challenge,
+      key,
+      device,
+      'released_mobile_migration_challenge',
+      'mobile_migration_decision',
+      current: current,
+      migrationDigest: digest,
     );
     final result = await _post(
-      client, '/api/v2/mobile/migration/decision',
+      client,
+      '/api/v2/mobile/migration/decision',
       {
         ...body,
         'password': password,
         'challenge_token': challenge['challenge_token'],
         'signature': proof,
       },
-      token: current.accessToken, timeout: const Duration(seconds: 20),
+      token: current.accessToken,
+      timeout: const Duration(seconds: 20),
     );
     _checkMigrationReview(result, manifest);
     if (result['scope_digest'] != scope ||
@@ -618,266 +385,18 @@ class ReleasedMobileFailure implements Exception {
     }
   }
 
-  static void _checkMigrationReview(Map<String, dynamic> review, String manifest) {
+  static void _checkMigrationReview(
+    Map<String, dynamic> review,
+    String manifest,
+  ) {
     final scope = review['scope_digest'];
     final before = review['current'];
     final after = review['proposed'];
-    if (scope is! String || !RegExp(r'^[0-9a-f]{64}
-    http.Client client,
-    MobileRegistration current,
-    Duration timeout,
-  ) async {
-    final device = current.deviceId ?? '';
-    try {
-      final key = await _key(device, create: false);
-      final body = <String, Object?>{'device_id': device};
-      final challenge = await _post(
-        client,
-        '/api/v2/mobile/activation/refresh/challenge',
-        body,
-        token: current.accessToken,
-        timeout: timeout,
-      );
-      final proof = await _prove(
-        challenge,
-        key,
-        device,
-        'released_mobile_refresh_challenge',
-        'refresh_entitlement',
-        current: current,
-      );
-      final result = current.withRefreshedSession(
-        await _post(
-          client,
-          '/api/v2/mobile/activation/refresh/complete',
-          {
-            ...body,
-            'challenge_token': challenge['challenge_token'],
-            'signature': proof,
-          },
-          token: current.accessToken,
-          timeout: timeout,
-        ),
-      );
-      await verifyRegistration(result, requireOffline: false, liveAccess: true);
-      await store.delete(_denialKey(result));
-      return result;
-    } on ReleasedMobileFailure catch (error) {
-      if (!error.temporary) await markDenied(current);
-      rethrow;
-    } on FormatException {
-      await markDenied(current);
-      rethrow;
-    } on TypeError {
-      await markDenied(current);
-      rethrow;
-    }
-  }
-
-  Future<Map<String, dynamic>> verifyRegistration(
-    MobileRegistration value, {
-    required bool requireOffline,
-    bool liveAccess = false,
-  }) async {
-    if (!value.releasedProtocol ||
-        value.deviceId == null ||
-        (requireOffline && await store.read(_denialKey(value)) != null)) {
-      throw const FormatException('Released device authority is unavailable.');
-    }
-    final fingerprint = await _fingerprint(
-      await _key(value.deviceId!, create: false),
-    );
-    final access = await _signed(value.accessToken, 'released_mobile_access');
-    bool belongs(Map<String, dynamic> claims) =>
-        claims['tenant_id'] == value.tenantId &&
-        claims['activation_id'] == value.activationId &&
-        claims['device_id'] == value.deviceId &&
-        claims['platform'] == platform &&
-        claims['device_key_fingerprint'] == fingerprint &&
-        claims['license_version'] is int &&
-        (claims['license_version'] as int) > 0 &&
-        claims['entitlement_version'] is int &&
-        (claims['entitlement_version'] as int) > 0;
-    bool permissionsMatch(Object? raw) {
-      if (raw is! List || raw.any((x) => x is! String)) return false;
-      final signed = raw.cast<String>().toSet();
-      return signed.length == raw.length &&
-          signed.length == value.permissions.length &&
-          signed.containsAll(value.permissions);
-    }
-
-    if (!belongs(access) ||
-        access['user_id'].toString() != value.userId ||
-        !permissionsMatch(access['permissions']) ||
-        (access['expires_at'] as int) - (access['issued_at'] as int) > 900 ||
-        (liveAccess &&
-            ((access['issued_at'] as int) > _now + 60 ||
-                (access['expires_at'] as int) <= _now)) ||
-        value.accessExpiresAt.millisecondsSinceEpoch ~/ 1000 !=
-            access['expires_at']) {
-      throw const FormatException('Invalid signed mobile session.');
-    }
-    if (value.leaseToken.isEmpty &&
-        !requireOffline &&
-        value.offlineSessionToken == null)
-      return access;
-    final entitlement = await _signed(value.leaseToken, 'license_entitlements');
-    final session = await _signed(
-      value.offlineSessionToken ?? '',
-      'released_mobile_offline_session',
-    );
-    final policy = entitlement['policy'];
-    final cap = entitlement['subscription_status'] == 'trial'
-        ? 86400
-        : entitlement['subscription_status'] == 'active'
-        ? 604800
-        : 0;
-    final platformLimit = platform == 'android'
-        ? 'max_android_devices'
-        : 'max_ios_devices';
-    if (!belongs(entitlement) ||
-        !belongs(session) ||
-        session['user_id'].toString() != value.userId ||
-        !permissionsMatch(session['permissions']) ||
-        session['session_version'] != access['session_version'] ||
-        session['entitlement_sha256'] !=
-            _hex((await Sha256().hash(utf8.encode(value.leaseToken))).bytes) ||
-        session['expires_at'] != entitlement['expires_at'] ||
-        session['issued_at'] != entitlement['issued_at'] ||
-        ![
-          'license_id',
-          'license_version',
-          'subscription_id',
-          'entitlement_version',
-        ].every(
-          (field) =>
-              access[field] == entitlement[field] &&
-              session[field] == entitlement[field],
-        ) ||
-        policy is! Map ||
-        policy['schema_version'] != 1 ||
-        policy['entitlement_version'] != entitlement['entitlement_version'] ||
-        policy['mobile'] != true ||
-        !['mobile_only', 'all_in_one', 'custom'].contains(policy['edition']) ||
-        policy[platformLimit] is! int ||
-        (policy[platformLimit] as int) < 1 ||
-        policy['offline_verification_seconds'] is! int ||
-        cap == 0 ||
-        (entitlement['expires_at'] as int) - (entitlement['issued_at'] as int) >
-            min(cap, policy['offline_verification_seconds'] as int) ||
-        entitlement['subscription_expires_at'] is! int ||
-        (entitlement['expires_at'] as int) >
-            (entitlement['subscription_expires_at'] as int) ||
-        value.leaseExpiresAt.millisecondsSinceEpoch ~/ 1000 !=
-            entitlement['expires_at']) {
-      throw const FormatException(
-        'Invalid signed offline device or user allowance.',
-      );
-    }
-    return entitlement;
-  }
-}
-
-abstract interface class _ProofKey {
-  String get algorithm;
-  Future<String> publicMaterial();
-  Future<List<int>> fingerprintMaterial();
-  Future<String> sign(String payload);
-}
-
-class _SoftwareProofKey implements _ProofKey {
-  _SoftwareProofKey(this.key);
-  final SimpleKeyPair key;
-  @override
-  String get algorithm => 'ed25519';
-  @override
-  Future<List<int>> fingerprintMaterial() async =>
-      (await key.extractPublicKey()).bytes;
-  @override
-  Future<String> publicMaterial() async =>
-      base64Encode(await fingerprintMaterial());
-  @override
-  Future<String> sign(String payload) async => base64Encode(
-    (await Ed25519().sign(utf8.encode(payload), keyPair: key)).bytes,
-  );
-}
-
-class _NativeProofKey implements _ProofKey {
-  _NativeProofKey(this.device, this.pem);
-  static const _channel = MethodChannel('darmaltoon/device-key-v2');
-  final String device;
-  final String pem;
-
-  static Future<_NativeProofKey> open(
-    String device, {
-    required bool create,
-  }) async {
-    try {
-      final result = await _channel.invokeMapMethod<String, dynamic>('open', {
-        'device': device,
-        'create': create,
-      });
-      final spki = result?['spki'];
-      if (spki is! String || base64Decode(spki).length != 91) {
-        throw const FormatException('The native P-256 device key is invalid.');
-      }
-      final encoded = base64Encode(base64Decode(spki));
-      final lines = <String>[];
-      for (int i = 0; i < encoded.length; i += 64) {
-        lines.add(encoded.substring(i, min(i + 64, encoded.length)));
-      }
-      return _NativeProofKey(
-        device,
-        '-----BEGIN PUBLIC KEY-----\n' +
-            lines.join('\n') +
-            '\n-----END PUBLIC KEY-----\n',
-      );
-    } on PlatformException {
-      throw const FormatException(
-        'The enrolled native device key is unavailable.',
-      );
-    } on MissingPluginException {
-      throw const FormatException(
-        'The platform does not provide released device-key support.',
-      );
-    }
-  }
-
-  @override
-  String get algorithm => 'ecdsa-p256-sha256';
-  @override
-  Future<String> publicMaterial() async => pem;
-  @override
-  Future<List<int>> fingerprintMaterial() async => utf8.encode(pem);
-  @override
-  Future<String> sign(String payload) async {
-    try {
-      final result = await _channel.invokeMethod<String>('sign', {
-        'device': device,
-        'payload': payload,
-      });
-      if (result == null || base64Decode(result).length > 72)
-        throw const FormatException('Invalid device signature.');
-      return result;
-    } on PlatformException {
-      throw const FormatException(
-        'The enrolled native device key cannot sign.',
-      );
-    }
-  }
-}
-
-class ReleasedMobileFailure implements Exception {
-  const ReleasedMobileFailure(this.status);
-  final int status;
-  bool get temporary => status == 408 || status == 429 || status >= 500;
-  @override
-  String toString() =>
-      'Released mobile verification failed (' + status.toString() + ').';
-}
-).hasMatch(scope) ||
+    if (scope is! String ||
+        !RegExp(r'^[0-9a-f]{64}$').hasMatch(scope) ||
         review['source_manifest_digest'] != manifest ||
-        before is! Map || after is! Map ||
+        before is! Map ||
+        after is! Map ||
         before['entitlement_version'] is! int ||
         after['entitlement_version'] != (before['entitlement_version'] as int) + 1 ||
         review['transfer_authorized'] != false ||
