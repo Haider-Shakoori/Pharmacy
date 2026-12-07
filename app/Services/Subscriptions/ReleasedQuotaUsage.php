@@ -71,7 +71,7 @@ final readonly class ReleasedQuotaUsage
                         ? (int) $central->table(StandaloneInstallationAllocation::TABLE)->where('subscription_id', $subscriptionId)->sum('max_lan_terminals')
                         : null;
 
-                    return ['revision' => $quota['entitlement_version'], 'resources' => $rows, 'reserved_lan' => $reservedLan];
+                    return ['revision' => $quota['entitlement_version'], 'edition' => $quota['edition'], 'resources' => $rows, 'reserved_lan' => $reservedLan];
                 },
             ));
         } catch (LogicException|QueryException|TenantDatabaseDoesNotExistException) {
