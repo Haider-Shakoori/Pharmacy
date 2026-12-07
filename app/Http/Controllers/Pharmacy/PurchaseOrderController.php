@@ -161,11 +161,22 @@ class PurchaseOrderController extends Controller
     {
         $purchaseOrder->load(['supplier', 'lines.medicine', 'receipts.lines.medicine', 'invoices.payments']);
 
+        $returnHistory = \App\Models\StockMovement::query()->where('source_type', \App\Models\GoodsReceipt::class)
+            ->whereIn('source_id', $purchaseOrder->receipts->pluck('id'))
+            ->where('movement_type', 'purchase_return')->with('medicine:id,brand_name')->latest('occurred_at')->get();
+        $credits = app(\App\Services\Purchasing\ApplySupplierCredit::class);
+        $availableCredits = $returnHistory->filter(fn ($movement) => ($movement->metadata['settlement_method'] ?? null) === 'credit')
+            ->map(fn ($movement) => ['movement' => $movement, 'remaining' => (string) $credits->remaining($movement)])
+            ->filter(fn ($item) => \Brick\Math\BigDecimal::of($item['remaining'])->isPositive());
+
         return view('pharmacy.purchasing.orders.show', [
             'order' => $purchaseOrder,
-            'returnHistory' => \App\Models\StockMovement::query()->where('source_type', \App\Models\GoodsReceipt::class)
-                ->whereIn('source_id', $purchaseOrder->receipts->pluck('id'))
-                ->where('movement_type', 'purchase_return')->with('medicine:id,brand_name')->latest('occurred_at')->get(),
+            'returnHistory' => $returnHistory,
+            'availableCredits' => $availableCredits,
+            'creditTargets' => $availableCredits->isEmpty() ? collect() : \App\Models\PurchaseInvoice::query()
+                ->where('supplier_id', $purchaseOrder->supplier_id)->where('currency', 'AFN')
+                ->whereIn('status', ['open', 'partially_paid'])->where('balance_due', '>', 0)
+                ->where('purchase_order_id', '!=', $purchaseOrder->id)->orderBy('invoice_date')->get(['id', 'invoice_number', 'balance_due']),
             'stockLocations' => StockLocation::query()
                 ->with('branch')
                 ->where('is_active', true)
@@ -215,6 +226,23 @@ class PurchaseOrderController extends Controller
         $returns->record($purchaseOrder, $data, $request->user()->id);
 
         return back()->with('success', 'Supplier return recorded.');
+    }
+
+    public function applySupplierCredit(Request $request, PurchaseOrder $purchaseOrder, \App\Services\Purchasing\ApplySupplierCredit $credits): RedirectResponse
+    {
+        abort_unless($request->user()->hasPermission('purchases.manage')
+            && $request->user()->hasPermission('purchases.pay')
+            && $request->user()->hasPermission('accounting.manage'), 403);
+
+        $data = $request->validate([
+            'credit_id' => ['required', 'ulid'],
+            'invoice_id' => ['required', 'ulid'],
+            'amount' => ['required', 'numeric', 'gt:0', 'decimal:0,4', 'max:999999999'],
+            'idempotency_key' => ['required', 'uuid'],
+        ]);
+        $credits->apply($purchaseOrder, $data, $request->user()->id);
+
+        return back()->with('success', 'Supplier credit applied.');
     }
 
     public function reverseUnpaid(Request $request, PurchaseOrder $purchaseOrder, \App\Services\Purchasing\ReverseUnpaidPurchase $reversal): RedirectResponse
