@@ -42,4 +42,10 @@ return [
     'action_standalone_allocation_reserved' => 'ظرفیت نصب مستقل رزرو شد',
     'action_standalone_allocation_key_issued' => 'کلید فعال‌سازی نصب مستقل صادر شد',
     'action_standalone_allocation_transferred' => 'رزرو نصب مستقل انتقال یافت',
+    'subscription_scope' => 'دامنه اشتراک',
+    'subscription_id' => 'شناسه اشتراک',
+    'view_subscription' => 'نمایش اشتراک',
+    'clear_scope' => 'پاک کردن دامنه',
+    'scope_note' => 'نمایش محدود به اشتراک انتخاب‌شده است. تعداد بررسی‌های آزمایشی مربوط به تمام این دواخانه است.',
+    'action_released_device_revoked' => 'ثبت دستگاه با قرارداد منتشرشده لغو شد',
 ];
