@@ -44,7 +44,12 @@ final readonly class ReleasedSubscriptionSupport
 
     public static function revision(string $licenseId): int
     {
-        return LicenseSupportAction::query()->where('license_id', $licenseId)->whereIn('action', self::EVENTS)->count();
+        $events = LicenseSupportAction::query()->where('license_id', $licenseId)->whereIn('action', self::EVENTS);
+        if ($events->getConnection()->transactionLevel() > 0) {
+            return $events->lockForUpdate()->get(['id'])->count();
+        }
+
+        return $events->count();
     }
 
     public function apply(Subscription $subscription, PlatformAdmin $actor, array $input): void
