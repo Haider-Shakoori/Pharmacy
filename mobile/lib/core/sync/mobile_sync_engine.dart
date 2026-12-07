@@ -33,7 +33,8 @@ class MobileSyncEngine {
 
     final ServerEndpoint? endpoint = current.releasedProtocol
         ? ReleasedMobileProtocol.endpoint
-        : (await routeResolver.resolve(await profileRepository.load())).endpoint;
+        : (await routeResolver.resolve(await profileRepository.load()))
+              .endpoint;
 
     if (endpoint == null) {
       throw const MobileSyncException(
@@ -46,7 +47,9 @@ class MobileSyncEngine {
       registration: current,
     );
     if (!await registrationRepository.replaceIfCurrent(current, registration)) {
-      throw const MobileSyncException('The active registration changed during verification. Retry synchronization.');
+      throw const MobileSyncException(
+        'The active registration changed during verification. Retry synchronization.',
+      );
     }
 
     int pushed = 0;

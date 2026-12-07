@@ -44,11 +44,17 @@ class HttpMobileSyncTransport implements MobileSyncTransport {
   }) async {
     if (registration.releasedProtocol) {
       try {
-        return await ReleasedMobileProtocol().refresh(_client, registration, timeout);
+        return await ReleasedMobileProtocol().refresh(
+          _client,
+          registration,
+          timeout,
+        );
       } on ReleasedMobileFailure catch (error) {
         throw MobileSyncException(error.toString(), statusCode: error.status);
       } on Object {
-        throw const MobileSyncException('Released mobile verification could not be completed.');
+        throw const MobileSyncException(
+          'Released mobile verification could not be completed.',
+        );
       }
     }
     final Map<String, dynamic> data = await _request(
@@ -155,21 +161,29 @@ class HttpMobileSyncTransport implements MobileSyncTransport {
       };
 
       final http.Response response = registration.releasedProtocol
-          ? await ReleasedMobileProtocol.send(_client, method, uri, headers, body == null ? null : jsonEncode(body), timeout)
+          ? await ReleasedMobileProtocol.send(
+              _client,
+              method,
+              uri,
+              headers,
+              body == null ? null : jsonEncode(body),
+              timeout,
+            )
           : switch (method) {
-        'POST' =>
-          await _client
-              .post(
-                uri,
-                headers: headers,
-                body: body == null ? null : jsonEncode(body),
-              )
-              .timeout(timeout),
-        'GET' => await _client.get(uri, headers: headers).timeout(timeout),
-        _ => throw const MobileSyncException(
-          'Unsupported synchronization request.',
-        ),
-      };
+              'POST' =>
+                await _client
+                    .post(
+                      uri,
+                      headers: headers,
+                      body: body == null ? null : jsonEncode(body),
+                    )
+                    .timeout(timeout),
+              'GET' =>
+                await _client.get(uri, headers: headers).timeout(timeout),
+              _ => throw const MobileSyncException(
+                'Unsupported synchronization request.',
+              ),
+            };
 
       final Object? decoded = response.body.isEmpty
           ? <String, dynamic>{}
@@ -195,7 +209,8 @@ class HttpMobileSyncTransport implements MobileSyncTransport {
         );
       }
 
-      if (registration.releasedProtocol && (response.statusCode == 401 || response.statusCode == 403)) {
+      if (registration.releasedProtocol &&
+          (response.statusCode == 401 || response.statusCode == 403)) {
         await ReleasedMobileProtocol().markDenied(registration);
       }
       throw MobileSyncException(

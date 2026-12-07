@@ -10,10 +10,14 @@ import 'package:http/http.dart' as http;
 /// Licensing-only verification: never sends the pharmacy outbox, medicines,
 /// sales, or other operational data. Foreground timer plus immediate resume.
 class ReleasedMobileVerificationWorker {
-  ReleasedMobileVerificationWorker(this.repository, this.store, this.onChanged,
-      {http.Client? client, ReleasedMobileProtocol? protocol})
-      : _client = client ?? http.Client(),
-        _protocol = protocol ?? ReleasedMobileProtocol(store: store);
+  ReleasedMobileVerificationWorker(
+    this.repository,
+    this.store,
+    this.onChanged, {
+    http.Client? client,
+    ReleasedMobileProtocol? protocol,
+  }) : _client = client ?? http.Client(),
+       _protocol = protocol ?? ReleasedMobileProtocol(store: store);
 
   final MobileRegistrationRepository repository;
   final SecureStore store;
@@ -31,7 +35,10 @@ class ReleasedMobileVerificationWorker {
 
   void resume() {
     if (_disposed) return;
-    _timer ??= Timer.periodic(const Duration(seconds: 60), (_) => unawaited(check()));
+    _timer ??= Timer.periodic(
+      const Duration(seconds: 60),
+      (_) => unawaited(check()),
+    );
     unawaited(check(forceOnline: true));
   }
 
@@ -57,17 +64,32 @@ class ReleasedMobileVerificationWorker {
         _lastAttempt = null;
         return;
       }
-      final identity = registration.tenantId + '/' + registration.activationId + '/' +
-          registration.userId + '/' + (registration.deviceId ?? '');
+      final identity =
+          registration.tenantId +
+          '/' +
+          registration.activationId +
+          '/' +
+          registration.userId +
+          '/' +
+          (registration.deviceId ?? '');
       final stamp = _elapsed.elapsed.inSeconds;
-      final due = forceOnline || identity != _lastIdentity || _lastAttempt == null ||
+      final due =
+          forceOnline ||
+          identity != _lastIdentity ||
+          _lastAttempt == null ||
           stamp - _lastAttempt! >= (_lastSuccess ? 21600 : 300);
       _lastIdentity = identity;
       try {
-        final claims = await _protocol.verifyRegistration(registration, requireOffline: false);
-        await ReleasedMobileClock.observe(store, ReleasedMobileClock.anchorKey(registration),
+        final claims = await _protocol.verifyRegistration(
+          registration,
+          requireOffline: false,
+        );
+        await ReleasedMobileClock.observe(
+          store,
+          ReleasedMobileClock.anchorKey(registration),
           DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000,
-          issuedEpoch: claims['issued_at'] as int);
+          issuedEpoch: claims['issued_at'] as int,
+        );
       } on Object {
         // Invalid local authority cannot authorize a write. Online recovery
         // is attempted below; a cached rejection is not removed by this check.
@@ -76,7 +98,11 @@ class ReleasedMobileVerificationWorker {
       _lastAttempt = stamp;
       _lastSuccess = false;
       try {
-        final fresh = await _protocol.refresh(_client, registration, const Duration(seconds: 15));
+        final fresh = await _protocol.refresh(
+          _client,
+          registration,
+          const Duration(seconds: 15),
+        );
         if (_disposed) return;
         if (await repository.replaceIfCurrent(registration, fresh)) {
           _lastSuccess = true;
