@@ -2,9 +2,9 @@
 
 namespace App\Http\Controllers\Platform;
 
-use App\Http\Controllers\Controller;
 use App\Enums\LicenseStatus;
 use App\Enums\SubscriptionStatus;
+use App\Http\Controllers\Controller;
 use App\Models\CommercialEnrollment;
 use App\Models\PlatformAdmin;
 use App\Models\Subscription;
