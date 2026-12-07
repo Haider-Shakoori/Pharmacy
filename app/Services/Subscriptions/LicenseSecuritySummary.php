@@ -9,7 +9,9 @@ use App\Models\EntitlementConfigurationAudit;
 use App\Models\LicenseActivation;
 use App\Models\LicenseSupportAction;
 use App\Models\Subscription;
+use App\Services\Licensing\LicenseLeaseObservations;
 use App\Services\Licensing\StandaloneInstallationAllocation;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -90,10 +92,35 @@ final class LicenseSecuritySummary
         $allocationSummary = $this->allocationSummary($subscriptionId);
         $trialSummary = $canReviewTrials ? $this->trialSummary($subscription) : null;
 
+        $leaseObservations = $subscription === null ? null : $this->leaseObservations($subscription);
+
         return compact(
             'statuses', 'registrationCount', 'staleCount', 'audits',
-            'devicePlatforms', 'supportEvents', 'allocationSummary', 'trialSummary',
+            'devicePlatforms', 'supportEvents', 'allocationSummary', 'trialSummary', 'leaseObservations',
         );
+    }
+
+    private function leaseObservations(Subscription $subscription): ?array
+    {
+        $tenantId = $subscription->business?->tenant_id;
+        if (config('license_security.lease_observations_enabled') !== true || $tenantId === null
+            || ! Schema::connection('central')->hasTable(LicenseLeaseObservations::TABLE)) {
+            return null;
+        }
+
+        return DB::connection('central')->table(LicenseLeaseObservations::TABLE)
+            ->where('subscription_id', $subscription->getKey())->where('tenant_id', $tenantId)
+            ->whereIn('platform', self::PLATFORMS)
+            ->orderByDesc('issued_at_epoch')->orderByDesc('id')->limit(25)
+            ->get(['platform', 'entitlement_version', 'issued_at_epoch', 'expires_at_epoch', 'last_verified_at_epoch'])
+            ->map(static fn (object $row): array => [
+                'platform' => $row->platform,
+                'revision' => (int) $row->entitlement_version,
+                'issued' => CarbonImmutable::createFromTimestampUTC((int) $row->issued_at_epoch)->format('Y-m-d H:i:s'),
+                'expires' => CarbonImmutable::createFromTimestampUTC((int) $row->expires_at_epoch)->format('Y-m-d H:i:s'),
+                'verified' => $row->last_verified_at_epoch === null ? null
+                    : CarbonImmutable::createFromTimestampUTC((int) $row->last_verified_at_epoch)->format('Y-m-d H:i:s'),
+            ])->all();
     }
 
     private function devicePlatforms(Builder $registrations, ?string $subscriptionId): array
