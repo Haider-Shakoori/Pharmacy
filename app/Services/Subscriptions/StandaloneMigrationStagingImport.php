@@ -79,6 +79,10 @@ final class StandaloneMigrationStagingImport
         $db = new PDO('sqlite::memory:', options: [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
         $db->exec('CREATE TABLE stage_rows (table_name TEXT NOT NULL, identity TEXT NOT NULL, content TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (table_name, identity))');
         $insert = $db->prepare('INSERT INTO stage_rows VALUES (?, ?, ?, ?)');
+        $db->exec('CREATE TABLE candidate_ids (table_name TEXT NOT NULL, source_identity TEXT NOT NULL, candidate_id TEXT NOT NULL UNIQUE, PRIMARY KEY (table_name, source_identity))');
+        $mapInsert = $db->prepare('INSERT INTO candidate_ids VALUES (?, ?, ?)');
+        $mapper = new StandaloneMigrationIdentityMap;
+        $unmapped = [];
         $exists = $db->prepare('SELECT 1 FROM stage_rows WHERE table_name = ? AND identity = ?');
         $source = $target = [];
         $rowCount = 0;
@@ -104,6 +108,13 @@ final class StandaloneMigrationStagingImport
                 }
                 $seen[$row['identity']] = true;
                 $insert->execute([$table, $row['identity'], $row['content'], $row['payload']]);
+                if ($table === 'expense_categories') {
+                    $unmapped[$table] = ($unmapped[$table] ?? 0) + 1;
+                } else {
+                    $mapInsert->execute([$table, $row['identity'], $mapper->candidate(
+                        $tenantId, $subscriptionId, $databaseId, $table, $fields['id'][1],
+                    )]);
+                }
                 $source[$table][] = ['identity' => $row['identity'], 'content' => $row['content']];
             }
         }
@@ -130,6 +141,8 @@ final class StandaloneMigrationStagingImport
             }
         }
         $reconciliation = (new EditionMigrationReconciliation)->compare($source, $target, $expected);
+        $financial = (new StandaloneMigrationFinancialReview)->inspect($db);
+        $mappedCount = (int) $db->query('SELECT COUNT(*) FROM candidate_ids')->fetchColumn();
 
         return [
             'artifact_sha256' => $expectedSha256,
@@ -138,6 +151,13 @@ final class StandaloneMigrationStagingImport
             'reconciliation' => $reconciliation,
             'source_relationship_conflicts' => $conflicts,
             'source_stage_matches' => $reconciliation['fingerprints_match'] && $conflicts === [],
+            'identity_mapping' => [
+                'candidate_ids' => $mappedCount,
+                'unmapped_source_tables' => $unmapped,
+                'target_collisions_checked' => false,
+                'user_and_system_account_mapping_verified' => false,
+            ],
+            'financial_review' => $financial,
             'cloud_mapping_verified' => false,
             'transfer_authorized' => false,
         ];
