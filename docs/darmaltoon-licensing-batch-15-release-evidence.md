@@ -27,3 +27,21 @@ All four PRs were draft, open, and unmerged. #129 and #130 diverged from common 
 | Migration and restore | Audit revision/digest agreement, lock safety, data consent gates, controlled reconciliation; restore disposable central and tenant DB, confirm old clients, compare record counts/checksums, prove no auto-upload. | Pending staging rehearsal; standalone-to-cloud preview is not migration execution. |
 
 **Decision:** no production rollout, enforcement flag change, release signing purchase, or customer migration from this checkpoint. An on-call owner must sign the integrated evidence and the rollback rehearsal before requesting explicit release approval.
+
+## Consolidated release-readiness checkpoint — 2026-12-08
+
+This checkpoint supersedes the earlier snapshot for readiness decisions, without discarding historical evidence. No candidate has been approved for deployment.
+
+| Gate | Latest observed evidence | Decision |
+| --- | --- | --- |
+| Laravel and web | PR #131, c59057c: [CI](https://github.com/Haider-Shakoori/Pharmacy/actions/runs/47920451588) queued; [UAT](https://github.com/Haider-Shakoori/Pharmacy/actions/runs/47920451388) pending. Previous CI: 542 passed, 2 failed, 2 skipped. | Open; verify the exact final revision. |
+| Central/tenant quota and desktop contracts | c59057c: [MySQL](https://github.com/Haider-Shakoori/Pharmacy/actions/runs/47920451506), [desktop contracts](https://github.com/Haider-Shakoori/Pharmacy/actions/runs/47920451477), [HTTPS recovery](https://github.com/Haider-Shakoori/Pharmacy/actions/runs/47920451681) queued. | Open; staging restore and integrated tenancy proof still required. |
+| Flutter | c59057c: [mobile CI](https://github.com/Haider-Shakoori/Pharmacy/actions/runs/47920451456), [validation](https://github.com/Haider-Shakoori/Pharmacy/actions/runs/47920451439), [Windows Flutter](https://github.com/Haider-Shakoori/Pharmacy/actions/runs/47920451691) queued. | Open; verify formatter/analyzer/test gates, Android and iOS actual builds and runtime. |
+| Native Windows desktop | 43f62df [desktop CI](https://github.com/Haider-Shakoori/PharmaDesktop/actions/runs/47919248136): build succeeded, 160 unit passed / 2 skipped; 96 integration passed / 1 failed / 1 skipped. FEFO replay returned the same movements in different order because movement IDs created in the same millisecond do not imply allocation order. [bb4f977](https://github.com/Haider-Shakoori/PharmaDesktop/commit/bb4f977e70ea47de1e4e51ded3ed0a0cf8020f82) orders replay by batch expiry (null last), then batch ID, matching the existing allocator. This regression fix does not implement the deferred POS feature. | Open; rerun exact new desktop head and Windows runtime tests. |
+| Batch 11 | Security Center and scoped lifecycle implementation present; final integrated CI not green. | Open verification. |
+| Batch 12 | Review, hosted consent, source snapshot/export, staging and preflight reconciliation implemented. Standalone/mobile consent, target schema mapping, secure transfer, restore/rollback and edition/allocation execution incomplete. | Keep topology and allocation transitions blocked. |
+| Batch 13 | Release tooling and explicit Windows verification action implemented. Flutter runtime entry point, secure installer handoff, independent signing credentials and platform signing, key lifecycle and complete artifact checks remain open. | No signed production release. |
+| Batch 14 | Regression corrections committed; final exact-revision workflows and device/standalone/LAN/restore checks incomplete. | Not passed. |
+| Batch 15 | This acceptance record and the rollout/rollback runbook are prepared. | Preparation only; no approved release candidate. |
+
+**Next decision:** finish the remaining source integration and CI failures before freezing the candidate. Compare the exact repository heads and dependency ancestry, preserve separate Multi-Branch Desktop Batch 7 and deferred POS scope, verify actual production baseline read-only under authorization, and rehearse signed client builds, tenant isolation and restoration in disposable environments. Never claim green verification based on historical runs or queued jobs. No production deployment, migrations, signing-key generation, customer data transfer, release or flag activation occurred in this checkpoint.
