@@ -71,7 +71,7 @@ jobs:
 
       - name: Check PHP formatting
         run: |
-          files=$(git diff --name-only "${{ github.event.pull_request.base.sha }}" "${{ github.sha }}" -- '*.php')
+          files=$(git diff --name-only HEAD^ HEAD -- '*.php')
           test -z "$files" || vendor/bin/pint --test $files
 
       - name: Composer security audit
