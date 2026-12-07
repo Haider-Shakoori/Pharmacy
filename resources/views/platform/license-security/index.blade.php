@@ -85,6 +85,41 @@
         <p class="text-sm text-slate-700">{{ __('license_security.allocation_note') }}</p>
     </section>
 
+    @if ($subscriptionScope !== null)
+        <section class="space-y-3 rounded-xl border border-slate-200 bg-white p-4" data-lease-observations>
+            <h2 class="font-semibold">{{ __('license_security.lease_history') }}</h2>
+            <p class="text-sm text-slate-700">{{ __('license_security.lease_history_note') }}</p>
+            @if ($leaseObservations === null)
+                <p>{{ __('license_security.unavailable') }}</p>
+            @else
+                <div class="overflow-x-auto">
+                    <table class="w-full text-sm">
+                        <thead>
+                            <tr>
+                                @foreach (['platform', 'revision', 'lease_issued', 'lease_expires', 'lease_verified'] as $column)
+                                    <th scope="col" class="p-2 text-start">{{ __('license_security.' . $column) }}</th>
+                                @endforeach
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @forelse ($leaseObservations as $lease)
+                                <tr class="border-t border-slate-100">
+                                    <td class="p-2">{{ __('license_security.platform_' . $lease['platform']) }}</td>
+                                    <td class="p-2">{{ $lease['revision'] }}</td>
+                                    <td class="p-2">{{ $lease['issued'] }}</td>
+                                    <td class="p-2">{{ $lease['expires'] }}</td>
+                                    <td class="p-2">{{ $lease['verified'] ?? __('license_security.unavailable') }}</td>
+                                </tr>
+                            @empty
+                                <tr><td colspan="5" class="p-2">{{ __('license_security.lease_empty') }}</td></tr>
+                            @endforelse
+                        </tbody>
+                    </table>
+                </div>
+            @endif
+        </section>
+    @endif
+
     @if ($canReviewTrials)
         <section class="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
             <h2 class="font-semibold">{{ __('license_security.trial_reviews') }}</h2>
