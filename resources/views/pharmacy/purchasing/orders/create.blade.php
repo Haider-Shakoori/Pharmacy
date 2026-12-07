@@ -1,17 +1,18 @@
 @extends('layouts.pharmacy')
 @section('title', 'New Purchase Order — '.__('pharmacy.product'))
 @section('content')
-<div class="mx-auto max-w-7xl space-y-5" x-data="{ lines: @js(old('lines', isset($order) ? $order->lines->map->only(['medicine_id','ordered_quantity','unit_cost','discount_amount','landed_cost_allocated'])->values()->all() : [['medicine_id'=>'','ordered_quantity'=>1,'unit_cost'=>0,'discount_amount'=>0,'landed_cost_allocated'=>0]])) }">
-    <div><p class="text-sm font-semibold text-teal-700">Purchasing</p><h1 class="text-3xl font-bold">{{ isset($order) ? 'Edit purchase order' : 'New purchase order' }}</h1></div>
+@php($prefill = $order ?? $copyPurchase ?? null)
+<div class="mx-auto max-w-7xl space-y-5" x-data="{ lines: @js(old('lines', isset($prefill) ? $prefill->lines->map->only(['medicine_id','ordered_quantity','unit_cost','discount_amount','landed_cost_allocated'])->values()->all() : [['medicine_id'=>'','ordered_quantity'=>1,'unit_cost'=>0,'discount_amount'=>0,'landed_cost_allocated'=>0]])) }">
+    <div><p class="text-sm font-semibold text-teal-700">Purchasing</p><h1 class="text-3xl font-bold">{{ isset($order) ? 'Edit purchase order' : (isset($copyPurchase) ? 'Correct reversed purchase' : 'New purchase order') }}</h1></div>
     <form method="POST" action="{{ isset($order) ? route('pharmacy.purchase-orders.update', $order) : route('pharmacy.purchase-orders.store') }}" class="space-y-5">
         @csrf
         @if(isset($order)) @method('PUT') @endif
         <section class="grid gap-4 rounded-2xl border border-slate-200 bg-white p-5 sm:grid-cols-2 lg:grid-cols-4">
-            <label class="lg:col-span-2"><span class="text-sm font-semibold">Supplier</span><select name="supplier_id" required class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5"><option value="">Choose supplier</option>@foreach ($suppliers as $supplier)<option value="{{ $supplier->id }}" @selected(old('supplier_id', $order->supplier_id ?? '') === $supplier->id)>{{ $supplier->name }} ({{ $supplier->code }})</option>@endforeach</select></label>
+            <label class="lg:col-span-2"><span class="text-sm font-semibold">Supplier</span><select name="supplier_id" required class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5"><option value="">Choose supplier</option>@foreach ($suppliers as $supplier)<option value="{{ $supplier->id }}" @selected(old('supplier_id', $prefill->supplier_id ?? '') === $supplier->id)>{{ $supplier->name }} ({{ $supplier->code }})</option>@endforeach</select></label>
             <label><span class="text-sm font-semibold">Order date</span><input type="date" name="order_date" value="{{ old('order_date', isset($order) ? $order->order_date->toDateString() : now()->toDateString()) }}" required class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5"></label>
             <label><span class="text-sm font-semibold">Expected date</span><input type="date" name="expected_date" value="{{ old('expected_date', isset($order) ? $order->expected_date?->toDateString() : null) }}" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5"></label>
-            <label><span class="text-sm font-semibold">Currency</span><input name="currency" value="{{ old('currency', $order->currency ?? 'AFN') }}" maxlength="3" required class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 uppercase"></label>
-            <label class="sm:col-span-2 lg:col-span-3"><span class="text-sm font-semibold">Notes</span><input name="notes" value="{{ old('notes', $order->notes ?? '') }}" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5"></label>
+            <label><span class="text-sm font-semibold">Currency</span><input name="currency" value="{{ old('currency', $prefill->currency ?? 'AFN') }}" maxlength="3" required class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 uppercase"></label>
+            <label class="sm:col-span-2 lg:col-span-3"><span class="text-sm font-semibold">Notes</span><input name="notes" value="{{ old('notes', isset($copyPurchase) ? 'Correction of '.$copyPurchase->number : ($order->notes ?? '')) }}" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5"></label>
         </section>
 
         <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white">
