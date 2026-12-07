@@ -8,12 +8,13 @@ use App\Models\PlatformAdmin;
 use App\Models\Subscription;
 use App\Services\Licensing\ReleasedDeviceSupport;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 
 final class ReleasedDeviceSupportController extends Controller
 {
     public function revoke(Request $request, Subscription $subscription, LicenseActivation $activation,
-        ReleasedDeviceSupport $support): JsonResponse
+        ReleasedDeviceSupport $support): JsonResponse|RedirectResponse
     {
         abort_unless(config('entitlement_admin.enabled') === true && config('license_security.write_enabled') === true, 404);
         $actor = $request->user('platform');
@@ -24,6 +25,12 @@ final class ReleasedDeviceSupportController extends Controller
             'reason' => ['required', 'in:device_lost,hardware_replacement,security_incident,customer_request'],
         ]);
         $support->revoke($subscription, (string) $activation->id, $actor, $input['reason']);
+
+        if (! $request->expectsJson()) {
+            return redirect()->route('platform.licenses.show', $subscription)
+                ->with('success', __('license_security.revocation_saved'))
+                ->header('Cache-Control', 'private, no-store');
+        }
 
         return response()->json(['data' => ['revoked' => true, 'offline_capacity_retained' => true]])
             ->header('Cache-Control', 'private, no-store');
