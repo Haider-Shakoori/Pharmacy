@@ -9,11 +9,11 @@
         <label class="block sm:col-span-2"><span class="text-sm font-semibold">{{ __('branch_access.password') }} {{ $editing ? '('.__('branch_access.keep_password').')' : '' }}</span><input type="password" name="password" autocomplete="new-password" {{ $editing ? '' : 'required' }} class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5">@error('password')<span class="text-xs text-red-600">{{ $message }}</span>@enderror</label>
     </div>
     <fieldset><legend class="text-sm font-semibold">{{ __('branch_access.roles') }}</legend><div class="mt-2 grid gap-2 sm:grid-cols-2">@foreach($roles as $role)<label class="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2"><input type="checkbox" name="role_ids[]" value="{{ $role->id }}" @checked(in_array($role->id, old('role_ids', isset($user) ? $user->roles->pluck('id')->all() : []), true))>{{ $role->name }}</label>@endforeach</div>@error('role_ids')<span class="text-xs text-red-600">{{ $message }}</span>@enderror</fieldset>
-    @if(!$editing || config('branch_access.assignment_enabled') || ($user->branch_access_restricted ?? false))
-    <fieldset class="rounded-xl border border-slate-200 p-4" x-data="{restricted:@js((bool) old('branch_access_restricted', $user->branch_access_restricted ?? false))}">
+    @if(auth()->user()->hasPermission('branches.assign_users') && (!$editing || config('branch_access.assignment_enabled') || ($user->branch_access_restricted ?? false)))
+    <fieldset class="rounded-xl border border-slate-200 p-4" x-data="{restricted:@js((bool) old('branch_access_restricted', $user->branch_access_restricted ?? !auth()->user()->hasPermission('branches.assign_all')))}">
         <legend class="text-sm font-semibold">{{ __('branch_access.heading') }}</legend>
         <input type="hidden" name="branch_access_restricted" value="0">
-        <label class="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" name="branch_access_restricted" value="1" x-model="restricted">{{ __('branch_access.restrict') }}</label>
+        <label class="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" name="branch_access_restricted" value="1" x-model="restricted" @disabled(!auth()->user()->hasPermission('branches.assign_all'))>@if(!auth()->user()->hasPermission('branches.assign_all'))<input type="hidden" name="branch_access_restricted" value="1">@endif{{ __('branch_access.restrict') }}</label>
         <p class="mt-2 text-xs text-slate-500">{{ __('branch_access.help') }}</p>
         <p x-show="restricted" class="mt-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-900">{{ __('branch_access.web_only') }}</p>
         <div x-show="restricted" class="mt-3 grid gap-2 sm:grid-cols-2">

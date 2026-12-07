@@ -9,7 +9,9 @@ class StoreUserRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user()?->hasPermission('users.manage') === true && ! $this->user()->branch_access_restricted;
+        return $this->user()?->hasPermission('users.manage') === true && ! $this->user()->branch_access_restricted
+            && $this->user()->hasPermission('branches.assign_users')
+            && ($this->boolean('branch_access_restricted') || $this->user()->hasPermission('branches.assign_all'));
     }
 
     public function rules(): array

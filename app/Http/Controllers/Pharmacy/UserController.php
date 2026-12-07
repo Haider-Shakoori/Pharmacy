@@ -30,6 +30,7 @@ class UserController extends Controller
     public function create(): View
     {
         abort_if(auth()->user()->branch_access_restricted, 403);
+        abort_unless(auth()->user()->hasPermission('branches.assign_users'), 403);
 
         return view('pharmacy.users.create', [
             'roles' => Role::query()->orderBy('name')->get(),

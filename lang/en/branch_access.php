@@ -32,4 +32,10 @@ return [
     'all_branches' => 'All branches',
     'web_only' => 'Branch-restricted accounts are web-only until offline branch access is supported.',
     'existing_guard' => 'Existing accounts retain their access until offline branch restrictions are supported.',
+    'edit_branch' => 'Edit branch',
+    'save_branch' => 'Save branch',
+    'deactivate_branch' => 'Deactivate branch',
+    'activate_branch' => 'Activate branch',
+    'branch_saved' => 'Branch updated.',
+    'deactivate_blocked' => 'Default branches and branches with stock locations or assigned users cannot be deactivated.',
 ];

@@ -26,6 +26,8 @@
     @endif
     @if (auth()->user()->hasPermission('inventory.manage'))
         <a href="{{ route('pharmacy.inventory.index') }}" aria-current="{{ request()->routeIs('pharmacy.inventory.*') && !request()->routeIs('pharmacy.inventory.locations') ? 'page' : 'false' }}" class="rounded-lg px-3 py-2 font-semibold text-slate-700">{{ __('pharmacy.nav.inventory') }}</a>
+    @endif
+    @if (auth()->user()->hasPermission('branches.view'))
         <a href="{{ route('pharmacy.inventory.locations') }}" aria-current="{{ request()->routeIs('pharmacy.inventory.locations') ? 'page' : 'false' }}" class="rounded-lg px-3 py-2 font-semibold text-slate-700">{{ __('branch_access.branches') }}</a>
     @endif
     @if (auth()->user()->hasPermission('daily_closing.perform'))

@@ -6,7 +6,9 @@
 <div class="mx-auto max-w-6xl space-y-5">
     <div class="flex items-end justify-between gap-3">
         <div><p class="text-sm font-semibold text-teal-700">Access control</p><h1 class="text-3xl font-bold">Users</h1></div>
+        @if(auth()->user()->hasPermission('branches.assign_users'))
         <a href="{{ route('pharmacy.users.create') }}" class="rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white">Add user</a>
+        @endif
     </div>
     <p class="text-sm text-slate-500"><strong>{{ number_format($users->total()) }}</strong> user accounts. Role assignments control access to sensitive pharmacy operations.</p>
     <div class="overflow-hidden rounded-2xl border border-slate-200 bg-white">

@@ -5,7 +5,7 @@ $phxMenu = [
     ['pharmacy.pos.invoices', __('pharmacy.nav.pos_invoices'), 'invoice', 'blue', 'pos.sell'],
     ['pharmacy.medicines.index', __('pharmacy.nav.medicines'), 'medicine', 'purple', 'medicines.manage'],
     ['pharmacy.inventory.index', __('inventory_ui.title'), 'inventory', 'orange', 'inventory.manage'],
-    ['pharmacy.inventory.locations', __('branch_access.branches'), 'inventory', 'blue', 'inventory.manage'],
+    ['pharmacy.inventory.locations', __('branch_access.branches'), 'inventory', 'blue', 'branches.view'],
     ['pharmacy.labels.index', __('pharmacy.nav.medicine_labels'), 'barcode', 'purple', 'medicines.manage'],
     ['pharmacy.purchase-orders.index', __('pharmacy.nav.purchasing'), 'purchase', 'orange', 'purchases.manage'],
     ['pharmacy.customers.index', __('pharmacy.nav.customers'), 'customers', 'teal', 'customers.manage'],

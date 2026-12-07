@@ -161,12 +161,15 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
                 Route::post('/inventory/opening-stock/import', [OpeningStockController::class, 'import'])->name('inventory.opening-stock.import');
                 Route::get('/inventory/import-template', [InventoryController::class, 'template'])->name('inventory.import-template');
                 Route::post('/inventory/import', [InventoryController::class, 'import'])->name('inventory.import');
-                Route::get('/inventory/locations', [InventoryLocationController::class, 'index'])->name('inventory.locations');
-                Route::post('/inventory/branches', [InventoryLocationController::class, 'storeBranch'])->name('inventory.branches.store');
-                Route::post('/inventory/locations', [InventoryLocationController::class, 'storeLocation'])->name('inventory.locations.store');
                 Route::get('/inventory/batches/{productBatch}', [InventoryController::class, 'show'])->name('inventory.show');
                 Route::post('/goods-receipts/{goodsReceipt}/post-inventory', GoodsReceiptInventoryController::class)->name('inventory.receipts.post');
             });
+
+            Route::get('/inventory/locations', [InventoryLocationController::class, 'index'])->middleware('permission:branches.view')->name('inventory.locations');
+            Route::post('/inventory/branches', [InventoryLocationController::class, 'storeBranch'])->middleware('permission:branches.create')->name('inventory.branches.store');
+            Route::put('/inventory/branches/{branch}', [InventoryLocationController::class, 'updateBranch'])->middleware('permission:branches.edit')->name('inventory.branches.update');
+            Route::post('/inventory/branches/{branch}/status', [InventoryLocationController::class, 'setBranchStatus'])->middleware('permission:branches.deactivate')->name('inventory.branches.status');
+            Route::post('/inventory/locations', [InventoryLocationController::class, 'storeLocation'])->middleware('permission:branches.manage_locations')->name('inventory.locations.store');
 
             Route::post('/inventory/adjustments', [InventoryAdjustmentController::class, 'store'])
                 ->middleware('permission:inventory.adjust')
