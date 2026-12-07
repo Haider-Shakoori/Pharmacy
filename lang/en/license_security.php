@@ -57,4 +57,5 @@ return [
     'revocation_confirm' => 'I confirm revocation of this registration.',
     'revocation_warning' => 'Revocation prevents future authorized access. Previously issued offline leases may remain valid until expiry; reserved offline capacity is not released by this action.',
     'revocation_saved' => 'Device registration revoked. Offline capacity reservations remain unchanged.',
+    'offline_lease_note' => 'Device registration, key enrollment and quota usage do not establish whether a client still holds a valid cached offline lease. The current offline lease status is not observed centrally.',
 ];
