@@ -244,6 +244,81 @@ class LicenseSecurityCenterTest extends TestCase
         $this->get($scoped)->assertForbidden();
     }
 
+    public function test_released_revocation_requires_explicit_authority_and_confirmation_and_keeps_capacity_reserved(): void
+    {
+        $admin = $this->admin();
+        $plan = Plan::query()->create([
+            'name' => 'Fixture', 'code' => 'REVOCATION-FIXTURE', 'price' => 1000, 'billing_period' => 'monthly',
+            'max_android_devices' => 0, 'max_windows_devices' => 2, 'max_branches' => 1,
+            'offline_grace_days' => 0, 'features' => [], 'is_active' => true, 'sort_order' => 1,
+        ]);
+        $fixture = function (string $slug) use ($plan): array {
+            $tenant = Tenant::query()->create(['status' => 'active', 'provisioning_status' => 'application_ready']);
+            $business = Business::query()->create([
+                'tenant_id' => $tenant->id, 'pharmacy_name' => $slug,
+                'slug' => $slug, 'owner_email' => $slug.'@example.test',
+            ]);
+            $subscription = Subscription::query()->create([
+                'business_id' => $business->id, 'plan_id' => $plan->id, 'status' => 'active',
+                'starts_at' => now()->subDay(), 'ends_at' => now()->addMonth(),
+            ]);
+            $license = License::query()->create([
+                'subscription_id' => $subscription->id, 'key_hash' => hash('sha256', $slug),
+                'key_hint' => 'fixture', 'status' => 'active', 'generated_at' => now(),
+            ]);
+            $activation = LicenseActivation::query()->create([
+                'license_id' => $license->id, 'device_id' => (string) Str::uuid(), 'platform' => 'windows',
+                'activated_at' => now()->subDay(), 'session_version' => 4,
+                'current_user_email' => 'private-staff@example.test', 'session_expires_at' => now()->addHour(),
+            ]);
+
+            return [$subscription, $license, $activation];
+        };
+
+        [$subscription, $license, $activation] = $fixture('revocation-one');
+        [, , $otherActivation] = $fixture('revocation-two');
+        $central = DB::connection('central');
+        $allocationId = (string) Str::ulid();
+        $central->table('standalone_installation_allocations')->insert([
+            'id' => $allocationId, 'subscription_id' => $subscription->id, 'device_id' => $activation->device_id,
+            'max_active_users' => 4, 'max_branches' => 1, 'max_lan_terminals' => 2,
+            'reserved_at_epoch' => now()->getTimestamp(),
+        ]);
+        $allocation = (array) $central->table('standalone_installation_allocations')->where('id', $allocationId)->first();
+        $url = route('platform.license-security.device-revoke', [$subscription, $activation]);
+        $payload = ['confirm' => true, 'reason' => 'device_lost'];
+        $this->actingAs($admin, 'platform')->postJson($url, $payload)->assertNotFound();
+        config(['entitlement_admin.enabled' => true, 'license_security.write_enabled' => true]);
+        $this->postJson($url, $payload)->assertForbidden();
+        config(['license_security.write_admin_ids' => [$admin->id]]);
+        $this->postJson($url, ['reason' => 'device_lost'])->assertUnprocessable();
+        $this->postJson($url, ['confirm' => true, 'reason' => 'unapproved'])->assertUnprocessable();
+        $this->postJson(route('platform.license-security.device-revoke', [$subscription, $otherActivation]), $payload)->assertNotFound();
+        $this->assertNull($activation->fresh()->revoked_at);
+        $this->assertNull($otherActivation->fresh()->revoked_at);
+        $this->assertSame(0, LicenseSupportAction::query()->count());
+
+        $this->postJson($url, $payload)->assertOk()->assertJsonPath('data.offline_capacity_retained', true);
+        $first = $activation->fresh();
+        $this->assertNotNull($first->revoked_at);
+        $this->assertSame(5, $first->session_version);
+        $this->assertNull($first->current_user_email);
+        $this->assertNull($first->session_expires_at);
+        $this->assertNull($otherActivation->fresh()->revoked_at);
+        $this->assertSame($allocation, (array) $central->table('standalone_installation_allocations')->where('id', $allocationId)->first());
+        $event = LicenseSupportAction::query()->sole();
+        $this->assertSame($license->id, $event->license_id);
+        $this->assertSame($activation->id, $event->license_activation_id);
+        $this->assertSame(['reason_code' => 'device_lost', 'platform' => 'windows'], $event->metadata);
+
+        // Browser retries preserve the original revocation and audit record.
+        $this->post($url, ['confirm' => '1', 'reason' => 'customer_request'])
+            ->assertRedirect(route('platform.licenses.show', $subscription));
+        $this->assertSame(5, $activation->fresh()->session_version);
+        $this->assertTrue($first->revoked_at->equalTo($activation->fresh()->revoked_at));
+        $this->assertSame(1, LicenseSupportAction::query()->count());
+    }
+
     private function admin(): PlatformAdmin
     {
         return PlatformAdmin::query()->create([
