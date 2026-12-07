@@ -50,6 +50,20 @@
         </table>
         @if ($review['impact']->requiresDataMigrationReview)
             <p class="text-sm text-amber-800">{{ __('license_security.impact_migration') }}</p>
+            <form method="GET" action="{{ route('platform.entitlements.customers.review-successor', $tenant) }}" class="space-y-2">
+                <label for="migration-manifest" class="block text-sm font-semibold">{{ __('edition_transition.manifest') }}</label>
+                <input id="migration-manifest" name="source_manifest_digest" pattern="[a-f0-9]{64}" maxlength="64" required value="{{ $review['source_manifest_digest'] }}" class="w-full rounded border border-slate-300 p-2 font-mono text-sm">
+                <button class="rounded bg-slate-700 px-3 py-2 text-sm font-semibold text-white">{{ __('edition_transition.review') }}</button>
+            </form>
+            @if ($review['migration_review'] !== null)
+                <dl class="divide-y divide-slate-200 text-sm">
+                    <div class="flex justify-between gap-3 py-2"><dt>{{ __('edition_transition.customer_decision') }}</dt><dd>{{ __('edition_transition.status_' . $review['migration_review']['customer_decision']) }}</dd></div>
+                    @foreach ($review['migration_review']['administrative_attestations'] as $kind => $status)
+                        <div class="flex justify-between gap-3 py-2"><dt>{{ __('edition_transition.gate_' . $kind) }}</dt><dd>{{ __('edition_transition.status_' . $status) }}</dd></div>
+                    @endforeach
+                </dl>
+                <p class="text-sm">{{ __('edition_transition.attestation_warning') }}</p>
+            @endif
         @endif
         <p class="font-semibold {{ $review['publishable'] ? 'text-teal-800' : 'text-red-700' }}">
             {{ __('license_security.' . ($review['publishable'] ? 'impact_ready' : 'impact_blocked')) }}
