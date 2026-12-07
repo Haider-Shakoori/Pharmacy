@@ -13,6 +13,7 @@ use App\Services\Licensing\HostedReleasedLicenseAuthority;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
 use LogicException;
@@ -20,7 +21,7 @@ use LogicException;
 final class ConnectedWindowsActivationGrantController extends Controller
 {
     public function __invoke(Request $request, Subscription $subscription,
-        HostedReleasedLicenseAuthority $authority, ConnectedWindowsActivationGrant $grants): JsonResponse
+        HostedReleasedLicenseAuthority $authority, ConnectedWindowsActivationGrant $grants): JsonResponse|Response
     {
         abort_unless(ConnectedWindowsActivationGrant::enabled()
             && config('entitlement_admin.enabled') === true && config('license_security.write_enabled') === true, 404);
@@ -50,6 +51,13 @@ final class ConnectedWindowsActivationGrantController extends Controller
             ));
         } catch (AuthenticationException|CentralDeviceQuotaUnavailable|LogicException) {
             abort(409, 'The connected Windows key could not be issued.');
+        }
+
+        if (! $request->expectsJson()) {
+            return response()->view('platform.licenses.standalone-key', [
+                'subscription' => $subscription, 'key' => $data['activation_key'],
+                'connected' => true, 'expires' => $data['expires_at'],
+            ])->header('Cache-Control', 'private, no-store')->header('Referrer-Policy', 'no-referrer');
         }
 
         return response()->json(['data' => $data])
