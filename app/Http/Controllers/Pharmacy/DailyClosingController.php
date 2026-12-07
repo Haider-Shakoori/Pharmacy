@@ -21,16 +21,26 @@ class DailyClosingController extends Controller
             BranchAccess::demand($request->user(), $request->query('location'));
         }
         $location = $locations->firstWhere('id', $request->query('location')) ?? $locations->first();
-        $date = $service->businessDate();
+        $currentDate = $service->businessDate();
+        $shiftsEnabled = $service->shiftsEnabled();
+        $requestedDate = $request->query('date');
+        $validReportDate = is_string($requestedDate)
+            && preg_match('/^\d{4}-\d{2}-\d{2}$/', $requestedDate)
+            && ($parsed = \DateTimeImmutable::createFromFormat('!Y-m-d', $requestedDate)) !== false
+            && $parsed->format('Y-m-d') === $requestedDate
+            && $requestedDate <= $currentDate;
+        $date = ! $shiftsEnabled && $validReportDate ? $requestedDate : $currentDate;
 
         return view('pharmacy.daily-closing.index', [
             'locations' => $locations,
             'location' => $location,
             'businessDate' => $date,
+            'currentBusinessDate' => $currentDate,
+            'shiftsEnabled' => $shiftsEnabled,
             'snapshot' => $location ? $service->snapshot($location, $date) : null,
-            'closing' => $location ? DailyClosing::query()->with(['events' => fn ($query) => $query->latest('occurred_at')])->where('stock_location_id', $location->id)->where('business_date', $date)->first() : null,
-            'openShift' => $location ? CashierShift::query()->where('stock_location_id', $location->id)->where('user_id', $request->user()->id)->where('status', 'open')->first() : null,
-            'shifts' => $location ? CashierShift::query()->with('user:id,name')->where('stock_location_id', $location->id)->where('business_date', $date)->latest('opened_at')->get() : collect(),
+            'closing' => $location ? DailyClosing::query()->with(['events' => fn ($query) => $query->latest('occurred_at')])->where('stock_location_id', $location->id)->whereDate('business_date', $date)->first() : null,
+            'openShift' => $location ? CashierShift::query()->where('stock_location_id', $location->id)->where('user_id', $request->user()->id)->where('status', 'open')->whereNull('closed_at')->first() : null,
+            'shifts' => $location ? CashierShift::query()->with('user:id,name')->where('stock_location_id', $location->id)->whereDate('business_date', $date)->latest('opened_at')->get() : collect(),
         ]);
     }
 

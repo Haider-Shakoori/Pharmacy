@@ -1,6 +1,9 @@
 @extends('layouts.pharmacy')
 @section('title', $order->number.' — '.__('pharmacy.product'))
 @section('content')
+<div role="note" class="mx-auto mb-4 max-w-7xl rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">
+    Purchase order actions may affect inventory and supplier balances. Verify quantities, pricing and supplier details before submitting or receiving.
+</div>
 <div class="mx-auto max-w-7xl space-y-5">
     <div class="flex flex-col justify-between gap-3 lg:flex-row lg:items-end">
         <div><p class="text-sm font-semibold text-teal-700">Purchase order</p><h1 class="text-3xl font-bold">{{ $order->number }}</h1><p class="mt-1 text-sm text-slate-500">{{ $order->supplier->name }} · {{ str($order->status)->headline() }}</p></div>

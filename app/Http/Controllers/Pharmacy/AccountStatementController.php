@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Pharmacy;
 use App\Http\Controllers\Controller;
 use App\Models\Customer;
 use App\Models\CustomerSettlement;
+use App\Models\ProductBatch;
+use App\Models\PurchaseInvoice;
 use App\Models\JournalLine;
 use App\Models\Sale;
 use App\Models\Supplier;
@@ -26,7 +28,9 @@ class AccountStatementController extends Controller
 
     public function supplier(Request $request, Supplier $supplier): View
     {
-        return $this->statement($request, $supplier, 'accounts_payable', true);
+        $batches = ProductBatch::query()->with('medicine')->where('supplier_id', $supplier->id)->where('available_quantity', '>', 0)->orderBy('expires_at')->get();
+        $invoices = PurchaseInvoice::query()->where('supplier_id', $supplier->id)->latest('invoice_date')->get(['id', 'invoice_number']);
+        return $this->statement($request, $supplier, 'accounts_payable', true, compact('batches', 'invoices'));
     }
 
     public function customerReceipt(Customer $customer, CustomerSettlement $payment): View
@@ -112,7 +116,7 @@ class AccountStatementController extends Controller
         return view('pharmacy.accounts.combined', compact('party', 'payments', 'customer'));
     }
 
-    private function statement(Request $request, Customer|Supplier $party, string $key, bool $payable): View
+    private function statement(Request $request, Customer|Supplier $party, string $key, bool $payable, array $extra = []): View
     {
         $filters = $request->validate([
             'from' => ['nullable', 'date_format:Y-m-d'],
@@ -145,6 +149,6 @@ class AccountStatementController extends Controller
             $rows[] = ['line' => $line, 'balance' => (string) $balance];
         }
 
-        return view('pharmacy.accounts.statement', compact('party', 'rows', 'opening', 'balance', 'filters'));
+        return view('pharmacy.accounts.statement', array_merge(compact('party', 'rows', 'opening', 'balance', 'filters'), $extra));
     }
 }

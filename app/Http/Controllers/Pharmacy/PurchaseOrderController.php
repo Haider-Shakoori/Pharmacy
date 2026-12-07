@@ -19,7 +19,6 @@ use Brick\Math\BigDecimal;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
@@ -73,9 +72,12 @@ class PurchaseOrderController extends Controller
                 throw ValidationException::withMessages(['lines' => $exception->getMessage()]);
             }
 
+            $orderDate = \Carbon\Carbon::parse($data['order_date'])->format('ymd');
+            $orderSequence = PurchaseOrder::query()->where('number', 'like', "PO-{$orderDate}-%")->lockForUpdate()->count() + 1;
+
             $order = PurchaseOrder::query()->create([
                 'supplier_id' => $data['supplier_id'],
-                'number' => 'PO-'.now()->format('Ymd').'-'.Str::upper(Str::ulid()->toBase32()),
+                'number' => sprintf('PO-%s-%04d', $orderDate, $orderSequence),
                 'status' => 'draft',
                 'order_date' => $data['order_date'],
                 'expected_date' => $data['expected_date'] ?? null,

@@ -2,15 +2,20 @@
 
 namespace App\Services\Mobile;
 
+use App\Enums\LicenseStatus;
 use App\Models\License;
+use App\Models\LicenseActivation;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\Licensing\LicenseActivationService;
 use App\Services\Licensing\LicenseKeyService;
 use App\Services\Licensing\OfflineLeaseSigner;
+use App\Services\Licensing\SignedTokenVerifier;
 use App\Services\Settings\PharmacySettings;
+use App\Services\Subscriptions\SubscriptionHealthService;
 use App\Services\Subscriptions\TrialProvisioner;
 use Carbon\CarbonImmutable;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -154,6 +159,54 @@ class MobileDeviceRegistrationService
         );
     }
 
+    /**
+     * A signed activation is device enrollment, not a user session.
+     * Always verify the current subscription and user password online.
+     */
+    public function loginActivated(string $proof, string $email, string $password): array
+    {
+        $claims = app(SignedTokenVerifier::class)->verify($proof, allowExpired: true);
+        $purpose = $claims['purpose'] ?? null;
+        if (! in_array($purpose, ['offline_lease', 'mobile_access'], true) || (class_exists(MobileLanAuthority::class) && MobileLanAuthority::serviceOrigin() !== null)) {
+            throw new AuthenticationException('A mobile activation proof is required.');
+        }
+        foreach (['activation_id', 'tenant_id', 'device_id'] as $field) {
+            if (empty($claims[$field])) {
+                throw new AuthenticationException('The saved activation is incomplete.');
+            }
+        }
+        $activation = LicenseActivation::query()->with('license.subscription.plan', 'license.subscription.business.tenant')->find($claims['activation_id']);
+        $license = $activation?->license;
+        $subscription = $license?->subscription;
+        $tenant = $subscription?->business?->tenant;
+        if (! $activation || $activation->revoked_at !== null || ! in_array($activation->platform, ['android', 'ios'], true)
+            || ! $tenant instanceof Tenant || ! $license || $license->status !== LicenseStatus::Active || $license->revoked_at !== null
+            || (string) $activation->device_id !== (string) $claims['device_id']
+            || (string) $tenant->id !== (string) $claims['tenant_id']
+            || ! app(SubscriptionHealthService::class)->forSubscription($subscription)->isOperational()) {
+            throw new AuthenticationException('This activation or subscription is no longer valid. Contact Darmaltoon support.');
+        }
+        if ($purpose === 'offline_lease' && ((string) ($claims['license_id'] ?? '') !== (string) $license->id
+            || (int) ($claims['license_version'] ?? 0) !== (int) $license->version
+            || ($claims['platform'] ?? null) !== $activation->platform)) {
+            throw new AuthenticationException('The activation proof no longer matches this license.');
+        }
+        $user = $this->authenticate($tenant, $email, $password);
+        if ($user === null || ($purpose === 'mobile_access' && (string) ($claims['user_id'] ?? '') !== (string) $user['id'])) {
+            throw ValidationException::withMessages(['email' => 'The provided pharmacy credentials are invalid.']);
+        }
+        $activation->forceFill(['last_seen_at' => now()])->save();
+        $context = new MobileAccessContext(tenant: $tenant, activation: $activation, userId: (int) $user['id'], user: $user, permissions: $user['permissions']);
+
+        return [
+            ...app(MobileAccessService::class)->refresh($context),
+            'activation_id' => (string) $activation->id,
+            'tenant_id' => (string) $tenant->id,
+            'tenant' => ['id' => $tenant->id, 'name' => $subscription->business->pharmacy_name,
+                'cloud_base_url' => 'https://'.$subscription->business->slug.'.'.config('pharmacy.tenant_domain')],
+        ];
+    }
+
     private function authenticate(Tenant $tenant, string $email, string $password): ?array
     {
         return $tenant->run(function () use ($email, $password): ?array {
@@ -163,7 +216,7 @@ class MobileDeviceRegistrationService
                 ->where('is_active', true)
                 ->first();
 
-            if ($user === null || ! Hash::check($password, $user->password)) {
+            if ($user === null || $user->branch_access_restricted || ! Hash::check($password, $user->password)) {
                 return null;
             }
 

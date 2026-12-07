@@ -20,7 +20,7 @@ class EnforceWebBranchScope
         'pharmacy.inventory.index', 'pharmacy.inventory.show',
         'pharmacy.inventory.locations', 'pharmacy.inventory.import-template',
         'pharmacy.inventory.import', 'pharmacy.inventory.adjustments.store',
-        'pharmacy.inventory.status',
+        'pharmacy.inventory.status', 'pharmacy.inventory.export',
         'pharmacy.daily-closing.index', 'pharmacy.daily-closing.shifts.open',
         'pharmacy.daily-closing.shifts.close', 'pharmacy.daily-closing.finalize',
         'pharmacy.daily-closing.approve', 'pharmacy.daily-closing.reopen',
@@ -33,11 +33,16 @@ class EnforceWebBranchScope
         'pharmacy.customers.payments.store', 'pharmacy.customers.payments.receipt',
     ];
 
+    public static function allowsRoute(?string $name): bool
+    {
+        return in_array($name, self::SCOPED_ROUTES, true);
+    }
+
     public function handle(Request $request, Closure $next): Response
     {
         $user = $request->user();
         if ($user && BranchAccess::restricted($user)) {
-            abort_unless(in_array($request->route()?->getName(), self::SCOPED_ROUTES, true), 403, __('branch_access.central_only'));
+            abort_unless(self::allowsRoute($request->route()?->getName()), 403, __('branch_access.central_only'));
         }
 
         return $next($request);

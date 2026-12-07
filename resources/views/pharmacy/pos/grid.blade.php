@@ -255,7 +255,7 @@ body.dt-pos-body .dt-pos-root .pos-cart-scroll{background:#f2f6fc}
                     </section>
                 <section class="pos-right-card pos-customer-card" x-show="railTab==='cart'" x-cloak>
                     <h2>{{ __('pharmacy_ui.pos_customer') }}</h2>
-                    <select x-model="customerId" @change="walkInTotal=null; walkInReason=''; fillCash()" x-ref="customer" aria-label="{{ __('pharmacy_ui.pos_customer') }}">
+                    <select x-model="customerId" @change="walkInTotal=null; fillCash()" x-ref="customer" aria-label="{{ __('pharmacy_ui.pos_customer') }}">
                         <option value="">{{ __('pharmacy_ui.pos_walk_in') }}</option>
                         @foreach ($customers as $customer)
                             <option value="{{ $customer->id }}">{{ $customer->name }}{{ $customer->phone ? ' · '.$customer->phone : '' }}</option>
@@ -276,8 +276,7 @@ body.dt-pos-body .dt-pos-root .pos-cart-scroll{background:#f2f6fc}
                 <details x-show="railTab==='cart' && allowWalkInOverride && !customerId && cart.length" x-cloak class="pos-right-card dt-adjust-total" :open="adjustedTotal ? true : undefined"><summary>{{ __('settings.walk_in_total') }}</summary><div class="space-y-2 py-2">
                         <label class="block text-xs font-bold">{{ __('settings.walk_in_total') }}<input type="number" step="0.01" :min="baseTotal" x-model.number="walkInTotal" @input="fillCash()" class="mt-1 w-full rounded-lg border p-2"></label>
                         <p class="text-xs">{{ __('settings.walk_in_total_help') }}</p>
-                        <input x-show="adjustedTotal" x-model="walkInReason" maxlength="160" placeholder="{{ __('settings.walk_in_total_reason') }}" class="w-full rounded-lg border p-2">
-                        <button type="button" @click="walkInTotal=null; walkInReason=''; fillCash()">{{ __('settings.walk_in_total_reset') }}</button>
+                        <button type="button" @click="walkInTotal=null; fillCash()">{{ __('settings.walk_in_total_reset') }}</button>
                     </div></details>
                 <details class="pos-right-card pos-notes dt-extra" x-show="railTab==='cart'" x-cloak>
                     <summary>{{ __('pharmacy_ui.pos_sale_notes') }}</summary>
@@ -361,7 +360,7 @@ function pharmacyPos() {
     return {
         location: @js((string) ($locations->first()?->id ?? '')),
         browseEnabled: @js($showAvailableMedicines), page: 1, hasMore: false, searchSequence: 0, searchTimer: null,
-        allowWalkInOverride: @js($allowWalkInTotalOverride && auth()->user()->hasPermission('pos.price_override')), walkInTotal: null, walkInReason: '',
+        allowWalkInOverride: @js($allowWalkInTotalOverride && auth()->user()->hasPermission('pos.price_override')), walkInTotal: null,
         showProfitInCheckout: @js($showProfitInCheckout),
         customerId: '', query: '', results: [], warnings: [], cart: [], compact: false, mobileNav: false, paymentOpen: false, saleNotes: '', recentBusy: false,
         payments: [{method:'cash',amount:0,reference:''}], printReceipt: false,
@@ -384,7 +383,7 @@ function pharmacyPos() {
         },
         async loadHeld(){try{const data=await this.heldRequest(this.heldBase);this.held=data.data||[]}catch(e){this.error=e.message}},
         draftPayload(){return {stock_location_id:this.location,customer_id:this.customerId||null,notes:this.saleNotes||null,
-            walk_in_total:this.adjustedTotal?this.walkInTotal:null,walk_in_total_reason:this.adjustedTotal?this.walkInReason:null,
+            walk_in_total:this.adjustedTotal?this.walkInTotal:null,
             prescription_reference:this.prescriptionReference||null,prescriber_name:this.prescriberName||null,prescription_date:this.prescriptionDate||null,
             lines:this.cart.map(x=>({medicine_id:x.id,quantity:x.quantity,unit_price:x.override_price?x.unit_price:null,override_price:!!x.override_price,discount_amount:x.discount_amount||0})),
             estimated_total:Number(this.grandTotal.toFixed(4))}},
@@ -407,7 +406,7 @@ function pharmacyPos() {
                 const changedLocation=this.location!==d.stock_location_id;
                 this.location=d.stock_location_id;this.customerId=d.customer_id||'';this.cart=data.cart;this.railTab='cart';
                 this.saleNotes=d.notes||'';this.prescriptionReference=d.prescription_reference||'';this.prescriberName=d.prescriber_name||'';this.prescriptionDate=d.prescription_date||'';this.prescriptionReviewed=false;
-                this.walkInTotal=d.walk_in_total??null;this.walkInReason=d.walk_in_total_reason||'';
+                this.walkInTotal=d.walk_in_total??null;
                 this.heldId=data.id;this.heldVersion=data.version;this.pendingHoldId=null;this.payments=[{method:'cash',amount:0,reference:''}];this.fillCash();
                 if(changedLocation){clearTimeout(this.searchTimer);this.searchTimer=null;this.query='';this.results=[];this.page=1;await this.search(false)}
             }catch(e){this.error=e.message}finally{this.busy=false}
@@ -444,7 +443,7 @@ function pharmacyPos() {
         get requiresPrescription(){ return this.cart.some(i=>i.prescription_required) },
         get hasShortage(){ return this.cart.some(i=>Number(i.quantity||0)>Number(i.available||0)) },
         toggleSidebar(){ this.compact=!this.compact; },
-        openPayment(){ if(this.busy || !this.cart.length || this.hasShortage)return; if(this.adjustedTotal && (!this.walkInReason.trim() || this.grandTotal < this.baseTotal-0.00005)){this.railTab='cart';this.error=@js(__('settings.walk_in_total_help'));this.$nextTick(()=>{const el=this.$root.querySelector('.dt-adjust-total');if(el){el.open=true;el.scrollIntoView({block:'nearest'})}});return} this.error=''; this.prescriptionReviewed=false; this.paymentOpen=true; },
+        openPayment(){ if(this.busy || !this.cart.length || this.hasShortage)return; if(this.adjustedTotal && (this.grandTotal < this.baseTotal-0.00005)){this.railTab='cart';this.error=@js(__('settings.walk_in_total_help'));this.$nextTick(()=>{const el=this.$root.querySelector('.dt-adjust-total');if(el){el.open=true;el.scrollIntoView({block:'nearest'})}});return} this.error=''; this.prescriptionReviewed=false; this.paymentOpen=true; },
         async refreshRecent(){
             if(this.recentBusy)return;
             this.recentBusy=true;
@@ -471,7 +470,7 @@ function pharmacyPos() {
         moneyQuantity(v){return Number(v||0).toLocaleString(undefined,{maximumFractionDigits:4})},
         removeLine(index){if(this.busy||this.checkoutKey)return;this.cart.splice(index,1);this.fillCash()},
         stepQuantity(item,delta){if(this.busy||this.checkoutKey)return;const value=Math.max(0.0001,Math.round((Number(item.quantity||0)+delta)*10000)/10000);if(value>Number(item.available)){this.error=this.i18n.stock_error;return}item.quantity=value;this.fillCash()},
-        clearCart(reloadCatalog=false){ this.heldId=null; this.heldVersion=0; this.pendingHoldId=null; this.walkInTotal=null; this.walkInReason=''; this.cart=[]; this.prescriptionReference=''; this.prescriberName=''; this.prescriptionDate=''; this.prescriptionReviewed=false; this.payments=[{method:'cash',amount:0,reference:''}]; this.error=''; this.checkoutKey=null; this.paymentOpen=false; this.saleNotes='';this.railTab='cart'; if(reloadCatalog){clearTimeout(this.searchTimer);this.searchTimer=null;++this.searchSequence;this.searching=false;this.page=1;this.hasMore=false;this.results=[];this.warnings=[];this.query='';if(this.browseEnabled)this.search(false)} },
+        clearCart(reloadCatalog=false){ this.heldId=null; this.heldVersion=0; this.pendingHoldId=null; this.walkInTotal=null; this.cart=[]; this.prescriptionReference=''; this.prescriberName=''; this.prescriptionDate=''; this.prescriptionReviewed=false; this.payments=[{method:'cash',amount:0,reference:''}]; this.error=''; this.checkoutKey=null; this.paymentOpen=false; this.saleNotes='';this.railTab='cart'; if(reloadCatalog){clearTimeout(this.searchTimer);this.searchTimer=null;++this.searchSequence;this.searching=false;this.page=1;this.hasMore=false;this.results=[];this.warnings=[];this.query='';if(this.browseEnabled)this.search(false)} },
         async changePage(page){await this.search(false,page);this.$refs.catalogScroll?.scrollTo({top:0})},
         queueSearch(value){
             this.query=String(value ?? '');
@@ -524,7 +523,7 @@ function pharmacyPos() {
             if(this.hasShortage){this.error=this.i18n.stock_error;return}
             if(!this.rxReady){this.error=!this.canReviewPrescription?@js(__('pos_rx.pharmacist_required')):@js(__('pos_rx.review_required'));return}
             if(this.cart.some(i=>Number(i.quantity||0)<=0)){this.error=this.i18n.invalid_qty;return}
-            if(this.adjustedTotal && (!this.walkInReason.trim() || this.grandTotal < this.baseTotal-0.00005)){this.error=@js(__('settings.walk_in_total_help'));return}
+            if(this.adjustedTotal && (this.grandTotal < this.baseTotal-0.00005)){this.error=@js(__('settings.walk_in_total_help'));return}
             this.busy=true;
             if (!this.checkoutKey) this.checkoutKey=this.heldId?'held:'+this.heldId:crypto.randomUUID();
             window.DarmaltoonWebSales?.markPending(this.checkoutKey);
@@ -533,7 +532,6 @@ function pharmacyPos() {
                 notes:this.saleNotes.trim()||null,
                 customer_id:this.customerId||null,
                 walk_in_total:this.adjustedTotal?this.walkInTotal:null,
-                walk_in_total_reason:this.adjustedTotal?this.walkInReason:null,
                 prescription_reference:this.prescriptionReference||null,
                 prescriber_name:this.prescriberName||null,
                 prescription_date:this.requiresPrescription?this.prescriptionDate:null,
