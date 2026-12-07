@@ -54,6 +54,7 @@ class ReleasedMobileVerificationWorker {
       await NativeSyncLock.run(() => _check(forceOnline: forceOnline));
     } on SyncLockBusy {
       // The active foreground/background sync refreshes its own authority.
+      if (forceOnline && !_disposed) _resumePending = true;
       return;
     }
     if (_resumePending && !_disposed) {
