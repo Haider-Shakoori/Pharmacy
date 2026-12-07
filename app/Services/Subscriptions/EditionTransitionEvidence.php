@@ -112,10 +112,10 @@ final readonly class EditionTransitionEvidence
             ->where('tenant_id', $prior->tenantId)->where('subscription_id', $prior->subscriptionId)
             ->where('prior_revision', $prior->revision)->where('proposed_revision', $prior->revision + 1)
             ->where('scope_digest', $digest)->where('source_manifest_digest', $sourceManifestDigest)
-            ->orderByDesc('recorded_at_epoch')->orderByDesc('id')->lockForUpdate()->get();
+            ->orderByDesc('sequence');
         $status = [];
         foreach (self::KINDS as $kind) {
-            $row = $rows->firstWhere('kind', $kind);
+            $row = (clone $rows)->where('kind', $kind)->lockForUpdate()->first();
             $status[$kind] = $row === null ? 'missing' : (
                 (int) $row->recorded_at_epoch > $now || (int) $row->expires_at_epoch <= $now
                 || (int) $row->expires_at_epoch - (int) $row->recorded_at_epoch !== self::MAX_AGE_SECONDS
