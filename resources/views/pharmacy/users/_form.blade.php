@@ -8,6 +8,20 @@
         <label class="block sm:col-span-2"><span class="text-sm font-semibold">Password {{ $editing ? '(leave blank to keep current)' : '' }}</span><input type="password" name="password" {{ $editing ? '' : 'required' }} class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5">@error('password')<span class="text-xs text-red-600">{{ $message }}</span>@enderror</label>
     </div>
     <fieldset><legend class="text-sm font-semibold">Roles</legend><div class="mt-2 grid gap-2 sm:grid-cols-2">@foreach($roles as $role)<label class="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2"><input type="checkbox" name="role_ids[]" value="{{ $role->id }}" @checked(in_array($role->id, old('role_ids', isset($user) ? $user->roles->pluck('id')->all() : []), true))>{{ $role->name }}</label>@endforeach</div>@error('role_ids')<span class="text-xs text-red-600">{{ $message }}</span>@enderror</fieldset>
+    <fieldset class="rounded-xl border border-slate-200 p-4" x-data="{restricted:@js((bool) old('branch_access_restricted', $user->branch_access_restricted ?? false))}">
+        <legend class="text-sm font-semibold">{{ __('branch_access.heading') }}</legend>
+        <input type="hidden" name="branch_access_restricted" value="0">
+        <label class="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" name="branch_access_restricted" value="1" x-model="restricted">{{ __('branch_access.restrict') }}</label>
+        <p class="mt-2 text-xs text-slate-500">{{ __('branch_access.help') }}</p>
+        <div x-show="restricted" class="mt-3 grid gap-2 sm:grid-cols-2">
+            @foreach($branches as $branch)
+                <label class="flex items-center gap-2 rounded-lg border px-3 py-2"><input type="checkbox" name="branch_ids[]" value="{{ $branch->id }}" :disabled="!restricted" @checked(in_array($branch->id, old('branch_ids', isset($user) ? $user->branches->pluck('id')->all() : []), true))>{{ $branch->name }}</label>
+            @endforeach
+        </div>
+        @error('branch_access_restricted')<span class="text-xs text-red-600">{{ $message }}</span>@enderror
+        @error('branch_ids')<span class="text-xs text-red-600">{{ $message }}</span>@enderror
+        @error('branch_ids.*')<span class="text-xs text-red-600">{{ $message }}</span>@enderror
+    </fieldset>
     <label class="flex items-center gap-2 text-sm font-semibold"><input type="hidden" name="is_active" value="0"><input type="checkbox" name="is_active" value="1" @checked(old('is_active', $user->is_active ?? true))> Active user</label>
     @error('is_active')<span class="text-xs text-red-600">{{ $message }}</span>@enderror
     <button class="rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white">{{ $editing ? 'Save user' : 'Create user' }}</button>
