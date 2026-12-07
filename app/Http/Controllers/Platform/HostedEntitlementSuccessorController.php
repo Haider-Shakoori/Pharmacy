@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Platform;
 use App\Http\Controllers\Controller;
 use App\Models\PlatformAdmin;
 use App\Models\Tenant;
+use App\Services\Subscriptions\EntitlementChangePreview;
 use App\Services\Subscriptions\EntitlementPolicy;
 use App\Services\Subscriptions\EntitlementResolver;
 use App\Services\Subscriptions\HostedEntitlementPublication;
@@ -20,6 +21,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use InvalidArgumentException;
 use LogicException;
 
 final class HostedEntitlementSuccessorController extends Controller
@@ -30,6 +32,7 @@ final class HostedEntitlementSuccessorController extends Controller
         $this->authorizePreview($request);
         $subscription = $tenant->business?->subscription;
         abort_if($subscription === null, 404);
+        abort_if(tenancy()->initialized, 409);
         try {
             $review = $tenant->run(fn (): array => $authority->withReleased((string) $tenant->id, (string) $subscription->id,
                 function (EntitlementPolicy $current, Connection $central) use ($tenant, $subscription, $resolver, $scope, $successors): array {
@@ -42,7 +45,13 @@ final class HostedEntitlementSuccessorController extends Controller
                     $id = (string) Str::ulid();
                     $digest = HostedEntitlementPublication::reviewDigest($id, $prior->tenantId, $prior->subscriptionId, $prior->revision, $staged);
                     $next = HostedEntitlementPublication::request($id, $prior->tenantId, $prior->subscriptionId, $prior->revision, $staged, $digest);
-                    $successors->assertTransition($prior, $next);
+                    $impact = app(EntitlementChangePreview::class)->inspectLocked($prior, $staged, $central, DB::connection('tenant'), $scope);
+                    $transitionSupported = true;
+                    try {
+                        $successors->assertTransition($prior, $next);
+                    } catch (InvalidArgumentException) {
+                        $transitionSupported = false;
+                    }
 
                     return [
                         'publication_id' => $id,
@@ -51,10 +60,17 @@ final class HostedEntitlementSuccessorController extends Controller
                         'plan_digest' => (new HostedRolloutPlanner($next, $prior->digest))->digest(),
                         'current' => $current->toArray(),
                         'proposed' => $staged->toArray(),
+                        'impact' => $impact,
+                        'transition_supported' => $transitionSupported,
+                        'publishable' => $transitionSupported && $impact->readyForReview() && ! $impact->requiresDataMigrationReview,
                     ];
                 }));
         } catch (LogicException) {
             abort(409, 'No current successor is available to review.');
+        } finally {
+            if (tenancy()->initialized) {
+                tenancy()->end();
+            }
         }
 
         if ($request->acceptsHtml() && ! $request->expectsJson()) {
@@ -78,6 +94,7 @@ final class HostedEntitlementSuccessorController extends Controller
 
         $subscription = $tenant->business?->subscription;
         abort_if($subscription === null, 404);
+        abort_if(tenancy()->initialized, 409);
         try {
             $policy = $resolver->resolveSubscription($subscription->getRawOriginal('entitlement_snapshot'));
             abort_if($policy === null, 409, 'The staged successor is no longer available.');
@@ -88,6 +105,10 @@ final class HostedEntitlementSuccessorController extends Controller
             $releasedAt = $tenant->run(fn (): int => $publisher->publish($publication, $input['plan_digest']));
         } catch (LogicException) {
             abort(409, 'The approved successor no longer matches the current licensing evidence.');
+        } finally {
+            if (tenancy()->initialized) {
+                tenancy()->end();
+            }
         }
 
         if ($request->acceptsHtml() && ! $request->expectsJson()) {
