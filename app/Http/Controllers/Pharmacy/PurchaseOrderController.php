@@ -182,6 +182,24 @@ class PurchaseOrderController extends Controller
         return back()->with('success', 'Purchase order approved.');
     }
 
+    public function returnLine(Request $request, PurchaseOrder $purchaseOrder, \App\Services\Purchasing\RecordPurchaseReturn $returns): RedirectResponse
+    {
+        abort_unless($request->user()->hasPermission('purchases.manage')
+            && $request->user()->hasPermission('inventory.adjust')
+            && $request->user()->hasPermission('accounting.manage')
+            && $request->user()->hasPermission('purchases.pay'), 403);
+        $data = $request->validate([
+            'receipt_line_id' => ['required', 'ulid'],
+            'quantity' => ['required', 'numeric', 'gt:0', 'decimal:0,4', 'max:999999999'],
+            'reason' => ['required', 'string', 'max:160'],
+            'refund_reference' => ['nullable', 'string', 'max:120'],
+            'idempotency_key' => ['required', 'uuid'],
+        ]);
+        $returns->record($purchaseOrder, $data, $request->user()->id);
+
+        return back()->with('success', 'Supplier return recorded.');
+    }
+
     public function reverseUnpaid(Request $request, PurchaseOrder $purchaseOrder, \App\Services\Purchasing\ReverseUnpaidPurchase $reversal): RedirectResponse
     {
         abort_unless($request->user()->hasPermission('purchases.manage')
