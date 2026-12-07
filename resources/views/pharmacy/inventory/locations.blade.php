@@ -6,6 +6,7 @@
 <div class="mx-auto max-w-6xl space-y-5">
     <div><p class="text-sm font-semibold text-teal-700">Inventory setup</p><h1 class="mt-1 text-3xl font-bold">Branches & stock locations</h1><p class="mt-1 text-sm text-slate-500">Branches remain inside this pharmacy tenant; they are not separate SaaS tenants.</p></div>
 
+    @if(!auth()->user()->branch_access_restricted)
     <div class="grid gap-5 lg:grid-cols-2">
         <section class="rounded-2xl border border-slate-200 bg-white p-5">
             <h2 class="font-bold">Add branch</h2>
@@ -29,6 +30,7 @@
         </section>
     </div>
 
+    @endif
     <div class="space-y-4">
         @foreach ($branches as $branch)
             <section class="rounded-2xl border border-slate-200 bg-white p-5">
