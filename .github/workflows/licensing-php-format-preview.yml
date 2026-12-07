@@ -1,0 +1,32 @@
+name: Licensing PHP format preview
+
+on:
+  push:
+    branches: ['ci/licensing-pint-preview-20261207']
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo_sqlite, sodium
+          coverage: none
+      - name: Install locked dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Print style-only changes
+        run: |
+          vendor/bin/pint --no-interaction
+          git diff --check
+          echo PINT_PATCH_BEGIN
+          git -c color.ui=false diff --no-ext-diff --no-textconv -- '*.php'
+          echo PINT_PATCH_END
+          vendor/bin/pint --test
