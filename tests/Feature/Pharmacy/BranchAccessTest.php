@@ -22,6 +22,41 @@ class BranchAccessTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_branch_permissions_are_independent_from_inventory_and_user_management(): void
+    {
+        $this->withoutVite();
+        $tenant = $this->createTenant(['slug' => 'branch-permission-test']);
+        app(TrialProvisioner::class)->provision($tenant);
+        $main = app(InventoryProvisioner::class)->ensureDefaults($tenant);
+        $owner = app(RbacProvisioner::class)->provisionOwner($tenant, 'Owner', 'owner@permissions.test', 'password123');
+        [$staff, $branch, $role] = app(TenantContext::class)->run($tenant, function (): array {
+            $branch = Branch::query()->create(['code' => 'EMPTY', 'name' => 'Empty branch', 'is_active' => true]);
+            $role = \App\Models\Role::query()->create(['code' => 'branch-test-custom', 'name' => 'Branch test custom', 'is_system' => false]);
+            $role->permissions()->sync(\App\Models\Permission::query()->whereIn('code', ['inventory.manage', 'users.manage'])->pluck('id'));
+            $staff = User::query()->create(['name' => 'Staff', 'email' => 'staff@permissions.test', 'password' => 'password123', 'is_active' => true]);
+            $staff->roles()->attach($role->id);
+
+            return [$staff, $branch, $role];
+        });
+        $this->actingAs($staff);
+        $this->onTenantDomain($tenant)->get('/inventory/locations')->assertForbidden();
+        $this->onTenantDomain($tenant)->postJson('/inventory/branches', ['code' => 'DENIED', 'name' => 'Denied'])->assertForbidden();
+        $this->onTenantDomain($tenant)->putJson('/inventory/branches/'.$branch->id, ['code' => 'EDIT', 'name' => 'Edited'])->assertForbidden();
+        $this->onTenantDomain($tenant)->postJson('/inventory/branches/'.$branch->id.'/status', ['is_active' => false])->assertForbidden();
+        $this->onTenantDomain($tenant)->get('/users/create')->assertForbidden();
+        app(TenantContext::class)->run($tenant, fn () => $role->permissions()->attach(\App\Models\Permission::query()->where('code', 'branches.view')->value('id')));
+        $this->onTenantDomain($tenant)->get('/inventory/locations')->assertOk()->assertSee('Empty branch');
+        $this->actingAs($owner);
+        $this->onTenantDomain($tenant)->put('/inventory/branches/'.$branch->id, ['code' => 'EMPTY', 'name' => 'Renamed branch'])->assertRedirect();
+        $this->onTenantDomain($tenant)->post('/inventory/branches/'.$branch->id.'/status', ['is_active' => '0'])->assertRedirect();
+        $this->onTenantDomain($tenant)->postJson('/inventory/branches/'.$main->branch_id.'/status', ['is_active' => false])->assertUnprocessable();
+        app(TenantContext::class)->run($tenant, function () use ($branch, $main): void {
+            $this->assertFalse($branch->fresh()->is_active);
+            $this->assertSame('Renamed branch', $branch->fresh()->name);
+            $this->assertTrue($main->branch->is_active);
+        });
+    }
+
     public function test_restricted_account_can_only_access_assigned_branch_pos_and_inventory(): void
     {
         $this->withoutVite();
