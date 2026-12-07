@@ -58,13 +58,13 @@ class RecordPurchaseReturn
             $this->check($invoices->count() === 1, 'Exactly one supplier invoice is required.');
             $invoice = $invoices->first();
             $this->check(in_array($invoice->status, ['open', 'partially_paid', 'paid'], true) && $invoice->currency === 'AFN', 'An active AFN supplier invoice is required.');
-            $this->check(BigDecimal::of($order->discount_total)->isZero() && BigDecimal::of($order->landed_cost_total)->isZero(), 'Discounted or landed-cost purchases require a separate cost allocation review.');
-            $this->check(BigDecimal::of($invoice->discount_total)->isZero() && BigDecimal::of($invoice->landed_cost_total)->isZero(), 'Invoice cost allocation requires review.');
+            $this->check(BigDecimal::of($order->landed_cost_total)->isZero(), 'Landed costs require confirmation of which charges are refundable.');
+            $this->check(BigDecimal::of($invoice->landed_cost_total)->isZero(), 'Invoice landed costs require review.');
 
             $line = GoodsReceiptLine::query()->with(['receipt', 'orderLine'])->findOrFail($data['receipt_line_id']);
             $receipt = $line->receipt;
             $this->check($receipt->purchase_order_id === $order->id && $receipt->status === 'posted' && $receipt->inventory_posted_at !== null, 'Receipt does not belong to this posted purchase.');
-            $this->check(BigDecimal::of($line->bonus_quantity)->isZero() && BigDecimal::of($line->unit_cost)->isEqualTo($line->orderLine->unit_cost), 'Bonus stock or receipt price differences require a separate cost allocation review.');
+            $this->check(BigDecimal::of($line->unit_cost)->isEqualTo($line->orderLine->unit_cost), 'Receipt price differences require a separate cost allocation review.');
             $original = StockMovement::query()->where('idempotency_key', "grn:{$receipt->id}:{$line->id}")->firstOrFail();
             $batch = ProductBatch::query()->lockForUpdate()->findOrFail($original->product_batch_id);
             $location = StockLocation::query()->lockForUpdate()->findOrFail($batch->stock_location_id);
@@ -73,19 +73,28 @@ class RecordPurchaseReturn
             $this->check($batch->goods_receipt_id === $receipt->id && $batch->stock_location_id === $receipt->stock_location_id
                 && $batch->movements()->where('movement_type', 'purchase_receipt')->count() === 1
                 && $batch->movements()->whereNotIn('movement_type', ['purchase_receipt', 'sale', 'purchase_return'])->doesntExist()
-                && $original->unit_cost !== null && BigDecimal::of($batch->purchase_cost)->isEqualTo($original->unit_cost)
-                && BigDecimal::of($batch->purchase_cost)->isEqualTo($line->unit_cost), 'Mixed or adjusted stock requires manual reconciliation.');
+                && $original->unit_cost !== null && BigDecimal::of($batch->purchase_cost)->isEqualTo($original->unit_cost), 'Mixed or adjusted stock requires manual reconciliation.');
 
             $quantity = BigDecimal::of((string) $data['quantity'])->toScale(4);
             $returned = BigDecimal::of((string) $batch->movements()->where('movement_type', 'purchase_return')->where('source_line_id', $line->id)->sum('quantity_delta'))->negated();
             $this->check($quantity->isPositive() && ! $quantity->isGreaterThan($batch->available_quantity)
-                && ! $returned->plus($quantity)->isGreaterThan($line->received_quantity), 'Quantity exceeds remaining eligible stock.');
-            $amount = $quantity->multipliedBy($batch->purchase_cost)->toScale(4, RoundingMode::HalfUp);
+                && ! $returned->plus($quantity)->isGreaterThan(BigDecimal::of($line->received_quantity)->plus($line->bonus_quantity)), 'Quantity exceeds remaining eligible stock.');
+            $allocation = PurchaseReturnCostAllocation::calculate(
+                $line->received_quantity, $line->bonus_quantity, $line->orderLine->ordered_quantity,
+                $line->unit_cost, $line->orderLine->discount_amount, $line->orderLine->landed_cost_allocated,
+                (string) $returned, (string) $quantity,
+            );
+            $amount = BigDecimal::of($allocation['total']);
+            $this->check($amount->isEqualTo($quantity->multipliedBy($batch->purchase_cost)->toScale(4, RoundingMode::HalfUp)),
+                'Allocated return value differs from recorded stock valuation; accounting review required.');
+            $subtotal = BigDecimal::of($invoice->subtotal)->minus($allocation['subtotal']);
+            $discount = BigDecimal::of($invoice->discount_total)->minus($allocation['discount']);
+            $this->check(! $subtotal->isNegative() && ! $discount->isNegative(), 'Return exceeds remaining invoice components.');
             $total = BigDecimal::of($invoice->grand_total);
             $paid = BigDecimal::of($invoice->paid_total);
             $due = BigDecimal::of($invoice->balance_due);
             $this->check($total->minus($paid)->isEqualTo($due) && ! $due->isNegative()
-                && $total->isEqualTo($invoice->subtotal) && ! $amount->isGreaterThan($total), 'Invoice balance requires reconciliation.');
+                && $total->isEqualTo(BigDecimal::of($invoice->subtotal)->minus($invoice->discount_total)) && ! $amount->isGreaterThan($total), 'Invoice balance requires reconciliation.');
 
             $settlement = PurchaseReturnSettlement::calculate((string) $total, (string) $paid, (string) $amount);
             $refund = BigDecimal::of($settlement['excess']);
@@ -107,6 +116,7 @@ class RecordPurchaseReturn
                     'supplier_credit' => $method === 'credit' ? (string) $refund : '0.0000',
                     'refund_reference' => $data['refund_reference'] ?? null,
                     'invoice_total_before' => (string) $total, 'invoice_paid_before' => (string) $paid,
+                    'cost_allocation' => $allocation,
                 ]);
 
             if (! $amount->isZero()) {
@@ -135,7 +145,7 @@ class RecordPurchaseReturn
             $netPaid = BigDecimal::of($settlement['paid']);
             $netDue = BigDecimal::of($settlement['due']);
             $invoice->update([
-                'subtotal' => (string) $netTotal, 'grand_total' => (string) $netTotal,
+                'subtotal' => (string) $subtotal, 'discount_total' => (string) $discount, 'grand_total' => (string) $netTotal,
                 'paid_total' => (string) $netPaid, 'balance_due' => (string) $netDue,
                 'status' => $netDue->isZero() ? 'paid' : ($netPaid->isZero() ? 'open' : 'partially_paid'),
             ]);
