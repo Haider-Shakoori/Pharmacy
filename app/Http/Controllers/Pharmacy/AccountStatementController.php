@@ -3,13 +3,13 @@
 namespace App\Http\Controllers\Pharmacy;
 
 use App\Http\Controllers\Controller;
-use App\Services\Access\BranchAccess;
-use App\Models\Sale;
 use App\Models\Customer;
 use App\Models\CustomerSettlement;
 use App\Models\JournalLine;
+use App\Models\Sale;
 use App\Models\Supplier;
 use App\Models\SupplierPayment;
+use App\Services\Access\BranchAccess;
 use App\Services\Accounting\AllocateAccountPayment;
 use App\Services\Accounting\ReverseAccountPayment;
 use Brick\Math\BigDecimal;

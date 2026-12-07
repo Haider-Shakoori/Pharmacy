@@ -34,6 +34,7 @@ use App\Http\Controllers\Pharmacy\SupplierPaymentController;
 use App\Http\Controllers\Pharmacy\UserController as PharmacyUserController;
 use App\Http\Controllers\Platform\PharmacyAccessSetupController;
 use App\Http\Middleware\SetTenantRouteDefaults;
+use App\Http\Middleware\EnforceWebBranchScope;
 use Illuminate\Support\Facades\Route;
 use Stancl\Tenancy\Middleware\InitializeTenancyByDomain;
 use Stancl\Tenancy\Middleware\PreventAccessFromCentralDomains;
@@ -63,7 +64,7 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
     Route::middleware(['tenant.preferences', 'auth:web'])->group(function (): void {
         Route::post('/logout', [PharmacyLoginController::class, 'destroy'])->name('logout');
 
-        Route::middleware(['subscription.operational', \App\Http\Middleware\EnforceWebBranchScope::class])->group(function (): void {
+        Route::middleware(['subscription.operational', EnforceWebBranchScope::class])->group(function (): void {
             Route::get('/', PharmacyDashboardController::class)
                 ->middleware('permission:dashboard.view')
                 ->name('dashboard');
