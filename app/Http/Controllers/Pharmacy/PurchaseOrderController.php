@@ -227,6 +227,7 @@ class PurchaseOrderController extends Controller
             'quantity' => ['required', 'numeric', 'gt:0', 'decimal:0,4', 'max:999999999'],
             'reason' => ['required', 'string', 'max:160'],
             'settlement_method' => ['required', 'in:bank,cash,credit'],
+            'landed_cost_treatment' => ['nullable', 'in:refundable,non_refundable'],
             'refund_reference' => ['nullable', 'string', 'max:120'],
             'idempotency_key' => ['required', 'uuid'],
         ]);
