@@ -9,6 +9,7 @@ use Illuminate\Database\Connection;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\QueryException;
 use LogicException;
+use Stancl\Tenancy\Exceptions\TenantDatabaseDoesNotExistException;
 
 /** Counts only records covered by one exact released subscription and tenant. */
 final readonly class ReleasedQuotaUsage
@@ -20,8 +21,22 @@ final readonly class ReleasedQuotaUsage
 
     public function read(Tenant $tenant, Subscription $subscription): ?array
     {
+        // This reader is a central support observation, not a tenant runtime grant.
+        if (tenancy()->initialized || (string) $subscription->business?->tenant_id !== (string) $tenant->getTenantKey()) {
+            return null;
+        }
+
         $subscriptionId = (string) $subscription->getKey();
         try {
+            // Do not initialize a legacy or unprovisioned tenant simply to display
+            // missing release evidence. The authority below revalidates under locks.
+            $central = $this->database->connection('central');
+            if (! $central->getSchemaBuilder()->hasTable('hosted_effective_publication_confirmations')
+                || ! $central->table('hosted_effective_publication_confirmations')
+                    ->where('subscription_id', $subscriptionId)->where('tenant_id', $tenant->getTenantKey())->exists()) {
+                return null;
+            }
+
             return $tenant->run(fn (): array => $this->authority->withReleased(
                 (string) $tenant->id,
                 $subscriptionId,
@@ -59,9 +74,15 @@ final readonly class ReleasedQuotaUsage
                     return ['revision' => $quota['entitlement_version'], 'resources' => $rows, 'reserved_lan' => $reservedLan];
                 },
             ));
-        } catch (LogicException|QueryException) {
+        } catch (LogicException|QueryException|TenantDatabaseDoesNotExistException) {
             // Unavailable authority or observations are not 0 usage.
             return null;
+        } finally {
+            // Restore the platform context even if tenant initialization or the
+            // authority callback fails before Tenant::run can restore it.
+            if (tenancy()->initialized) {
+                tenancy()->end();
+            }
         }
     }
 }
