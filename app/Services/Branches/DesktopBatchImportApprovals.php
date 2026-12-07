@@ -73,7 +73,7 @@ final class DesktopBatchImportApprovals
             && $row->activation_id === (string) $session->activation->id
             && $row->device_id === (string) $session->activation->device_id, 403);
         $input = json_decode($row->approved_facts, true, flags: JSON_THROW_ON_ERROR);
-        $this->snapshot($scope, $row->branch_id, $input);
+        $this->snapshot($scope, $row->branch_id, $input, validateContents: false);
         $issued = now()->startOfSecond()->toImmutable();
         $expires = min($issued->getTimestamp() + 300, $sessionExpires);
         abort_unless($expires > $issued->getTimestamp(), 403);
@@ -110,7 +110,7 @@ final class DesktopBatchImportApprovals
         ];
     }
 
-    private function snapshot(array $scope, string $branch, array $input): void
+    private function snapshot(array $scope, string $branch, array $input, bool $validateContents = true): void
     {
         $location = $input['stock_location_id'];
         abort_unless(in_array($branch, $scope['branch_ids'], true) && in_array($location, $scope['location_ids'], true), 403);
@@ -120,6 +120,12 @@ final class DesktopBatchImportApprovals
             ->where('stock_location_id', $location)->lockForUpdate()->first();
         abort_unless($batch !== null && $batch->id === $input['server_batch_id']
             && $batch->medicine_id === $input['server_medicine_id'], 409);
+        // Current reads authorize the historical approval, not a replacement snapshot.
+        // Exact linkage must remain available after an interrupted adjustment changes
+        // server stock. The importer independently rechecks the approved remote bytes.
+        if (! $validateContents) {
+            return;
+        }
         $remote = InventoryBatchSnapshot::forBatch($batch);
         // The importer cannot yet reconcile these related identities. Do not approve
         // a lossy import that would silently drop purchasing or movement provenance.

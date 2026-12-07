@@ -338,7 +338,7 @@ class DesktopBranchAdjustmentSyncTest extends TestCase
         $this->postJson($url, $input, ['X-Darmaltoon-Branch-Scope' => $newRevision])->assertForbidden();
     }
 
-    public function test_batch_approval_rejects_other_branch_medicine_and_changed_stock(): void
+    public function test_batch_approval_rejects_other_branch_and_medicine_but_preserves_historical_linkage(): void
     {
         [$main, $batch, $otherBatch, , $access, $revision] = $this->fixture();
         config(['pharmacy.branch_management.desktop_batch_import_approvals' => true]);
@@ -349,7 +349,8 @@ class DesktopBranchAdjustmentSyncTest extends TestCase
         $this->postJson($url, [...$input, 'server_medicine_id' => (string) \Illuminate\Support\Str::ulid()], $headers)->assertConflict();
         $id = $this->postJson($url, $input, $headers)->assertOk()->json('data.source_record');
         $this->tenant->run(fn () => $batch->forceFill(['available_quantity' => 9])->save());
-        $this->getJson($url.'/'.$id, $headers)->assertConflict();
+        $this->getJson($url.'/'.$id, $headers)->assertOk()->assertJsonPath('data.source_record', $id);
+        $this->postJson($url, $input, $headers)->assertConflict();
         $this->tenant->run(function () use ($batch): void {
             $this->assertSame('9.0000', $batch->fresh()->available_quantity);
             $this->assertSame(0, StockMovement::query()->count());
@@ -358,28 +359,31 @@ class DesktopBranchAdjustmentSyncTest extends TestCase
 
     private function approvalInput(ProductBatch $batch, string $location): array
     {
-        $batch = $this->tenant->run(fn () => $batch->fresh());
-        $remote = \App\Services\Inventory\InventoryBatchSnapshot::forBatch($batch);
-        $local = [
-            'Id' => '11111111-2222-4333-8444-555555555555', 'MedicineId' => '22222222-2222-4333-8444-555555555555',
-            'SupplierId' => null, 'PurchaseOrderId' => null, 'GoodsReceiptId' => null,
-            'BranchId' => $batch->branch_id, 'StockLocationId' => $location,
-            'BatchNumber' => $batch->batch_number, 'BatchKey' => $batch->batch_key, 'ManufacturedAt' => null,
-            'ExpiresAt' => null, 'Status' => 'active', 'ReceivedQuantity' => 10, 'AvailableQuantity' => 10,
-            'PurchaseCost' => 3, 'SalePrice' => 5, 'LastMovementAt' => null,
-            'CreatedAt' => $batch->created_at->toISOString(), 'UpdatedAt' => $batch->updated_at->toISOString(),
-        ];
+        return $this->tenant->run(function () use ($batch, $location): array {
+            $batch = $batch->fresh();
+            $remote = \App\Services\Inventory\InventoryBatchSnapshot::forBatch($batch);
+            $local = [
+                'Id' => '11111111-2222-4333-8444-555555555555', 'MedicineId' => '22222222-2222-4333-8444-555555555555',
+                'SupplierId' => null, 'PurchaseOrderId' => null, 'GoodsReceiptId' => null,
+                'BranchId' => $batch->branch_id, 'StockLocationId' => $location,
+                'BatchNumber' => $batch->batch_number, 'BatchKey' => $batch->batch_key, 'ManufacturedAt' => null,
+                'ExpiresAt' => null, 'Status' => 'active', 'ReceivedQuantity' => 10, 'AvailableQuantity' => 10,
+                'PurchaseCost' => 3, 'SalePrice' => 5, 'LastMovementAt' => null,
+                'CreatedAt' => $batch->created_at->toISOString(), 'UpdatedAt' => $batch->updated_at->toISOString(),
+            ];
 
-        return [
-            'confirmation' => 'approve_exact_batch_mapping', 'request_key' => '33333333-2222-4333-8444-555555555555',
-            'database_instance_id' => '44444444-2222-4333-8444-555555555555',
-            'local_batch_id' => $local['Id'], 'local_medicine_id' => $local['MedicineId'],
-            'server_batch_id' => $batch->id, 'server_medicine_id' => $batch->medicine_id, 'stock_location_id' => $location,
-            'remote_payload_json' => json_encode($remote, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
-            'batch_content_json' => json_encode($local, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
-            'cursor_before' => null,
-        ];
+            return [
+                'confirmation' => 'approve_exact_batch_mapping', 'request_key' => '33333333-2222-4333-8444-555555555555',
+                'database_instance_id' => '44444444-2222-4333-8444-555555555555',
+                'local_batch_id' => $local['Id'], 'local_medicine_id' => $local['MedicineId'],
+                'server_batch_id' => $batch->id, 'server_medicine_id' => $batch->medicine_id, 'stock_location_id' => $location,
+                'remote_payload_json' => json_encode($remote, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
+                'batch_content_json' => json_encode($local, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
+                'cursor_before' => null,
+            ];
+        });
     }
+
 
     private function fixture(): array
     {
