@@ -2,7 +2,9 @@
 
 namespace App\Services\Subscriptions;
 
+use Illuminate\Database\Connection;
 use InvalidArgumentException;
+use LogicException;
 
 /**
  * Pure preflight preview. Callers must supply tenant-scoped observations and
@@ -83,6 +85,38 @@ final class EntitlementChangePreview
             $before['offline_verification_seconds'] > $after['offline_verification_seconds'],
             $migrationReview, $blockers,
         );
+    }
+
+    /**
+     * Collect authoritative usage inside the exact released transaction pair.
+     * Offline usage is deliberately unknown; no browser input can supply it.
+     */
+    public function inspectLocked(
+        HostedEntitlementPublication $prior,
+        EntitlementPolicy $proposed,
+        Connection $central,
+        Connection $tenant,
+        ReleasedPolicyExecutionScope $scope,
+    ): EntitlementChangeImpact {
+        if ($scope->currentPublication($central, $tenant, $prior->tenantId, $prior->subscriptionId) !== $prior) {
+            throw new LogicException('Entitlement impact requires the exact released transaction scope.');
+        }
+
+        $current = $prior->reviewedPolicy();
+        $standalone = $current->toArray()['edition'] === 'desktop_only';
+        $devices = $central->table('licenses as l')->join('license_activations as a', 'a.license_id', '=', 'l.id')
+            ->where('l.subscription_id', $prior->subscriptionId)->whereNull('a.revoked_at')
+            ->whereIn('a.platform', ['windows', 'android', 'ios'])
+            ->selectRaw('a.platform, count(*) as count')->groupBy('a.platform')->pluck('count', 'platform');
+
+        return $this->inspect($current, $proposed, [
+            'max_active_users' => $standalone ? null : $tenant->table('users')->where('is_active', true)->count(),
+            'max_branches' => $standalone ? null : $tenant->table('branches')->where('is_active', true)->count(),
+            'max_windows_devices' => (int) ($devices['windows'] ?? 0),
+            'max_lan_terminals' => null,
+            'max_android_devices' => (int) ($devices['android'] ?? 0),
+            'max_ios_devices' => (int) ($devices['ios'] ?? 0),
+        ]);
     }
 
     /** @return list<string> */
