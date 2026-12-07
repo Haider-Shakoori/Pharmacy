@@ -5,5 +5,6 @@ return [
     'enabled' => false,
     'customer_consent_enabled' => false,
     'standalone_consent_enabled' => false,
+    'mobile_consent_enabled' => false,
     'admin_ids' => [],
 ];

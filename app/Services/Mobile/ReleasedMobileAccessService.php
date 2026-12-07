@@ -26,10 +26,14 @@ use App\Services\Licensing\PublishedLicenseEntitlement;
 use App\Services\Licensing\SignedTokenVerifier;
 use App\Services\Settings\PharmacySettings;
 use App\Services\Subscriptions\DurableTrialHistory;
+use App\Services\Subscriptions\EditionTransitionEvidence;
+use App\Services\Subscriptions\EntitlementResolver;
+use App\Services\Subscriptions\ReleasedPolicyExecutionScope;
 use App\Support\Tenancy\TenantContext;
 use Closure;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Connection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use LogicException;
@@ -147,6 +151,92 @@ final readonly class ReleasedMobileAccessService
 
             return $this->issue($active, $tenant, $activation, $key, $user, $now, false);
         }, refreshOnly: true);
+    }
+
+    /** Hosted mobile owner review, not standalone data acquisition. */
+    public function migrationReview(string $token, array $input, string $phase): array
+    {
+        $this->enabled();
+        if (config('edition_transition_evidence.mobile_consent_enabled') !== true
+            || ! in_array($phase, ['review', 'challenge', 'decision'], true)) {
+            throw $this->denied();
+        }
+        $claims = $this->tokens->verify($token, purpose: self::ACCESS);
+
+        return $this->withSession($claims, (string) ($claims['device_id'] ?? ''),
+            function (PublishedLicenseEntitlement $active, Connection $db, Tenant $tenant,
+                LicenseActivation $activation, DevicePublicKey $key, User $user) use ($claims, $token, $input, $phase): array {
+                $business = $db->table('businesses')->where('tenant_id', $active->tenantId)->lockForUpdate()->first();
+                if ($business === null || ! is_string($business->owner_email) || $business->owner_email === ''
+                    || Str::lower($user->email) !== Str::lower($business->owner_email)
+                    || ! $user->roles()->where('code', 'owner')->where('is_system', true)->exists()) {
+                    throw $this->denied();
+                }
+                $prior = app(ReleasedPolicyExecutionScope::class)->currentPublication(
+                    $db, DB::connection('tenant'), $active->tenantId, $active->subscriptionId);
+                $stored = $db->table('subscriptions')->where('id', $active->subscriptionId)->lockForUpdate()->value('entitlement_snapshot');
+                $proposed = app(EntitlementResolver::class)->resolveSubscription($stored);
+                if ($prior === null || $proposed === null || $proposed->toArray()['entitlement_version'] !== $prior->revision + 1) {
+                    throw $this->denied();
+                }
+                $before = $active->policy->toArray();
+                $after = $proposed->toArray();
+                $changed = false;
+                foreach (['edition', 'web', 'desktop', 'mobile', 'desktop_cloud_sync'] as $field) {
+                    $changed = $changed || $before[$field] !== $after[$field];
+                }
+                if (! $changed || ! $before['mobile']) {
+                    throw $this->denied();
+                }
+                $manifest = $input['source_manifest_digest'];
+                $scope = EditionTransitionEvidence::digest($prior, $proposed, $manifest);
+                $now = now()->getTimestamp();
+                if ($now >= min($claims['expires_at'], $active->subscriptionExpiresAt)) {
+                    throw $this->denied();
+                }
+                if ($phase !== 'review') {
+                    if (! hash_equals($scope, $input['scope_digest'])) {
+                        throw $this->denied();
+                    }
+                    $digest = hash('sha256', "darmaltoon.mobile-migration-decision.v1\0".$scope."\n".$input['decision']."\n".hash('sha256', $token));
+                    if ($phase === 'challenge') {
+                        return $this->challenge($db, $active, $key, 'mobile_migration_decision', 'released_mobile_migration_challenge',
+                            $activation->id, $activation->device_id, $activation->platform, (int) $user->id, $now,
+                            (int) $activation->session_version, $digest);
+                    }
+                    if (! Hash::check($input['password'], $user->password)) {
+                        throw $this->denied();
+                    }
+                    $envelope = $this->tokens->verify($input['challenge_token'], purpose: 'released_mobile_migration_challenge');
+                    $this->consume($db, $active, $key, $envelope, 'mobile_migration_decision', $activation->id,
+                        $activation->device_id, $activation->platform, (int) $user->id, $input['signature'], $now,
+                        (int) $activation->session_version, $digest);
+                    $db->table('edition_transition_customer_decisions')->insert([
+                        'id' => (string) Str::ulid(),
+                        'tenant_id' => $active->tenantId, 'subscription_id' => $active->subscriptionId,
+                        'prior_revision' => $prior->revision, 'proposed_revision' => $prior->revision + 1,
+                        'scope_digest' => $scope, 'source_manifest_digest' => $manifest,
+                        'owner_user_id' => $user->id, 'consented' => $input['decision'] === 'consent',
+                        'recorded_at_epoch' => $now, 'expires_at_epoch' => $now + 86400,
+                    ]);
+                }
+                $latest = $db->table('edition_transition_customer_decisions')
+                    ->where('tenant_id', $active->tenantId)->where('subscription_id', $active->subscriptionId)
+                    ->where('scope_digest', $scope)->orderByDesc('sequence')->lockForUpdate()->first();
+                $status = match (true) {
+                    $latest === null => 'missing',
+                    ! in_array($latest->consented, [true, 1, '1'], true) => 'withdrawn',
+                    (string) $latest->owner_user_id !== (string) $user->id,
+                    (int) $latest->recorded_at_epoch > $now, (int) $latest->expires_at_epoch <= $now => 'expired',
+                    default => 'consented',
+                };
+
+                return [
+                    'scope_digest' => $scope, 'source_manifest_digest' => $manifest,
+                    'current' => $before, 'proposed' => $after, 'decision_status' => $status,
+                    'transfer_authorized' => false, 'publication_authorized' => false,
+                ];
+            });
     }
 
     public function authenticate(string $token): MobileAccessContext

@@ -32,6 +32,42 @@ final class ReleasedMobileActivationController extends Controller
         return $this->refresh($request, $access, true);
     }
 
+    public function migrationReview(Request $request, ReleasedMobileAccessService $access): JsonResponse
+    {
+        return $this->migration($request, $access, 'review');
+    }
+
+    public function migrationChallenge(Request $request, ReleasedMobileAccessService $access): JsonResponse
+    {
+        return $this->migration($request, $access, 'challenge');
+    }
+
+    public function migrationDecision(Request $request, ReleasedMobileAccessService $access): JsonResponse
+    {
+        return $this->migration($request, $access, 'decision');
+    }
+
+    private function migration(Request $request, ReleasedMobileAccessService $access, string $phase): JsonResponse
+    {
+        abort_unless(config('license_released_mobile.enabled') === true
+            && config('edition_transition_evidence.mobile_consent_enabled') === true, 404);
+        $data = $request->validate([
+            'source_manifest_digest' => ['required', 'regex:/\A[0-9a-f]{64}\z/'],
+            ...($phase !== 'review' ? [
+                'scope_digest' => ['required', 'regex:/\A[0-9a-f]{64}\z/'],
+                'decision' => ['required', 'in:consent,withdraw'],
+            ] : []),
+            ...($phase === 'decision' ? [...$this->proofRules(), 'password' => ['required', 'string', 'max:200']] : []),
+        ]);
+        abort_unless(array_diff(array_keys($request->all()), array_keys($data)) === [], 422);
+        if ($phase === 'decision') {
+            $data['signature'] = $this->signature($data['signature']);
+        }
+
+        return response()->json(['data' => $access->migrationReview($request->bearerToken() ?? '', $data, $phase)])
+            ->header('Cache-Control', 'private, no-store');
+    }
+
     private function registration(Request $request, ReleasedMobileAccessService $access, bool $complete): JsonResponse
     {
         abort_unless(config('license_released_mobile.enabled') === true, 404);

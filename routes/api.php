@@ -53,6 +53,13 @@ Route::middleware('api.payload')->group(function (): void {
     Route::post('/v2/desktop/session/login', [StandaloneDeviceActivationController::class, 'signIn'])
         ->middleware('throttle:license-activation');
 
+    Route::post('/v2/mobile/migration/review', [ReleasedMobileActivationController::class, 'migrationReview'])
+        ->middleware('throttle:mobile-register');
+    Route::post('/v2/mobile/migration/challenge', [ReleasedMobileActivationController::class, 'migrationChallenge'])
+        ->middleware('throttle:mobile-register');
+    Route::post('/v2/mobile/migration/decision', [ReleasedMobileActivationController::class, 'migrationDecision'])
+        ->middleware('throttle:mobile-register');
+
     Route::post('/v2/mobile/activation/challenge', [ReleasedMobileActivationController::class, 'challenge'])
         ->middleware('throttle:mobile-register');
     Route::post('/v2/mobile/activation/complete', [ReleasedMobileActivationController::class, 'complete'])
