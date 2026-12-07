@@ -48,4 +48,13 @@ return [
     'clear_scope' => 'Clear scope',
     'scope_note' => 'Scope is limited to the selected subscription. Trial review counts are tenant-wide.',
     'action_released_device_revoked' => 'Released device registration revoked',
+    'revoke_selected' => 'Revoke selected device',
+    'revocation_reason' => 'Revocation reason',
+    'reason_device_lost' => 'Device lost',
+    'reason_hardware_replacement' => 'Hardware replacement',
+    'reason_security_incident' => 'Security incident',
+    'reason_customer_request' => 'Customer request',
+    'revocation_confirm' => 'I confirm revocation of this registration.',
+    'revocation_warning' => 'Revocation prevents future authorized access. Previously issued offline leases may remain valid until expiry; reserved offline capacity is not released by this action.',
+    'revocation_saved' => 'Device registration revoked. Offline capacity reservations remain unchanged.',
 ];
