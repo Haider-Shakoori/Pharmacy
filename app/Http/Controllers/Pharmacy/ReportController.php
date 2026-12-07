@@ -21,8 +21,8 @@ class ReportController extends Controller
 
         if (BranchAccess::restricted($request->user())) {
             $user = $request->user();
-            $sales = BranchAccess::scope(Sale::query(), $user)->where('status', 'completed')->whereBetween('business_date', [$from, $to]);
-            $returns = BranchAccess::scope(SaleReturn::query(), $user)->where('status', 'completed')->whereBetween('business_date', [$from, $to]);
+            $sales = BranchAccess::scope(Sale::query(), $user)->where('status', 'completed')->whereDate('business_date', '>=', $from)->whereDate('business_date', '<=', $to);
+            $returns = BranchAccess::scope(SaleReturn::query(), $user)->where('status', 'completed')->whereDate('business_date', '>=', $from)->whereDate('business_date', '<=', $to);
             $movements = BranchAccess::scope(StockMovement::query(), $user)->whereDate('occurred_at', '>=', $from)->whereDate('occurred_at', '<=', $to);
             $batches = BranchAccess::scope(ProductBatch::query(), $user)->where('available_quantity', '>', 0);
 
@@ -64,9 +64,9 @@ class ReportController extends Controller
         if (BranchAccess::restricted($user)) {
             abort_if($validated['type'] === 'purchases', 403, __('branch_access.central_only'));
             $rows = match ($validated['type']) {
-                'sales' => BranchAccess::scope(Sale::query(), $user)->where('status', 'completed')->whereBetween('business_date', [$from, $to])
+                'sales' => BranchAccess::scope(Sale::query(), $user)->where('status', 'completed')->whereDate('business_date', '>=', $from)->whereDate('business_date', '<=', $to)
                     ->orderBy('business_date')->get()->map(fn (Sale $sale) => [$sale->sale_number, $sale->business_date->toDateString(), $sale->grand_total, $sale->discount_total, $sale->paid_total, $sale->due_total, $sale->payment_status]),
-                'returns' => BranchAccess::scope(SaleReturn::query(), $user)->where('status', 'completed')->whereBetween('business_date', [$from, $to])
+                'returns' => BranchAccess::scope(SaleReturn::query(), $user)->where('status', 'completed')->whereDate('business_date', '>=', $from)->whereDate('business_date', '<=', $to)
                     ->orderBy('business_date')->get()->map(fn (SaleReturn $return) => [$return->return_number, $return->business_date->toDateString(), $return->refund_total, $return->reason]),
                 'movements' => BranchAccess::scope(StockMovement::query(), $user)->with(['medicine', 'batch'])->whereDate('occurred_at', '>=', $from)->whereDate('occurred_at', '<=', $to)
                     ->orderBy('occurred_at')->get()->map(fn (StockMovement $movement) => [$movement->occurred_at->toDateTimeString(), $movement->medicine?->brand_name, $movement->batch?->batch_number, $movement->movement_type, $movement->quantity_delta, $movement->balance_after, $movement->source_type, $movement->source_id]),
