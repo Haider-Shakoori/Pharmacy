@@ -90,6 +90,60 @@ class PurchaseOrderController extends Controller
         return redirect()->route('pharmacy.purchase-orders.show', $order)->with('success', 'Purchase order created.');
     }
 
+    public function edit(PurchaseOrder $purchaseOrder): View
+    {
+        abort_unless($purchaseOrder->status === 'draft' && ! $purchaseOrder->receipts()->exists() && ! $purchaseOrder->invoices()->exists(), 422, 'Only unposted draft purchase orders can be edited.');
+
+        return view('pharmacy.purchasing.orders.create', [
+            'order' => $purchaseOrder->load('lines'),
+            'suppliers' => Supplier::query()->where('is_active', true)->orderBy('name')->get(['id', 'name', 'code']),
+            'medicines' => Medicine::query()->where('is_active', true)->orderBy('brand_name')->get(['id', 'brand_name', 'generic_name', 'strength', 'purchase_unit']),
+        ]);
+    }
+
+    public function update(StorePurchaseOrderRequest $request, PurchaseOrder $purchaseOrder, PurchaseTotalsCalculator $calculator): RedirectResponse
+    {
+        $data = $request->validated();
+
+        DB::transaction(function () use ($data, $purchaseOrder, $calculator): void {
+            $order = PurchaseOrder::query()->lockForUpdate()->findOrFail($purchaseOrder->id);
+            abort_unless($order->status === 'draft' && ! $order->receipts()->exists() && ! $order->invoices()->exists(), 422, 'Only unposted draft purchase orders can be edited.');
+
+            try {
+                $totals = $calculator->calculate($data['lines']);
+            } catch (\InvalidArgumentException $exception) {
+                throw ValidationException::withMessages(['lines' => $exception->getMessage()]);
+            }
+
+            $order->update([
+                'supplier_id' => $data['supplier_id'],
+                'order_date' => $data['order_date'],
+                'expected_date' => $data['expected_date'] ?? null,
+                'currency' => strtoupper($data['currency']),
+                'notes' => $data['notes'] ?? null,
+                ...$totals,
+            ]);
+
+            $medicines = Medicine::query()->whereIn('id', collect($data['lines'])->pluck('medicine_id'))->get()->keyBy('id');
+            $order->lines()->delete();
+
+            foreach ($data['lines'] as $line) {
+                $medicine = $medicines->get($line['medicine_id']);
+                $order->lines()->create([
+                    'medicine_id' => $medicine->id,
+                    'description' => trim($medicine->brand_name.' '.($medicine->strength ?? '')),
+                    'ordered_quantity' => $line['ordered_quantity'],
+                    'unit_cost' => $line['unit_cost'],
+                    'discount_amount' => $line['discount_amount'] ?? '0',
+                    'landed_cost_allocated' => $line['landed_cost_allocated'] ?? '0',
+                    'line_total' => $calculator->lineTotal($line),
+                ]);
+            }
+        });
+
+        return redirect()->route('pharmacy.purchase-orders.show', $purchaseOrder)->with('success', 'Purchase order updated.');
+    }
+
     public function show(PurchaseOrder $purchaseOrder): View
     {
         $purchaseOrder->load(['supplier', 'lines.medicine', 'receipts.lines.medicine', 'invoices.payments']);
