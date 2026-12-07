@@ -101,12 +101,14 @@ class PharmacySettings
 
     public const SALES_DEFAULTS = [
         'allow_credit_sales' => true,
+        'show_available_medicines' => false,
     ];
 
     public function sales(Tenant $tenant): array
     {
         $settings = array_replace(self::SALES_DEFAULTS, $this->record($tenant)->sales_policy ?? []);
         $settings['allow_credit_sales'] = (bool) $settings['allow_credit_sales'];
+        $settings['show_available_medicines'] = (bool) $settings['show_available_medicines'];
 
         return $settings;
     }
