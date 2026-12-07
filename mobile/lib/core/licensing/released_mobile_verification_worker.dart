@@ -131,7 +131,9 @@ class ReleasedMobileVerificationWorker {
       _busy = false;
       if (_resumePending && !_disposed) {
         _resumePending = false;
-        unawaited(check(forceOnline: true));
+        unawaited(
+          Future<void>.delayed(Duration.zero, () => check(forceOnline: true)),
+        );
       }
     }
   }
