@@ -51,6 +51,7 @@ class BranchAccessTest extends TestCase
         $this->onTenantDomain($tenant)->post('/users', [...$userForm, 'branch_ids' => [$first->branch_id]])->assertRedirect();
         $staff = app(TenantContext::class)->run($tenant, fn () => User::query()->where('email', 'restricted@branch.test')->firstOrFail());
         $this->assertTrue($staff->branch_access_restricted);
+        $this->onTenantDomain($tenant)->get('/users')->assertOk()->assertSee($first->branch->name)->assertSee(__('branch_access.all_branches'));
         $customer = app(TenantContext::class)->run($tenant, fn () => Customer::query()->create(['name' => 'Shared customer', 'is_active' => true]));
         $payload = fn ($location, $key) => [
             'customer_id' => $customer->id,

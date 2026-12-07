@@ -8,6 +8,7 @@
         <div><p class="text-sm font-semibold text-teal-700">Access control</p><h1 class="text-3xl font-bold">Users</h1></div>
         <a href="{{ route('pharmacy.users.create') }}" class="rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white">Add user</a>
     </div>
+    <p class="text-sm text-slate-500"><strong>{{ number_format($users->total()) }}</strong> user accounts. Role assignments control access to sensitive pharmacy operations.</p>
     <div class="overflow-hidden rounded-2xl border border-slate-200 bg-white">
         <div class="overflow-x-auto">
             <table class="min-w-full text-sm">
@@ -17,7 +18,8 @@
                     <tr>
                         <td class="px-4 py-3"><p class="font-semibold">{{ $user->name }}</p><p class="text-xs text-slate-500">{{ $user->email }}</p></td>
                         <td class="px-4 py-3">{{ $user->roles->pluck('name')->join(', ') }}</td>
-                        <td class="px-4 py-3">{{ $user->is_active ? 'Active' : 'Inactive' }}</td>
+                        <td class="px-4 py-3">{{ $user->branch_access_restricted ? ($user->branches->pluck('name')->join(', ') ?: __('branch_access.no_branches')) : __('branch_access.all_branches') }}</td>
+                        <td class="px-4 py-3"><span class="rounded-full px-2.5 py-1 text-xs font-semibold {{ $user->is_active ? 'bg-emerald-50 text-emerald-800' : 'bg-red-50 text-red-800' }}">{{ $user->is_active ? 'Active' : 'Inactive' }}</span></td>
                         <td class="px-4 py-3 text-end"><a href="{{ route('pharmacy.users.edit', $user) }}" class="font-bold text-teal-700">Edit</a></td>
                     </tr>
                 @endforeach
