@@ -658,6 +658,5 @@ class ReleasedMobileFailure implements Exception {
   final int status;
   bool get temporary => status == 408 || status == 429 || status >= 500;
   @override
-  String toString() =>
-      'Released mobile verification failed ($status).';
+  String toString() => 'Released mobile verification failed ($status).';
 }

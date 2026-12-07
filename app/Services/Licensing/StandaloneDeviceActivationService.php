@@ -10,6 +10,7 @@ use App\Models\LicenseActivation;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\Subscriptions\DurableTrialHistory;
+use App\Services\Subscriptions\StandaloneMigrationDecisionLedger;
 use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Auth\AuthenticationException;
@@ -282,7 +283,7 @@ final readonly class StandaloneDeviceActivationService
                 throw $this->denied();
             }
             $claims = $this->entitlements->verify($token, $active, $activation->id, $deviceId, 'windows', $now, $key->fingerprint, $this->allocations->forDevice($central, $active, $deviceId))->toArray();
-            $ledger = app(\App\Services\Subscriptions\StandaloneMigrationDecisionLedger::class);
+            $ledger = app(StandaloneMigrationDecisionLedger::class);
 
             return $decide
                 ? $ledger->decide($central, $active, $claims, $key, $input['database_id'], $input['backup_digest'],

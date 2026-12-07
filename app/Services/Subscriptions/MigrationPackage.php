@@ -3,6 +3,8 @@
 namespace App\Services\Subscriptions;
 
 use InvalidArgumentException;
+use JsonException;
+use SodiumException;
 
 /** Offline envelope verification only; no network, tenant write or transfer grant. */
 final class MigrationPackage
@@ -27,7 +29,7 @@ final class MigrationPackage
         }
         try {
             $data = json_decode($envelope, true, 4, JSON_THROW_ON_ERROR);
-        } catch (\JsonException) {
+        } catch (JsonException) {
             throw self::invalid();
         }
         if (! is_array($data) || array_keys($data) !== [
@@ -63,11 +65,15 @@ final class MigrationPackage
             }
 
             return $clear;
-        } catch (\SodiumException) {
+        } catch (SodiumException) {
             throw self::invalid();
         } finally {
-            if (is_string($shared)) sodium_memzero($shared);
-            if (is_string($key)) sodium_memzero($key);
+            if (is_string($shared)) {
+                sodium_memzero($shared);
+            }
+            if (is_string($key)) {
+                sodium_memzero($key);
+            }
         }
     }
 

@@ -342,6 +342,7 @@ final class HostedEntitlementSuccessorTest extends TestCase
         $this->postJson($lifecycle, $renew)->assertOk();
         self::assertSame(Carbon::createFromTimestamp($originalExpiry)->addMonthNoOverflow()->getTimestamp(), $subscription->fresh()->ends_at->getTimestamp());
         $this->travelBack();
+
         self::assertSame(3, ReleasedSubscriptionSupport::revision($subscription->license->id));
         self::assertSame(0, CommercialPaymentReceipt::query()->count());
         self::assertSame(1, $subscription->license->activations()->count());
