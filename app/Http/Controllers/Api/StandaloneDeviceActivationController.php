@@ -87,6 +87,40 @@ final class StandaloneDeviceActivationController extends Controller
         )])->header('Cache-Control', 'no-store');
     }
 
+    public function migrationChallenge(Request $request, StandaloneDeviceActivationService $activation): JsonResponse
+    {
+        return $this->migrationReview($request, $activation, false);
+    }
+
+    public function migrationDecision(Request $request, StandaloneDeviceActivationService $activation): JsonResponse
+    {
+        return $this->migrationReview($request, $activation, true);
+    }
+
+    private function migrationReview(Request $request, StandaloneDeviceActivationService $activation, bool $decide): JsonResponse
+    {
+        abort_unless(config('license_standalone_activation.enabled') === true
+            && config('edition_transition_evidence.standalone_consent_enabled') === true, 404);
+        $input = $request->validate([
+            ...$this->refreshRules(),
+            'database_id' => ['required', 'uuid'],
+            'backup_digest' => ['required', 'regex:/\A[0-9a-f]{64}\z/'],
+            'source_digest' => ['required', 'regex:/\A[0-9a-f]{64}\z/'],
+            ...($decide ? [
+                'challenge_id' => ['required', 'regex:/\A[0-9a-f]{64}\z/'],
+                'decision' => ['required', 'in:consent,withdraw'],
+                'payload' => ['required', 'string', 'max:2048'],
+                'signature' => ['required', 'string', 'max:100'],
+            ] : []),
+        ]);
+        // Explicit metadata only. Reject additional fields, including artifacts.
+        abort_unless(array_diff(array_keys($request->all()), array_keys($input)) === [], 422);
+
+        return response()->json(['data' => $activation->migrationDecision(
+            $input['entitlement_token'], $input['device_id'], $input, $decide,
+        )])->header('Cache-Control', 'private, no-store');
+    }
+
     public function sessionChallenge(Request $request, StandaloneDeviceActivationService $activation): JsonResponse
     {
         $this->requireConnectedSessions();
