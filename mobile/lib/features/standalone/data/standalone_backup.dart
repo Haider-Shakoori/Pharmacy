@@ -60,9 +60,7 @@ class StandaloneBackupCodec {
       throw const FormatException('Unsupported backup format.');
     final identity = Map<String, dynamic>.from(envelope['identity'] as Map);
     if (jsonEncode(identity) != jsonEncode(expectedIdentity))
-      throw StateError(
-        'This backup belongs to another pharmacy or device.',
-      );
+      throw StateError('This backup belongs to another pharmacy or device.');
     final header = {'format': format, 'version': version, 'identity': identity};
     final key =
         await Pbkdf2(
