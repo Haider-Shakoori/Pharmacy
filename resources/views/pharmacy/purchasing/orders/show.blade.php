@@ -128,6 +128,30 @@
         </div>
     </section>
     @endif
+    @error('supplier_credit')<div role="alert" class="rounded-xl bg-red-50 p-3 text-sm text-red-700">{{ $message }}</div>@enderror
+    @if ($availableCredits->isNotEmpty() && auth()->user()->hasPermission('purchases.pay') && auth()->user()->hasPermission('accounting.manage'))
+        <section class="rounded-2xl border border-slate-200 bg-white p-5">
+            <h2 class="font-bold">Available supplier credits</h2>
+            <p class="mt-1 text-sm text-slate-500">Apply a recorded credit to an outstanding invoice from the same supplier. No new cash payment is recorded.</p>
+            @foreach ($availableCredits as $credit)
+                <div class="mt-3 rounded-xl border border-slate-200 p-3">
+                    <p class="text-sm font-semibold">{{ $credit['movement']->medicine?->brand_name }} · {{ $credit['remaining'] }} AFN · {{ $credit['movement']->metadata['refund_reference'] ?? '' }}</p>
+                    @if ($creditTargets->isNotEmpty())
+                        <form method="POST" action="{{ route('pharmacy.purchase-orders.apply-supplier-credit', $order) }}" class="mt-3 grid gap-3 sm:grid-cols-3">
+                            @csrf
+                            <input type="hidden" name="credit_id" value="{{ $credit['movement']->id }}">
+                            <input type="hidden" name="idempotency_key" value="{{ (string) str()->uuid() }}">
+                            <select name="invoice_id" required class="rounded-lg border border-slate-300 p-2">@foreach ($creditTargets as $target)<option value="{{ $target->id }}">{{ $target->invoice_number }} · Due {{ $target->balance_due }}</option>@endforeach</select>
+                            <input type="number" name="amount" aria-label="Credit amount" step="0.0001" min="0.0001" max="{{ $credit['remaining'] }}" required class="rounded-lg border border-slate-300 p-2">
+                            <button class="rounded-lg bg-teal-700 px-3 py-2 text-sm font-bold text-white">Apply supplier credit</button>
+                        </form>
+                    @else
+                        <p class="mt-2 text-xs text-slate-500">No other outstanding AFN invoice is available.</p>
+                    @endif
+                </div>
+            @endforeach
+        </section>
+    @endif
     @if ($returnHistory->isNotEmpty())
         <section class="rounded-2xl border border-slate-200 bg-white p-5">
             <h2 class="font-bold">Purchase return history</h2>
