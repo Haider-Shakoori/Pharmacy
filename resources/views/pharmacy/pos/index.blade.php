@@ -130,7 +130,7 @@
                             <div class="flex justify-between"><span class="text-slate-500">Subtotal</span><strong x-text="money(subtotal)+' AFN'"></strong></div>
                             <div class="flex justify-between"><span class="text-slate-500">Discount</span><strong x-text="money(discountTotal)+' AFN'"></strong></div>
                             <div x-show="allowWalkInOverride && !customerId && cart.length" class="space-y-2 border-t border-slate-100 pt-3">
-                                <label class="block text-xs font-bold text-slate-600">{{ __('settings.walk_in_total') }}<input type="number" step="0.01" :min="baseTotal" :max="baseTotal*1.1" x-model.number="walkInTotal" @input="fillCash()" class="mt-1 w-full rounded-lg border border-slate-300 p-2"></label>
+                                <label class="block text-xs font-bold text-slate-600">{{ __('settings.walk_in_total') }}<input type="number" step="0.01" :min="baseTotal" x-model.number="walkInTotal" @input="fillCash()" class="mt-1 w-full rounded-lg border border-slate-300 p-2"></label>
                                 <p class="text-xs text-slate-500">{{ __('settings.walk_in_total_help') }}</p>
                                 <input x-show="walkInTotal !== null && walkInTotal !== ''" x-model="walkInReason" maxlength="160" placeholder="{{ __('settings.walk_in_total_reason') }}" class="w-full rounded-lg border border-slate-300 p-2">
                                 <button type="button" @click="walkInTotal=null; walkInReason=''; fillCash()" class="text-xs font-semibold text-teal-700">{{ __('settings.walk_in_total_reset') }}</button>
@@ -212,7 +212,7 @@ function pharmacyPos() {
             if(this.hasShortage){this.error='One or more items exceed available sellable stock.';return}
             if(this.requiresPrescription&&!this.prescriptionReference.trim()){this.error='Prescription reference is required for prescription-only medicines.';return}
             if(this.cart.some(i=>Number(i.quantity||0)<=0)){this.error='Every cart quantity must be greater than zero.';return}
-            if(this.adjustedTotal && (!this.walkInReason.trim() || this.grandTotal < this.baseTotal-0.00005 || this.grandTotal > this.baseTotal*1.1+0.00005)){this.error=@js(__('settings.walk_in_total_help'));return}
+            if(this.adjustedTotal && (!this.walkInReason.trim() || this.grandTotal < this.baseTotal-0.00005)){this.error=@js(__('settings.walk_in_total_help'));return}
             this.busy=true;
             if (!this.checkoutKey) this.checkoutKey=crypto.randomUUID();
             const payload={
