@@ -182,6 +182,18 @@ class PurchaseOrderController extends Controller
         return back()->with('success', 'Purchase order approved.');
     }
 
+    public function reverseUnpaid(Request $request, PurchaseOrder $purchaseOrder, \App\Services\Purchasing\ReverseUnpaidPurchase $reversal): RedirectResponse
+    {
+        abort_unless($request->user()->hasPermission('purchases.manage')
+            && $request->user()->hasPermission('inventory.adjust')
+            && $request->user()->hasPermission('accounting.manage'), 403);
+
+        $data = $request->validate(['reason' => ['required', 'string', 'max:1000']]);
+        $reversal->reverse($purchaseOrder, $data['reason'], $request->user()->id);
+
+        return back()->with('success', 'Purchase reversed and supplier liability cancelled.');
+    }
+
     public function cancel(PurchaseOrder $purchaseOrder): RedirectResponse
     {
         abort_if($purchaseOrder->receipts()->exists(), 422, 'A purchase order with goods receipts cannot be cancelled.');
