@@ -9,7 +9,9 @@ use App\Models\Plan;
 use App\Models\PlatformAdmin;
 use App\Models\Subscription;
 use App\Models\Tenant;
+use App\Services\Licensing\HostedLegacyActivationGuard;
 use App\Services\Licensing\LicenseKeyService;
+use App\Services\Licensing\ReleasedSubscriptionSupport;
 use App\Support\Commercial\DarmaltoonLaunchPricing as Pricing;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -48,6 +50,9 @@ class DarmaltoonCommercialBillingService
             }
 
             $subscription = Subscription::query()->where('business_id', $business->id)->lockForUpdate()->first();
+            if ($subscription !== null && ! app(HostedLegacyActivationGuard::class)->allowsLocked(DB::connection('central'), (string) $subscription->id)) {
+                throw ValidationException::withMessages(['payment_reference' => 'Released subscriptions require a reviewed lifecycle transition.']);
+            }
             if ($subscription !== null && ! in_array($subscription->status, [
                 SubscriptionStatus::Trial, SubscriptionStatus::Pending, SubscriptionStatus::Expired,
             ], true)) {
@@ -107,7 +112,13 @@ class DarmaltoonCommercialBillingService
 
     public function recordRenewal(Tenant $tenant, PlatformAdmin $admin, string $reference, string $amount): CommercialPaymentReceipt
     {
-        return DB::connection('central')->transaction(function () use ($tenant, $admin, $reference, $amount): CommercialPaymentReceipt {
+        // A released renewal is permitted only inside the exact dual-store
+        // authority scope. Capture it before the nested receipt transaction.
+        $released = tenancy()->initialized
+            ? app(ReleasedPolicyExecutionScope::class)->currentPublication(DB::connection('central'), DB::connection('tenant'), (string) $tenant->id)
+            : null;
+
+        return DB::connection('central')->transaction(function () use ($tenant, $admin, $reference, $amount, $released): CommercialPaymentReceipt {
             $business = $tenant->business()->lockForUpdate()->firstOrFail();
             if (CommercialPaymentReceipt::query()->where('payment_reference', $reference)->exists()) {
                 throw ValidationException::withMessages(['payment_reference' => 'This payment reference is already recorded.']);
@@ -121,6 +132,12 @@ class DarmaltoonCommercialBillingService
             }
 
             $subscription = Subscription::query()->where('business_id', $business->id)->lockForUpdate()->firstOrFail();
+            if (! app(HostedLegacyActivationGuard::class)->allowsLocked(DB::connection('central'), (string) $subscription->id)
+                && ($released === null || $released->subscriptionId !== (string) $subscription->id
+                    || ! ReleasedSubscriptionSupport::allows($admin)
+                    || ! in_array($subscription->status, [SubscriptionStatus::Active, SubscriptionStatus::Expired], true))) {
+                throw ValidationException::withMessages(['payment_reference' => 'Use confirmed released subscription renewal.']);
+            }
             if ($subscription->plan?->code !== Pricing::PLAN_CODE) {
                 throw ValidationException::withMessages(['payment_reference' => 'The subscription plan has changed; review it before renewing.']);
             }
