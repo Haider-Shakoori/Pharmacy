@@ -11,7 +11,7 @@
     <div class="overflow-hidden rounded-2xl border border-slate-200 bg-white">
         <div class="overflow-x-auto">
             <table class="min-w-full text-sm">
-                <thead class="bg-slate-50 text-xs uppercase text-slate-500"><tr><th class="px-4 py-3 text-start">User</th><th class="px-4 py-3 text-start">Roles</th><th class="px-4 py-3 text-start">Status</th><th class="px-4 py-3 text-end">Action</th></tr></thead>
+                <thead class="bg-slate-50 text-xs uppercase text-slate-500"><tr><th class="px-4 py-3 text-start">User</th><th class="px-4 py-3 text-start">Roles</th><th class="px-4 py-3 text-start">{{ __('branch_access.branches') }}</th><th class="px-4 py-3 text-start">Status</th><th class="px-4 py-3 text-end">Action</th></tr></thead>
                 <tbody class="divide-y divide-slate-100">
                 @foreach ($users as $user)
                     <tr>

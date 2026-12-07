@@ -230,6 +230,7 @@ class MobileSyncPullService
                         'name',
                         'email',
                         'is_active',
+                        'branch_access_restricted',
                         'created_at',
                         'updated_at',
                     ]),
@@ -634,7 +635,7 @@ class MobileSyncPullService
                     'id' => (int) $row->id,
                     'name' => $row->name,
                     'email' => $row->email,
-                    'is_active' => (bool) $row->is_active,
+                    'is_active' => (bool) $row->is_active && ! $row->branch_access_restricted,
                     'roles' => $row->roles
                         ->map(fn (Role $role): array => [
                             'id' => (int) $role->id,

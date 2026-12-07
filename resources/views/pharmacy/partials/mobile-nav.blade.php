@@ -25,7 +25,8 @@
         <a href="{{ route('pharmacy.suppliers.index') }}" aria-current="{{ request()->routeIs('pharmacy.suppliers.*') ? 'page' : 'false' }}" class="rounded-lg px-3 py-2 font-semibold text-slate-700">{{ __('pharmacy.nav.supplier_list') }}</a>
     @endif
     @if (auth()->user()->hasPermission('inventory.manage'))
-        <a href="{{ route('pharmacy.inventory.index') }}" aria-current="{{ request()->routeIs('pharmacy.inventory.*') ? 'page' : 'false' }}" class="rounded-lg px-3 py-2 font-semibold text-slate-700">{{ __('pharmacy.nav.inventory') }}</a>
+        <a href="{{ route('pharmacy.inventory.index') }}" aria-current="{{ request()->routeIs('pharmacy.inventory.*') && !request()->routeIs('pharmacy.inventory.locations') ? 'page' : 'false' }}" class="rounded-lg px-3 py-2 font-semibold text-slate-700">{{ __('pharmacy.nav.inventory') }}</a>
+        <a href="{{ route('pharmacy.inventory.locations') }}" aria-current="{{ request()->routeIs('pharmacy.inventory.locations') ? 'page' : 'false' }}" class="rounded-lg px-3 py-2 font-semibold text-slate-700">{{ __('branch_access.branches') }}</a>
     @endif
     @if (auth()->user()->hasPermission('daily_closing.perform'))
         <a href="{{ route('pharmacy.daily-closing.index') }}" aria-current="{{ request()->routeIs('pharmacy.daily-closing.*') ? 'page' : 'false' }}" class="rounded-lg px-3 py-2 font-semibold text-slate-700">{{ __('pharmacy.nav.daily_closing') }}</a>

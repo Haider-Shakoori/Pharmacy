@@ -23,7 +23,7 @@ class UpdateUserRequest extends FormRequest
             'is_active' => ['required', 'boolean'],
             'role_ids' => ['required', 'array', 'min:1'],
             'role_ids.*' => ['integer', Rule::exists('roles', 'id')],
-            'branch_access_restricted' => ['sometimes', 'boolean', Rule::when(! config('branch_access.assignment_enabled'), Rule::in([0, '0', false]))],
+            'branch_access_restricted' => ['sometimes', 'boolean', Rule::when(! config('branch_access.assignment_enabled') && ! $this->route('user')?->branch_access_restricted, Rule::in([0, '0', false]))],
             'branch_ids' => ['required_if:branch_access_restricted,1', 'array', 'min:1'],
             'branch_ids.*' => ['required', 'ulid', 'distinct', Rule::exists('branches', 'id')->where('is_active', true)],
         ];

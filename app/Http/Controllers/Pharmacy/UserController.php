@@ -21,7 +21,7 @@ class UserController extends Controller
 
         return view('pharmacy.users.index', [
             'users' => User::query()
-                ->with('roles')
+                ->with('roles', 'branches')
                 ->orderBy('name')
                 ->paginate(config('pharmacy.performance.default_page_size')),
         ]);

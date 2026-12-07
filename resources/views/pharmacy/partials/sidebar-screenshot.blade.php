@@ -5,6 +5,7 @@ $phxMenu = [
     ['pharmacy.pos.invoices', __('pharmacy.nav.pos_invoices'), 'invoice', 'blue', 'pos.sell'],
     ['pharmacy.medicines.index', __('pharmacy.nav.medicines'), 'medicine', 'purple', 'medicines.manage'],
     ['pharmacy.inventory.index', __('inventory_ui.title'), 'inventory', 'orange', 'inventory.manage'],
+    ['pharmacy.inventory.locations', __('branch_access.branches'), 'inventory', 'blue', 'inventory.manage'],
     ['pharmacy.labels.index', __('pharmacy.nav.medicine_labels'), 'barcode', 'purple', 'medicines.manage'],
     ['pharmacy.purchase-orders.index', __('pharmacy.nav.purchasing'), 'purchase', 'orange', 'purchases.manage'],
     ['pharmacy.customers.index', __('pharmacy.nav.customers'), 'customers', 'teal', 'customers.manage'],
@@ -34,7 +35,7 @@ $phxMenu = [
                 @php
                     $active = request()->routeIs($route)
                         || ($route === 'pharmacy.medicines.index' && request()->routeIs('pharmacy.medicines.*', 'pharmacy.medicine-references.*'))
-                        || ($route === 'pharmacy.inventory.index' && request()->routeIs('pharmacy.inventory.*'))
+                        || ($route === 'pharmacy.inventory.index' && request()->routeIs('pharmacy.inventory.*') && !request()->routeIs('pharmacy.inventory.locations'))
                         || ($route === 'pharmacy.suppliers.index' && request()->routeIs('pharmacy.suppliers.*', 'pharmacy.supplier-payments.*'))
                         || ($route === 'pharmacy.purchase-orders.index' && request()->routeIs('pharmacy.purchase-*'))
                         || ($route === 'pharmacy.customers.index' && request()->routeIs('pharmacy.customers.*'))

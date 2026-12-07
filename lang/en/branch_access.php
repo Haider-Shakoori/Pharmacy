@@ -28,4 +28,8 @@ return [
     'estimated_cost' => 'Estimated cost',
     'estimated_profit' => 'Estimated profit',
     'print_after_payment' => 'Print receipt after payment',
+    'branches' => 'Branches',
+    'all_branches' => 'All branches',
+    'web_only' => 'Branch-restricted accounts are web-only until offline branch access is supported.',
+    'existing_guard' => 'Existing accounts retain their access until offline branch restrictions are supported.',
 ];
