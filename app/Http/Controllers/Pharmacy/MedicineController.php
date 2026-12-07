@@ -47,6 +47,24 @@ class MedicineController extends Controller
         ]);
     }
 
+    public function template(): \Symfony\Component\HttpFoundation\StreamedResponse
+    {
+        return response()->streamDownload(function (): void {
+            $output = fopen('php://output', 'wb');
+            fwrite($output, "\xEF\xBB\xBF");
+            fputcsv($output, \App\Services\Inventory\ImportMedicineCatalog::HEADERS, ',', '"', '');
+            fclose($output);
+        }, 'medicine-import-template.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    public function import(Request $request, \App\Services\Inventory\ImportMedicineCatalog $importer): RedirectResponse
+    {
+        $request->validate(['csv' => ['required', 'file', 'max:5120', 'extensions:csv']]);
+        $result = $importer->import($request->file('csv')->getRealPath());
+
+        return back()->with('success', __('catalog_import.success', $result));
+    }
+
     public function create(): View
     {
         return view('pharmacy.medicines.create', $this->referenceData());
