@@ -378,3 +378,63 @@ final class PharmacyDatabase extends _$PharmacyDatabase {
           id TEXT PRIMARY KEY, location_id TEXT NOT NULL, business_date TEXT NOT NULL,
           status TEXT NOT NULL, expected TEXT NOT NULL, counted TEXT, variance TEXT,
           is_deleted INTEGER NOT NULL, server_updated_at INTEGER NOT NULL
+        )
+      """);
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS local_cashier_shift_cache (
+          id TEXT PRIMARY KEY, user_id TEXT NOT NULL, location_id TEXT NOT NULL,
+          business_date TEXT NOT NULL, status TEXT NOT NULL, opened_at TEXT,
+          closed_at TEXT, is_deleted INTEGER NOT NULL, server_updated_at INTEGER NOT NULL
+        )
+      """);
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS shift_cache_user ON local_cashier_shift_cache(user_id,status)',
+      );
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS local_finance_customer_payments (
+          id TEXT PRIMARY KEY, customer_id TEXT NOT NULL, invoice_id TEXT NOT NULL,
+          amount TEXT NOT NULL, currency TEXT NOT NULL, method TEXT NOT NULL, paid_at TEXT NOT NULL,
+          is_deleted INTEGER NOT NULL, server_updated_at INTEGER NOT NULL
+        )
+      """);
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS local_mobile_payment_requests (
+          id TEXT PRIMARY KEY, kind TEXT NOT NULL, invoice_id TEXT NOT NULL, party_id TEXT NOT NULL,
+          actor_id TEXT NOT NULL, amount TEXT NOT NULL, currency TEXT NOT NULL,
+          expected_due TEXT NOT NULL, state TEXT NOT NULL, server_id TEXT, error TEXT,
+          created_at INTEGER NOT NULL
+        )
+      """);
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS payment_requests_invoice ON local_mobile_payment_requests(kind,invoice_id)',
+      );
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS local_mobile_catalog_requests (
+          id TEXT PRIMARY KEY, actor_id TEXT NOT NULL, brand TEXT NOT NULL,
+          code TEXT NOT NULL, barcode TEXT, state TEXT NOT NULL,
+          server_id TEXT, error TEXT, created_at INTEGER NOT NULL
+        )
+      """);
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS local_mobile_writeoffs (
+          id TEXT PRIMARY KEY, batch_id TEXT NOT NULL, actor_id TEXT NOT NULL,
+          quantity TEXT NOT NULL, reason TEXT NOT NULL, state TEXT NOT NULL,
+          server_id TEXT, error TEXT, created_at INTEGER NOT NULL
+        )
+      """);
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS local_stock_movement_history (
+          id TEXT PRIMARY KEY, batch_id TEXT NOT NULL, medicine_id TEXT NOT NULL,
+          location_id TEXT NOT NULL, type TEXT NOT NULL, delta TEXT NOT NULL,
+          balance TEXT NOT NULL, source_id TEXT NOT NULL, occurred_at TEXT NOT NULL,
+          is_deleted INTEGER NOT NULL, server_updated_at INTEGER NOT NULL
+        )
+      """);
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS stock_movement_history_location ON local_stock_movement_history(location_id,occurred_at)',
+      );
+      await customStatement('PRAGMA foreign_keys = ON');
+      await customStatement('PRAGMA journal_mode = WAL');
+    },
+  );
+}
