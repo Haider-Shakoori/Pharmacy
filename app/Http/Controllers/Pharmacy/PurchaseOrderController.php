@@ -92,7 +92,7 @@ class PurchaseOrderController extends Controller
 
     public function edit(PurchaseOrder $purchaseOrder): View
     {
-        abort_unless($purchaseOrder->status === 'draft' && ! $purchaseOrder->receipts()->exists() && ! $purchaseOrder->invoices()->exists(), 422, 'Only unposted draft purchase orders can be edited.');
+        abort_unless(in_array($purchaseOrder->status, ['draft', 'approved'], true) && ! $purchaseOrder->receipts()->exists() && ! $purchaseOrder->invoices()->exists(), 422, 'Only draft or approved purchases without receipts or invoices can be edited.');
 
         return view('pharmacy.purchasing.orders.create', [
             'order' => $purchaseOrder->load('lines'),
@@ -107,7 +107,7 @@ class PurchaseOrderController extends Controller
 
         DB::transaction(function () use ($data, $purchaseOrder, $calculator): void {
             $order = PurchaseOrder::query()->lockForUpdate()->findOrFail($purchaseOrder->id);
-            abort_unless($order->status === 'draft' && ! $order->receipts()->exists() && ! $order->invoices()->exists(), 422, 'Only unposted draft purchase orders can be edited.');
+            abort_unless(in_array($order->status, ['draft', 'approved'], true) && ! $order->receipts()->exists() && ! $order->invoices()->exists(), 422, 'Only draft or approved purchases without receipts or invoices can be edited.');
 
             try {
                 $totals = $calculator->calculate($data['lines']);
@@ -116,6 +116,10 @@ class PurchaseOrderController extends Controller
             }
 
             $order->update([
+                'status' => 'draft',
+                'submitted_at' => null,
+                'approved_at' => null,
+                'approved_by' => null,
                 'supplier_id' => $data['supplier_id'],
                 'order_date' => $data['order_date'],
                 'expected_date' => $data['expected_date'] ?? null,
