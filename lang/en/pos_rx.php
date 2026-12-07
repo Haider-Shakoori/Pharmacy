@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'clear_search' => 'Clear search',
     'badge' => 'Rx',
     'heading' => 'Prescription verification',
     'help' => 'Review the original prescription for all Rx medicines in this invoice before completing payment.',
