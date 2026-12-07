@@ -167,7 +167,7 @@ class PostGoodsReceiptToInventory
     {
         $identity = filled($batchNumber)
             ? Str::lower(trim($batchNumber)).'|'.($expiresAt ?? 'no-expiry')
-            : 'unbatched|'.($expiresAt ?? $fallback);
+            : 'unbatched|'.$fallback;
 
         return hash('sha256', $identity);
     }
