@@ -33,5 +33,6 @@ return [
     'available_medicines' => 'Available medicines',
     'next_page' => 'Next page',
     'previous_page' => 'Previous page',
+    'optional' => 'Optional',
     'saved' => 'Pharmacy settings saved.',
 ];
