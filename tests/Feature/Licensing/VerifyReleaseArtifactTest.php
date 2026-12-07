@@ -34,19 +34,22 @@ final class VerifyReleaseArtifactTest extends TestCase
             ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
             $prepare = [
                 'artifact' => $artifact, 'output' => $manifest,
-                '--platform' => 'windows', '--channel' => 'stable', '--version' => '2.0.5',
+                '--platform' => 'windows', '--channel' => 'stable', '--release-version' => '2.0.5',
                 '--minimum-version' => '2.0.4',
             ];
             self::assertSame(0, Artisan::call('release:prepare', $prepare), Artisan::output());
+            self::assertFileExists($manifest);
+            self::assertStringContainsString('Unsigned canonical manifest prepared.', Artisan::output());
             self::assertSame($json, file_get_contents($manifest));
             self::assertSame(1, Artisan::call('release:prepare', $prepare), Artisan::output());
             file_put_contents($signature, sodium_crypto_sign_detached("darmaltoon:release-manifest:v1\0".$json, $secret));
             $args = [
                 'manifest' => $manifest, 'signature' => $signature, 'artifact' => $artifact,
-                '--platform' => 'windows', '--channel' => 'stable', '--version' => '2.0.5',
+                '--platform' => 'windows', '--channel' => 'stable', '--release-version' => '2.0.5',
                 '--minimum-version' => '2.0.4',
             ];
             self::assertSame(0, Artisan::call('release:verify', $args), Artisan::output());
+            self::assertStringContainsString('Release manifest and local artifact verified:', Artisan::output());
             self::assertSame(1, Artisan::call('release:verify', array_replace($args, ['--minimum-version' => '2.0.6'])), Artisan::output());
             self::assertStringContainsString('Release rollback is not permitted.', Artisan::output());
             self::assertSame(1, Artisan::call('release:verify', [...$args, '--known-version' => '2.0.5', '--known-digest' => str_repeat('0', 64)]), Artisan::output());

@@ -10,7 +10,7 @@ use InvalidArgumentException;
 /** Prepare canonical metadata from an already OS-signed artifact. No signing or publishing. */
 final class PrepareReleaseManifest extends Command
 {
-    protected $signature = 'release:prepare {artifact} {output} {--platform=} {--channel=} {--version=}
+    protected $signature = 'release:prepare {artifact} {output} {--platform=} {--channel=} {--release-version=}
         {--minimum-version=} {--known-version=} {--known-digest=}';
 
     protected $description = 'Prepare canonical release metadata for an independent offline signer';
@@ -47,7 +47,7 @@ final class PrepareReleaseManifest extends Command
             }
             $platform = (string) $this->option('platform');
             $channel = (string) $this->option('channel');
-            $version = (string) $this->option('version');
+            $version = (string) $this->option('release-version');
             $name = basename($path);
             $json = json_encode([
                 'schema_version' => 1, 'product' => 'darmaltoon', 'platform' => $platform,

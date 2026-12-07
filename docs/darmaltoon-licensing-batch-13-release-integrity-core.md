@@ -14,7 +14,7 @@ Example (after provisioning the independent release verification key in trusted 
 
 ```sh
 php artisan release:verify manifest.json manifest.sig darmaltoon-2.0.5.exe \
-  --platform=windows --channel=stable --version=2.0.5 --minimum-version=2.0.4
+  --platform=windows --channel=stable --release-version=2.0.5 --minimum-version=2.0.4
 ```
 
 A feature test generates an ephemeral synthetic Ed25519 key in memory, signs a synthetic four-byte artifact manifest, and tests success plus tampering, wrong channel, rollback, same-version replacement and missing trust root. No production signing keys, real artifacts or private signing material were committed. Test execution is pending.

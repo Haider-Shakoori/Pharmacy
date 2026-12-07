@@ -14,7 +14,7 @@ use InvalidArgumentException;
 final class VerifyReleaseArtifact extends Command
 {
     protected $signature = 'release:verify {manifest} {signature} {artifact}
-        {--platform=} {--channel=} {--version=} {--minimum-version=}
+        {--platform=} {--channel=} {--release-version=} {--minimum-version=}
         {--known-version=} {--known-digest=}';
 
     protected $description = 'Verify an approved signed Darmaltoon release and local artifact';
@@ -32,7 +32,7 @@ final class VerifyReleaseArtifact extends Command
             $signature = $this->readLocal((string) $this->argument('signature'), 64);
             $manifest = (new SignedReleaseManifestVerifier(new ReleasePublicSignature, $key))->verify(
                 $manifestBytes, $signature, (string) $this->option('platform'),
-                (string) $this->option('channel'), (string) $this->option('version'),
+                (string) $this->option('channel'), (string) $this->option('release-version'),
             );
             (new ReleaseVersionPolicy)->assertAllowed($manifest, (string) $this->option('minimum-version'),
                 $this->option('known-version'), $this->option('known-digest'));
