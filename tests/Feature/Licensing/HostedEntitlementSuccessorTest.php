@@ -114,7 +114,18 @@ final class HostedEntitlementSuccessorTest extends TestCase
         ]);
         $read = fn (): array => $tenant->run(fn (): array => app(HostedReleasedPolicyAuthority::class)
             ->withReleased($tenant->id, $subscription->id, fn (EntitlementPolicy $active): array => $active->toArray()));
-        $publish = fn (string $digest): int => $tenant->run(fn (): int => app(HostedEntitlementSuccessorPublisher::class)->publish($next, $digest));
+        $publish = function (string $digest) use ($tenant, $next): int {
+            self::assertFalse(tenancy()->initialized);
+            try {
+                return $tenant->run(fn (): int => app(HostedEntitlementSuccessorPublisher::class)->publish($next, $digest));
+            } finally {
+                // A rejected publication can throw before Tenant::run restores
+                // the central context. The test fixture owns that context.
+                if (tenancy()->initialized) {
+                    tenancy()->end();
+                }
+            }
+        };
 
         self::assertSame(1, $read()['entitlement_version']);
         try {
