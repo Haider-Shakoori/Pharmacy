@@ -21,7 +21,7 @@ void main() {
     userName: 'Test',
     userEmail: 'test@example.invalid',
     cloudBaseUrl: 'https://tenant.darmaltoon.com',
-    permissions: ['pos.sell'],
+    permissions: ['pos.sell', 'transfers.request'],
   );
   final revision = List.filled(64, 'a').join();
   Map<String, dynamic> data() => {
@@ -32,7 +32,7 @@ void main() {
     'revision': revision,
     'enforcement': 'preview_only',
     'offline_authorized': false,
-    'permissions': ['pos.sell'],
+    'permissions': ['pos.sell', 'transfers.request'],
     'branch_ids': ['a'],
     'location_ids': ['loc-a'],
     'branches': [
