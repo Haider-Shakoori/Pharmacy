@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Pharmacy;
 
 use App\Http\Controllers\Controller;
+use App\Services\Access\BranchAccess;
 use App\Http\Requests\Pharmacy\ChangeBatchStatusRequest;
 use App\Models\ProductBatch;
 use App\Notifications\InventoryActivityNotification;
@@ -18,6 +19,7 @@ class BatchStatusController extends Controller
         BatchStatusService $service,
         InventoryActivityNotifier $notifier,
     ): RedirectResponse {
+        BranchAccess::demand($request->user(), $productBatch->stock_location_id);
         $previousStatus = $productBatch->status;
         $updatedBatch = $service->change(
             $productBatch,
