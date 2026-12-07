@@ -10,6 +10,7 @@ use App\Models\Sale;
 use App\Models\StockLocation;
 use App\Services\Sales\PosSaleService;
 use App\Services\Settings\PharmacySettings;
+use App\Support\Tenancy\TenantContext;
 use Brick\Math\BigDecimal;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -17,7 +18,7 @@ use Illuminate\View\View;
 
 class PosController extends Controller
 {
-    public function index(PharmacySettings $settings, \App\Support\Tenancy\TenantContext $tenantContext): View
+    public function index(PharmacySettings $settings, TenantContext $tenantContext): View
     {
         $sales = $settings->sales($tenantContext->tenant());
         $showAvailableMedicines = (bool) $sales['show_available_medicines'];
@@ -66,7 +67,7 @@ class PosController extends Controller
         ]);
     }
 
-    public function search(Request $request, \App\Support\Tenancy\TenantContext $tenantContext, PharmacySettings $settings): JsonResponse
+    public function search(Request $request, TenantContext $tenantContext, PharmacySettings $settings): JsonResponse
     {
         $validated = $request->validate([
             'q' => ['nullable', 'string', 'max:120'],
@@ -131,6 +132,7 @@ class PosController extends Controller
                 if (! $status && $batches->contains(fn ($batch) => $batch->expires_at?->isBefore(today()))) {
                     $status = 'expired';
                 }
+
                 return [
                     'medicine' => $medicine->brand_name,
                     'status' => $status ?? 'unavailable',
