@@ -16,6 +16,7 @@ use App\Services\Licensing\LicenseLeaseObservations;
 use App\Services\Licensing\ReleasedSubscriptionSupport;
 use App\Services\Licensing\SignedTokenVerifier;
 use App\Services\Subscriptions\EditionTransitionEvidence;
+use App\Services\Subscriptions\EditionTransitionReview;
 use App\Services\Subscriptions\EntitlementPolicy;
 use App\Services\Subscriptions\HostedCentralRolloutReservation;
 use App\Services\Subscriptions\HostedCentralWriteHoldRehearsal;
@@ -120,7 +121,7 @@ final class HostedEntitlementSuccessorTest extends TestCase
         $central->table('subscriptions')->where('id', $subscription->id)->update([
             'entitlement_snapshot' => json_encode($webOnly->toArray(), JSON_THROW_ON_ERROR),
         ]);
-        $tenant->run(function () use ($tenant, $central): void {
+        $tenant->run(function () use ($tenant, $central, $subscription, $webOnly, $admin): void {
             $owner = User::query()->firstOrCreate(['email' => $tenant->business->owner_email],
                 ['name' => 'Fixture Owner', 'password' => 'fixture-owner-password', 'is_active' => true]);
             $owner->password = 'fixture-owner-password';
@@ -130,7 +131,7 @@ final class HostedEntitlementSuccessorTest extends TestCase
             $controller = app(EditionTransitionConsentController::class);
             $manifest = str_repeat('e', 64);
             $request = static function (string $method, array $data) use ($owner): Request {
-                $request = Request::create('/subscription/edition-transition', $method, $data);
+                $request = Request::create('/subscription/edition-transition', $method, $data, [], [], ['HTTP_ACCEPT' => 'application/json']);
                 $request->setUserResolver(static fn () => $owner);
 
                 return $request;
@@ -144,11 +145,24 @@ final class HostedEntitlementSuccessorTest extends TestCase
             $consented = $controller->decide($request('POST', $decision))->getData(true);
             self::assertSame('consented', $consented['decision_status']);
             self::assertFalse($consented['transfer_authorized']);
+            config(['edition_transition_evidence.enabled' => true, 'edition_transition_evidence.admin_ids' => [(string) $admin->id]]);
+            $reviewEvidence = fn (): array => app(HostedReleasedPolicyAuthority::class)->withReleased($tenant->id, $subscription->id,
+                function (EntitlementPolicy $active, $lockedCentral) use ($tenant, $subscription, $webOnly, $manifest): array {
+                    $local = DB::connection('tenant');
+                    $prior = app(ReleasedPolicyExecutionScope::class)->currentPublication($lockedCentral, $local, $tenant->id, $subscription->id);
+                    return app(EditionTransitionReview::class)->inspectLocked($prior, $webOnly, $lockedCentral, $local, $manifest);
+                });
+            $evidence = $reviewEvidence();
+            self::assertSame('consented', $evidence['customer_decision']);
+            self::assertFalse($evidence['all_gates_independently_verified']);
+            self::assertFalse($evidence['publication_authorized']);
             self::assertSame('missing', $controller->review($request('GET', [
                 'source_manifest_digest' => str_repeat('f', 64),
             ]))->getData(true)['decision_status']);
             $withdrawn = $controller->decide($request('POST', [...$decision, 'decision' => 'withdraw']))->getData(true);
             self::assertSame('withdrawn', $withdrawn['decision_status']);
+            self::assertSame('withdrawn', $reviewEvidence()['customer_decision']);
+            config(['edition_transition_evidence.enabled' => false]);
             self::assertSame(2, $central->table(EditionTransitionConsentController::TABLE)->count());
         });
         self::assertFalse(tenancy()->initialized);
