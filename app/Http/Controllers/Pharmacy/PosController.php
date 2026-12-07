@@ -19,14 +19,17 @@ class PosController extends Controller
 {
     public function index(PharmacySettings $settings, \App\Support\Tenancy\TenantContext $tenantContext): View
     {
-        return view('pharmacy.pos.index', [
+        $sales = $settings->sales($tenantContext->tenant());
+        $showAvailableMedicines = (bool) $sales['show_available_medicines'];
+
+        return view($showAvailableMedicines ? 'pharmacy.pos.grid' : 'pharmacy.pos.index', [
             'locations' => StockLocation::query()->with('branch:id,name')->where('is_active', true)->orderByDesc('is_default')->orderBy('name')->get(),
             'customers' => Customer::query()->where('is_active', true)->orderBy('name')->limit(500)->get(),
             'recentSales' => Sale::query()->with('customer:id,name')->where('status', 'completed')->latest('completed_at')->limit(10)->get(),
             'showProfitInCheckout' => $settings->dailyClosing($tenantContext->tenant())['show_profit_in_checkout'] ?? false,
-            'allowCreditSales' => $settings->sales($tenantContext->tenant())['allow_credit_sales'],
-            'showAvailableMedicines' => $settings->sales($tenantContext->tenant())['show_available_medicines'],
-            'allowWalkInTotalOverride' => $settings->sales($tenantContext->tenant())['allow_walk_in_total_override'],
+            'allowCreditSales' => $sales['allow_credit_sales'],
+            'showAvailableMedicines' => $showAvailableMedicines,
+            'allowWalkInTotalOverride' => $sales['allow_walk_in_total_override'],
         ]);
     }
 
