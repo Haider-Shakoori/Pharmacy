@@ -84,12 +84,7 @@ class PosController extends Controller
 
         $medicines = Medicine::query()
             ->where('is_active', true)
-            ->when($search !== '', fn ($query) => $query->where(fn ($query) => $query
-                ->where('barcode', $search)
-                ->orWhere('medicine_code', 'like', "%{$search}%")
-                ->orWhere('brand_name', 'like', "%{$search}%")
-                ->orWhere('generic_name', 'like', "%{$search}%")
-                ->orWhere('strength', 'like', "%{$search}%")))
+            ->when($search !== '', fn ($query) => $this->matchMedicineSearch($query, $search))
             ->whereHas('batches', fn ($query) => $query
                 ->where('stock_location_id', $locationId)
                 ->where('status', 'active')
@@ -105,6 +100,10 @@ class PosController extends Controller
                 ->orderByRaw('CASE WHEN expires_at IS NULL THEN 1 ELSE 0 END')
                 ->orderBy('expires_at')
                 ->orderBy('created_at')])
+            ->when($search !== '', fn ($query) => $query->orderByRaw(
+                'CASE WHEN barcode = ? OR LOWER(medicine_code) = ? THEN 0 ELSE 1 END',
+                [$search, mb_strtolower($search)]
+            ))
             ->orderBy('brand_name')
             ->orderBy('id')
             ->simplePaginate($browse ? 30 : 20);
@@ -114,11 +113,7 @@ class PosController extends Controller
         $warnings = collect();
         if ($search !== '' && $medicines->isEmpty()) {
             $blocked = Medicine::query()->where('is_active', true)
-                ->where(fn ($query) => $query
-                    ->where('barcode', $search)
-                    ->orWhere('medicine_code', 'like', "%{$search}%")
-                    ->orWhere('brand_name', 'like', "%{$search}%")
-                    ->orWhere('generic_name', 'like', "%{$search}%"))
+                ->where(fn ($query) => $this->matchMedicineSearch($query, $search))
                 ->whereHas('batches', fn ($query) => $query->where('stock_location_id', $locationId)
                     ->where('available_quantity', '>', 0))
                 ->with(['batches' => fn ($query) => $query->where('stock_location_id', $locationId)
@@ -175,6 +170,26 @@ class PosController extends Controller
                 ];
             })->values(),
         ]);
+    }
+
+    private function matchMedicineSearch($query, string $search): void
+    {
+        $tokens = preg_split('/\s+/u', trim($search), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+
+        $query->where(function ($match) use ($search, $tokens): void {
+            $match->where('barcode', $search)
+                ->orWhere(function ($words) use ($tokens): void {
+                    foreach ($tokens as $token) {
+                        $pattern = '%'.mb_strtolower($token).'%';
+                        $words->where(function ($word) use ($pattern): void {
+                            $word->whereRaw('LOWER(medicine_code) LIKE ?', [$pattern])
+                                ->orWhereRaw('LOWER(brand_name) LIKE ?', [$pattern])
+                                ->orWhereRaw('LOWER(generic_name) LIKE ?', [$pattern])
+                                ->orWhereRaw('LOWER(strength) LIKE ?', [$pattern]);
+                        });
+                    }
+                });
+        });
     }
 
     /**
