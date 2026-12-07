@@ -35,4 +35,9 @@ return [
     'previous_page' => 'صفحه قبلی',
     'optional' => 'اختیاری',
     'saved' => 'تنظیمات دواخانه ذخیره شد.',
+    'allow_walk_in_total_override' => 'اجازه تعدیل مبلغ مجموعی بل مشتری گذری',
+    'walk_in_total' => 'مبلغ تعدیل‌شده بل',
+    'walk_in_total_help' => 'مبلغ مجموعی را حداکثر ۱۰٪ افزایش دهید و دلیل آن را وارد کنید.',
+    'walk_in_total_reason' => 'دلیل تعدیل',
+    'walk_in_total_reset' => 'بازنشانی مبلغ',
 ];
