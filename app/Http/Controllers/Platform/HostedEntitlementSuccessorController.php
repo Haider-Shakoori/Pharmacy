@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Platform;
 use App\Http\Controllers\Controller;
 use App\Models\PlatformAdmin;
 use App\Models\Tenant;
+use App\Services\Subscriptions\EditionTransitionReview;
 use App\Services\Subscriptions\EntitlementChangePreview;
 use App\Services\Subscriptions\EntitlementPolicy;
 use App\Services\Subscriptions\EntitlementResolver;
@@ -30,12 +31,13 @@ final class HostedEntitlementSuccessorController extends Controller
         HostedEntitlementSuccessors $successors, ReleasedPolicyExecutionScope $scope): JsonResponse|Response
     {
         $this->authorizePreview($request);
+        $manifest = $request->validate(['source_manifest_digest' => ['nullable', 'regex:/\\A[0-9a-f]{64}\\z/']])['source_manifest_digest'] ?? null;
         $subscription = $tenant->business?->subscription;
         abort_if($subscription === null, 404);
         abort_if(tenancy()->initialized, 409);
         try {
             $review = $tenant->run(fn (): array => $authority->withReleased((string) $tenant->id, (string) $subscription->id,
-                function (EntitlementPolicy $current, Connection $central) use ($tenant, $subscription, $resolver, $scope, $successors): array {
+                function (EntitlementPolicy $current, Connection $central) use ($tenant, $subscription, $resolver, $scope, $successors, $manifest): array {
                     $prior = $scope->currentPublication($central, DB::connection('tenant'), (string) $tenant->id, (string) $subscription->id);
                     $stored = $central->table('subscriptions')->where('id', $subscription->id)->lockForUpdate()->value('entitlement_snapshot');
                     $staged = $resolver->resolveSubscription($stored);
@@ -53,7 +55,16 @@ final class HostedEntitlementSuccessorController extends Controller
                         $transitionSupported = false;
                     }
 
+                    $migrationReview = null;
+                    if ($impact->requiresDataMigrationReview && $manifest !== null) {
+                        $migrationReview = app(EditionTransitionReview::class)->inspectLocked(
+                            $prior, $staged, $central, DB::connection('tenant'), $manifest,
+                        );
+                    }
+
                     return [
+                        'migration_review' => $migrationReview,
+                        'source_manifest_digest' => $manifest,
                         'publication_id' => $id,
                         'prior_revision' => $prior->revision,
                         'review_digest' => $digest,
