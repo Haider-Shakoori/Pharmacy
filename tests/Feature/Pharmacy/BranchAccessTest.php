@@ -1,0 +1,82 @@
+<?php
+
+namespace Tests\Feature\Pharmacy;
+
+use App\Models\Branch;
+use App\Models\Medicine;
+use App\Models\ProductBatch;
+use App\Models\Sale;
+use App\Models\StockLocation;
+use App\Models\User;
+use App\Services\Access\RbacProvisioner;
+use App\Services\Inventory\InventoryProvisioner;
+use App\Services\Subscriptions\TrialProvisioner;
+use App\Support\Tenancy\TenantContext;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
+use Tests\TestCase;
+
+class BranchAccessTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_restricted_account_can_only_access_assigned_branch_pos_and_inventory(): void
+    {
+        $this->withoutVite();
+        $tenant = $this->createTenant(['slug' => 'branch-access-test']);
+        app(TrialProvisioner::class)->provision($tenant);
+        $first = app(InventoryProvisioner::class)->ensureDefaults($tenant);
+        $owner = app(RbacProvisioner::class)->provisionOwner($tenant, 'Owner', 'owner@branch.test', 'password123');
+        [$second, $batchA, $batchB, $medicine, $role] = app(TenantContext::class)->run($tenant, function () use ($tenant, $first) {
+            $branch = Branch::query()->create(['code' => 'B2', 'name' => 'Other branch', 'is_active' => true]);
+            $second = StockLocation::query()->create(['branch_id' => $branch->id, 'code' => 'B2-MAIN', 'name' => 'Other store', 'is_active' => true]);
+            $medicine = Medicine::query()->create(['medicine_code' => 'BA-1', 'brand_name' => 'Branch medicine']);
+            $batch = fn ($location, $key) => ProductBatch::query()->create([
+                'medicine_id' => $medicine->id, 'branch_id' => $location->branch_id, 'stock_location_id' => $location->id,
+                'batch_key' => $key, 'batch_number' => $key, 'status' => 'active', 'received_quantity' => '10',
+                'available_quantity' => '10', 'purchase_cost' => '10', 'sale_price' => '20', 'expires_at' => today()->addYear(),
+            ]);
+            $roles = app(RbacProvisioner::class)->ensureForTenant($tenant);
+
+            return [$second, $batch($first, 'LOT-A'), $batch($second, 'LOT-B'), $medicine, $roles['owner']];
+        });
+        $this->actingAs($owner);
+        $userForm = ['name' => 'Restricted', 'email' => 'restricted@branch.test', 'password' => 'password123', 'is_active' => '1', 'role_ids' => [$role->id], 'branch_access_restricted' => '1'];
+        $this->onTenantDomain($tenant)->postJson('/users', $userForm)->assertUnprocessable()->assertJsonValidationErrors('branch_ids');
+        $this->onTenantDomain($tenant)->post('/users', [...$userForm, 'branch_ids' => [$first->branch_id]])->assertRedirect();
+        $staff = app(TenantContext::class)->run($tenant, fn () => User::query()->where('email', 'restricted@branch.test')->firstOrFail());
+        $this->assertTrue($staff->branch_access_restricted);
+        $payload = fn ($location, $key) => [
+            'stock_location_id' => $location->id, 'idempotency_key' => $key,
+            'lines' => [['medicine_id' => $medicine->id, 'quantity' => 1]],
+            'payments' => [['method' => 'cash', 'amount' => 20]],
+        ];
+        $otherSale = $this->onTenantDomain($tenant)->postJson('/pos/sales', $payload($second, 'other-sale'))->assertCreated()->json('sale_id');
+        $this->actingAs($staff);
+        $this->onTenantDomain($tenant)->get('/pos')->assertOk()->assertViewHas('locations', fn ($locations) => $locations->pluck('id')->all() === [$first->id]);
+        $this->onTenantDomain($tenant)->getJson('/pos/search?'.http_build_query(['location' => $second->id, 'q' => 'BA-1']))->assertForbidden();
+        $this->onTenantDomain($tenant)->getJson('/pos/search?'.http_build_query(['location' => $first->id, 'q' => 'BA-1']))->assertOk()->assertJsonCount(1, 'data');
+        $this->onTenantDomain($tenant)->postJson('/pos/sales', $payload($second, 'denied'))->assertForbidden();
+        $this->onTenantDomain($tenant)->get('/pos/sales/'.$otherSale.'/receipt')->assertForbidden();
+        $this->onTenantDomain($tenant)->get('/pos/sales/'.$otherSale.'/returns/create')->assertForbidden();
+        $this->onTenantDomain($tenant)->get('/inventory/batches/'.$batchB->id)->assertForbidden();
+        $this->onTenantDomain($tenant)->get('/inventory/batches/'.$batchA->id)->assertOk();
+        $this->onTenantDomain($tenant)->get('/inventory')->assertOk()->assertViewHas('batches', fn ($batches) => $batches->pluck('id')->all() === [$batchA->id]);
+        $this->onTenantDomain($tenant)->get('/inventory/import-template?stock_location_id='.$second->id)->assertForbidden();
+        $this->onTenantDomain($tenant)->postJson('/inventory/adjustments', ['product_batch_id' => $batchB->id, 'quantity_delta' => 1, 'reason_code' => 'found_stock', 'reason' => 'Test'])->assertForbidden();
+        $this->onTenantDomain($tenant)->postJson('/pos/held', [
+            'id' => (string) Str::uuid(), 'version' => 0, 'stock_location_id' => $second->id,
+            'lines' => $payload($second, 'unused')['lines'], 'estimated_total' => 20,
+        ])->assertForbidden();
+        $this->onTenantDomain($tenant)->get('/users')->assertForbidden();
+        $this->onTenantDomain($tenant)->postJson('/pos/sales', $payload($first, 'allowed'))->assertCreated();
+        app(TenantContext::class)->run($tenant, function () use ($staff, $batchA, $batchB): void {
+            $this->assertSame(2, Sale::query()->count());
+            $this->assertSame('9.0000', $batchA->fresh()->available_quantity);
+            $this->assertSame('9.0000', $batchB->fresh()->available_quantity);
+            $staff->branches()->detach();
+        });
+        $this->onTenantDomain($tenant)->getJson('/pos/search?'.http_build_query(['location' => $first->id, 'q' => 'BA-1']))->assertForbidden();
+        $this->onTenantDomain($tenant)->get('/pos')->assertOk()->assertViewHas('locations', fn ($locations) => $locations->isEmpty());
+    }
+}
