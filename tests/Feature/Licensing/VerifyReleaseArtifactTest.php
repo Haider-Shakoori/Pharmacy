@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Licensing;
 
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -36,27 +37,28 @@ final class VerifyReleaseArtifactTest extends TestCase
                 '--platform' => 'windows', '--channel' => 'stable', '--version' => '2.0.5',
                 '--minimum-version' => '2.0.4',
             ];
-            $this->artisan('release:prepare', $prepare)->assertExitCode(0);
+            self::assertSame(0, Artisan::call('release:prepare', $prepare), Artisan::output());
             self::assertSame($json, file_get_contents($manifest));
-            $this->artisan('release:prepare', $prepare)->assertExitCode(1);
+            self::assertSame(1, Artisan::call('release:prepare', $prepare), Artisan::output());
             file_put_contents($signature, sodium_crypto_sign_detached("darmaltoon:release-manifest:v1\0".$json, $secret));
             $args = [
                 'manifest' => $manifest, 'signature' => $signature, 'artifact' => $artifact,
                 '--platform' => 'windows', '--channel' => 'stable', '--version' => '2.0.5',
                 '--minimum-version' => '2.0.4',
             ];
-            $this->artisan('release:verify', $args)->assertExitCode(0);
-            $this->artisan('release:verify', array_replace($args, ['--minimum-version' => '2.0.6']))->assertExitCode(1);
-            $this->artisan('release:verify', [...$args, '--known-version' => '2.0.5', '--known-digest' => str_repeat('0', 64)])->assertExitCode(1);
-            $this->artisan('release:verify', array_replace($args, ['--channel' => 'beta']))->assertExitCode(1);
+            self::assertSame(0, Artisan::call('release:verify', $args), Artisan::output());
+            self::assertSame(1, Artisan::call('release:verify', array_replace($args, ['--minimum-version' => '2.0.6'])), Artisan::output());
+            self::assertStringContainsString('Release rollback is not permitted.', Artisan::output());
+            self::assertSame(1, Artisan::call('release:verify', [...$args, '--known-version' => '2.0.5', '--known-digest' => str_repeat('0', 64)]), Artisan::output());
+            self::assertSame(1, Artisan::call('release:verify', array_replace($args, ['--channel' => 'beta'])), Artisan::output());
             file_put_contents($artifact, 'evil');
-            $this->artisan('release:verify', $args)->assertExitCode(1);
+            self::assertSame(1, Artisan::call('release:verify', $args), Artisan::output());
             file_put_contents($artifact, 'demo');
             file_put_contents($manifest, $json.' ');
-            $this->artisan('release:verify', $args)->assertExitCode(1);
+            self::assertSame(1, Artisan::call('release:verify', $args), Artisan::output());
             file_put_contents($manifest, $json);
             config(['release_integrity.public_key' => null]);
-            $this->artisan('release:verify', $args)->assertExitCode(1);
+            self::assertSame(1, Artisan::call('release:verify', $args), Artisan::output());
         } finally {
             sodium_memzero($secret);
             sodium_memzero($keypair);

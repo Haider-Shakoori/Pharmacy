@@ -298,6 +298,9 @@ final class HostedEntitlementSuccessorTest extends TestCase
         self::assertFalse(tenancy()->initialized);
 
         // The same released-policy authority also protects lifecycle actions.
+        // Earlier platform review requests share the authenticated throttle bucket.
+        // Start a fresh window without disabling production throttling.
+        $this->travel(61)->seconds();
         $lifecycle = route('platform.license-security.lifecycle', $subscription);
         $activation = LicenseActivation::query()->findOrFail($first['activation_id']);
         $originalVersion = $activation->session_version;
@@ -338,6 +341,7 @@ final class HostedEntitlementSuccessorTest extends TestCase
         $this->postJson($lifecycle, $renew)->assertOk();
         $this->postJson($lifecycle, $renew)->assertOk();
         self::assertSame(Carbon::createFromTimestamp($originalExpiry)->addMonthNoOverflow()->getTimestamp(), $subscription->fresh()->ends_at->getTimestamp());
+        $this->travelBack();
         self::assertSame(3, ReleasedSubscriptionSupport::revision($subscription->license->id));
         self::assertSame(0, CommercialPaymentReceipt::query()->count());
         self::assertSame(1, $subscription->license->activations()->count());
