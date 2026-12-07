@@ -1019,7 +1019,7 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
                     final columns = (constraints.maxWidth / 170)
                         .floor().clamp(1, 5).toInt();
                     final textScale = MediaQuery.textScalerOf(context)
-                        .scale(1).clamp(1.0, 2.0);
+                        .scale(1).clamp(1.0, 2.0).toDouble();
                     return GridView.builder(
                       key: const ValueKey('pos-medicine-grid'),
                       shrinkWrap: true,
@@ -1027,7 +1027,7 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
                       itemCount: _results.length,
                       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                         crossAxisCount: columns,
-                        mainAxisExtent: 174 + (textScale - 1) * 95,
+                        mainAxisExtent: 174.0 + (textScale - 1) * 95.0,
                         crossAxisSpacing: 8,
                         mainAxisSpacing: 8,
                       ),
