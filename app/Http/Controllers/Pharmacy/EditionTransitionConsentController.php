@@ -12,6 +12,7 @@ use App\Services\Subscriptions\ReleasedPolicyExecutionScope;
 use Illuminate\Database\Connection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
@@ -21,22 +22,31 @@ final class EditionTransitionConsentController extends Controller
 {
     public const TABLE = 'edition_transition_customer_decisions';
 
-    public function review(Request $request): JsonResponse
+    public function review(Request $request): JsonResponse|Response
     {
         return $this->respond($request, false);
     }
 
-    public function decide(Request $request): JsonResponse
+    public function decide(Request $request): JsonResponse|Response
     {
         return $this->respond($request, true);
     }
 
-    private function respond(Request $request, bool $write): JsonResponse
+    private function respond(Request $request, bool $write): JsonResponse|Response
     {
         abort_unless(config('edition_transition_evidence.customer_consent_enabled') === true, 404);
         $actor = $request->user('web');
         abort_unless($actor instanceof User && $actor->is_active && tenancy()->initialized, 403);
         $tenantId = (string) tenancy()->tenant->getTenantKey();
+        if (! $write && ! $request->filled('source_manifest_digest') && ! $request->expectsJson() && $request->acceptsHtml()) {
+            // Authenticate the active business owner before showing even the input form.
+            $business = DB::connection('central')->table('businesses')->where('tenant_id', $tenantId)->first();
+            abort_unless($business !== null && is_string($business->owner_email) && $business->owner_email !== ''
+                && Str::lower((string) $actor->email) === Str::lower($business->owner_email)
+                && $actor->roles()->where('code', 'owner')->where('is_system', true)->exists(), 403);
+
+            return response()->view('pharmacy.subscription.edition-transition', ['review' => null])->header('Cache-Control', 'private, no-store');
+        }
         $input = $request->validate([
             'source_manifest_digest' => ['required', 'regex:/\\A[0-9a-f]{64}\\z/'],
             ...($write ? [
@@ -56,7 +66,8 @@ final class EditionTransitionConsentController extends Controller
                     $business = $central->table('businesses')->where('tenant_id', $tenantId)->lockForUpdate()->first();
                     $owner = (new User)->setConnection('tenant')->newQuery()->whereKey($actor->getKey())->lockForUpdate()->first();
                     abort_unless($prior !== null && $business !== null && $owner !== null && $owner->is_active
-                        && Str::lower((string) $owner->email) === Str::lower((string) $business->owner_email)
+                        && is_string($business->owner_email) && $business->owner_email !== ''
+                        && Str::lower((string) $owner->email) === Str::lower($business->owner_email)
                         && $owner->roles()->where('code', 'owner')->where('is_system', true)->exists(), 403);
 
                     $stored = $central->table('subscriptions')->where('id', $subscription->id)->lockForUpdate()->value('entitlement_snapshot');
@@ -115,6 +126,11 @@ final class EditionTransitionConsentController extends Controller
                 });
         } catch (LogicException) {
             abort(409, 'No current edition transition review is available.');
+        }
+
+        if ($request->acceptsHtml() && ! $request->expectsJson()) {
+            return response()->view('pharmacy.subscription.edition-transition', ['review' => $result])
+                ->header('Cache-Control', 'private, no-store');
         }
 
         return response()->json($result)->header('Cache-Control', 'private, no-store');
