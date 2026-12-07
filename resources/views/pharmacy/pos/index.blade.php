@@ -80,16 +80,21 @@
                         </div>
                     </div>
 
+                </div>
+            </main>
+
+            <aside class="max-h-[48vh] shrink-0 overflow-y-auto bg-slate-50 p-3 sm:p-4 xl:max-h-none xl:min-h-0">
+                <div class="space-y-4">
                     <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
                         <div class="flex items-center justify-between border-b border-slate-100 px-4 py-3">
                             <div><h2 class="font-black">Cart</h2><p class="text-xs text-slate-500" x-text="cart.length+' item type'+(cart.length===1?'':'s')"></p></div>
                             <button type="button" x-show="cart.length" @click="clearCart()" class="text-xs font-bold text-red-600">Clear cart</button>
                         </div>
-                        <div x-show="cart.length===0" class="px-4 py-16 text-center text-sm text-slate-500">Scan or search a medicine to begin a sale.</div>
+                        <div x-show="cart.length===0" class="px-4 py-6 text-center text-sm text-slate-500">Scan or search a medicine to begin a sale.</div>
                         <template x-for="(item,index) in cart" :key="item.id">
                             <div class="border-b border-slate-100 p-4 last:border-0">
-                                <div class="grid gap-3 lg:grid-cols-[minmax(180px,1fr)_110px_150px_125px_40px] lg:items-start">
-                                    <div>
+                                <div class="grid gap-3 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_36px] items-start">
+                                    <div class="col-span-3">
                                         <p class="font-bold" x-text="item.name + (item.strength ? ' · '+item.strength : '')"></p>
                                         <p class="text-xs text-slate-500" x-text="item.code+' · '+item.sale_unit+' · Available '+item.available"></p>
                                         <p x-show="item.prescription_required" class="mt-1 text-xs font-bold text-amber-700">Prescription required</p>
@@ -103,7 +108,7 @@
                                         <input x-show="item.override_price" type="number" min="0" step="0.01" x-model.number="item.unit_price" @input="fillCash()" class="mt-1 w-full rounded-lg border border-amber-300 bg-amber-50 px-2 py-2 text-end text-sm font-bold">
                                         <label x-show="canPriceOverride" class="mt-1 flex cursor-pointer items-center justify-end gap-1 text-[11px] font-semibold text-amber-700"><input type="checkbox" x-model="item.override_price" @change="prepareOverride(item)"> Override</label>
                                     </div>
-                                    <label class="text-xs font-bold text-slate-500">Discount
+                                    <label class="col-span-2 text-xs font-bold text-slate-500">Discount
                                         <input type="number" min="0" step="0.01" x-model.number="item.discount_amount" @input="fillCash()" class="mt-1 w-full rounded-lg border border-slate-300 px-2 py-2 text-end text-sm">
                                     </label>
                                     <button type="button" @click="cart.splice(index,1);fillCash()" class="mt-5 h-9 rounded-lg text-xl text-red-600 hover:bg-red-50">×</button>
@@ -116,11 +121,6 @@
                             </div>
                         </template>
                     </section>
-                </div>
-            </main>
-
-            <aside class="max-h-[48vh] shrink-0 overflow-y-auto bg-slate-50 p-3 sm:p-4 xl:max-h-none xl:min-h-0">
-                <div class="space-y-4">
                     <section class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                         <div class="flex items-center justify-between"><h2 class="font-black">Customer</h2><a href="{{ route('pharmacy.customers.create') }}" class="text-xs font-bold text-teal-700">+ New</a></div>
                         <select x-model="customerId" @change="walkInTotal=null; walkInReason=''; fillCash()" class="mt-3 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm">
