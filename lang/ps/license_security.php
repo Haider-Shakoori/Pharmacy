@@ -94,4 +94,8 @@ return [
     'action_released_subscription_reactivate' => 'ګډون بیا فعال شو',
     'action_released_subscription_renew' => 'ګډون نوی شو',
     'action_connected_windows_key_issued' => 'د وصل شوي وینډوز فعالولو جواز صادر شو',
+    'proposed' => 'وړاندیز شوي تنظیمات',
+    'successor_warning' => 'یوازې وړ او کتل شوې راتلونکې نسخه خپرېږي. د جوړښت بدلون او د ظرفیت کمول جلا بهیر غواړي؛ دا عمل د معلوماتو پورته کولو اجازه نه ورکوي.',
+    'successor_confirm' => 'د همدې کتل شوې نسخې خپرول تاییدوم.',
+    'publish_successor' => 'کتل شوې راتلونکې نسخه خپرول',
 ];
