@@ -107,6 +107,14 @@ class _BranchScopePreviewState extends ConsumerState<BranchScopePreview> {
             'یوازې انلاین مخکتنه؛ د پلور او افلاین اجازه نه بدلوي.',
           ),
         ),
+        Text(
+          medicineText(
+            context,
+            'Create and manage branches in the Darmaltoon web app.',
+            'ایجاد و مدیریت شعبات در برنامه وب درملتون انجام می‌شود.',
+            'څانګې په درملتون وېب اپلېکېشن کې جوړېږي او اداره کېږي.',
+          ),
+        ),
         OutlinedButton.icon(
           onPressed: _busy ? null : _refresh,
           icon: const Icon(Icons.account_tree_outlined),
