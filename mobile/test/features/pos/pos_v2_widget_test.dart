@@ -659,8 +659,14 @@ void main() {
       ),
     );
     await settleDatabase(tester);
+    await tester.enterText(find.byType(TextField).first, 'Augmentin');
+    await tester.pump(const Duration(milliseconds: 300));
+    await settleDatabase(tester);
     await tester.tap(find.byKey(const ValueKey('pos-add-m1')));
     await tester.pump();
+    await tester.enterText(find.byType(TextField).first, 'Cefixime');
+    await tester.pump(const Duration(milliseconds: 300));
+    await settleDatabase(tester);
     await tester.tap(find.byKey(const ValueKey('pos-add-m2')));
     await tester.pump();
     await tester.tap(find.text('Charge'));
@@ -747,8 +753,14 @@ void main() {
         ),
       );
       await settleDatabase(tester);
-      expect(find.text('Test medicine'), findsOneWidget);
-      await tester.tap(find.byTooltip('Add'));
+      // The available-medicine grid is opt-in; legacy search starts empty.
+      expect(find.text('Test medicine'), findsNothing);
+      await tester.enterText(find.byType(TextField).first, 'Test medicine');
+      await tester.pump(const Duration(milliseconds: 300));
+      await settleDatabase(tester);
+      final add = find.byKey(const ValueKey('pos-add-m1'));
+      expect(add, findsOneWidget);
+      await tester.tap(add);
       await tester.pump();
       expect(find.text('AFN 45'), findsWidgets);
       await tester.tap(find.text('Charge'));
@@ -792,6 +804,7 @@ void main() {
       'registered POS and checkout fit 320px at large text: ${locale.code}',
       (tester) async {
         final db = PharmacyDatabase(NativeDatabase.memory());
+        final store = _MemorySecureStore();
         addTearDown(db.close);
         await tester.runAsync(() async {
           await db.customStatement(
@@ -822,6 +835,7 @@ void main() {
         await tester.pumpWidget(
           ProviderScope(
             overrides: [
+              secureStoreProvider.overrideWithValue(store),
               mobileRegistrationProvider.overrideWith(
                 (ref) async => registration,
               ),
@@ -847,6 +861,15 @@ void main() {
         );
         await settleDatabase(tester);
         expect(tester.takeException(), isNull);
+        final search = find.byType(TextField);
+        await tester.scrollUntilVisible(
+          search,
+          100,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.enterText(search.first, 'Paracetamol');
+        await tester.pump(const Duration(milliseconds: 300));
+        await settleDatabase(tester);
         final add = find.byKey(const ValueKey('pos-add-m1'));
         await tester.scrollUntilVisible(
           add,

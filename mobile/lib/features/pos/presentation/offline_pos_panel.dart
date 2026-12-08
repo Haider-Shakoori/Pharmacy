@@ -151,6 +151,14 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
       standaloneAuthority: widget.registration.standalone
           ? StandaloneLedger.identity(widget.registration)
           : null,
+      authorizeSyncedWalkInAdjustment: () async {
+        final current = await widget.registrationRepository.load();
+        return current != null &&
+            current.tenantId == widget.registration.tenantId &&
+            current.userId == widget.registration.userId &&
+            current.activationId == widget.registration.activationId &&
+            current.canSyncWalkInAdjustment;
+      },
       authorizeTransaction: () async {
         final AppStrings strings = AppStrings.of(context);
         try {
@@ -227,7 +235,10 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
     final int generation = _searchGate.begin();
     if (mounted) setState(() => _searching = true);
     final String? locationId = _locationId;
-    if (locationId == null) {
+    if (locationId == null ||
+        (_searchController.text.trim().isEmpty &&
+            !widget.registration.showAvailableMedicines &&
+            _filter == 'all')) {
       if (mounted) {
         setState(() {
           _results = <OfflinePosCatalogItem>[];
@@ -457,6 +468,118 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
     if (mounted && choice != null) setState(() => _customer = choice.customer);
   }
 
+  Future<void> _showCartPanel() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, updateSheet) {
+          final strings = AppStrings.of(sheetContext);
+          return SafeArea(
+            child: SizedBox(
+              height: MediaQuery.sizeOf(sheetContext).height * 0.72,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      '${strings.posCart} (${_cart.length})',
+                      style: Theme.of(sheetContext).textTheme.titleLarge,
+                    ),
+                    TextButton.icon(
+                      icon: const Icon(Icons.person_outline),
+                      label: Text(_customer?.name ?? strings.receiptWalkIn),
+                      onPressed: () async {
+                        await _chooseCustomer();
+                        if (sheetContext.mounted) updateSheet(() {});
+                      },
+                    ),
+                    Expanded(
+                      child: ListView(
+                        children: [
+                          for (final entry in _cart)
+                            Card(
+                              child: ListTile(
+                                title: Text(entry.item.brandName),
+                                subtitle: Text(
+                                  '${FixedDecimal.parse(entry.quantity).compact} × AFN ${FixedDecimal.parse(entry.unitPrice).compact}',
+                                ),
+                                onTap: () async {
+                                  await _edit(entry);
+                                  if (sheetContext.mounted) updateSheet(() {});
+                                },
+                                trailing: IconButton(
+                                  tooltip: strings.posRemove,
+                                  onPressed: () {
+                                    setState(() => _cart.remove(entry));
+                                    updateSheet(() {});
+                                  },
+                                  icon: const Icon(Icons.close),
+                                ),
+                              ),
+                            ),
+                          if (_cart.isNotEmpty)
+                            Text(
+                              _posText(
+                                sheetContext,
+                                'Drug interaction checking is not available. Pharmacist review is required.',
+                                'بررسی تداخل دوا در دسترس نیست؛ بررسی داروساز ضروری است.',
+                                'د درملو تداخل نه کتل کېږي؛ د درملپوه کتنه اړینه ده.',
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    Text(
+                      'AFN ${_total.compact}',
+                      style: Theme.of(sheetContext).textTheme.headlineSmall,
+                    ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: _cart.isEmpty
+                                ? null
+                                : () {
+                                    Navigator.pop(sheetContext);
+                                    _hold();
+                                  },
+                            child: Text(ModuleStrings.of(sheetContext).hold),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: FilledButton(
+                            onPressed: _cart.isEmpty
+                                ? null
+                                : () {
+                                    Navigator.pop(sheetContext);
+                                    _openCheckout();
+                                  },
+                            child: Text(
+                              _posText(
+                                sheetContext,
+                                'Checkout',
+                                'پرداخت',
+                                'تادیه',
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Future<void> _hold() async {
     final location = _locationId;
     if (location == null || _cart.isEmpty || _working || _checkingOut) return;
@@ -678,12 +801,19 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
           ..addAll(fresh);
         _working = false;
       });
+      final allowAdjustment =
+          widget.registration.permissions.contains('pos.price_override') &&
+          (widget.registration.standalone
+              ? await OfflinePosCheckoutService.walkInEnabled(widget.database)
+              : widget.registration.canSyncWalkInAdjustment);
+      if (!mounted) return;
       final choice = await Navigator.of(context).push<_CheckoutChoice>(
         MaterialPageRoute(
           builder: (_) => _CheckoutPage(
             cart: _cart,
             customer: _customer,
             database: widget.database,
+            allowAdjustment: allowAdjustment,
             allowCredit:
                 widget.registration.supportsCreditSales &&
                 widget.registration.allowCreditSales,
@@ -740,6 +870,7 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
           lines: _lines,
           payments: choice.plan!.payments,
           prescriptionReference: choice.prescriptionReference,
+          walkInTotal: choice.walkInTotal,
         ),
       );
     } catch (error, stack) {
@@ -998,101 +1129,166 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
                   padding: const EdgeInsets.all(12),
                   child: Text(s.noMedicinesMatch),
                 ),
-              for (final item in _results)
+              if (_results.isNotEmpty) ...[
                 Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: DarmaltoonCard(
-                    padding: const EdgeInsets.all(12),
-                    child: Row(
-                      children: [
-                        const CircleAvatar(
-                          backgroundColor: AppColors.primaryContainer,
-                          foregroundColor: AppColors.primary,
-                          child: Icon(Icons.medication_outlined),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                item.brandName,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                              if (item.genericName?.isNotEmpty == true)
-                                Text(item.genericName!),
-                              Text(
-                                '${item.availableQuantity.compact} ${item.saleUnit} · ${item.availableQuantity.compareTo(threshold) <= 0 ? s.lowStock : strings.posAvailable}',
-                                style: TextStyle(
-                                  color:
-                                      item.availableQuantity.compareTo(
-                                            threshold,
-                                          ) <=
-                                          0
-                                      ? AppColors.warning
-                                      : AppColors.navy,
-                                ),
-                              ),
-                            ],
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: Text(
+                    _searchController.text.trim().isEmpty
+                        ? _posText(
+                            context,
+                            'Available medicines',
+                            'دواهای موجود',
+                            'شته درمل',
+                          )
+                        : _posText(
+                            context,
+                            'Search results',
+                            'نتایج جستجو',
+                            'د لټون پایلې',
                           ),
-                        ),
-                        const SizedBox(width: 6),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            Text(
-                              'AFN ${item.salePrice.compact}',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w800,
+                    style: Theme.of(context).textTheme.titleMedium
+                        ?.copyWith(fontWeight: FontWeight.w800),
+                  ),
+                ),
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final columns = (constraints.maxWidth / 170)
+                        .floor()
+                        .clamp(1, 5)
+                        .toInt();
+                    final textScale = MediaQuery.textScalerOf(context)
+                        .scale(1)
+                        .clamp(1.0, 2.0)
+                        .toDouble();
+                    return GridView.builder(
+                      key: const ValueKey('pos-medicine-grid'),
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      itemCount: _results.length,
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: columns,
+                        mainAxisExtent: 174.0 + (textScale - 1) * 95.0,
+                        crossAxisSpacing: 8,
+                        mainAxisSpacing: 8,
+                      ),
+                      itemBuilder: (context, index) {
+                        final item = _results[index];
+                        final low =
+                            item.availableQuantity.compareTo(threshold) <= 0;
+                        final enabled = !busy && !_searching;
+                        final accent = low
+                            ? AppColors.warning
+                            : AppColors.primary;
+                        return Card(
+                          margin: EdgeInsets.zero,
+                          elevation: 0,
+                          clipBehavior: Clip.antiAlias,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            side: BorderSide(
+                              color: AppColors.primary.withValues(alpha: 0.18),
+                            ),
+                          ),
+                          child: InkWell(
+                            onTap: enabled ? () => _add(item) : null,
+                            child: Padding(
+                              padding: const EdgeInsets.all(10),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      const CircleAvatar(
+                                        radius: 16,
+                                        backgroundColor:
+                                            AppColors.primaryContainer,
+                                        foregroundColor: AppColors.primary,
+                                        child: Icon(
+                                          Icons.medication_outlined,
+                                          size: 18,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Expanded(
+                                        child: Text(
+                                          low
+                                              ? s.lowStock
+                                              : strings.posAvailable,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          textAlign: TextAlign.end,
+                                          style: TextStyle(
+                                            color: accent,
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 7),
+                                  Text(
+                                    item.brandName,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                  if (item.genericName?.isNotEmpty == true)
+                                    Text(
+                                      item.genericName!,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodySmall,
+                                    ),
+                                  Text(
+                                    '${item.availableQuantity.compact} ${item.saleUnit}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: accent,
+                                      fontSize: 11,
+                                    ),
+                                  ),
+                                  const Spacer(),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          'AFN ${item.salePrice.compact}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            color: AppColors.primary,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      ),
+                                      IconButton.filled(
+                                        key: ValueKey(
+                                          'pos-add-${item.medicineId}',
+                                        ),
+                                        tooltip: strings.posAdd,
+                                        visualDensity: VisualDensity.compact,
+                                        onPressed: enabled
+                                            ? () => _add(item)
+                                            : null,
+                                        icon: const Icon(Icons.add, size: 18),
+                                      ),
+                                    ],
+                                  ),
+                                ],
                               ),
                             ),
-                            IconButton.filled(
-                              key: ValueKey('pos-add-${item.medicineId}'),
-                              tooltip: strings.posAdd,
-                              onPressed: busy || _searching
-                                  ? null
-                                  : () => _add(item),
-                              icon: const Icon(Icons.add),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              if (_cart.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text(
-                  strings.posCart,
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                for (final entry in _cart)
-                  Card(
-                    child: ListTile(
-                      title: Text(entry.item.brandName),
-                      subtitle: Text(
-                        '${FixedDecimal.parse(entry.quantity).compact} × AFN ${FixedDecimal.parse(entry.unitPrice).compact}',
-                      ),
-                      onTap: busy ? null : () => _edit(entry),
-                      trailing: IconButton(
-                        tooltip: strings.posRemove,
-                        onPressed: busy
-                            ? null
-                            : () => setState(() => _cart.remove(entry)),
-                        icon: const Icon(Icons.close),
-                      ),
-                    ),
-                  ),
-                const SizedBox(height: 8),
-                Text(
-                  _posText(
-                    context,
-                    'Drug interaction checking is not available. Pharmacist review is required.',
-                    'بررسی تداخل دوا در دسترس نیست؛ بررسی داروساز ضروری است.',
-                    'د درملو تداخل نه کتل کېږي؛ د درملپوه کتنه اړینه ده.',
-                  ),
+                          ),
+                        );
+                      },
+                    );
+                  },
                 ),
               ],
               if (_recentReceipts.isNotEmpty)
@@ -1144,13 +1340,22 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                '${_cart.length} ${strings.posCart} · ${_cart.fold(FixedDecimal.zero, (sum, entry) => sum + FixedDecimal.parse(entry.quantity)).compact} ${strings.posQuantity}',
-              ),
-              Text(
-                'AFN ${_total.compact}',
-                style: Theme.of(context).textTheme.titleLarge
-                    ?.copyWith(fontWeight: FontWeight.w900),
+              TextButton(
+                key: const ValueKey('pos-open-cart'),
+                onPressed: busy ? null : _showCartPanel,
+                child: Row(
+                  children: [
+                    const Icon(Icons.shopping_cart_outlined),
+                    const SizedBox(width: 8),
+                    Expanded(child: Text('${_cart.length} ${strings.posCart}')),
+                    Text(
+                      'AFN ${_total.compact}',
+                      style: Theme.of(context).textTheme.titleLarge
+                          ?.copyWith(fontWeight: FontWeight.w900),
+                    ),
+                    const Icon(Icons.keyboard_arrow_up),
+                  ],
+                ),
               ),
               const SizedBox(height: 8),
               Row(
@@ -1214,8 +1419,10 @@ class _CheckoutChoice {
     this.share = false,
     this.customer,
     this.prescriptionReference,
+    this.walkInTotal,
   });
   final String? prescriptionReference;
+  final String? walkInTotal;
   final PosPaymentPlan? plan;
   final bool hold;
   final bool print;
@@ -1229,11 +1436,13 @@ class _CheckoutPage extends StatefulWidget {
     required this.customer,
     required this.database,
     required this.allowCredit,
+    this.allowAdjustment = false,
   });
   final List<_CartEntry> cart;
   final CustomerSnapshot? customer;
   final PharmacyDatabase database;
   final bool allowCredit;
+  final bool allowAdjustment;
   @override
   State<_CheckoutPage> createState() => _CheckoutPageState();
 }
@@ -1249,6 +1458,7 @@ class _CheckoutPageState extends State<_CheckoutPage> {
   CustomerSnapshot? selectedCustomer;
   bool print = true;
   bool share = false;
+  bool adjustWalkIn = false;
   String? error;
   FixedDecimal get subtotal =>
       widget.cart.fold(FixedDecimal.zero, (sum, entry) => sum + entry.subtotal);
@@ -1256,7 +1466,25 @@ class _CheckoutPageState extends State<_CheckoutPage> {
     FixedDecimal.zero,
     (sum, entry) => sum + FixedDecimal.parse(entry.discount),
   );
-  FixedDecimal get total => subtotal - discount;
+  FixedDecimal get originalTotal => subtotal - discount;
+  bool get canAdjust =>
+      widget.allowAdjustment &&
+      selectedCustomer == null &&
+      tender == PosTender.cash;
+  FixedDecimal? get adjustedTotal {
+    if (!canAdjust || !adjustWalkIn) return null;
+    try {
+      final value = FixedDecimal.parse(cash.text);
+      return value.compareTo(originalTotal) >= 0 &&
+              value.compareTo(FixedDecimal.parse('999999999999')) <= 0
+          ? value
+          : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  FixedDecimal get total => adjustedTotal ?? originalTotal;
   bool get validCart =>
       widget.cart.isNotEmpty &&
       widget.cart.every((line) => !line.lineTotal.isNegative);
@@ -1279,6 +1507,7 @@ class _CheckoutPageState extends State<_CheckoutPage> {
   PosPaymentPlan? get plan {
     try {
       if (!validCart ||
+          (adjustWalkIn && (!canAdjust || adjustedTotal == null)) ||
           (tender == PosTender.credit &&
               (!widget.allowCredit || selectedCustomer == null))) {
         return null;
@@ -1297,6 +1526,7 @@ class _CheckoutPageState extends State<_CheckoutPage> {
 
   void _select(PosTender value) {
     setState(() {
+      adjustWalkIn = false;
       tender = value;
       cash.text = value == PosTender.cash ? total.compact : '';
       bank.text = value == PosTender.bank ? total.compact : '';
@@ -1319,6 +1549,7 @@ class _CheckoutPageState extends State<_CheckoutPage> {
     }
     setState(() {
       line.quantity = next.toString();
+      adjustWalkIn = false;
       error = null;
     });
   }
@@ -1438,10 +1669,10 @@ class _CheckoutPageState extends State<_CheckoutPage> {
                                           ),
                                         );
                                     if (mounted && choice != null) {
-                                      setState(
-                                        () =>
-                                            selectedCustomer = choice.customer,
-                                      );
+                                      setState(() {
+                                        adjustWalkIn = false;
+                                        selectedCustomer = choice.customer;
+                                      });
                                     }
                                   },
                                   child: Text(
@@ -1538,6 +1769,24 @@ class _CheckoutPageState extends State<_CheckoutPage> {
                           'نقد دریافت‌شده',
                           'ترلاسه شوې نغدې',
                         ),
+                      ),
+                    if (canAdjust)
+                      CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          _posText(
+                            context,
+                            'Use cash received as adjusted invoice total',
+                            'مبلغ نقد دریافتی را مجموع تعدیل‌شده بل قرار دهید',
+                            'ترلاسه شوې نغدې د بل سم شوی مجموع وټاکئ',
+                          ),
+                        ),
+                        subtitle: Text('AFN ${originalTotal.compact}'),
+                        value: adjustWalkIn,
+                        onChanged: (value) => setState(() {
+                          adjustWalkIn = value ?? false;
+                          error = null;
+                        }),
                       ),
                     if (tender == PosTender.bank || tender == PosTender.split)
                       _amountField(bank, a.posBank),
@@ -1639,6 +1888,9 @@ class _CheckoutPageState extends State<_CheckoutPage> {
                           context,
                           _CheckoutChoice(
                             plan: payment,
+                            walkInTotal: adjustWalkIn
+                                ? adjustedTotal?.toString()
+                                : null,
                             prescriptionReference: prescription.text.trim(),
                             print: print,
                             share: share,

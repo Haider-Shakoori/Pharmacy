@@ -72,6 +72,7 @@ class OfflinePosCheckoutRequest {
     this.businessDate,
     this.prescriptionReference,
     this.allowCredit = false,
+    this.walkInTotal,
   });
 
   final String stockLocationId;
@@ -83,6 +84,7 @@ class OfflinePosCheckoutRequest {
   final String? businessDate;
   final String? prescriptionReference;
   final bool allowCredit;
+  final String? walkInTotal;
 }
 
 class OfflinePosCheckoutResult {
