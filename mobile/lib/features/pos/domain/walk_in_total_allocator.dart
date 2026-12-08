@@ -28,6 +28,19 @@ class WalkInTotalAllocator {
     return List.unmodifiable(result);
   }
 
+  /// Rounded unit price for a display/receipt line; the exact line total
+  /// remains authoritative.
+  static FixedDecimal unitPrice(FixedDecimal gross, FixedDecimal quantity) {
+    final denominator = _units(quantity);
+    if (denominator == BigInt.zero) {
+      throw const FormatException('Positive quantity required.');
+    }
+    final numerator = _units(gross) * FixedDecimal.factor;
+    return _decimal(
+      (BigInt.two * numerator + denominator) ~/ (BigInt.two * denominator),
+    );
+  }
+
   static BigInt _units(FixedDecimal value) {
     if (value.isNegative) {
       throw const FormatException('Allocation amounts cannot be negative.');

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
 import 'package:businessos_pharmacy/core/decimal/fixed_decimal.dart';
 import 'package:businessos_pharmacy/features/pos/domain/offline_pos_models.dart';
+import 'package:businessos_pharmacy/features/pos/domain/walk_in_total_allocator.dart';
 import 'package:businessos_pharmacy/features/standalone/data/standalone_ledger.dart';
 import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
@@ -25,6 +26,16 @@ class OfflinePosCheckoutService {
     'mobile',
     'credit',
   };
+
+  static const walkInPolicyKey = 'sales.allow_walk_in_total_override';
+
+  static Future<bool> walkInEnabled(PharmacyDatabase database) async {
+    final row = await database.customSelect(
+      'SELECT value FROM app_metadata WHERE key=?',
+      variables: [Variable<String>(walkInPolicyKey)],
+    ).getSingleOrNull();
+    return row?.read<String>('value') == 'true';
+  }
 
   final PharmacyDatabase _database;
   final PosTransactionAuthorizer authorizeTransaction;
@@ -109,6 +120,24 @@ class OfflinePosCheckoutService {
           throw const OfflinePosException(
             'The selected customer is not available locally.',
           );
+        }
+      }
+      final target = request.walkInTotal == null
+          ? null
+          : FixedDecimal.parse(request.walkInTotal!);
+      if (target != null) {
+        if (standaloneAuthority == null ||
+            customerId != null ||
+            !request.permissions.contains('pos.price_override') ||
+            request.payments.any((payment) => payment.method.trim() != 'cash') ||
+            !await walkInEnabled(_database)) {
+          throw const OfflinePosException(
+            'Walk-in total adjustment is not authorized for this sale.',
+          );
+        }
+        if (!target.isPositive ||
+            target.compareTo(FixedDecimal.parse('999999999999')) > 0) {
+          throw const OfflinePosException('Adjusted total is out of range.');
         }
       }
       FixedDecimal subtotal = FixedDecimal.zero;
@@ -238,6 +267,57 @@ class OfflinePosCheckoutService {
         });
       }
 
+      final originalTotal = subtotal - discountTotal;
+      if (target != null) {
+        if (!originalTotal.isPositive || target.compareTo(originalTotal) < 0) {
+          throw const OfflinePosException(
+            'The adjusted total cannot be below the original sale total.',
+          );
+        }
+        final ordered = [...linePayload]
+          ..sort((a, b) => a['local_id'].toString().compareTo(b['local_id'].toString()));
+        final shares = WalkInTotalAllocator.distribute(
+          ordered.map((line) => FixedDecimal.parse(line['line_total'].toString())).toList(),
+          target - originalTotal,
+        );
+        final auditLines = <Map<String, String>>[];
+        for (var i = 0; i < ordered.length; i++) {
+          final line = ordered[i];
+          final original = FixedDecimal.parse(line['line_total'].toString());
+          final net = original + shares[i];
+          final discount = FixedDecimal.parse(line['discount_amount'].toString());
+          final quantity = FixedDecimal.parse(line['quantity'].toString());
+          final price = WalkInTotalAllocator.unitPrice(net + discount, quantity);
+          if (price.compareTo(FixedDecimal.parse('999999999999')) > 0) {
+            throw const OfflinePosException('Adjusted unit price is out of range.');
+          }
+          await _database.customStatement(
+            'UPDATE local_sale_lines SET unit_price=?,line_total=? WHERE local_id=?',
+            [price.toString(), net.toString(), line['local_id']],
+          );
+          line['unit_price'] = price.toString();
+          line['line_total'] = net.toString();
+          auditLines.add({
+            'line_id': line['local_id'].toString(),
+            'original': original.toString(),
+            'adjusted': net.toString(),
+          });
+        }
+        subtotal = target + discountTotal;
+        await _database.customStatement(
+          'INSERT INTO app_metadata(key,value,updated_at) VALUES(?,?,?)',
+          [
+            'sale.walk_in_adjustment.v1:$saleId',
+            jsonEncode({
+              'actor': cashierUserId,
+              'original': originalTotal.toString(),
+              'adjusted': target.toString(),
+              'lines': auditLines,
+            }),
+            now.millisecondsSinceEpoch ~/ 1000,
+          ],
+        );
+      }
       final FixedDecimal total = subtotal - discountTotal;
       FixedDecimal tendered = FixedDecimal.zero;
       FixedDecimal cashTendered = FixedDecimal.zero;

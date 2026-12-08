@@ -770,12 +770,17 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
           ..addAll(fresh);
         _working = false;
       });
+      final allowAdjustment = widget.registration.standalone &&
+          widget.registration.permissions.contains('pos.price_override') &&
+          await OfflinePosCheckoutService.walkInEnabled(widget.database);
+      if (!mounted) return;
       final choice = await Navigator.of(context).push<_CheckoutChoice>(
         MaterialPageRoute(
           builder: (_) => _CheckoutPage(
             cart: _cart,
             customer: _customer,
             database: widget.database,
+            allowAdjustment: allowAdjustment,
             allowCredit:
                 widget.registration.supportsCreditSales &&
                 widget.registration.allowCreditSales,
@@ -832,6 +837,7 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
           lines: _lines,
           payments: choice.plan!.payments,
           prescriptionReference: choice.prescriptionReference,
+          walkInTotal: choice.walkInTotal,
         ),
       );
     } catch (error, stack) {
@@ -1327,8 +1333,10 @@ class _CheckoutChoice {
     this.share = false,
     this.customer,
     this.prescriptionReference,
+    this.walkInTotal,
   });
   final String? prescriptionReference;
+  final String? walkInTotal;
   final PosPaymentPlan? plan;
   final bool hold;
   final bool print;
@@ -1342,11 +1350,13 @@ class _CheckoutPage extends StatefulWidget {
     required this.customer,
     required this.database,
     required this.allowCredit,
+    this.allowAdjustment = false,
   });
   final List<_CartEntry> cart;
   final CustomerSnapshot? customer;
   final PharmacyDatabase database;
   final bool allowCredit;
+  final bool allowAdjustment;
   @override
   State<_CheckoutPage> createState() => _CheckoutPageState();
 }
@@ -1362,6 +1372,7 @@ class _CheckoutPageState extends State<_CheckoutPage> {
   CustomerSnapshot? selectedCustomer;
   bool print = true;
   bool share = false;
+  bool adjustWalkIn = false;
   String? error;
   FixedDecimal get subtotal =>
       widget.cart.fold(FixedDecimal.zero, (sum, entry) => sum + entry.subtotal);
@@ -1369,7 +1380,23 @@ class _CheckoutPageState extends State<_CheckoutPage> {
     FixedDecimal.zero,
     (sum, entry) => sum + FixedDecimal.parse(entry.discount),
   );
-  FixedDecimal get total => subtotal - discount;
+  FixedDecimal get originalTotal => subtotal - discount;
+  bool get canAdjust => widget.allowAdjustment &&
+      selectedCustomer == null &&
+      tender == PosTender.cash;
+  FixedDecimal? get adjustedTotal {
+    if (!canAdjust || !adjustWalkIn) return null;
+    try {
+      final value = FixedDecimal.parse(cash.text);
+      return value.compareTo(originalTotal) >= 0 &&
+              value.compareTo(FixedDecimal.parse('999999999999')) <= 0
+          ? value
+          : null;
+    } on FormatException {
+      return null;
+    }
+  }
+  FixedDecimal get total => adjustedTotal ?? originalTotal;
   bool get validCart =>
       widget.cart.isNotEmpty &&
       widget.cart.every((line) => !line.lineTotal.isNegative);
@@ -1392,6 +1419,7 @@ class _CheckoutPageState extends State<_CheckoutPage> {
   PosPaymentPlan? get plan {
     try {
       if (!validCart ||
+          (adjustWalkIn && (!canAdjust || adjustedTotal == null)) ||
           (tender == PosTender.credit &&
               (!widget.allowCredit || selectedCustomer == null))) {
         return null;
@@ -1410,6 +1438,7 @@ class _CheckoutPageState extends State<_CheckoutPage> {
 
   void _select(PosTender value) {
     setState(() {
+      adjustWalkIn = false;
       tender = value;
       cash.text = value == PosTender.cash ? total.compact : '';
       bank.text = value == PosTender.bank ? total.compact : '';
@@ -1432,6 +1461,7 @@ class _CheckoutPageState extends State<_CheckoutPage> {
     }
     setState(() {
       line.quantity = next.toString();
+      adjustWalkIn = false;
       error = null;
     });
   }
@@ -1551,10 +1581,10 @@ class _CheckoutPageState extends State<_CheckoutPage> {
                                           ),
                                         );
                                     if (mounted && choice != null) {
-                                      setState(
-                                        () =>
-                                            selectedCustomer = choice.customer,
-                                      );
+                                      setState(() {
+                                        adjustWalkIn = false;
+                                        selectedCustomer = choice.customer;
+                                      });
                                     }
                                   },
                                   child: Text(
@@ -1651,6 +1681,22 @@ class _CheckoutPageState extends State<_CheckoutPage> {
                           'نقد دریافت‌شده',
                           'ترلاسه شوې نغدې',
                         ),
+                      ),
+                    if (canAdjust)
+                      CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(_posText(
+                          context,
+                          'Use cash received as adjusted invoice total',
+                          'مبلغ نقد دریافتی را مجموع تعدیل‌شده بل قرار دهید',
+                          'ترلاسه شوې نغدې د بل سم شوی مجموع وټاکئ',
+                        )),
+                        subtitle: Text('AFN ${originalTotal.compact}'),
+                        value: adjustWalkIn,
+                        onChanged: (value) => setState(() {
+                          adjustWalkIn = value ?? false;
+                          error = null;
+                        }),
                       ),
                     if (tender == PosTender.bank || tender == PosTender.split)
                       _amountField(bank, a.posBank),
@@ -1752,6 +1798,7 @@ class _CheckoutPageState extends State<_CheckoutPage> {
                           context,
                           _CheckoutChoice(
                             plan: payment,
+                            walkInTotal: adjustWalkIn ? adjustedTotal?.toString() : null,
                             prescriptionReference: prescription.text.trim(),
                             print: print,
                             share: share,

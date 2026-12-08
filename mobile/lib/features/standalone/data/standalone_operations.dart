@@ -2,6 +2,7 @@ import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
 import 'package:businessos_pharmacy/core/decimal/fixed_decimal.dart';
 import 'package:businessos_pharmacy/features/standalone/data/standalone_ledger.dart';
+import 'package:businessos_pharmacy/features/pos/data/offline_pos_checkout_service.dart';
 import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
@@ -140,6 +141,18 @@ class StandaloneOperations {
       return action(now, StandaloneLedger.date(now));
     });
   }
+
+  Future<void> setWalkInAdjustmentEnabled(bool enabled) =>
+      _transaction(['settings.manage'], (now, day) async {
+        await db.customStatement(
+          'INSERT INTO app_metadata(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at',
+          [
+            OfflinePosCheckoutService.walkInPolicyKey,
+            enabled ? 'true' : 'false',
+            stamp(now),
+          ],
+        );
+      });
 
   Future<void> initialize() async {
     if (!user.standalone) throw StateError('Standalone enrollment required.');

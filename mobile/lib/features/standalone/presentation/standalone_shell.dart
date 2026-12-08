@@ -567,6 +567,22 @@ class _OperationsPanelState extends ConsumerState<_OperationsPanel> {
         ),
         if (widget.section == 'all') ...[
           action(
+            t('Walk-in invoice adjustment', 'تعدیل مبلغ بل نقدی', 'د نغدي بل سمون'),
+            Icons.tune,
+            ['settings.manage'],
+            () async => [
+              pick(
+                'enabled',
+                t('Allow adjustment', 'اجازه تعدیل', 'سمون اجازه کړئ'),
+                {
+                  'false': t('Disabled', 'غیرفعال', 'غیرفعال'),
+                  'true': t('Enabled', 'فعال', 'فعال'),
+                },
+              ),
+            ],
+            (o, v) => o.setWalkInAdjustmentEnabled(v['enabled'] == 'true'),
+          ),
+          action(
             t('Add stock location', 'ثبت محل موجودی', 'د زېرمې ځای ثبت کړئ'),
             Icons.store,
             ['inventory.manage'],
