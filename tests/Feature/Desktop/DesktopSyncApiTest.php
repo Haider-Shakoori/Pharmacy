@@ -928,6 +928,9 @@ class DesktopSyncApiTest extends TestCase
         $source = $this->tenant->run(function (): array {
             $location = StockLocation::query()->where('code', 'MAIN')->sole();
             $medicine = Medicine::query()->where('medicine_code', 'DESKTOP-SYNC-001')->sole();
+            // Exercise the optional batch-number path without disabling the
+            // requirement for medicines explicitly configured for batch tracking.
+            $medicine->update(['batch_tracking_required' => false]);
             $supplier = Supplier::query()->create(['code' => 'COR-SUP', 'name' => 'Correction supplier', 'is_active' => true]);
             $day = app(DailyClosingService::class)->businessDate();
             $order = PurchaseOrder::query()->create([
