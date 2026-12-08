@@ -8,20 +8,22 @@ declare(strict_types=1);
 require_once __DIR__.'/../../app/Services/Licensing/ReleaseManifest.php';
 require_once __DIR__.'/../../app/Services/Licensing/ReleaseArtifactIntegrity.php';
 require_once __DIR__.'/../../app/Services/Licensing/ReleaseVersionPolicy.php';
+require_once __DIR__.'/../../app/Services/Licensing/ReleaseSigningKeyPolicy.php';
 
 use App\Services\Licensing\ReleaseArtifactIntegrity;
 use App\Services\Licensing\ReleaseManifest;
+use App\Services\Licensing\ReleaseSigningKeyPolicy;
 use App\Services\Licensing\ReleaseVersionPolicy;
 
 if (PHP_SAPI !== 'cli') {
     exit(1);
 }
 
-if ($argc !== 9 || ! extension_loaded('sodium')) {
-    fwrite(STDERR, "Usage: php sign-manifest.php manifest.json artifact manifest.sig approved-public-key-base64 platform channel approved-version minimum-version < protected-secret-key\n");
+if ($argc !== 11 || ! extension_loaded('sodium')) {
+    fwrite(STDERR, "Usage: php sign-manifest.php manifest.json artifact manifest.sig approved-public-key-base64 platform channel approved-version minimum-version approved-license-public-key-base64 revoked-fingerprints-or-empty < protected-secret-key\n");
     exit(1);
 }
-[, $manifestPath, $artifactPath, $signaturePath, $publicKeyText, $platform, $channel, $approvedVersion, $minimumVersion] = $argv;
+[, $manifestPath, $artifactPath, $signaturePath, $publicKeyText, $platform, $channel, $approvedVersion, $minimumVersion, $licensePublicKeyText, $revokedFingerprints] = $argv;
 $secret = null;
 $status = 0;
 try {
@@ -54,11 +56,7 @@ try {
         fclose($artifact);
     }
 
-    $public = base64_decode($publicKeyText, true);
-    if ($public === false || strlen($public) !== SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES
-        || base64_encode($public) !== $publicKeyText) {
-        throw new InvalidArgumentException('An independently approved public key is required.');
-    }
+    $public = (new ReleaseSigningKeyPolicy)->approvedKey($publicKeyText, $licensePublicKeyText, $revokedFingerprints);
     if (function_exists('stream_isatty') && stream_isatty(STDIN)) {
         throw new InvalidArgumentException('Redirect the protected binary secret key; do not enter it interactively.');
     }

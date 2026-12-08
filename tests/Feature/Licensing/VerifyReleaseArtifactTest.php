@@ -25,7 +25,12 @@ final class VerifyReleaseArtifactTest extends TestCase
         $public = sodium_crypto_sign_publickey($keypair);
         $secret = sodium_crypto_sign_secretkey($keypair);
         try {
-            config(['release_integrity.public_key' => base64_encode($public)]);
+            $licenseKey = random_bytes(32);
+            config([
+                'release_integrity.public_key' => base64_encode($public),
+                'pharmacy.license.signing_public_key' => base64_encode($licenseKey),
+                'release_integrity.revoked_key_fingerprints' => '',
+            ]);
             file_put_contents($artifact, 'demo');
             $json = json_encode([
                 'schema_version' => 1, 'product' => 'darmaltoon', 'platform' => 'windows',
@@ -64,6 +69,25 @@ final class VerifyReleaseArtifactTest extends TestCase
             file_put_contents($manifest, $json.' ');
             self::assertSame(1, Artisan::call('release:verify', $args), Artisan::output());
             file_put_contents($manifest, $json);
+            // A revoked key remains rejected even if its old signature is valid.
+            config(['release_integrity.revoked_key_fingerprints' => hash('sha256', $public)]);
+            self::assertSame(1, Artisan::call('release:verify', $args), Artisan::output());
+            config(['release_integrity.revoked_key_fingerprints' => 'malformed']);
+            self::assertSame(1, Artisan::call('release:verify', $args), Artisan::output());
+            config(['release_integrity.revoked_key_fingerprints' => hash('sha256', $public)]);
+            $next = sodium_crypto_sign_keypair();
+            $nextSecret = sodium_crypto_sign_secretkey($next);
+            try {
+                config(['release_integrity.public_key' => base64_encode(sodium_crypto_sign_publickey($next))]);
+                self::assertSame(1, Artisan::call('release:verify', $args), Artisan::output());
+                file_put_contents($signature, sodium_crypto_sign_detached("darmaltoon:release-manifest:v1\0".$json, $nextSecret));
+                self::assertSame(0, Artisan::call('release:verify', $args), Artisan::output());
+                config(['pharmacy.license.signing_public_key' => config('release_integrity.public_key')]);
+                self::assertSame(1, Artisan::call('release:verify', $args), Artisan::output());
+            } finally {
+                sodium_memzero($nextSecret);
+                sodium_memzero($next);
+            }
             config(['release_integrity.public_key' => null]);
             self::assertSame(1, Artisan::call('release:verify', $args), Artisan::output());
         } finally {

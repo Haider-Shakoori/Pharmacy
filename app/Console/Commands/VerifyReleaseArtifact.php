@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Services\Licensing\ReleaseArtifactIntegrity;
 use App\Services\Licensing\ReleaseManifest;
 use App\Services\Licensing\ReleasePublicSignature;
+use App\Services\Licensing\ReleaseSigningKeyPolicy;
 use App\Services\Licensing\ReleaseVersionPolicy;
 use App\Services\Licensing\SignedReleaseManifestVerifier;
 use Illuminate\Console\Command;
@@ -22,11 +23,11 @@ final class VerifyReleaseArtifact extends Command
     public function handle(): int
     {
         try {
-            $encodedKey = config('release_integrity.public_key');
-            $key = is_string($encodedKey) ? base64_decode($encodedKey, true) : false;
-            if ($key === false || strlen($key) !== 32 || base64_encode($key) !== $encodedKey) {
-                throw new InvalidArgumentException('No canonical trusted release public key is configured.');
-            }
+            $key = (new ReleaseSigningKeyPolicy)->approvedKey(
+                config('release_integrity.public_key'),
+                config('pharmacy.license.signing_public_key'),
+                config('release_integrity.revoked_key_fingerprints', ''),
+            );
 
             $manifestBytes = $this->readLocal((string) $this->argument('manifest'), ReleaseManifest::MAX_MANIFEST_BYTES);
             $signature = $this->readLocal((string) $this->argument('signature'), 64);
