@@ -21,6 +21,7 @@ use App\Http\Controllers\Api\MobileSessionLoginController;
 use App\Http\Controllers\Api\MobileSessionRefreshController;
 use App\Http\Controllers\Api\MobileSyncPullController;
 use App\Http\Controllers\Api\MobileSyncPushController;
+use App\Http\Controllers\Api\NativeCsvController;
 use App\Http\Controllers\Api\StandaloneDeviceActivationController;
 use App\Http\Controllers\Api\ReleasedMobileActivationController;
 use App\Http\Controllers\Api\TrialDeviceRegistrationController;
@@ -94,6 +95,8 @@ Route::prefix('/v1/desktop')
         Route::post('/branches/{branch}/transfers/{transfer}/{action}', [DesktopBranchTransferCommandController::class, 'transition'])
             ->whereUlid(['branch', 'transfer'])->whereIn('action', ['approve', 'cancel', 'dispatch', 'receive']);
         Route::post('/sync/push', DesktopSyncPushController::class);
+        Route::get('/csv/template', [NativeCsvController::class, 'desktopTemplate']);
+        Route::post('/csv/import', [NativeCsvController::class, 'desktopImport']);
         Route::get('/sync/pull/{stream}', DesktopSyncPullController::class);
         Route::get('/access', [DesktopAccessManagementController::class, 'index']);
         Route::post('/access/users', [DesktopAccessManagementController::class, 'storeUser']);
@@ -114,5 +117,7 @@ Route::prefix('/v1/mobile')
         Route::post('/medicines/duplicate-check', MobileMedicineDuplicateCheckController::class);
         Route::post('/medicines', MobileMedicineCreateController::class);
         Route::post('/sync/push', MobileSyncPushController::class);
+        Route::get('/csv/template', [NativeCsvController::class, 'mobileTemplate']);
+        Route::post('/csv/import', [NativeCsvController::class, 'mobileImport']);
         Route::get('/sync/pull/{stream}', MobileSyncPullController::class);
     });
