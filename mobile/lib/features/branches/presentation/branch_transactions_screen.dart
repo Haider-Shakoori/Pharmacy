@@ -177,6 +177,8 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
   Set<String> _permissions = {};
   bool _purchaseReturns = false, _purchaseCorrections = false;
   bool _csvMedicines = false, _csvInventory = false;
+  Map<String, dynamic>? _returnPreview;
+  String? _returnPreviewInput;
   String? _action, _message;
   Map<String, dynamic>? _pending;
   bool _busy = false;
@@ -449,6 +451,43 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
     }
   }
 
+  Map<String, dynamic> _returnInput() {
+    final invoice = selected('invoice');
+    final batch = selected('batch');
+    final line = selected('purchase_line');
+    return {
+      'order_id': invoice['purchase_order_id'],
+      'invoice_id': invoice['id'],
+      'supplier_id': invoice['supplier_id'],
+      'receipt_line_id': line['id'],
+      'batch_id': batch['id'],
+      'location_id': widget.location,
+      'quantity': decimal('qty', positive: true),
+      'landed_cost_treatment': value('landed_treatment'),
+      'business_date': value('date'),
+    };
+  }
+
+  Future<void> _calculateReturn() => _run(() async {
+    _returnPreview = null;
+    _returnPreviewInput = null;
+    final input = _returnInput();
+    final grant = await widget.grants.authorize();
+    final registration = await widget.commands.registrations.load();
+    if (registration == null) throw StateError('Sign in again.');
+    final preview = await widget.commands.transport.nativeReturnPreview(
+      registration: registration,
+      scope: grant.scope,
+      branch: widget.branch,
+      location: widget.location,
+      input: input,
+    );
+    if (!mounted) return;
+    _returnPreview = preview;
+    _returnPreviewInput = jsonEncode(input);
+    field('refund_amount').text = '';
+  });
+
   Future<void> _queue() => _run(() async {
     final action = _action!;
     final type = _actions[action]!.$1;
@@ -593,61 +632,27 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
           'reason': value('reason'),
         });
       case 'purchase_return':
-        final document = selected('invoice');
-        final lot = selected('batch');
-        final receipt = (_records['goods_receipts'] ?? []).singleWhere(
-          (row) => row['id'] == document['goods_receipt_id'],
-        );
-        final line = selected('purchase_line');
-        final qty = FixedDecimal.parse(decimal('qty', positive: true));
-        final available = FixedDecimal.parse(
-          lot['available_quantity'].toString(),
-        );
-        final total = FixedDecimal.parse(document['grand_total'].toString());
-        final paid = FixedDecimal.parse(document['paid_total'].toString());
-        final due = FixedDecimal.parse(document['balance_due'].toString());
-        final credit = FixedDecimal.parse(
-          decimal('credit_amount', positive: true),
-        );
-        final inventoryValue = qty.multiply(
-          FixedDecimal.parse(lot['purchase_cost'].toString()),
-        );
+        final input = _returnInput();
+        final preview = _returnPreview;
+        final grant = await widget.grants.authorize();
+        if (preview == null || _returnPreviewInput != jsonEncode(input) ||
+            preview['scope_revision'] != grant.scope.revision) {
+          throw StateError('Calculate the current return before confirming.');
+        }
         final refund = FixedDecimal.parse(decimal('refund_amount'));
-        final excess = credit.compareTo(due) > 0
-            ? credit - due
-            : FixedDecimal.zero;
-        if (qty.compareTo(available) > 0 ||
-            total - paid != due ||
-            credit.compareTo(inventoryValue) > 0 ||
-            credit.compareTo(total) > 0 ||
-            refund != excess ||
-            (refund.isPositive && value('reference').isEmpty) ||
-            lot['goods_receipt_id'] != receipt['id'] ||
-            lot['medicine_id'] != line['medicine_id'] ||
-            lot['supplier_id'] != document['supplier_id']) {
-          throw const FormatException(
-            'Review stock, invoice and actual refund amounts.',
-          );
+        if (refund != FixedDecimal.parse(preview['confirmed_refund'] as String) ||
+            (refund.isPositive && value('reference').isEmpty)) {
+          throw const FormatException('Confirm the exact received refund or supplier credit.');
         }
         payload.addAll({
-          'order_id': document['purchase_order_id'],
-          'invoice_id': document['id'],
-          'supplier_id': document['supplier_id'],
-          'receipt_line_id': line['id'],
-          'batch_id': lot['id'],
-          'quantity': qty.toString(),
-          'expected_quantity': available.toString(),
-          'expected_total': total.toString(),
-          'expected_paid': paid.toString(),
-          'expected_due': due.toString(),
-          'expected_credit': credit.toString(),
-          'expected_inventory_value': inventoryValue.toString(),
+          ...input,
+          for (final name in [
+            'expected_quantity', 'expected_total', 'expected_paid', 'expected_due',
+            'expected_credit', 'expected_inventory_value',
+          ]) name: preview[name],
           'confirmed_refund': refund.toString(),
-          'landed_cost_treatment': value('landed_treatment'),
           'settlement_method': value('method'),
-          'refund_reference': value('reference').isEmpty
-              ? null
-              : value('reference'),
+          'refund_reference': value('reference').isEmpty ? null : value('reference'),
           'reason': value('reason'),
         });
       case 'credit':
@@ -1061,13 +1066,6 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
                   numeric: true,
                 ),
                 _input(
-                  'credit_amount',
-                  'Confirmed supplier credit (AFN)',
-                  'اعتبار تأییدشده عرضه‌کننده',
-                  'تایید شوی د عرضه کوونکي اعتبار',
-                  numeric: true,
-                ),
-                _input(
                   'refund_amount',
                   'Actual refund or credit received (AFN)',
                   'بازپرداخت یا اعتبار دریافت‌شده',
@@ -1359,6 +1357,18 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
                     'بېرته ستنول لومړی پور کموي؛ پاتې پیسې د اصلي تادیې لارو بېرته ورکول کېږي.',
                   ),
                 ),
+              if (action == 'purchase_return') ...[
+                OutlinedButton(
+                  onPressed: _busy ? null : _calculateReturn,
+                  child: Text(t('Calculate server return','محاسبه برگشت از سرور','د سرور بېرته ورکړه محاسبه کړئ')),
+                ),
+                if (_returnPreview != null) ...[
+                  Text(t('Calculated supplier credit','اعتبار محاسبه‌شده تأمین‌کننده','محاسبه شوی د عرضه کوونکي اعتبار') + ': AFN ${_returnPreview!['expected_credit']}'),
+                  Text(t('Stock value removed','ارزش موجودی برگشتی','د بېرته ورکړل شوي زېرمتون ارزښت') + ': AFN ${_returnPreview!['expected_inventory_value']}'),
+                  Text(t('Remaining payable','بدهی باقی‌مانده','پاتې پور') + ': AFN ${_returnPreview!['revised_due']}'),
+                  Text(t('Required confirmed refund or credit','بازپرداخت یا اعتبار لازم','اړینه تایید شوې بېرته ورکړه یا اعتبار') + ': AFN ${_returnPreview!['confirmed_refund']}'),
+                ],
+              ],
               FilledButton(
                 onPressed: _busy || !options.any((entry) => entry.key == action)
                     ? null

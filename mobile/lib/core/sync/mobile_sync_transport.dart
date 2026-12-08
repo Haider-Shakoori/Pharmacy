@@ -229,6 +229,515 @@ class HttpMobileSyncTransport
     return result;
   }
 
+  Future<Map<String, dynamic>> nativeReturnPreview({
+    required MobileRegistration registration,
+    required MobileBranchScope scope,
+    required String branch,
+    required String location,
+    required Map<String, dynamic> input,
+  }) async {
+    if (!registration.releasedProtocol ||
+        !registration.supportsPurchaseReturn ||
+        registration.accessExpired ||
+        !scope.matches(registration) ||
+        !scope.hasCurrentPermissions(registration) ||
+        !scope.locationsFor(branch).contains(location) ||
+        !BranchCommandPolicy.allowed('purchase.return.v1', {
+          'confirmed_refund': '0.0000',
+        }, scope.permissions)) {
+      throw const MobileSyncException('Current purchasing authority required.');
+    }
+    final data = await _request(
+      method: 'POST',
+      uri: ReleasedMobileProtocol.endpoint.uri.resolve(
+        '/api/v1/mobile/purchases/return-preview',
+      ),
+      registration: registration,
+      branchRevision: scope.revision,
+      body: {...input, 'location_id': location},
+    );
+    if (data['scope_revision'] != scope.revision ||
+        data['business_date'] != registration.serverBusinessDate) {
+      throw const MobileSyncException('Return preview authority changed.');
+    }
+    for (final key in [
+      'expected_quantity', 'expected_total', 'expected_paid', 'expected_due',
+      'expected_credit', 'expected_inventory_value', 'confirmed_refund',
+      'retained_landed', 'revised_total', 'revised_paid', 'revised_due',
+    ]) {
+      if (data[key] is! String || !RegExp(r'^\d+\.\d{4}
+    MobileRegistration registration,
+    MobileBranchScope scope,
+    String branch,
+    String location,
+    String kind,
+  ) {
+    if (!registration.releasedProtocol ||
+        !registration.supportsNativeCsv ||
+        registration.accessExpired ||
+        !scope.matches(registration) ||
+        !scope.hasCurrentPermissions(registration) ||
+        !scope.locationsFor(branch).contains(location) ||
+        (kind == 'medicines' && scope.mode != 'all') ||
+        !BranchCommandPolicy.allowed('native.csv.import.v1', {
+          'kind': kind,
+        }, scope.permissions)) {
+      throw const MobileSyncException('Current CSV import authority required.');
+    }
+  }
+
+  Future<String> nativeCsvTemplate({
+    required MobileRegistration registration,
+    required MobileBranchScope scope,
+    required String branch,
+    required String location,
+    required String kind,
+  }) async {
+    _requireCsvScope(registration, scope, branch, location, kind);
+    final data = await _request(
+      method: 'GET',
+      uri: ReleasedMobileProtocol.endpoint.uri
+          .resolve('/api/v1/mobile/csv/template')
+          .replace(
+            queryParameters: {
+              'kind': kind,
+              if (kind == 'inventory') 'location_id': location,
+            },
+          ),
+      registration: registration,
+      branchRevision: scope.revision,
+    );
+    final csv = data['csv'];
+    if (data['kind'] != kind ||
+        data['scope_revision'] != scope.revision ||
+        data['location_id'] != (kind == 'inventory' ? location : null) ||
+        csv is! String ||
+        utf8.encode(csv).length > 5 * 1024 * 1024) {
+      throw const MobileSyncException('Invalid CSV template response.');
+    }
+    return csv;
+  }
+
+  Future<SyncPushResult> nativeCsvImport({
+    required MobileRegistration registration,
+    required MobileBranchScope scope,
+    required String branch,
+    required String location,
+    required String key,
+    required Map<String, dynamic> payload,
+  }) async {
+    final kind = payload['kind'];
+    final csv = payload['csv'];
+    if (kind is! String ||
+        csv is! String ||
+        csv.isEmpty ||
+        utf8.encode(csv).length > 48000 ||
+        payload['scope_revision'] != scope.revision ||
+        payload['idempotency_key'] != key ||
+        payload['actor_id'] != registration.userId) {
+      throw const MobileSyncException('Invalid retained CSV request.');
+    }
+    _requireCsvScope(registration, scope, branch, location, kind);
+    final data = await _request(
+      method: 'POST',
+      uri: ReleasedMobileProtocol.endpoint.uri.resolve(
+        '/api/v1/mobile/csv/import',
+      ),
+      registration: registration,
+      branchRevision: scope.revision,
+      body: {
+        'idempotency_key': key,
+        'kind': kind,
+        'location_id': kind == 'inventory' ? location : null,
+        'csv': csv,
+      },
+    );
+    if (data['idempotency_key'] != key ||
+        data['created'] is! int ||
+        data['skipped'] is! int ||
+        (data['created'] as int) < 0 ||
+        (data['skipped'] as int) < 0) {
+      throw const MobileSyncException(
+        'Unknown CSV import outcome. Retain the request.',
+      );
+    }
+    return SyncPushResult(
+      idempotencyKey: key,
+      status: 'accepted',
+      serverId: key,
+      message: '${data['created']} created; ${data['skipped']} skipped',
+    );
+  }
+
+  Future<Map<String, dynamic>> branchFinancialReport({
+    required MobileRegistration registration,
+    required MobileBranchScope scope,
+    required String branchId,
+    required String from,
+    required String to,
+  }) async {
+    if (!registration.releasedProtocol ||
+        !scope.matches(registration) ||
+        !scope.hasCurrentPermissions(registration) ||
+        !scope.permissions.contains('reports.view') ||
+        scope.locationsFor(branchId).isEmpty ||
+        !RegExp(
+          r'^[0-9A-HJKMNP-TV-Z]{26}$',
+          caseSensitive: false,
+        ).hasMatch(branchId)) {
+      throw const MobileSyncException(
+        'Branch financial report permission denied.',
+      );
+    }
+    final data = await _request(
+      method: 'GET',
+      uri: ReleasedMobileProtocol.endpoint.uri
+          .resolve('/api/v1/mobile/branches/$branchId/financial-report')
+          .replace(queryParameters: {'from': from, 'to': to}),
+      registration: registration,
+      branchRevision: scope.revision,
+    );
+    final rows = data['rows'];
+    if (data['branch_id'] != branchId ||
+        data['scope_revision'] != scope.revision ||
+        data['from'] != from ||
+        data['to'] != to ||
+        rows is! List ||
+        rows.length != 1 ||
+        rows.single is! Map ||
+        rows.single['branch_id'] != branchId ||
+        data['total'] is! Map<String, dynamic>) {
+      throw const MobileSyncException(
+        'Invalid branch financial report response.',
+      );
+    }
+    return data;
+  }
+
+  Future<Map<String, dynamic>> branchTransfer({
+    required MobileRegistration registration,
+    required MobileBranchScope scope,
+    required String branchId,
+    String? transferId,
+    String? action,
+    required Map<String, Object?> command,
+  }) async {
+    final selected = scope.locationsFor(branchId);
+    final idPattern = RegExp(r'^[0-9A-HJKMNP-TV-Z]{26}$', caseSensitive: false);
+    final permission = action == null
+        ? 'request'
+        : action == 'cancel'
+        ? 'approve'
+        : action;
+    if (!registration.releasedProtocol ||
+        !scope.matches(registration) ||
+        !scope.hasCurrentPermissions(registration) ||
+        !scope.permissions.contains('transfers.$permission') ||
+        selected.isEmpty ||
+        !idPattern.hasMatch(branchId) ||
+        (command['action_key'] is! String) ||
+        (command['action_key'] as String).isEmpty ||
+        (action == null &&
+            (transferId != null ||
+                !selected.contains(command['source_location_id']) ||
+                !scope.locations.containsKey(
+                  command['destination_location_id'],
+                ))) ||
+        (action != null &&
+            (!{'approve', 'cancel', 'dispatch', 'receive'}.contains(action) ||
+                transferId == null ||
+                !idPattern.hasMatch(transferId)))) {
+      throw const MobileSyncException('Branch transfer permission denied.');
+    }
+    final suffix = action == null ? '' : '/$transferId/$action';
+    final data = await _request(
+      method: 'POST',
+      uri: ReleasedMobileProtocol.endpoint.uri.resolve(
+        '/api/v1/mobile/branches/$branchId/transfers$suffix',
+      ),
+      registration: registration,
+      branchRevision: scope.revision,
+      body: command,
+    );
+    if (data['branch_id'] != branchId ||
+        data['scope_revision'] != scope.revision ||
+        data['id'] is! String ||
+        !idPattern.hasMatch(data['id'] as String) ||
+        (transferId != null && data['id'] != transferId) ||
+        data['status'] is! String) {
+      throw const MobileSyncException(
+        'Invalid branch transfer response; reconcile using the original action key.',
+      );
+    }
+    return data;
+  }
+
+  // The server authenticates the signature and scope binding. The client
+  // checks only the wire format; it does not possess the server HMAC key.
+  bool _validBranchCursor(String stream, String cursor) {
+    if (cursor.length > 1000) return false;
+    final parts = cursor.split('.');
+    if (parts.length != 3 || !RegExp(r'^[a-f0-9]{64}$').hasMatch(parts[2])) {
+      return false;
+    }
+    return stream == 'branch_transfers'
+        ? parts[0] == 'bt1' && RegExp(r'^[1-9][0-9]{0,17}$').hasMatch(parts[1])
+        : parts[0] == 'bs1' && RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(parts[1]);
+  }
+
+  @override
+  Future<MobileRegistration> refreshSession({
+    required ServerEndpoint endpoint,
+    required MobileRegistration registration,
+  }) async {
+    if (registration.releasedProtocol) {
+      try {
+        return await ReleasedMobileProtocol().refresh(
+          _client,
+          registration,
+          timeout,
+        );
+      } on ReleasedMobileFailure catch (error) {
+        throw MobileSyncException(error.toString(), statusCode: error.status);
+      } on Object {
+        throw const MobileSyncException(
+          'Released mobile verification could not be completed.',
+        );
+      }
+    }
+    final Map<String, dynamic> data = await _request(
+      method: 'POST',
+      uri: endpoint.uri.resolve('/api/v1/mobile/session/refresh'),
+      registration: registration,
+    );
+
+    return registration.withRefreshedSession(data);
+  }
+
+  @override
+  Future<List<SyncPushResult>> push({
+    required ServerEndpoint endpoint,
+    required MobileRegistration registration,
+    required List<SyncOutboxEvent> events,
+  }) async {
+    if (events.isEmpty || events.length > 25) {
+      throw const MobileSyncException('Invalid synchronization batch size.');
+    }
+    if (events.map((event) => event.idempotencyKey).toSet().length !=
+        events.length) {
+      throw const MobileSyncException('Duplicate synchronization event keys.');
+    }
+    final Map<String, dynamic> data = await _request(
+      method: 'POST',
+      uri: endpoint.uri.resolve('/api/v1/mobile/sync/push'),
+      registration: registration,
+      body: <String, Object?>{
+        'events': events
+            .map((SyncOutboxEvent event) => event.toApi())
+            .toList(growable: false),
+      },
+    );
+
+    final Object? raw = data['results'];
+    if (raw is! List || raw.any((item) => item is! Map)) {
+      throw const MobileSyncException(
+        'The pharmacy server returned invalid synchronization acknowledgements.',
+      );
+    }
+    return raw
+        .map((item) {
+          return SyncPushResult.fromJson(
+            Map<String, dynamic>.from(item as Map),
+          );
+        })
+        .toList(growable: false);
+  }
+
+  @override
+  Future<SyncPullPage> pull({
+    required ServerEndpoint endpoint,
+    required MobileRegistration registration,
+    required String stream,
+    required String? cursor,
+    int limit = 100,
+    bool replayBoundary = false,
+  }) async {
+    const allowedStreams = <String>{
+      'medicines',
+      'inventory',
+      'customers',
+      'suppliers',
+      'purchase_orders',
+      'stock_locations',
+      'stock_movements',
+      'daily_closings',
+      'cashier_shifts',
+      'sales',
+      'purchase_invoices',
+      'supplier_payments',
+      'customer_settlements',
+    };
+    if (!allowedStreams.contains(stream)) {
+      throw const MobileSyncException('Unsupported synchronization stream.');
+    }
+    if (limit < 1 || limit > 250) {
+      throw const MobileSyncException('Invalid synchronization page size.');
+    }
+    if (cursor != null && (cursor.trim().isEmpty || cursor.length > 1000)) {
+      throw const MobileSyncException('Invalid synchronization cursor.');
+    }
+    final Uri uri = endpoint.uri
+        .resolve('/api/v1/mobile/sync/pull/$stream')
+        .replace(
+          queryParameters: <String, String>{
+            'limit': limit.toString(),
+            if (replayBoundary && cursor != null) 'replay_boundary': '1',
+            if (cursor != null && cursor.isNotEmpty) 'cursor': cursor,
+          },
+        );
+
+    final Map<String, dynamic> data = await _request(
+      method: 'GET',
+      uri: uri,
+      registration: registration,
+    );
+
+    return SyncPullPage.fromJson(data);
+  }
+
+  Future<Map<String, dynamic>> _request({
+    required String method,
+    required Uri uri,
+    required MobileRegistration registration,
+    Map<String, Object?>? body,
+    String? branchRevision,
+  }) async {
+    try {
+      final cloud = RegisteredServerPolicy.sameOrigin(
+        uri,
+        const RegisteredServerPolicy().requireCloud(registration),
+      );
+      var token = registration.accessToken;
+      if (branchRevision != null && !cloud) {
+        throw const MobileSyncException(
+          'Branch preview requires the registered cloud.',
+        );
+      }
+      if (registration.releasedProtocol &&
+          !ReleasedMobileProtocol.isAuthority(uri)) {
+        throw const MobileSyncException(
+          'Released credentials require the Darmaltoon cloud.',
+        );
+      }
+      if (!cloud) {
+        final approved = await const LanAccessVerifier().origin(registration);
+        if (approved == null ||
+            !RegisteredServerPolicy.sameOrigin(uri, approved) ||
+            !uri.path.startsWith('/api/v1/mobile/sync/')) {
+          throw const MobileSyncException(
+            'Authenticated synchronization requires the registered cloud or authorized LAN origin.',
+          );
+        }
+        token = registration.lanAccessToken!;
+      }
+      final headers = <String, String>{
+        'Accept': 'application/json',
+        'Authorization': 'Bearer $token',
+        'X-Darmaltoon-Branch-Scope': ?branchRevision,
+        if (body != null) 'Content-Type': 'application/json',
+      };
+      final request = http.Request(method, uri)..followRedirects = false;
+      request.headers.addAll(headers);
+      if (body != null) request.body = jsonEncode(body);
+      final response = registration.releasedProtocol
+          ? await ReleasedMobileProtocol.send(
+              _client,
+              method,
+              uri,
+              headers,
+              body == null ? null : jsonEncode(body),
+              timeout,
+            )
+          : await (() async {
+              final streamed = await _client.send(request);
+              return http.Response.fromStream(streamed);
+            })().timeout(timeout);
+      if (response.statusCode >= 300 && response.statusCode < 400) {
+        throw const MobileSyncException(
+          'The pharmacy server redirected an authenticated request.',
+        );
+      }
+
+      final Object? decoded = response.body.isEmpty
+          ? <String, dynamic>{}
+          : jsonDecode(response.body);
+      if (decoded is! Map<String, dynamic>) {
+        throw const MobileSyncException(
+          'The pharmacy server returned an invalid response.',
+        );
+      }
+      final Map<String, dynamic> payload = decoded;
+
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        final Object? data = payload['data'];
+        if (data is Map<String, dynamic>) {
+          return data;
+        }
+        if (data is Map) {
+          return Map<String, dynamic>.from(data);
+        }
+
+        throw const MobileSyncException(
+          'The pharmacy server returned an invalid synchronization response.',
+        );
+      }
+
+      if (registration.releasedProtocol &&
+          (response.statusCode == 401 || response.statusCode == 403)) {
+        await ReleasedMobileProtocol().markDenied(registration);
+      }
+      throw MobileSyncException(
+        _errorMessage(payload) ??
+            'Synchronization failed with status ${response.statusCode}.',
+        statusCode: response.statusCode,
+      );
+    } on MobileSyncException {
+      rethrow;
+    } on TimeoutException {
+      throw const MobileSyncException(
+        'The pharmacy server did not respond in time.',
+      );
+    } on FormatException {
+      throw const MobileSyncException(
+        'The pharmacy server returned an invalid response.',
+      );
+    } on Object {
+      throw const MobileSyncException(
+        'The pharmacy server could not be reached.',
+      );
+    }
+  }
+
+  String? _errorMessage(Map<String, dynamic> payload) {
+    final Object? errors = payload['errors'];
+    if (errors is Map) {
+      for (final Object? value in errors.values) {
+        if (value is List && value.isNotEmpty) {
+          return value.first.toString();
+        }
+      }
+    }
+
+    return payload['message']?.toString();
+  }
+}
+).hasMatch(data[key] as String)) {
+        throw const MobileSyncException('Invalid purchase return calculation.');
+      }
+    }
+    return data;
+  }
+
   void _requireCsvScope(
     MobileRegistration registration,
     MobileBranchScope scope,
