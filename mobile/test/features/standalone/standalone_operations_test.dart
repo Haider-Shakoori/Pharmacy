@@ -10,65 +10,140 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('supplier refund settles debt first and requires confirmed money', () async {
-    final db = PharmacyDatabase(NativeDatabase.memory());
-    addTearDown(db.close);
-    final now = DateTime(2026, 12, 4, 10);
-    final user = MobileRegistration(
-      tenantId: 'tenant',
-      tenantName: 'Pharmacy',
-      activationId: 'activation',
-      accessToken: '',
-      accessExpiresAt: now.add(const Duration(days: 7)),
-      leaseToken: 'test-only',
-      leaseExpiresAt: now.add(const Duration(days: 7)),
-      userId: '1',
-      userName: 'Owner',
-      userEmail: 'owner@example.test',
-      deviceId: 'device',
-      standalone: true,
-      permissions: [
-        'inventory.manage',
-        'inventory.adjust',
-        'purchases.manage',
-        'purchases.pay',
-        'accounting.manage',
-      ],
-    );
-    final ops = StandaloneOperations(db, user, authorize: () async {}, clock: () => now);
-    await ops.initialize();
-    final location = (await db.customSelect('SELECT id FROM local_stock_locations').getSingle()).read<String>('id');
-    final supplier = await ops.addSupplier('S1', 'Supplier', '');
-    final medicine = await ops.addMedicine(code: 'M1', brand: 'Medicine', unit: 'tablet');
-    final invoice = await ops.receive(
-      medicine: medicine, supplier: supplier, location: location,
-      number: 'INV1', lot: '', quantity: '10', cost: '4', price: '10',
-      expiry: '2027-12-04',
-    );
-    final batch = (await db.customSelect('SELECT id FROM local_inventory_batches').getSingle()).read<String>('id');
-    await ops.pay(supplier: true, invoice: invoice, location: location, method: 'bank', value: '32');
-    await expectLater(ops.supplierReturn(batch, invoice, '3', 'Return'), throwsStateError);
-    expect((await db.customSelect('SELECT available_quantity FROM local_inventory_batches').getSingle()).read<String>('available_quantity'), '10.0000');
-    await ops.supplierReturn(batch, invoice, '3', 'Return', refundMethod: 'bank', confirmedRefund: '4');
-    final first = await db.customSelect('SELECT total,paid,due,status FROM local_finance_invoices').getSingle();
-    expect(first.read<String>('total'), '28.0000');
-    expect(first.read<String>('paid'), '28.0000');
-    expect(first.read<String>('due'), '0.0000');
-    expect(first.read<String>('status'), 'paid');
-    await ops.supplierReturn(batch, invoice, '1', 'Return paid stock', refundMethod: 'bank', confirmedRefund: '4');
-    final second = await db.customSelect('SELECT total,paid,due FROM local_finance_invoices').getSingle();
-    expect(second.read<String>('total'), '24.0000');
-    expect(second.read<String>('paid'), '24.0000');
-    expect(second.read<String>('due'), '0.0000');
-    final journal = await db.customSelect("SELECT account,debit,credit FROM local_standalone_journal WHERE source_type='supplier_credit_note'").get();
-    FixedDecimal sum(String account, String side) => journal.where((r) => r.read<String>('account') == account).fold(
-      FixedDecimal.zero, (total, r) => total + FixedDecimal.parse(r.read<String>(side)),
-    );
-    expect(sum('accounts_payable', 'debit').toString(), '8.0000');
-    expect(sum('bank', 'debit').toString(), '8.0000');
-    expect(sum('inventory', 'credit').toString(), '16.0000');
-    expect(await db.customSelect('SELECT idempotency_key FROM sync_outbox_entries').get(), isEmpty);
-  });
+  test(
+    'supplier refund settles debt first and requires confirmed money',
+    () async {
+      final db = PharmacyDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final now = DateTime(2026, 12, 4, 10);
+      final user = MobileRegistration(
+        tenantId: 'tenant',
+        tenantName: 'Pharmacy',
+        activationId: 'activation',
+        accessToken: '',
+        accessExpiresAt: now.add(const Duration(days: 7)),
+        leaseToken: 'test-only',
+        leaseExpiresAt: now.add(const Duration(days: 7)),
+        userId: '1',
+        userName: 'Owner',
+        userEmail: 'owner@example.test',
+        deviceId: 'device',
+        standalone: true,
+        permissions: [
+          'inventory.manage',
+          'inventory.adjust',
+          'purchases.manage',
+          'purchases.pay',
+          'accounting.manage',
+        ],
+      );
+      final ops = StandaloneOperations(
+        db,
+        user,
+        authorize: () async {},
+        clock: () => now,
+      );
+      await ops.initialize();
+      final location =
+          (await db
+                  .customSelect('SELECT id FROM local_stock_locations')
+                  .getSingle())
+              .read<String>('id');
+      final supplier = await ops.addSupplier('S1', 'Supplier', '');
+      final medicine = await ops.addMedicine(
+        code: 'M1',
+        brand: 'Medicine',
+        unit: 'tablet',
+      );
+      final invoice = await ops.receive(
+        medicine: medicine,
+        supplier: supplier,
+        location: location,
+        number: 'INV1',
+        lot: '',
+        quantity: '10',
+        cost: '4',
+        price: '10',
+        expiry: '2027-12-04',
+      );
+      final batch =
+          (await db
+                  .customSelect('SELECT id FROM local_inventory_batches')
+                  .getSingle())
+              .read<String>('id');
+      await ops.pay(
+        supplier: true,
+        invoice: invoice,
+        location: location,
+        method: 'bank',
+        value: '32',
+      );
+      await expectLater(
+        ops.supplierReturn(batch, invoice, '3', 'Return'),
+        throwsStateError,
+      );
+      expect(
+        (await db
+                .customSelect(
+                  'SELECT available_quantity FROM local_inventory_batches',
+                )
+                .getSingle())
+            .read<String>('available_quantity'),
+        '10.0000',
+      );
+      await ops.supplierReturn(
+        batch,
+        invoice,
+        '3',
+        'Return',
+        refundMethod: 'bank',
+        confirmedRefund: '4',
+      );
+      final first = await db
+          .customSelect(
+            'SELECT total,paid,due,status FROM local_finance_invoices',
+          )
+          .getSingle();
+      expect(first.read<String>('total'), '28.0000');
+      expect(first.read<String>('paid'), '28.0000');
+      expect(first.read<String>('due'), '0.0000');
+      expect(first.read<String>('status'), 'paid');
+      await ops.supplierReturn(
+        batch,
+        invoice,
+        '1',
+        'Return paid stock',
+        refundMethod: 'bank',
+        confirmedRefund: '4',
+      );
+      final second = await db
+          .customSelect('SELECT total,paid,due FROM local_finance_invoices')
+          .getSingle();
+      expect(second.read<String>('total'), '24.0000');
+      expect(second.read<String>('paid'), '24.0000');
+      expect(second.read<String>('due'), '0.0000');
+      final journal = await db
+          .customSelect(
+            "SELECT account,debit,credit FROM local_standalone_journal WHERE source_type='supplier_credit_note'",
+          )
+          .get();
+      FixedDecimal sum(String account, String side) => journal
+          .where((r) => r.read<String>('account') == account)
+          .fold(
+            FixedDecimal.zero,
+            (total, r) => total + FixedDecimal.parse(r.read<String>(side)),
+          );
+      expect(sum('accounts_payable', 'debit').toString(), '8.0000');
+      expect(sum('bank', 'debit').toString(), '8.0000');
+      expect(sum('inventory', 'credit').toString(), '16.0000');
+      expect(
+        await db
+            .customSelect('SELECT idempotency_key FROM sync_outbox_entries')
+            .get(),
+        isEmpty,
+      );
+    },
+  );
 
   test('standalone walk-in adjustment is audited and never queued', () async {
     final db = PharmacyDatabase(NativeDatabase.memory());

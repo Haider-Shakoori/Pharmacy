@@ -809,18 +809,30 @@ class _OperationsPanelState extends ConsumerState<_OperationsPanel> {
               reason,
               text(
                 'refund',
-                t('Actual refund received (AFN; 0 if none)', 'مبلغ بازپرداخت دریافت‌شده (افغانی؛ صفر اگر ندارد)', 'ترلاسه شوی بېرته ورکړه (افغانۍ؛ که نه وي صفر)'),
+                t(
+                  'Actual refund received (AFN; 0 if none)',
+                  'مبلغ بازپرداخت دریافت‌شده (افغانی؛ صفر اگر ندارد)',
+                  'ترلاسه شوی بېرته ورکړه (افغانۍ؛ که نه وي صفر)',
+                ),
                 initial: '0',
                 numeric: true,
               ),
               pick(
                 'refundMethod',
-                t('Refund payment method', 'روش بازپرداخت', 'د بېرته ورکړې ډول'),
+                t(
+                  'Refund payment method',
+                  'روش بازپرداخت',
+                  'د بېرته ورکړې ډول',
+                ),
                 {
                   'none': t('No refund', 'بدون بازپرداخت', 'بېرته ورکړه نشته'),
                   'cash': t('Cash received', 'نقد دریافتی', 'ترلاسه شوې نغدې'),
                   'bank': t('Bank received', 'دریافت بانکی', 'بانکي ترلاسه'),
-                  'mobile': t('Mobile received', 'دریافت موبایلی', 'موبایلي ترلاسه'),
+                  'mobile': t(
+                    'Mobile received',
+                    'دریافت موبایلی',
+                    'موبایلي ترلاسه',
+                  ),
                 },
               ),
             ],
@@ -830,7 +842,9 @@ class _OperationsPanelState extends ConsumerState<_OperationsPanel> {
                 v['invoice']!,
                 v['quantity']!,
                 v['reason']!,
-                refundMethod: v['refundMethod'] == 'none' ? null : v['refundMethod'],
+                refundMethod: v['refundMethod'] == 'none'
+                    ? null
+                    : v['refundMethod'],
                 confirmedRefund: v['refund']!,
               );
             },

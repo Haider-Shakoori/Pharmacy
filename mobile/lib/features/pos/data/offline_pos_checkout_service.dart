@@ -132,7 +132,8 @@ class OfflinePosCheckoutService {
       if (target != null) {
         final enabled = standaloneAuthority != null
             ? await walkInEnabled(_database)
-            : await (authorizeSyncedWalkInAdjustment?.call() ?? Future.value(false));
+            : await (authorizeSyncedWalkInAdjustment?.call() ??
+                  Future.value(false));
         if (!enabled ||
             customerId != null ||
             !request.permissions.contains('pos.price_override') ||
@@ -240,9 +241,12 @@ class OfflinePosCheckoutService {
         if (target != null && standaloneAuthority == null) {
           // The legacy catalog prices a line from one unit price. Do not commit
           // an adjusted sale spanning differently priced batches or manual prices.
-          final prices = {for (final batch in batches) batch.id: batch.salePrice};
-          if (allocations.any((allocation) =>
-              prices[allocation['product_batch_id']] != unitPrice)) {
+          final prices = {
+            for (final batch in batches) batch.id: batch.salePrice,
+          };
+          if (allocations.any(
+            (allocation) => prices[allocation['product_batch_id']] != unitPrice,
+          )) {
             throw const OfflinePosException(
               'Adjusted synchronized sales require matching original batch prices.',
             );

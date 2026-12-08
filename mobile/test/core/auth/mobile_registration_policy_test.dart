@@ -41,11 +41,17 @@ void main() {
     final walkIn = registration.toJson();
     walkIn['native_walk_in_adjustment_v1'] = true;
     walkIn['allow_walk_in_total_override'] = true;
-    expect(MobileRegistration.fromJson(walkIn).canSyncWalkInAdjustment, isFalse);
+    expect(
+      MobileRegistration.fromJson(walkIn).canSyncWalkInAdjustment,
+      isFalse,
+    );
     walkIn['permissions'] = ['pos.sell', 'pos.price_override'];
     expect(MobileRegistration.fromJson(walkIn).canSyncWalkInAdjustment, isTrue);
     walkIn.remove('native_walk_in_adjustment_v1');
-    expect(MobileRegistration.fromJson(walkIn).canSyncWalkInAdjustment, isFalse);
+    expect(
+      MobileRegistration.fromJson(walkIn).canSyncWalkInAdjustment,
+      isFalse,
+    );
     final snapshot = registration.toJson();
     snapshot['show_available_medicines'] = true;
     expect(

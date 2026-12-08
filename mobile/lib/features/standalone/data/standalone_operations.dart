@@ -791,13 +791,16 @@ class StandaloneOperations {
         [receipt],
       );
       final originalQty = FixedDecimal.parse(original.read<String>('delta'));
-      final history = await db.customSelect(
-        "SELECT m.delta FROM local_stock_movement_history m JOIN local_return_provenance p ON p.kind='batch' AND p.id=m.batch_id WHERE p.receipt_id=? AND m.type='supplier_return' AND m.is_deleted=0",
-        variables: [Variable<String>(receipt)],
-      ).get();
+      final history = await db
+          .customSelect(
+            "SELECT m.delta FROM local_stock_movement_history m JOIN local_return_provenance p ON p.kind='batch' AND p.id=m.batch_id WHERE p.receipt_id=? AND m.type='supplier_return' AND m.is_deleted=0",
+            variables: [Variable<String>(receipt)],
+          )
+          .get();
       final returned = history.fold(
         FixedDecimal.zero,
-        (sum, movement) => sum - FixedDecimal.parse(movement.read<String>('delta')),
+        (sum, movement) =>
+            sum - FixedDecimal.parse(movement.read<String>('delta')),
       );
       final qty = amount(quantity, positive: true);
       final components = PurchaseReturnCalculator.calculate(
@@ -829,13 +832,20 @@ class StandaloneOperations {
       final refund = settlement.excess;
       final confirmation = amount(confirmedRefund);
       if (confirmation != refund) {
-        throw StateError('Confirm the actual supplier refund: AFN ${refund.compact}.');
+        throw StateError(
+          'Confirm the actual supplier refund: AFN ${refund.compact}.',
+        );
       }
       final refundAccount = refund.isPositive
           ? StandaloneLedger.paymentAccount(refundMethod ?? '')
           : null;
       if (refund.isPositive && refundMethod == 'cash') {
-        await ledger.assertOpenDay(location, day, requireShift: true, actor: actor);
+        await ledger.assertOpenDay(
+          location,
+          day,
+          requireShift: true,
+          actor: actor,
+        );
       }
       await _deduct(b, qty, now);
       final key = id(), party = row.read<String>('supplier_id');
@@ -849,7 +859,11 @@ class StandaloneOperations {
           revisedTotal.toString(),
           revisedPaid.toString(),
           remaining.toString(),
-          remaining.isZero ? 'paid' : revisedPaid.isZero ? 'open' : 'partially_paid',
+          remaining.isZero
+              ? 'paid'
+              : revisedPaid.isZero
+              ? 'open'
+              : 'partially_paid',
           stamp(now),
           invoice,
         ],
@@ -891,7 +905,12 @@ class StandaloneOperations {
           StandalonePosting('accounts_payable', unpaidApplied, party: party),
           if (refundAccount != null)
             StandalonePosting(refundAccount, refund, party: party),
-          StandalonePosting('inventory', components.inventoryValue, credit: true, party: party),
+          StandalonePosting(
+            'inventory',
+            components.inventoryValue,
+            credit: true,
+            party: party,
+          ),
         ],
       );
     },
