@@ -26,6 +26,9 @@ class OfflinePosCatalogRepository {
     required String stockLocationId,
     String query = '',
     int limit = 30,
+    String? medicineId,
+    bool frequent = false,
+    int? lowStockThreshold,
   }) async {
     if (limit < 1 || limit > 500) {
       throw RangeError.range(limit, 1, 500, 'limit');
@@ -51,11 +54,38 @@ class OfflinePosCatalogRepository {
                 ? const Constant<bool>(true)
                 : table.brandName.like(pattern, escapeChar: r'\') |
                       table.genericName.like(pattern, escapeChar: r'\') |
-                      table.medicineCode.like(pattern, escapeChar: r'\')),
+                      table.medicineCode.like(pattern, escapeChar: r'\') |
+                      table.barcode.like(pattern, escapeChar: r'\')) &
+            (medicineId == null
+                ? const Constant<bool>(true)
+                : table.id.equals(medicineId)),
       )
       ..orderBy([(table) => OrderingTerm(expression: table.brandName)]);
 
     final medicines = await medicineQuery.get();
+    if (frequent) {
+      final counts = await _database
+          .customSelect(
+            """
+        SELECT line.medicine_id, COUNT(*) AS uses
+        FROM local_sale_lines line JOIN local_sales sale
+          ON sale.local_id = line.sale_local_id
+        WHERE sale.status = 'completed' AND sale.stock_location_id = ?
+        GROUP BY line.medicine_id
+        """,
+            variables: <Variable<Object>>[Variable<String>(locationId)],
+          )
+          .get();
+      final scores = <String, int>{
+        for (final row in counts)
+          row.read<String>('medicine_id'): row.read<int>('uses'),
+      };
+      medicines.removeWhere((medicine) => !scores.containsKey(medicine.id));
+      medicines.sort((a, b) {
+        final order = (scores[b.id] ?? 0).compareTo(scores[a.id] ?? 0);
+        return order == 0 ? a.brandName.compareTo(b.brandName) : order;
+      });
+    }
     // Use one expiry boundary for the whole search, including large catalogs.
     final DateTime now = DateTime.now();
     final DateTime startOfToday = DateTime(now.year, now.month, now.day);
@@ -76,8 +106,17 @@ class OfflinePosCatalogRepository {
         final DateTime? left = a.expiresAt;
         final DateTime? right = b.expiresAt;
 
+        int byCreated() {
+          final ac = a.serverCreatedAt;
+          final bc = b.serverCreatedAt;
+          if (ac == null && bc != null) return 1;
+          if (ac != null && bc == null) return -1;
+          final order = ac == null ? 0 : ac.compareTo(bc!);
+          return order != 0 ? order : a.id.compareTo(b.id);
+        }
+
         if (left == null && right == null) {
-          return a.id.compareTo(b.id);
+          return byCreated();
         }
         if (left == null) {
           return 1;
@@ -87,11 +126,12 @@ class OfflinePosCatalogRepository {
         }
 
         final int byExpiry = left.compareTo(right);
-        return byExpiry != 0 ? byExpiry : a.id.compareTo(b.id);
+        return byExpiry != 0 ? byExpiry : byCreated();
       });
 
       FixedDecimal available = FixedDecimal.zero;
       FixedDecimal? salePrice;
+      final previews = <PosBatchPreview>[];
       for (final batch in batches) {
         final FixedDecimal quantity = FixedDecimal.parse(
           batch.availableQuantity,
@@ -106,6 +146,13 @@ class OfflinePosCatalogRepository {
         }
 
         available += quantity;
+        previews.add(
+          PosBatchPreview(
+            number: batch.batchNumber,
+            available: quantity,
+            expiresAt: expiry,
+          ),
+        );
         salePrice ??= FixedDecimal.parse(batch.salePrice);
       }
 
@@ -113,15 +160,24 @@ class OfflinePosCatalogRepository {
         continue;
       }
 
+      if (lowStockThreshold != null &&
+          available.compareTo(
+                FixedDecimal.parse(lowStockThreshold.toString()),
+              ) >
+              0) {
+        continue;
+      }
       results.add(
         OfflinePosCatalogItem(
           medicineId: medicine.id,
           brandName: medicine.brandName,
           genericName: medicine.genericName,
+          prescriptionRequired: medicine.prescriptionRequired,
           saleUnit: medicine.saleUnit,
           stockLocationId: locationId,
           salePrice: salePrice,
           availableQuantity: available,
+          batches: List.unmodifiable(previews),
         ),
       );
       if (results.length >= limit) {

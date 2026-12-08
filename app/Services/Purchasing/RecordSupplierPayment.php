@@ -62,7 +62,7 @@ class RecordSupplierPayment
             ]);
 
             $paid = BigDecimal::of($locked->paid_total)->plus($amount);
-            $newBalance = BigDecimal::of($locked->grand_total)->minus($paid);
+            $newBalance = $balance->minus($amount);
 
             $locked->update([
                 'paid_total' => (string) $paid->toScale(4, RoundingMode::HalfUp),

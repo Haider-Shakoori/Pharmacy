@@ -25,10 +25,10 @@ void main() {
       ]) {
         await database.customStatement(
           '''
-        INSERT INTO local_medicines (
+        INSERT INTO local_medicines (prescription_required,
           id, medicine_code, brand_name, generic_name, sale_unit,
           is_active, is_deleted
-        ) VALUES (?, ?, ?, 'Generic', 'box', 1, 0)
+        ) VALUES (0, ?, ?, ?, 'Generic', 'box', 1, 0)
         ''',
           <Object?>[item[0], item[0], item[1]],
         );
@@ -54,10 +54,10 @@ void main() {
     ]) {
       await database.customStatement(
         '''
-        INSERT INTO local_medicines (
+        INSERT INTO local_medicines (prescription_required,
           id, medicine_code, brand_name, generic_name, sale_unit,
           is_active, is_deleted
-        ) VALUES (?, ?, ?, 'Generic', 'box', 1, 0)
+        ) VALUES (0, ?, ?, ?, 'Generic', 'box', 1, 0)
         ''',
         <Object?>[item[0], item[0], item[1]],
       );

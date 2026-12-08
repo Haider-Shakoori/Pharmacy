@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
 import 'package:businessos_pharmacy/core/decimal/fixed_decimal.dart';
 import 'package:businessos_pharmacy/features/pos/domain/offline_pos_models.dart';
+import 'package:businessos_pharmacy/features/standalone/data/standalone_ledger.dart';
 import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
@@ -12,6 +13,7 @@ class OfflinePosCheckoutService {
   OfflinePosCheckoutService(
     this._database, {
     required this.authorizeTransaction,
+    this.standaloneAuthority,
     String Function()? idGenerator,
     DateTime Function()? clock,
   }) : _idGenerator = idGenerator ?? const Uuid().v4,
@@ -21,10 +23,12 @@ class OfflinePosCheckoutService {
     'cash',
     'bank',
     'mobile',
+    'credit',
   };
 
   final PharmacyDatabase _database;
   final PosTransactionAuthorizer authorizeTransaction;
+  final String? standaloneAuthority;
   final String Function() _idGenerator;
   final DateTime Function() _clock;
 
@@ -68,10 +72,45 @@ class OfflinePosCheckoutService {
         'Business date must be a valid YYYY-MM-DD date.',
       );
     }
+    final String? prescription = request.prescriptionReference?.trim();
+    if (prescription != null && prescription.length > 120) {
+      throw const OfflinePosException(
+        'Prescription references cannot exceed 120 characters.',
+      );
+    }
     final String saleId = _idGenerator();
     final String idempotencyKey = 'sale:$saleId:completed';
 
     return _database.transaction(() async {
+      if (standaloneAuthority != null) {
+        final ledger = StandaloneLedger(_database);
+        await ledger.assertAuthority(standaloneAuthority!);
+        if (businessDate != StandaloneLedger.date(now)) {
+          throw const OfflinePosException(
+            "Standalone sales require the current business date.",
+          );
+        }
+        await ledger.assertOpenDay(
+          stockLocationId,
+          businessDate,
+          requireShift: true,
+          actor: cashierUserId,
+        );
+      }
+      if (customerId != null) {
+        final customer =
+            await (_database.select(_database.localCustomers)..where(
+                  (table) =>
+                      table.id.equals(customerId) &
+                      table.isDeleted.equals(false),
+                ))
+                .getSingleOrNull();
+        if (customer == null) {
+          throw const OfflinePosException(
+            'The selected customer is not available locally.',
+          );
+        }
+      }
       FixedDecimal subtotal = FixedDecimal.zero;
       FixedDecimal discountTotal = FixedDecimal.zero;
       final List<Map<String, Object?>> linePayload = <Map<String, Object?>>[];
@@ -92,6 +131,18 @@ class OfflinePosCheckoutService {
           );
         }
 
+        if (standaloneAuthority == null &&
+            medicine.prescriptionRequired == null) {
+          throw const OfflinePosException(
+            'Prescription status is not synchronized. Sync medicine data before selling.',
+          );
+        }
+        if (medicine.prescriptionRequired == true &&
+            (prescription == null || prescription.isEmpty)) {
+          throw const OfflinePosException(
+            'A prescription reference is required for prescription-only medicines.',
+          );
+        }
         final FixedDecimal quantity = FixedDecimal.parse(input.quantity);
         final FixedDecimal unitPrice = FixedDecimal.parse(input.unitPrice);
         final FixedDecimal discount = FixedDecimal.parse(input.discountAmount);
@@ -190,6 +241,7 @@ class OfflinePosCheckoutService {
       final FixedDecimal total = subtotal - discountTotal;
       FixedDecimal tendered = FixedDecimal.zero;
       FixedDecimal cashTendered = FixedDecimal.zero;
+      FixedDecimal credit = FixedDecimal.zero;
       final List<Map<String, Object?>> paymentPayload =
           <Map<String, Object?>>[];
 
@@ -213,7 +265,11 @@ class OfflinePosCheckoutService {
           );
         }
 
-        tendered += amount;
+        if (paymentMethod == 'credit') {
+          credit += amount;
+        } else {
+          tendered += amount;
+        }
         if (paymentMethod == 'cash') cashTendered += amount;
         final String paymentId = _idGenerator();
 
@@ -240,13 +296,24 @@ class OfflinePosCheckoutService {
         });
       }
 
-      if (tendered.compareTo(total) < 0) {
+      if (credit.isPositive) {
+        if (!request.allowCredit ||
+            customerId == null ||
+            tendered.isPositive ||
+            credit != total) {
+          throw const OfflinePosException(
+            'Credit requires an enabled pharmacy policy, a customer and the full unpaid sale amount.',
+          );
+        }
+        await _assertCreditAvailable(customerId, credit);
+      }
+      if ((tendered + credit).compareTo(total) < 0) {
         throw const OfflinePosException(
           'Payments do not cover the offline sale total.',
         );
       }
 
-      final FixedDecimal change = tendered - total;
+      final FixedDecimal change = tendered + credit - total;
       if (change.isPositive && cashTendered.compareTo(change) < 0) {
         throw const OfflinePosException(
           'Offline overpayment can only be returned as cash change.',
@@ -260,14 +327,15 @@ class OfflinePosCheckoutService {
         INSERT INTO local_sales (
           local_id, server_id, customer_id, stock_location_id, business_date,
           currency, status, sync_state, subtotal, discount_amount, total,
-          tendered_amount, change_amount, created_at, updated_at, completed_at
-        ) VALUES (?, NULL, ?, ?, ?, 'AFN', 'completed', 'pending', ?, ?, ?, ?, ?, ?, ?, ?)
+          tendered_amount, change_amount, created_at, updated_at, completed_at, prescription_reference
+        ) VALUES (?, NULL, ?, ?, ?, 'AFN', 'completed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ''',
         <Object?>[
           saleId,
           customerId,
           stockLocationId,
           businessDate,
+          standaloneAuthority == null ? 'pending' : 'standalone',
           subtotal.toString(),
           discountTotal.toString(),
           total.toString(),
@@ -276,16 +344,20 @@ class OfflinePosCheckoutService {
           timestamp,
           timestamp,
           timestamp,
+          prescription?.isEmpty == true ? null : prescription,
         ],
       );
 
       final Map<String, Object?> payload = <String, Object?>{
         'v': 1,
+        if (credit.isPositive) 'mobile_credit_v1': true,
         'local_id': saleId,
         'idempotency_key': idempotencyKey,
         'stock_location_id': stockLocationId,
         'customer_id': customerId,
         'cashier_user_id': cashierUserId,
+        if (prescription != null && prescription.isNotEmpty)
+          'prescription_reference': prescription,
         'business_date': businessDate,
         'currency': 'AFN',
         'subtotal': subtotal.toString(),
@@ -298,21 +370,37 @@ class OfflinePosCheckoutService {
         'created_at': now.toUtc().toIso8601String(),
       };
 
-      await _database.customStatement(
-        '''
+      if (standaloneAuthority == null) {
+        await _database.customStatement(
+          '''
         INSERT INTO sync_outbox_entries (
           idempotency_key, aggregate_type, aggregate_id, event_type,
           payload_json, status, attempt_count, created_at, updated_at
         ) VALUES (?, 'sale', ?, 'sale.completed', ?, 'pending', 0, ?, ?)
         ''',
-        <Object?>[
-          idempotencyKey,
-          saleId,
-          jsonEncode(payload),
-          timestamp,
-          timestamp,
-        ],
-      );
+          <Object?>[
+            idempotencyKey,
+            saleId,
+            jsonEncode(payload),
+            timestamp,
+            timestamp,
+          ],
+        );
+      } else {
+        await _postStandalone(
+          saleId: saleId,
+          customer: customerId,
+          location: stockLocationId,
+          actor: cashierUserId,
+          day: businessDate,
+          now: now,
+          total: total,
+          credit: credit,
+          change: change,
+          lines: linePayload,
+          payments: paymentPayload,
+        );
+      }
 
       return OfflinePosCheckoutResult(
         saleLocalId: saleId,
@@ -324,6 +412,183 @@ class OfflinePosCheckoutService {
         idempotencyKey: idempotencyKey,
       );
     });
+  }
+
+  Future<void> _postStandalone({
+    required String saleId,
+    required String? customer,
+    required String location,
+    required String actor,
+    required String day,
+    required DateTime now,
+    required FixedDecimal total,
+    required FixedDecimal credit,
+    required FixedDecimal change,
+    required List<Map<String, Object?>> lines,
+    required List<Map<String, Object?>> payments,
+  }) async {
+    final ledger = StandaloneLedger(_database);
+    final stamp = now.millisecondsSinceEpoch ~/ 1000;
+    final reportLines = <Map<String, String>>[];
+    var cost = FixedDecimal.zero;
+    for (final line in lines) {
+      var lineCost = FixedDecimal.zero;
+      for (final a
+          in (line['batch_allocations'] as List<Map<String, Object?>>)) {
+        final quantity = FixedDecimal.parse(a['quantity'].toString());
+        lineCost += quantity.multiply(
+          FixedDecimal.parse(a['unit_cost'].toString()),
+        );
+        await ledger.movement(
+          batch: a['product_batch_id'].toString(),
+          medicine: line['medicine_id'].toString(),
+          location: location,
+          type: 'sale',
+          delta: FixedDecimal.zero - quantity,
+          after: FixedDecimal.parse(a['balance_after'].toString()),
+          source: saleId,
+          now: now,
+        );
+      }
+      cost += lineCost;
+      reportLines.add({
+        'medicine_id': line['medicine_id'].toString(),
+        'quantity': line['quantity'].toString(),
+        'cost': lineCost.toString(),
+      });
+    }
+    final postings = <StandalonePosting>[];
+    var remainingChange = change;
+    for (final p in payments) {
+      final method = p['method'].toString();
+      var amount = FixedDecimal.parse(p['amount'].toString());
+      if (method == 'cash' && remainingChange.isPositive) {
+        final take = amount.compareTo(remainingChange) < 0
+            ? amount
+            : remainingChange;
+        amount -= take;
+        remainingChange -= take;
+      }
+      postings.add(
+        StandalonePosting(
+          method == 'credit'
+              ? 'accounts_receivable'
+              : StandaloneLedger.paymentAccount(method),
+          amount,
+          party: method == 'credit' ? customer : null,
+        ),
+      );
+    }
+    postings.addAll([
+      StandalonePosting('sales_revenue', total, credit: true),
+      StandalonePosting('cost_of_goods_sold', cost),
+      StandalonePosting('inventory', cost, credit: true),
+    ]);
+    await ledger.post(
+      id: saleId,
+      type: 'sale',
+      day: day,
+      location: location,
+      actor: actor,
+      now: now,
+      postings: postings,
+    );
+    final compact = saleId.replaceAll('-', '');
+    final number =
+        'OFF-${(compact.length <= 10 ? compact : compact.substring(compact.length - 10)).toUpperCase()}';
+    await _database.customStatement(
+      "INSERT INTO local_finance_sales(id,customer_id,number,business_date,status,currency,total,paid,due,line_count,payments_json,is_deleted,server_updated_at) VALUES (?,?,?,?,'completed','AFN',?,?,?,?,?,0,?)",
+      [
+        saleId,
+        customer,
+        number,
+        day,
+        total.toString(),
+        (total - credit).toString(),
+        credit.toString(),
+        lines.length,
+        jsonEncode(payments),
+        stamp,
+      ],
+    );
+    if (customer != null) {
+      final debt = await _database
+          .customSelect(
+            "SELECT due FROM local_finance_sales WHERE customer_id=? AND status='completed' AND is_deleted=0",
+            variables: [Variable<String>(customer)],
+          )
+          .get();
+      final balance = debt.fold<FixedDecimal>(
+        FixedDecimal.zero,
+        (sum, r) => sum + FixedDecimal.parse(r.read<String>('due')),
+      );
+      await _database.customStatement(
+        'UPDATE local_customers SET balance=?,server_updated_at=? WHERE id=?',
+        [balance.toString(), stamp, customer],
+      );
+    }
+    await _database.customStatement(
+      "INSERT INTO local_report_sale_details(id,location_id,cashier_id,idempotency_key,tax,change_amount,lines_json,server_updated_at) VALUES (?,?,?,?,?,?,?,?)",
+      [
+        saleId,
+        location,
+        actor,
+        'standalone:$saleId',
+        '0.0000',
+        change.toString(),
+        jsonEncode(reportLines),
+        stamp,
+      ],
+    );
+  }
+
+  Future<void> _assertCreditAvailable(
+    String customerId,
+    FixedDecimal amount,
+  ) async {
+    final coverage = await _database
+        .customSelect(
+          "SELECT value FROM app_metadata WHERE key='finance.complete.v1:sales'",
+        )
+        .getSingleOrNull();
+    final customer = await _database
+        .customSelect(
+          'SELECT credit_limit FROM local_customer_finance WHERE id=?',
+          variables: [Variable<String>(customerId)],
+        )
+        .getSingleOrNull();
+    final limit = customer?.readNullable<String>('credit_limit');
+    if (coverage?.read<String>('value') != '1' || limit == null) {
+      throw const OfflinePosException(
+        'Synchronize customer credit limits and sales before selling on credit.',
+      );
+    }
+    final rows = await _database
+        .customSelect(
+          """
+      SELECT due AS amount FROM local_finance_sales WHERE customer_id=? AND currency='AFN' AND status='completed' AND is_deleted=0
+      UNION ALL
+      SELECT p.amount FROM local_sale_payments p JOIN local_sales s ON s.local_id=p.sale_local_id
+      WHERE s.customer_id=? AND s.currency='AFN' AND s.status='completed' AND p.method='credit'
+        AND NOT EXISTS(SELECT 1 FROM local_finance_sales f WHERE f.id=s.server_id OR (s.sync_state='standalone' AND f.id=s.local_id))
+        AND NOT EXISTS(SELECT 1 FROM local_report_sale_details d JOIN sync_outbox_entries o ON o.idempotency_key=d.idempotency_key
+          WHERE o.aggregate_id=s.local_id AND o.event_type='sale.completed')
+      """,
+          variables: [
+            Variable<String>(customerId),
+            Variable<String>(customerId),
+          ],
+        )
+        .get();
+    final outstanding = rows.fold(
+      FixedDecimal.zero,
+      (sum, r) => sum + FixedDecimal.parse(r.read<String>('amount')),
+    );
+    if ((outstanding + amount).compareTo(FixedDecimal.parse(limit)) > 0) {
+      throw const OfflinePosException(
+        'Outstanding debt plus this sale exceeds the cached customer credit limit.',
+      );
+    }
   }
 
   Future<List<_OfflineBatchSnapshot>> _eligibleBatches(
@@ -365,6 +630,7 @@ class OfflinePosCheckoutService {
             available: FixedDecimal.parse(
               row.read<String>('available_quantity'),
             ),
+            storedQuantity: row.read<String>('available_quantity'),
             salePrice: FixedDecimal.parse(row.read<String>('sale_price')),
             purchaseCost: FixedDecimal.parse(row.read<String>('purchase_cost')),
           ),
@@ -400,11 +666,7 @@ class OfflinePosCheckoutService {
         SET available_quantity = ?
         WHERE id = ? AND available_quantity = ?
         ''',
-        <Object?>[
-          availableAfter.toString(),
-          batch.id,
-          batch.available.toString(),
-        ],
+        <Object?>[availableAfter.toString(), batch.id, batch.storedQuantity],
       );
       final changed = await _database
           .customSelect('SELECT changes() AS affected')
@@ -437,6 +699,8 @@ class OfflinePosCheckoutService {
         'product_batch_id': batch.id,
         'quantity': take.toString(),
         'unit_cost': batch.purchaseCost.toString(),
+        if (standaloneAuthority != null)
+          'balance_after': availableAfter.toString(),
       });
       remaining -= take;
     }
@@ -474,12 +738,14 @@ class _OfflineBatchSnapshot {
   const _OfflineBatchSnapshot({
     required this.id,
     required this.available,
+    required this.storedQuantity,
     required this.salePrice,
     required this.purchaseCost,
   });
 
   final String id;
   final FixedDecimal available;
+  final String storedQuantity;
   final FixedDecimal salePrice;
   final FixedDecimal purchaseCost;
 }

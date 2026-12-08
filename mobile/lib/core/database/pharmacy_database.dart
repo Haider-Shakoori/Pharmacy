@@ -16,16 +16,35 @@ class AppMetadata extends Table {
 class LocalMedicines extends Table {
   TextColumn get id => text()();
   TextColumn get medicineCode => text().nullable()();
+  TextColumn get barcode => text().nullable()();
+  TextColumn get strength => text().nullable()();
+  TextColumn get dosageForm => text().nullable()();
+  TextColumn get medicineCategoryId => text().nullable()();
   TextColumn get brandName => text()();
   TextColumn get genericName => text().nullable()();
   TextColumn get saleUnit =>
       text().withDefault(const Constant<String>('unit'))();
+  // NULL means the prescription policy has not been synchronized.
+  BoolColumn get prescriptionRequired => boolean().nullable()();
   BoolColumn get isActive =>
       boolean().withDefault(const Constant<bool>(true))();
   BoolColumn get isDeleted =>
       boolean().withDefault(const Constant<bool>(false))();
   DateTimeColumn get serverUpdatedAt => dateTime().nullable()();
 
+  @override
+  Set<Column<Object>> get primaryKey => <Column<Object>>{id};
+}
+
+class LocalStockLocations extends Table {
+  TextColumn get id => text()();
+  TextColumn get branchId => text()();
+  TextColumn get code => text()();
+  TextColumn get name => text()();
+  TextColumn get kind => text().nullable()();
+  BoolColumn get isActive => boolean()();
+  BoolColumn get isDeleted => boolean()();
+  DateTimeColumn get serverUpdatedAt => dateTime()();
   @override
   Set<Column<Object>> get primaryKey => <Column<Object>>{id};
 }
@@ -57,6 +76,7 @@ class LocalCustomers extends Table {
   TextColumn get name => text()();
   TextColumn get phone => text().nullable()();
   TextColumn get balance => text().withDefault(const Constant<String>('0'))();
+
   BoolColumn get isDeleted =>
       boolean().withDefault(const Constant<bool>(false))();
   DateTimeColumn get serverUpdatedAt => dateTime().nullable()();
@@ -71,6 +91,7 @@ class LocalSales extends Table {
   TextColumn get customerId => text().nullable()();
   TextColumn get stockLocationId => text()();
   TextColumn get businessDate => text()();
+  TextColumn get prescriptionReference => text().nullable()();
   TextColumn get currency =>
       text().withDefault(const Constant<String>('AFN'))();
   TextColumn get status =>
@@ -163,6 +184,7 @@ class SyncCheckpoints extends Table {
     AppMetadata,
     LocalMedicines,
     LocalInventoryBatches,
+    LocalStockLocations,
     LocalCustomers,
     LocalSales,
     LocalSaleLines,
@@ -184,11 +206,26 @@ final class PharmacyDatabase extends _$PharmacyDatabase {
       );
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 13;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onUpgrade: (Migrator m, int from, int to) async {
+      if (from < 13) {
+        await m.addColumn(localMedicines, localMedicines.prescriptionRequired);
+        await m.addColumn(localSales, localSales.prescriptionReference);
+      }
+      if (from < 6) {
+        await m.createTable(localStockLocations);
+      }
+      if (from < 5) {
+        await m.addColumn(localMedicines, localMedicines.strength);
+        await m.addColumn(localMedicines, localMedicines.dosageForm);
+        await m.addColumn(localMedicines, localMedicines.medicineCategoryId);
+      }
+      if (from < 4) {
+        await m.addColumn(localMedicines, localMedicines.barcode);
+      }
       if (from < 3) {
         await customStatement('''
           CREATE TABLE IF NOT EXISTS local_suppliers (
@@ -244,6 +281,158 @@ final class PharmacyDatabase extends _$PharmacyDatabase {
           is_deleted INTEGER NOT NULL DEFAULT 0, server_updated_at INTEGER
         )
       ''');
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS local_standalone_journal (
+          entry_id TEXT NOT NULL, line_no INTEGER NOT NULL, source_type TEXT NOT NULL,
+          business_date TEXT NOT NULL, location_id TEXT NOT NULL, actor_id TEXT NOT NULL,
+          account TEXT NOT NULL, debit TEXT NOT NULL, credit TEXT NOT NULL,
+          counterparty_id TEXT, created_at INTEGER NOT NULL, reason TEXT,
+          PRIMARY KEY(entry_id,line_no)
+        )
+      """);
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS local_standalone_shift_amounts (
+          id TEXT PRIMARY KEY, opening TEXT NOT NULL, expected TEXT, counted TEXT,
+          variance TEXT, opened_epoch INTEGER NOT NULL, notes TEXT
+        )
+      """);
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS local_standalone_payment_details (
+          id TEXT PRIMARY KEY, kind TEXT NOT NULL, invoice_id TEXT NOT NULL,
+          party_id TEXT NOT NULL, location_id TEXT NOT NULL, amount TEXT NOT NULL,
+          method TEXT NOT NULL, reversed INTEGER NOT NULL DEFAULT 0
+        )
+      """);
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS local_return_provenance (
+          kind TEXT NOT NULL, id TEXT NOT NULL, supplier_id TEXT, receipt_id TEXT,
+          server_updated_at INTEGER NOT NULL, PRIMARY KEY(kind,id)
+        )
+      """);
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS local_customer_finance (
+          id TEXT PRIMARY KEY, credit_limit TEXT, email TEXT, created_at TEXT,
+          server_updated_at INTEGER NOT NULL
+        )
+      """);
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS local_finance_sales (
+          id TEXT PRIMARY KEY, customer_id TEXT, number TEXT NOT NULL,
+          business_date TEXT NOT NULL, status TEXT NOT NULL, currency TEXT NOT NULL,
+          total TEXT NOT NULL, paid TEXT NOT NULL, due TEXT NOT NULL,
+          line_count INTEGER NOT NULL, payments_json TEXT NOT NULL,
+          is_deleted INTEGER NOT NULL, server_updated_at INTEGER NOT NULL
+        )
+      """);
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS local_finance_invoices (
+          id TEXT PRIMARY KEY, supplier_id TEXT NOT NULL, number TEXT NOT NULL,
+          invoice_date TEXT, due_date TEXT, status TEXT NOT NULL, currency TEXT NOT NULL,
+          total TEXT NOT NULL, paid TEXT NOT NULL, due TEXT NOT NULL,
+          is_deleted INTEGER NOT NULL, server_updated_at INTEGER NOT NULL
+        )
+      """);
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS local_standalone_purchase_groups (
+          id TEXT PRIMARY KEY, supplier_id TEXT NOT NULL, location_id TEXT NOT NULL,
+          number TEXT NOT NULL, line_count INTEGER NOT NULL, total TEXT NOT NULL,
+          created_at INTEGER NOT NULL, UNIQUE(supplier_id, number)
+        )
+      """);
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS local_standalone_purchase_lines (
+          id TEXT PRIMARY KEY, group_id TEXT NOT NULL, invoice_id TEXT NOT NULL,
+          medicine_id TEXT NOT NULL, lot TEXT NOT NULL, quantity TEXT NOT NULL,
+          unit_cost TEXT NOT NULL, sale_price TEXT NOT NULL, expiry TEXT NOT NULL,
+          line_total TEXT NOT NULL
+        )
+      """);
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS local_finance_supplier_payments (
+          id TEXT PRIMARY KEY, supplier_id TEXT NOT NULL, invoice_id TEXT NOT NULL,
+          number TEXT NOT NULL, amount TEXT NOT NULL, currency TEXT NOT NULL,
+          method TEXT NOT NULL, paid_at TEXT NOT NULL,
+          is_deleted INTEGER NOT NULL, server_updated_at INTEGER NOT NULL
+        )
+      """);
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS finance_sales_customer ON local_finance_sales(customer_id, business_date)',
+      );
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS finance_invoices_supplier ON local_finance_invoices(supplier_id, invoice_date)',
+      );
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS finance_payments_supplier ON local_finance_supplier_payments(supplier_id, paid_at)',
+      );
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS local_report_sale_details (
+          id TEXT PRIMARY KEY, location_id TEXT, cashier_id TEXT, idempotency_key TEXT,
+          tax TEXT, change_amount TEXT, lines_json TEXT NOT NULL, server_updated_at INTEGER NOT NULL
+        )
+      """);
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS report_sale_idempotency ON local_report_sale_details(idempotency_key)',
+      );
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS local_report_closings (
+          id TEXT PRIMARY KEY, location_id TEXT NOT NULL, business_date TEXT NOT NULL,
+          status TEXT NOT NULL, expected TEXT NOT NULL, counted TEXT, variance TEXT,
+          is_deleted INTEGER NOT NULL, server_updated_at INTEGER NOT NULL
+        )
+      """);
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS local_cashier_shift_cache (
+          id TEXT PRIMARY KEY, user_id TEXT NOT NULL, location_id TEXT NOT NULL,
+          business_date TEXT NOT NULL, status TEXT NOT NULL, opened_at TEXT,
+          closed_at TEXT, is_deleted INTEGER NOT NULL, server_updated_at INTEGER NOT NULL
+        )
+      """);
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS shift_cache_user ON local_cashier_shift_cache(user_id,status)',
+      );
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS local_finance_customer_payments (
+          id TEXT PRIMARY KEY, customer_id TEXT NOT NULL, invoice_id TEXT NOT NULL,
+          amount TEXT NOT NULL, currency TEXT NOT NULL, method TEXT NOT NULL, paid_at TEXT NOT NULL,
+          is_deleted INTEGER NOT NULL, server_updated_at INTEGER NOT NULL
+        )
+      """);
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS local_mobile_payment_requests (
+          id TEXT PRIMARY KEY, kind TEXT NOT NULL, invoice_id TEXT NOT NULL, party_id TEXT NOT NULL,
+          actor_id TEXT NOT NULL, amount TEXT NOT NULL, currency TEXT NOT NULL,
+          expected_due TEXT NOT NULL, state TEXT NOT NULL, server_id TEXT, error TEXT,
+          created_at INTEGER NOT NULL
+        )
+      """);
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS payment_requests_invoice ON local_mobile_payment_requests(kind,invoice_id)',
+      );
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS local_mobile_catalog_requests (
+          id TEXT PRIMARY KEY, actor_id TEXT NOT NULL, brand TEXT NOT NULL,
+          code TEXT NOT NULL, barcode TEXT, state TEXT NOT NULL,
+          server_id TEXT, error TEXT, created_at INTEGER NOT NULL
+        )
+      """);
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS local_mobile_writeoffs (
+          id TEXT PRIMARY KEY, batch_id TEXT NOT NULL, actor_id TEXT NOT NULL,
+          quantity TEXT NOT NULL, reason TEXT NOT NULL, state TEXT NOT NULL,
+          server_id TEXT, error TEXT, created_at INTEGER NOT NULL
+        )
+      """);
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS local_stock_movement_history (
+          id TEXT PRIMARY KEY, batch_id TEXT NOT NULL, medicine_id TEXT NOT NULL,
+          location_id TEXT NOT NULL, type TEXT NOT NULL, delta TEXT NOT NULL,
+          balance TEXT NOT NULL, source_id TEXT NOT NULL, occurred_at TEXT NOT NULL,
+          is_deleted INTEGER NOT NULL, server_updated_at INTEGER NOT NULL
+        )
+      """);
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS stock_movement_history_location ON local_stock_movement_history(location_id,occurred_at)',
+      );
       await customStatement('PRAGMA foreign_keys = ON');
       await customStatement('PRAGMA journal_mode = WAL');
     },

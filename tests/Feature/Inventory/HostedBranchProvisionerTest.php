@@ -116,6 +116,31 @@ class HostedBranchProvisionerTest extends TestCase
         });
     }
 
+    public function test_branch_web_service_uses_projected_quota_and_creates_non_global_main_atomically(): void
+    {
+        config(['tenant_quotas.enabled' => true]);
+        $tenant = $this->createTenant();
+        $this->setProjectedBranchLimit($tenant, 2);
+        $main = app(InventoryProvisioner::class)->ensureDefaults($tenant);
+        $tenant->run(function () use ($main): void {
+            $service = app(\App\Services\Branches\BranchProvisioningService::class);
+            $this->assertSame(2, $service->limit());
+            $branch = $service->create(['code' => 'NORTH', 'name' => 'North']);
+            $this->assertSame('MAIN', $branch->locations()->sole()->code);
+            $this->assertFalse($branch->locations()->sole()->is_default);
+            $this->assertSame($main->id, StockLocation::query()->where('is_default', true)->sole()->id);
+            $this->assertSame(2, $service->usage());
+            try {
+                $service->create(['code' => 'SOUTH', 'name' => 'South']);
+                $this->fail('Projected branch capacity must not be bypassed.');
+            } catch (TenantQuotaCapacityExceeded $exception) {
+                $this->assertSame(2, $exception->limit);
+            }
+            $this->assertSame(2, Branch::query()->count());
+            $this->assertSame(2, StockLocation::query()->count());
+        });
+    }
+
     private function setProjectedBranchLimit(Tenant $tenant, int $limit): void
     {
         $tenant->run(static fn () => DB::connection(TenantQuotaGuard::CONNECTION)
