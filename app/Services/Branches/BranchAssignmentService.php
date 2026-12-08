@@ -35,7 +35,7 @@ final class BranchAssignmentService
                 throw ValidationException::withMessages(['branch_ids' => 'Choose valid active branches or pharmacy-wide access. You cannot restrict your own administrator account.']);
             }
 
-            $user->forceFill(['branch_access_mode' => $mode])->save();
+            $user->forceFill(['branch_access_mode' => $mode, 'branch_access_restricted' => $mode === 'assigned'])->save();
             $user->branches()->sync($ids);
         });
     }
