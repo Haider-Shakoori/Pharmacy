@@ -785,6 +785,27 @@ class _OperationsPanelState extends ConsumerState<_OperationsPanel> {
             },
           ),
           action(
+            t('Correct unpaid receipt', 'اصلاح رسید پرداخت‌نشده', 'د ناتادیه رسید سمون'),
+            Icons.edit_note,
+            ['inventory.adjust', 'inventory.manage', 'purchases.manage', 'accounting.manage'],
+            () async => [
+              pick('invoice', t('Original unpaid invoice', 'فاکتور اصلی پرداخت‌نشده', 'اصلي ناتادیه بل'),
+                await choices("SELECT f.id,f.number||' · AFN '||f.total AS label FROM local_finance_invoices f WHERE f.status='open' AND f.is_deleted=0 AND f.paid IN ('0','0.0000') AND NOT EXISTS (SELECT 1 FROM local_standalone_purchase_lines l WHERE l.invoice_id=f.id) ORDER BY f.number")),
+              text('number', t('New receipt number', 'شماره رسید جدید', 'د نوي رسید شمېره')),
+              text('lot', t('Batch number (optional)', 'شماره بچ (اختیاری)', 'د بچ شمېره (اختیاري)'), optional: true),
+              quantity,
+              text('cost', t('Corrected unit cost', 'قیمت خرید اصلاح‌شده', 'سمه د پېرود بیه'), numeric: true),
+              text('price', t('Sale price', 'قیمت فروش', 'د پلور بیه'), numeric: true),
+              text('expiry', t('Expiry (YYYY-MM-DD)', 'انقضا (YYYY-MM-DD)', 'د ختمېدو نېټه (YYYY-MM-DD)')),
+              reason,
+            ],
+            (o, v) async {
+              await o.correctReceipt(invoice: v['invoice']!, replacementNumber: v['number']!,
+                lot: v['lot'] ?? '', quantity: v['quantity']!, cost: v['cost']!,
+                price: v['price']!, expiry: v['expiry']!, reason: v['reason']!);
+            },
+          ),
+          action(
             t(
               'Supplier return / credit note',
               'برگشت تامین‌کننده / سند اعتباری',
