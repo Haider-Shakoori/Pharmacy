@@ -464,6 +464,8 @@ final readonly class ReleasedMobileAccessService
                 'cloud_base_url' => 'https://darmaltoon.com'],
             'user' => $snapshot, 'inventory_policy' => $this->settings->inventory($tenant),
             'show_available_medicines' => (bool) $this->settings->sales($tenant)['show_available_medicines'],
+            'native_walk_in_adjustment_v1' => $branchAuthority !== null && config('pharmacy.native_walk_in_adjustment_v1') === true,
+            'allow_walk_in_total_override' => (bool) $this->settings->sales($tenant)['allow_walk_in_total_override'],
             'native_purchase_return_v1' => $branchAuthority !== null
                 && config('pharmacy.branch_management.mobile_operations') === true
                 && config('pharmacy.branch_management.mobile_extended_transactions') === true
