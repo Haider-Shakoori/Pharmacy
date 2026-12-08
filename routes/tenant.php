@@ -19,6 +19,7 @@ use App\Http\Controllers\Pharmacy\DashboardController as PharmacyDashboardContro
 use App\Http\Controllers\Pharmacy\EditionTransitionConsentController;
 use App\Http\Controllers\Pharmacy\ExpenseController;
 use App\Http\Controllers\Pharmacy\GoodsReceiptController;
+use App\Http\Controllers\Pharmacy\HeldPosInvoiceController;
 use App\Http\Controllers\Pharmacy\GoodsReceiptInventoryController;
 use App\Http\Controllers\Pharmacy\InventoryAdjustmentController;
 use App\Http\Controllers\Pharmacy\InventoryController;
@@ -105,6 +106,8 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
                 ->except(['show', 'destroy'])
                 ->middleware('permission:roles.manage');
 
+            Route::get('/medicines/import-template', [PharmacyMedicineController::class, 'template'])->middleware('permission:medicines.manage')->name('medicines.import-template');
+            Route::post('/medicines/import', [PharmacyMedicineController::class, 'import'])->middleware('permission:medicines.manage')->name('medicines.import');
             Route::resource('medicines', PharmacyMedicineController::class)
                 ->except(['show', 'destroy'])
                 ->middleware('permission:medicines.manage');
@@ -140,6 +143,11 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
                 Route::get('/purchase-orders', [PurchaseOrderController::class, 'index'])->name('purchase-orders.index');
                 Route::get('/purchase-orders/create', [PurchaseOrderController::class, 'create'])->name('purchase-orders.create');
                 Route::post('/purchase-orders', [PurchaseOrderController::class, 'store'])->name('purchase-orders.store');
+                Route::get('/purchase-orders/{purchaseOrder}/edit', [PurchaseOrderController::class, 'edit'])->name('purchase-orders.edit');
+                Route::put('/purchase-orders/{purchaseOrder}', [PurchaseOrderController::class, 'update'])->name('purchase-orders.update');
+                Route::post('/purchase-orders/{purchaseOrder}/reverse-unpaid', [PurchaseOrderController::class, 'reverseUnpaid'])->name('purchase-orders.reverse-unpaid');
+                Route::post('/purchase-orders/{purchaseOrder}/return-line', [PurchaseOrderController::class, 'returnLine'])->name('purchase-orders.return-line');
+                Route::post('/purchase-orders/{purchaseOrder}/apply-supplier-credit', [PurchaseOrderController::class, 'applySupplierCredit'])->name('purchase-orders.apply-supplier-credit');
                 Route::get('/purchase-orders/{purchaseOrder}', [PurchaseOrderController::class, 'show'])->name('purchase-orders.show');
                 Route::post('/purchase-orders/{purchaseOrder}/submit', [PurchaseOrderController::class, 'submit'])->name('purchase-orders.submit');
                 Route::post('/purchase-orders/{purchaseOrder}/cancel', [PurchaseOrderController::class, 'cancel'])->name('purchase-orders.cancel');
@@ -159,10 +167,13 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
 
             Route::middleware('permission:inventory.manage')->group(function (): void {
                 Route::get('/inventory', [InventoryController::class, 'index'])->name('inventory.index');
-                Route::get('/inventory/locations', [InventoryLocationController::class, 'index'])->name('inventory.locations');
-                Route::post('/inventory/branches', [InventoryLocationController::class, 'storeBranch'])->name('inventory.branches.store');
-                Route::patch('/inventory/branches/{branch}/status', [InventoryLocationController::class, 'branchStatus'])->name('inventory.branches.status');
-                Route::post('/inventory/locations', [InventoryLocationController::class, 'storeLocation'])->name('inventory.locations.store');
+                Route::get('/inventory/locations', [InventoryLocationController::class, 'index'])->middleware('permission:branches.view')->name('inventory.locations');
+                Route::post('/inventory/branches', [InventoryLocationController::class, 'storeBranch'])->middleware('permission:branches.create')->name('inventory.branches.store');
+                Route::patch('/inventory/branches/{branch}/status', [InventoryLocationController::class, 'branchStatus'])->middleware('permission:branches.deactivate')->name('inventory.branches.status');
+                Route::post('/inventory/locations', [InventoryLocationController::class, 'storeLocation'])->middleware('permission:branches.manage_locations')->name('inventory.locations.store');
+                Route::get('/inventory/export', [InventoryController::class, 'export'])->name('inventory.export');
+                Route::get('/inventory/import-template', [InventoryController::class, 'template'])->name('inventory.import-template');
+                Route::post('/inventory/import', [InventoryController::class, 'import'])->name('inventory.import');
                 Route::get('/inventory/batches/{productBatch}', [InventoryController::class, 'show'])->name('inventory.show');
                 Route::post('/goods-receipts/{goodsReceipt}/post-inventory', GoodsReceiptInventoryController::class)->name('inventory.receipts.post');
             });
@@ -180,6 +191,10 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
                 Route::get('/pos/search', [PosController::class, 'search'])->name('pos.search');
                 Route::get('/pos/invoices', [PosController::class, 'invoices'])->name('pos.invoices');
                 Route::post('/pos/sales', [PosController::class, 'store'])->name('pos.store');
+                Route::get('/pos/held', [HeldPosInvoiceController::class, 'index'])->name('pos.held.index');
+                Route::post('/pos/held', [HeldPosInvoiceController::class, 'store'])->name('pos.held.store');
+                Route::get('/pos/held/{invoice}', [HeldPosInvoiceController::class, 'resume'])->whereUuid('invoice')->name('pos.held.resume');
+                Route::post('/pos/held/{invoice}/checkout', [HeldPosInvoiceController::class, 'checkout'])->whereUuid('invoice')->name('pos.held.checkout');
                 Route::get('/pos/sales/{sale}/receipt', [PosController::class, 'receipt'])->name('pos.receipt');
             });
 
