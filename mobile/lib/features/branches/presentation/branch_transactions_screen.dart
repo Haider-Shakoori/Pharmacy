@@ -307,10 +307,17 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
       _permissions = grant.scope.permissions;
       _purchaseReturns = registration?.supportsPurchaseReturn == true;
       _purchaseCorrections = registration?.supportsPurchaseCorrection == true;
-      _csvMedicines = registration?.supportsNativeCsv == true &&
-          grant.scope.mode == 'all' && grant.scope.permissions.contains('medicines.manage');
-      _csvInventory = registration?.supportsNativeCsv == true &&
-          grant.scope.permissions.containsAll({'inventory.manage','inventory.adjust','accounting.manage'});
+      _csvMedicines =
+          registration?.supportsNativeCsv == true &&
+          grant.scope.mode == 'all' &&
+          grant.scope.permissions.contains('medicines.manage');
+      _csvInventory =
+          registration?.supportsNativeCsv == true &&
+          grant.scope.permissions.containsAll({
+            'inventory.manage',
+            'inventory.adjust',
+            'accounting.manage',
+          });
       _records
         ..clear()
         ..addAll(loaded);
@@ -681,8 +688,11 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
     final user = await widget.commands.registrations.load();
     if (user == null) throw StateError('Sign in again.');
     final csv = await widget.commands.transport.nativeCsvTemplate(
-      registration: user, scope: grant.scope, branch: widget.branch,
-      location: widget.location, kind: kind,
+      registration: user,
+      scope: grant.scope,
+      branch: widget.branch,
+      location: widget.location,
+      kind: kind,
     );
     await StandaloneCsvFiles.save('$kind-template.csv', csv);
   });
@@ -691,25 +701,52 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
     final csv = await StandaloneCsvFiles.pick();
     if (csv == null || !mounted) return;
     if (utf8.encode(csv).length > 48000) {
-      throw const FormatException('CSV exceeds 48 KB. Split the file or use the web application.');
+      throw const FormatException(
+        'CSV exceeds 48 KB. Split the file or use the web application.',
+      );
     }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
-        title: Text(t('Confirm CSV import','تأیید وارد کردن CSV','د CSV واردول تایید کړئ')),
-        content: Text(t('Submit the selected CSV to the server using the current authorized scope. No local stock will be posted before confirmation.',
-          'فایل CSV انتخاب‌شده با مجوز فعلی به سرور ارسال می‌شود. پیش از تأیید، موجودی محلی ثبت نمی‌شود.',
-          'ټاکل شوی CSV به د اوسني اجازه لرونکي حدودو سره سرور ته واستول شي. تر تایید مخکې محلي زېرمتون نه ثبتېږي.')),
+        title: Text(
+          t(
+            'Confirm CSV import',
+            'تأیید وارد کردن CSV',
+            'د CSV واردول تایید کړئ',
+          ),
+        ),
+        content: Text(
+          t(
+            'Submit the selected CSV to the server using the current authorized scope. No local stock will be posted before confirmation.',
+            'فایل CSV انتخاب‌شده با مجوز فعلی به سرور ارسال می‌شود. پیش از تأیید، موجودی محلی ثبت نمی‌شود.',
+            'ټاکل شوی CSV به د اوسني اجازه لرونکي حدودو سره سرور ته واستول شي. تر تایید مخکې محلي زېرمتون نه ثبتېږي.',
+          ),
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(t('Cancel','لغو','لغوه'))),
-          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(t('Save request','ذخیره درخواست','غوښتنه خوندي کړئ'))),
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: Text(t('Cancel', 'لغو', 'لغوه')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: Text(t('Save request', 'ذخیره درخواست', 'غوښتنه خوندي کړئ')),
+          ),
         ],
       ),
     );
     if (confirmed != true || !mounted) return;
-    await widget.commands.enqueue(widget.branch, widget.location, 'native.csv.import.v1', {'kind': kind,'csv': csv});
+    await widget.commands.enqueue(
+      widget.branch,
+      widget.location,
+      'native.csv.import.v1',
+      {'kind': kind, 'csv': csv},
+    );
     _pending = await widget.commands.pending();
-    _message = t('CSV request retained. Synchronize to import.','درخواست CSV ذخیره شد. برای وارد کردن همگام‌سازی کنید.','د CSV غوښتنه خوندي شوه. د واردولو لپاره همغږي وکړئ.');
+    _message = t(
+      'CSV request retained. Synchronize to import.',
+      'درخواست CSV ذخیره شد. برای وارد کردن همگام‌سازی کنید.',
+      'د CSV غوښتنه خوندي شوه. د واردولو لپاره همغږي وکړئ.',
+    );
   });
 
   @override
@@ -819,12 +856,48 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
               ),
           ] else ...[
             if (_csvMedicines) ...[
-              OutlinedButton(onPressed: _busy ? null : () => _saveCsvTemplate('medicines'), child: Text(t('Download medicine CSV','دانلود CSV دوا','د درملو CSV ښکته کړئ'))),
-              OutlinedButton(onPressed: _busy ? null : () => _queueCsv('medicines'), child: Text(t('Import medicine CSV','وارد کردن CSV دوا','د درملو CSV واردول'))),
+              OutlinedButton(
+                onPressed: _busy ? null : () => _saveCsvTemplate('medicines'),
+                child: Text(
+                  t(
+                    'Download medicine CSV',
+                    'دانلود CSV دوا',
+                    'د درملو CSV ښکته کړئ',
+                  ),
+                ),
+              ),
+              OutlinedButton(
+                onPressed: _busy ? null : () => _queueCsv('medicines'),
+                child: Text(
+                  t(
+                    'Import medicine CSV',
+                    'وارد کردن CSV دوا',
+                    'د درملو CSV واردول',
+                  ),
+                ),
+              ),
             ],
             if (_csvInventory) ...[
-              OutlinedButton(onPressed: _busy ? null : () => _saveCsvTemplate('inventory'), child: Text(t('Download inventory CSV','دانلود CSV موجودی','د زېرمتون CSV ښکته کړئ'))),
-              OutlinedButton(onPressed: _busy ? null : () => _queueCsv('inventory'), child: Text(t('Import inventory CSV','وارد کردن CSV موجودی','د زېرمتون CSV واردول'))),
+              OutlinedButton(
+                onPressed: _busy ? null : () => _saveCsvTemplate('inventory'),
+                child: Text(
+                  t(
+                    'Download inventory CSV',
+                    'دانلود CSV موجودی',
+                    'د زېرمتون CSV ښکته کړئ',
+                  ),
+                ),
+              ),
+              OutlinedButton(
+                onPressed: _busy ? null : () => _queueCsv('inventory'),
+                child: Text(
+                  t(
+                    'Import inventory CSV',
+                    'وارد کردن CSV موجودی',
+                    'د زېرمتون CSV واردول',
+                  ),
+                ),
+              ),
             ],
             DropdownButtonFormField<String>(
               initialValue: action,

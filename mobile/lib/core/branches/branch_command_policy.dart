@@ -40,7 +40,9 @@ class BranchCommandPolicy {
       return switch (payload['kind']) {
         'medicines' => granted.contains('medicines.manage'),
         'inventory' => granted.containsAll({
-          'inventory.manage', 'inventory.adjust', 'accounting.manage',
+          'inventory.manage',
+          'inventory.adjust',
+          'accounting.manage',
         }),
         _ => false,
       };

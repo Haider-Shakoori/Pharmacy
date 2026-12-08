@@ -236,12 +236,16 @@ class HttpMobileSyncTransport
     String location,
     String kind,
   ) {
-    if (!registration.releasedProtocol || !registration.supportsNativeCsv ||
-        registration.accessExpired || !scope.matches(registration) ||
+    if (!registration.releasedProtocol ||
+        !registration.supportsNativeCsv ||
+        registration.accessExpired ||
+        !scope.matches(registration) ||
         !scope.hasCurrentPermissions(registration) ||
         !scope.locationsFor(branch).contains(location) ||
         (kind == 'medicines' && scope.mode != 'all') ||
-        !BranchCommandPolicy.allowed('native.csv.import.v1', {'kind': kind}, scope.permissions)) {
+        !BranchCommandPolicy.allowed('native.csv.import.v1', {
+          'kind': kind,
+        }, scope.permissions)) {
       throw const MobileSyncException('Current CSV import authority required.');
     }
   }
@@ -256,16 +260,23 @@ class HttpMobileSyncTransport
     _requireCsvScope(registration, scope, branch, location, kind);
     final data = await _request(
       method: 'GET',
-      uri: ReleasedMobileProtocol.endpoint.uri.resolve('/api/v1/mobile/csv/template').replace(
-        queryParameters: {'kind': kind, if (kind == 'inventory') 'location_id': location},
-      ),
+      uri: ReleasedMobileProtocol.endpoint.uri
+          .resolve('/api/v1/mobile/csv/template')
+          .replace(
+            queryParameters: {
+              'kind': kind,
+              if (kind == 'inventory') 'location_id': location,
+            },
+          ),
       registration: registration,
       branchRevision: scope.revision,
     );
     final csv = data['csv'];
-    if (data['kind'] != kind || data['scope_revision'] != scope.revision ||
+    if (data['kind'] != kind ||
+        data['scope_revision'] != scope.revision ||
         data['location_id'] != (kind == 'inventory' ? location : null) ||
-        csv is! String || utf8.encode(csv).length > 5 * 1024 * 1024) {
+        csv is! String ||
+        utf8.encode(csv).length > 5 * 1024 * 1024) {
       throw const MobileSyncException('Invalid CSV template response.');
     }
     return csv;
@@ -281,7 +292,9 @@ class HttpMobileSyncTransport
   }) async {
     final kind = payload['kind'];
     final csv = payload['csv'];
-    if (kind is! String || csv is! String || csv.isEmpty ||
+    if (kind is! String ||
+        csv is! String ||
+        csv.isEmpty ||
         utf8.encode(csv).length > 48000 ||
         payload['scope_revision'] != scope.revision ||
         payload['idempotency_key'] != key ||
@@ -291,19 +304,33 @@ class HttpMobileSyncTransport
     _requireCsvScope(registration, scope, branch, location, kind);
     final data = await _request(
       method: 'POST',
-      uri: ReleasedMobileProtocol.endpoint.uri.resolve('/api/v1/mobile/csv/import'),
+      uri: ReleasedMobileProtocol.endpoint.uri.resolve(
+        '/api/v1/mobile/csv/import',
+      ),
       registration: registration,
       branchRevision: scope.revision,
-      body: {'idempotency_key': key, 'kind': kind,
-        'location_id': kind == 'inventory' ? location : null, 'csv': csv},
+      body: {
+        'idempotency_key': key,
+        'kind': kind,
+        'location_id': kind == 'inventory' ? location : null,
+        'csv': csv,
+      },
     );
-    if (data['idempotency_key'] != key || data['created'] is! int ||
-        data['skipped'] is! int || (data['created'] as int) < 0 ||
+    if (data['idempotency_key'] != key ||
+        data['created'] is! int ||
+        data['skipped'] is! int ||
+        (data['created'] as int) < 0 ||
         (data['skipped'] as int) < 0) {
-      throw const MobileSyncException('Unknown CSV import outcome. Retain the request.');
+      throw const MobileSyncException(
+        'Unknown CSV import outcome. Retain the request.',
+      );
     }
-    return SyncPushResult(idempotencyKey: key, status: 'accepted', serverId: key,
-      message: '${data['created']} created; ${data['skipped']} skipped');
+    return SyncPushResult(
+      idempotencyKey: key,
+      status: 'accepted',
+      serverId: key,
+      message: '${data['created']} created; ${data['skipped']} skipped',
+    );
   }
 
   Future<Map<String, dynamic>> branchFinancialReport({
