@@ -55,6 +55,8 @@ class PharmacyEnrichmentTest extends TestCase
             $roles = app(RbacProvisioner::class)->ensureForTenant($tenant);
             $cashier = User::query()->create(['name' => 'Cashier', 'email' => 'cashier-rx@example.test', 'password' => 'password', 'is_active' => true]);
             $cashier->roles()->sync([$roles['cashier']->id]);
+            $pharmacist = User::query()->create(['name' => 'Pharmacist', 'email' => 'pharmacist-rx@example.test', 'password' => 'password', 'is_active' => true]);
+            $pharmacist->roles()->sync([$roles['pharmacist']->id]);
             $medicine = Medicine::query()->create(['medicine_code' => 'RX-001', 'brand_name' => 'Demo Antibiotic', 'sale_unit' => 'tablet', 'prescription_required' => true]);
             $branch = Branch::query()->create(['code' => 'RX', 'name' => 'RX Branch', 'is_default' => true, 'is_active' => true]);
             $location = StockLocation::query()->create(['branch_id' => $branch->id, 'code' => 'MAIN', 'name' => 'Main Store', 'is_default' => true, 'is_active' => true]);
@@ -72,7 +74,10 @@ class PharmacyEnrichmentTest extends TestCase
 
             $this->actingAs($cashier)->withHeader('Host', $host)->get('/customers')->assertOk();
             $this->actingAs($cashier)->withHeader('Host', $host)->postJson('/pos/sales', $base + ['idempotency_key' => 'rx-missing'])->assertUnprocessable()->assertJsonValidationErrors('prescription_reference');
-            $this->actingAs($cashier)->withHeader('Host', $host)->postJson('/pos/sales', $base + ['idempotency_key' => 'rx-ok', 'prescription_reference' => 'RX-TEST-001', 'prescriber_name' => 'Dr. Test', 'prescription_date' => today()->toDateString()])->assertCreated();
+            $review = ['prescription_reference' => 'RX-TEST-001', 'prescriber_name' => 'Dr. Test', 'prescription_date' => today()->toDateString(), 'prescription_reviewed' => true];
+            $this->actingAs($cashier)->withHeader('Host', $host)->postJson('/pos/sales', $base + $review + ['idempotency_key' => 'rx-denied'])->assertUnprocessable()->assertJsonValidationErrors('prescription_reviewed');
+            $pharmacist = User::query()->where('email', 'pharmacist-rx@example.test')->firstOrFail();
+            $this->actingAs($pharmacist)->withHeader('Host', $host)->postJson('/pos/sales', $base + $review + ['idempotency_key' => 'rx-ok'])->assertCreated();
             $this->assertSame('RX-TEST-001', Sale::query()->where('idempotency_key', 'rx-ok')->value('prescription_reference'));
         });
     }
