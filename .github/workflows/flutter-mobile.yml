@@ -2,7 +2,7 @@ name: Flutter Mobile CI
 
 on:
   push:
-    branches: [main, 'feat/**']
+    branches: [main, 'feat/**', feature/batch8-mobile-licensing-integration]
     paths:
       - 'mobile/**'
       - '.github/workflows/flutter-mobile.yml'
@@ -54,7 +54,7 @@ jobs:
           git diff --exit-code -- lib test
 
       - name: Analyze
-        run: flutter analyze --no-fatal-infos
+        run: flutter analyze
 
       - name: Test
         run: flutter test

@@ -3,7 +3,7 @@ name: Flutter Windows Offline EXE
 on:
   workflow_dispatch:
   push:
-    branches: [main, 'feat/**']
+    branches: [main, 'feat/**', feature/batch8-mobile-licensing-integration]
     paths:
       - 'mobile/**'
       - '.github/workflows/flutter-windows.yml'
@@ -45,7 +45,7 @@ jobs:
         run: dart format --output=none --set-exit-if-changed lib test
 
       - name: Analyze
-        run: flutter analyze --no-fatal-infos
+        run: flutter analyze
 
       - name: Test
         run: flutter test

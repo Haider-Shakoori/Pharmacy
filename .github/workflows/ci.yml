@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, 'feat/**', feature/multi-branch-management-v2]
+    branches: [main, 'feat/**', feature/multi-branch-management-v2, feature/batch8-mobile-licensing-integration]
   pull_request:
     branches: [main]
 
@@ -70,9 +70,7 @@ jobs:
         run: php artisan test --filter=SubdomainRoutingTest
 
       - name: Check PHP formatting
-        run: |
-          files=$(git diff --name-only HEAD^ HEAD -- '*.php')
-          test -z "$files" || git diff --check HEAD^ HEAD
+        run: vendor/bin/pint --test
 
       - name: Composer security audit
         run: composer audit --no-interaction

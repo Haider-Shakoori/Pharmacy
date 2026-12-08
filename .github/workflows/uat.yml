@@ -1,6 +1,8 @@
 name: Release Candidate UAT
 
 on:
+  push:
+    branches: [feature/batch8-mobile-licensing-integration]
   workflow_dispatch:
     inputs:
       run_android:
@@ -47,9 +49,7 @@ jobs:
         run: php artisan test
 
       - name: Check PHP formatting
-        run: |
-          files=$(git diff --name-only HEAD^ HEAD -- '*.php')
-          test -z "$files" || git diff --check HEAD^ HEAD
+        run: vendor/bin/pint --test
 
       - name: Audit Composer dependencies
         run: composer audit --no-interaction
