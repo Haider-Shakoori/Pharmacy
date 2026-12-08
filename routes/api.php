@@ -1,6 +1,8 @@
 <?php
 
 use App\Http\Controllers\Api\BranchScopeController;
+use App\Http\Controllers\Api\NativeCsvController;
+use App\Http\Controllers\Api\NativePurchasePreviewController;
 use App\Http\Controllers\Api\DarmaltoonLaunchOfferController;
 use App\Http\Controllers\Api\DesktopAccessManagementController;
 use App\Http\Controllers\Api\DesktopBatchImportApprovalController;
@@ -101,6 +103,9 @@ Route::prefix('/v1/desktop')
         Route::get('/update/manifest', DesktopUpdateManifestController::class);
         Route::get('/sync/status', DesktopSyncStatusController::class);
         Route::get('/access/branch-scope', [BranchScopeController::class, 'desktop']);
+        Route::get('/csv/template', [NativeCsvController::class, 'desktopTemplate']);
+        Route::post('/csv/import', [NativeCsvController::class, 'desktopImport']);
+        Route::post('/purchases/return-preview', [NativePurchasePreviewController::class, 'desktop']);
         Route::post('/branches/{branch}/batch-import-approvals', [DesktopBatchImportApprovalController::class, 'store'])->whereUlid('branch');
         Route::get('/branches/{branch}/batch-import-approvals/{approval}', [DesktopBatchImportApprovalController::class, 'show'])->whereUlid(['branch', 'approval']);
         Route::post('/branches/{branch}/batch-import-approvals/{approval}/revoke', [DesktopBatchImportApprovalController::class, 'revoke'])->whereUlid(['branch', 'approval']);
@@ -126,6 +131,9 @@ Route::prefix('/v1/mobile')
     ->group(function (): void {
         Route::post('/session/refresh', MobileSessionRefreshController::class);
         Route::get('/access/branch-scope', [BranchScopeController::class, 'mobile']);
+        Route::get('/csv/template', [NativeCsvController::class, 'mobileTemplate']);
+        Route::post('/csv/import', [NativeCsvController::class, 'mobileImport']);
+        Route::post('/purchases/return-preview', [NativePurchasePreviewController::class, 'mobile']);
         Route::get('/branches/{branch}/financial-report', [MobileBranchOperationsController::class, 'finances'])->whereUlid('branch');
         Route::post('/branches/{branch}/transfers', [MobileBranchOperationsController::class, 'store'])->whereUlid('branch');
         Route::post('/branches/{branch}/transfers/{transfer}/{action}', [MobileBranchOperationsController::class, 'transition'])
