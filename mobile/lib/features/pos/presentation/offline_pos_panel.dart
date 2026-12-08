@@ -476,8 +476,10 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text('${strings.posCart} (${_cart.length})',
-                      style: Theme.of(sheetContext).textTheme.titleLarge),
+                    Text(
+                      '${strings.posCart} (${_cart.length})',
+                      style: Theme.of(sheetContext).textTheme.titleLarge,
+                    ),
                     TextButton.icon(
                       icon: const Icon(Icons.person_outline),
                       label: Text(_customer?.name ?? strings.receiptWalkIn),
@@ -511,32 +513,53 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
                               ),
                             ),
                           if (_cart.isNotEmpty)
-                            Text(_posText(sheetContext,
-                              'Drug interaction checking is not available. Pharmacist review is required.',
-                              'بررسی تداخل دوا در دسترس نیست؛ بررسی داروساز ضروری است.',
-                              'د درملو تداخل نه کتل کېږي؛ د درملپوه کتنه اړینه ده.')),
+                            Text(
+                              _posText(
+                                sheetContext,
+                                'Drug interaction checking is not available. Pharmacist review is required.',
+                                'بررسی تداخل دوا در دسترس نیست؛ بررسی داروساز ضروری است.',
+                                'د درملو تداخل نه کتل کېږي؛ د درملپوه کتنه اړینه ده.',
+                              ),
+                            ),
                         ],
                       ),
                     ),
-                    Text('AFN ${_total.compact}',
-                      style: Theme.of(sheetContext).textTheme.headlineSmall),
+                    Text(
+                      'AFN ${_total.compact}',
+                      style: Theme.of(sheetContext).textTheme.headlineSmall,
+                    ),
                     Row(
                       children: [
-                        Expanded(child: OutlinedButton(
-                          onPressed: _cart.isEmpty ? null : () {
-                            Navigator.pop(sheetContext);
-                            _hold();
-                          },
-                          child: Text(ModuleStrings.of(sheetContext).hold),
-                        )),
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: _cart.isEmpty
+                                ? null
+                                : () {
+                                    Navigator.pop(sheetContext);
+                                    _hold();
+                                  },
+                            child: Text(ModuleStrings.of(sheetContext).hold),
+                          ),
+                        ),
                         const SizedBox(width: 8),
-                        Expanded(child: FilledButton(
-                          onPressed: _cart.isEmpty ? null : () {
-                            Navigator.pop(sheetContext);
-                            _openCheckout();
-                          },
-                          child: Text(_posText(sheetContext, 'Checkout', 'پرداخت', 'تادیه')),
-                        )),
+                        Expanded(
+                          child: FilledButton(
+                            onPressed: _cart.isEmpty
+                                ? null
+                                : () {
+                                    Navigator.pop(sheetContext);
+                                    _openCheckout();
+                                  },
+                            child: Text(
+                              _posText(
+                                sheetContext,
+                                'Checkout',
+                                'پرداخت',
+                                'تادیه',
+                              ),
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                   ],
@@ -770,7 +793,8 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
           ..addAll(fresh);
         _working = false;
       });
-      final allowAdjustment = widget.registration.standalone &&
+      final allowAdjustment =
+          widget.registration.standalone &&
           widget.registration.permissions.contains('pos.price_override') &&
           await OfflinePosCheckoutService.walkInEnabled(widget.database);
       if (!mounted) return;
@@ -1101,10 +1125,18 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
                   padding: const EdgeInsets.symmetric(vertical: 10),
                   child: Text(
                     _searchController.text.trim().isEmpty
-                        ? _posText(context, 'Available medicines',
-                            'دواهای موجود', 'شته درمل')
-                        : _posText(context, 'Search results',
-                            'نتایج جستجو', 'د لټون پایلې'),
+                        ? _posText(
+                            context,
+                            'Available medicines',
+                            'دواهای موجود',
+                            'شته درمل',
+                          )
+                        : _posText(
+                            context,
+                            'Search results',
+                            'نتایج جستجو',
+                            'د لټون پایلې',
+                          ),
                     style: Theme.of(context).textTheme.titleMedium
                         ?.copyWith(fontWeight: FontWeight.w800),
                   ),
@@ -1112,9 +1144,13 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
                 LayoutBuilder(
                   builder: (context, constraints) {
                     final columns = (constraints.maxWidth / 170)
-                        .floor().clamp(1, 5).toInt();
+                        .floor()
+                        .clamp(1, 5)
+                        .toInt();
                     final textScale = MediaQuery.textScalerOf(context)
-                        .scale(1).clamp(1.0, 2.0).toDouble();
+                        .scale(1)
+                        .clamp(1.0, 2.0)
+                        .toDouble();
                     return GridView.builder(
                       key: const ValueKey('pos-medicine-grid'),
                       shrinkWrap: true,
@@ -1128,16 +1164,21 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
                       ),
                       itemBuilder: (context, index) {
                         final item = _results[index];
-                        final low = item.availableQuantity.compareTo(threshold) <= 0;
+                        final low =
+                            item.availableQuantity.compareTo(threshold) <= 0;
                         final enabled = !busy && !_searching;
-                        final accent = low ? AppColors.warning : AppColors.primary;
+                        final accent = low
+                            ? AppColors.warning
+                            : AppColors.primary;
                         return Card(
                           margin: EdgeInsets.zero,
                           elevation: 0,
                           clipBehavior: Clip.antiAlias,
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(14),
-                            side: BorderSide(color: AppColors.primary.withValues(alpha: 0.18)),
+                            side: BorderSide(
+                              color: AppColors.primary.withValues(alpha: 0.18),
+                            ),
                           ),
                           child: InkWell(
                             onTap: enabled ? () => _add(item) : null,
@@ -1150,49 +1191,83 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
                                     children: [
                                       const CircleAvatar(
                                         radius: 16,
-                                        backgroundColor: AppColors.primaryContainer,
+                                        backgroundColor:
+                                            AppColors.primaryContainer,
                                         foregroundColor: AppColors.primary,
-                                        child: Icon(Icons.medication_outlined, size: 18),
+                                        child: Icon(
+                                          Icons.medication_outlined,
+                                          size: 18,
+                                        ),
                                       ),
                                       const SizedBox(width: 6),
                                       Expanded(
                                         child: Text(
-                                          low ? s.lowStock : strings.posAvailable,
+                                          low
+                                              ? s.lowStock
+                                              : strings.posAvailable,
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           textAlign: TextAlign.end,
-                                          style: TextStyle(color: accent, fontSize: 10, fontWeight: FontWeight.w700),
+                                          style: TextStyle(
+                                            color: accent,
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w700,
+                                          ),
                                         ),
                                       ),
                                     ],
                                   ),
                                   const SizedBox(height: 7),
-                                  Text(item.brandName,
-                                    maxLines: 2, overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                                  Text(
+                                    item.brandName,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 13,
+                                    ),
                                   ),
                                   if (item.genericName?.isNotEmpty == true)
-                                    Text(item.genericName!, maxLines: 1,
+                                    Text(
+                                      item.genericName!,
+                                      maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: Theme.of(context).textTheme.bodySmall),
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodySmall,
+                                    ),
                                   Text(
                                     '${item.availableQuantity.compact} ${item.saleUnit}',
-                                    maxLines: 1, overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(color: accent, fontSize: 11),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: accent,
+                                      fontSize: 11,
+                                    ),
                                   ),
                                   const Spacer(),
                                   Row(
                                     children: [
                                       Expanded(
-                                        child: Text('AFN ${item.salePrice.compact}',
-                                          maxLines: 1, overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.w800)),
+                                        child: Text(
+                                          'AFN ${item.salePrice.compact}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            color: AppColors.primary,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
                                       ),
                                       IconButton.filled(
-                                        key: ValueKey('pos-add-${item.medicineId}'),
+                                        key: ValueKey(
+                                          'pos-add-${item.medicineId}',
+                                        ),
                                         tooltip: strings.posAdd,
                                         visualDensity: VisualDensity.compact,
-                                        onPressed: enabled ? () => _add(item) : null,
+                                        onPressed: enabled
+                                            ? () => _add(item)
+                                            : null,
                                         icon: const Icon(Icons.add, size: 18),
                                       ),
                                     ],
@@ -1264,9 +1339,11 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
                     const Icon(Icons.shopping_cart_outlined),
                     const SizedBox(width: 8),
                     Expanded(child: Text('${_cart.length} ${strings.posCart}')),
-                    Text('AFN ${_total.compact}',
+                    Text(
+                      'AFN ${_total.compact}',
                       style: Theme.of(context).textTheme.titleLarge
-                          ?.copyWith(fontWeight: FontWeight.w900)),
+                          ?.copyWith(fontWeight: FontWeight.w900),
+                    ),
                     const Icon(Icons.keyboard_arrow_up),
                   ],
                 ),
@@ -1381,7 +1458,8 @@ class _CheckoutPageState extends State<_CheckoutPage> {
     (sum, entry) => sum + FixedDecimal.parse(entry.discount),
   );
   FixedDecimal get originalTotal => subtotal - discount;
-  bool get canAdjust => widget.allowAdjustment &&
+  bool get canAdjust =>
+      widget.allowAdjustment &&
       selectedCustomer == null &&
       tender == PosTender.cash;
   FixedDecimal? get adjustedTotal {
@@ -1396,6 +1474,7 @@ class _CheckoutPageState extends State<_CheckoutPage> {
       return null;
     }
   }
+
   FixedDecimal get total => adjustedTotal ?? originalTotal;
   bool get validCart =>
       widget.cart.isNotEmpty &&
@@ -1685,12 +1764,14 @@ class _CheckoutPageState extends State<_CheckoutPage> {
                     if (canAdjust)
                       CheckboxListTile(
                         contentPadding: EdgeInsets.zero,
-                        title: Text(_posText(
-                          context,
-                          'Use cash received as adjusted invoice total',
-                          'مبلغ نقد دریافتی را مجموع تعدیل‌شده بل قرار دهید',
-                          'ترلاسه شوې نغدې د بل سم شوی مجموع وټاکئ',
-                        )),
+                        title: Text(
+                          _posText(
+                            context,
+                            'Use cash received as adjusted invoice total',
+                            'مبلغ نقد دریافتی را مجموع تعدیل‌شده بل قرار دهید',
+                            'ترلاسه شوې نغدې د بل سم شوی مجموع وټاکئ',
+                          ),
+                        ),
                         subtitle: Text('AFN ${originalTotal.compact}'),
                         value: adjustWalkIn,
                         onChanged: (value) => setState(() {
@@ -1798,7 +1879,9 @@ class _CheckoutPageState extends State<_CheckoutPage> {
                           context,
                           _CheckoutChoice(
                             plan: payment,
-                            walkInTotal: adjustWalkIn ? adjustedTotal?.toString() : null,
+                            walkInTotal: adjustWalkIn
+                                ? adjustedTotal?.toString()
+                                : null,
                             prescriptionReference: prescription.text.trim(),
                             print: print,
                             share: share,

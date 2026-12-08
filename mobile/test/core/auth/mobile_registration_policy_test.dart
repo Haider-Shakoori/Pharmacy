@@ -39,9 +39,15 @@ void main() {
     expect(registration.showAvailableMedicines, isFalse);
     final snapshot = registration.toJson();
     snapshot['show_available_medicines'] = true;
-    expect(MobileRegistration.fromJson(snapshot).showAvailableMedicines, isTrue);
+    expect(
+      MobileRegistration.fromJson(snapshot).showAvailableMedicines,
+      isTrue,
+    );
     snapshot.remove('show_available_medicines');
-    expect(MobileRegistration.fromJson(snapshot).showAvailableMedicines, isFalse);
+    expect(
+      MobileRegistration.fromJson(snapshot).showAvailableMedicines,
+      isFalse,
+    );
   });
   test('rejects absent tenant and user identifiers', () {
     final Map<String, dynamic> valid = <String, dynamic>{

@@ -567,7 +567,11 @@ class _OperationsPanelState extends ConsumerState<_OperationsPanel> {
         ),
         if (widget.section == 'all') ...[
           action(
-            t('Walk-in invoice adjustment', 'تعدیل مبلغ بل نقدی', 'د نغدي بل سمون'),
+            t(
+              'Walk-in invoice adjustment',
+              'تعدیل مبلغ بل نقدی',
+              'د نغدي بل سمون',
+            ),
             Icons.tune,
             ['settings.manage'],
             () async => [

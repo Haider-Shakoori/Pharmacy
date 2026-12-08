@@ -41,7 +41,8 @@ void main() {
     expect(events.single.payload['idempotency_key'], key);
     expect(events.single.payload['purchase_order_id'], isNotEmpty);
     expect((events.single.payload['lines'] as List<dynamic>), hasLength(1));
-    final line = (events.single.payload['lines'] as List<dynamic>).single as Map;
+    final line =
+        (events.single.payload['lines'] as List<dynamic>).single as Map;
     expect(line['batch_number'], isNull);
     expect(line['manufactured_at'], isNull);
     expect(line['expires_at'], '2027-12-01');

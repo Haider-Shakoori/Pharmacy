@@ -30,10 +30,12 @@ class OfflinePosCheckoutService {
   static const walkInPolicyKey = 'sales.allow_walk_in_total_override';
 
   static Future<bool> walkInEnabled(PharmacyDatabase database) async {
-    final row = await database.customSelect(
-      'SELECT value FROM app_metadata WHERE key=?',
-      variables: [Variable<String>(walkInPolicyKey)],
-    ).getSingleOrNull();
+    final row = await database
+        .customSelect(
+          'SELECT value FROM app_metadata WHERE key=?',
+          variables: [Variable<String>(walkInPolicyKey)],
+        )
+        .getSingleOrNull();
     return row?.read<String>('value') == 'true';
   }
 
@@ -129,7 +131,9 @@ class OfflinePosCheckoutService {
         if (standaloneAuthority == null ||
             customerId != null ||
             !request.permissions.contains('pos.price_override') ||
-            request.payments.any((payment) => payment.method.trim() != 'cash') ||
+            request.payments.any(
+              (payment) => payment.method.trim() != 'cash',
+            ) ||
             !await walkInEnabled(_database)) {
           throw const OfflinePosException(
             'Walk-in total adjustment is not authorized for this sale.',
@@ -275,9 +279,14 @@ class OfflinePosCheckoutService {
           );
         }
         final ordered = [...linePayload]
-          ..sort((a, b) => a['local_id'].toString().compareTo(b['local_id'].toString()));
+          ..sort(
+            (a, b) =>
+                a['local_id'].toString().compareTo(b['local_id'].toString()),
+          );
         final shares = WalkInTotalAllocator.distribute(
-          ordered.map((line) => FixedDecimal.parse(line['line_total'].toString())).toList(),
+          ordered
+              .map((line) => FixedDecimal.parse(line['line_total'].toString()))
+              .toList(),
           target - originalTotal,
         );
         final auditLines = <Map<String, String>>[];
@@ -285,11 +294,18 @@ class OfflinePosCheckoutService {
           final line = ordered[i];
           final original = FixedDecimal.parse(line['line_total'].toString());
           final net = original + shares[i];
-          final discount = FixedDecimal.parse(line['discount_amount'].toString());
+          final discount = FixedDecimal.parse(
+            line['discount_amount'].toString(),
+          );
           final quantity = FixedDecimal.parse(line['quantity'].toString());
-          final price = WalkInTotalAllocator.unitPrice(net + discount, quantity);
+          final price = WalkInTotalAllocator.unitPrice(
+            net + discount,
+            quantity,
+          );
           if (price.compareTo(FixedDecimal.parse('999999999999')) > 0) {
-            throw const OfflinePosException('Adjusted unit price is out of range.');
+            throw const OfflinePosException(
+              'Adjusted unit price is out of range.',
+            );
           }
           await _database.customStatement(
             'UPDATE local_sale_lines SET unit_price=?,line_total=? WHERE local_id=?',

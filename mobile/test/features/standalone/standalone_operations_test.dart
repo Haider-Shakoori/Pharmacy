@@ -45,7 +45,9 @@ void main() {
     );
     await ops.initialize();
     final location =
-        (await db.customSelect('SELECT id FROM local_stock_locations').getSingle())
+        (await db
+                .customSelect('SELECT id FROM local_stock_locations')
+                .getSingle())
             .read<String>('id');
     final supplier = await ops.addSupplier('S1', 'Supplier', '');
     final a = await ops.addMedicine(code: 'A', brand: 'A', unit: 'tablet');
@@ -86,26 +88,62 @@ void main() {
       payments: [OfflinePosPaymentInput(method: method, amount: '500')],
     );
 
-    await expectLater(pos.checkout(request()), throwsA(isA<OfflinePosException>()));
+    await expectLater(
+      pos.checkout(request()),
+      throwsA(isA<OfflinePosException>()),
+    );
     await ops.setWalkInAdjustmentEnabled(true);
-    await expectLater(pos.checkout(request(target: '479')), throwsA(isA<OfflinePosException>()));
-    await expectLater(pos.checkout(request(method: 'bank')), throwsA(isA<OfflinePosException>()));
-    await expectLater(pos.checkout(request(allowed: false)), throwsA(isA<OfflinePosException>()));
+    await expectLater(
+      pos.checkout(request(target: '479')),
+      throwsA(isA<OfflinePosException>()),
+    );
+    await expectLater(
+      pos.checkout(request(method: 'bank')),
+      throwsA(isA<OfflinePosException>()),
+    );
+    await expectLater(
+      pos.checkout(request(allowed: false)),
+      throwsA(isA<OfflinePosException>()),
+    );
     final result = await pos.checkout(request());
     expect(result.total.toString(), '500.0000');
     expect(result.changeAmount.isZero, isTrue);
-    final lines = await db.customSelect('SELECT medicine_id,line_total FROM local_sale_lines').get();
-    expect({
-      for (final row in lines)
-        row.read<String>('medicine_id'): row.read<String>('line_total'),
-    }, {a: '208.3333', b: '291.6667'});
-    final audit = await db.customSelect("SELECT value FROM app_metadata WHERE key LIKE 'sale.walk_in_adjustment.v1:%'").getSingle();
+    final lines = await db
+        .customSelect('SELECT medicine_id,line_total FROM local_sale_lines')
+        .get();
+    expect(
+      {
+        for (final row in lines)
+          row.read<String>('medicine_id'): row.read<String>('line_total'),
+      },
+      {a: '208.3333', b: '291.6667'},
+    );
+    final audit = await db
+        .customSelect(
+          "SELECT value FROM app_metadata WHERE key LIKE 'sale.walk_in_adjustment.v1:%'",
+        )
+        .getSingle();
     expect(audit.read<String>('value'), contains('"original":"480.0000"'));
     expect(audit.read<String>('value'), contains('"adjusted":"500.0000"'));
-    expect(await db.customSelect('SELECT idempotency_key FROM sync_outbox_entries').get(), isEmpty);
-    final stock = await db.customSelect('SELECT sale_price,available_quantity FROM local_inventory_batches').get();
-    expect(stock.map((row) => row.read<String>('sale_price')).toSet(), {'200.0000', '280.0000'});
-    expect(stock.every((row) => row.read<String>('available_quantity') == '9.0000'), isTrue);
+    expect(
+      await db
+          .customSelect('SELECT idempotency_key FROM sync_outbox_entries')
+          .get(),
+      isEmpty,
+    );
+    final stock = await db
+        .customSelect(
+          'SELECT sale_price,available_quantity FROM local_inventory_batches',
+        )
+        .get();
+    expect(stock.map((row) => row.read<String>('sale_price')).toSet(), {
+      '200.0000',
+      '280.0000',
+    });
+    expect(
+      stock.every((row) => row.read<String>('available_quantity') == '9.0000'),
+      isTrue,
+    );
   });
 
   test('optional printed lots retain distinct receipt identities', () async {
@@ -139,7 +177,9 @@ void main() {
     );
     await ops.initialize();
     final location =
-        (await db.customSelect('SELECT id FROM local_stock_locations').getSingle())
+        (await db
+                .customSelect('SELECT id FROM local_stock_locations')
+                .getSingle())
             .read<String>('id');
     final medicine = await ops.addMedicine(
       code: 'M1',
@@ -168,11 +208,19 @@ void main() {
         .get();
     expect(batches, hasLength(2));
     expect(batches.map((row) => row.read<String>('id')).toSet(), hasLength(2));
-    expect(batches.every((row) => row.read<String>('batch_number').isEmpty), isTrue);
+    expect(
+      batches.every((row) => row.read<String>('batch_number').isEmpty),
+      isTrue,
+    );
     final provenance = await db
-        .customSelect("SELECT receipt_id FROM local_return_provenance WHERE kind='batch'")
+        .customSelect(
+          "SELECT receipt_id FROM local_return_provenance WHERE kind='batch'",
+        )
         .get();
-    expect(provenance.map((row) => row.read<String>('receipt_id')).toSet(), hasLength(2));
+    expect(
+      provenance.map((row) => row.read<String>('receipt_id')).toSet(),
+      hasLength(2),
+    );
     await expectLater(
       receive('INV3', List.filled(121, 'X').join()),
       throwsFormatException,
