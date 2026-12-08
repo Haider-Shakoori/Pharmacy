@@ -29,6 +29,7 @@ class InventoryLocationController extends Controller
         if (BranchAccess::restricted($user)) {
             $branches->whereIn('id', $user->branches()->where('branches.is_active', true)->select('branches.id'));
         }
+
         return view('pharmacy.inventory.locations', [
             'branches' => $branches->with('locations')->orderByDesc('is_default')->orderBy('name')->get(),
             'branchAllowance' => $provisioning->allowance(),

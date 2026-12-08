@@ -16,6 +16,7 @@ use App\Services\Purchasing\PurchaseTotalsCalculator;
 use App\Services\Purchasing\RecordPurchaseReturn;
 use App\Services\Purchasing\ReverseUnpaidPurchase;
 use Brick\Math\BigDecimal;
+use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -72,7 +73,7 @@ class PurchaseOrderController extends Controller
                 throw ValidationException::withMessages(['lines' => $exception->getMessage()]);
             }
 
-            $orderDate = \Carbon\Carbon::parse($data['order_date'])->format('ymd');
+            $orderDate = Carbon::parse($data['order_date'])->format('ymd');
             $orderSequence = PurchaseOrder::query()->where('number', 'like', "PO-{$orderDate}-%")->lockForUpdate()->count() + 1;
 
             $order = PurchaseOrder::query()->create([

@@ -7,8 +7,8 @@ use App\Models\Customer;
 use App\Models\Medicine;
 use App\Models\ProductBatch;
 use App\Models\PurchaseOrder;
-use App\Models\Sale;
 use App\Models\SafeMovement;
+use App\Models\Sale;
 use App\Models\Supplier;
 use App\Services\Access\BranchAccess;
 use App\Services\Alerts\OperationalAlertService;
@@ -107,18 +107,21 @@ class DashboardController extends Controller
             'week' => collect(range(6, 0))->map(function ($offset) use ($date, $dailySales) {
                 $day = $date->subDays($offset);
                 $row = $dailySales->get($day->toDateString());
+
                 return ['label' => $day->format('D'), 'sales' => (float) ($row?->revenue ?? 0),
                     'invoices' => (int) ($row?->invoices ?? 0)];
             })->all(),
             'month' => collect(range(29, 0))->map(function ($offset) use ($date, $dailySales) {
                 $day = $date->subDays($offset);
                 $row = $dailySales->get($day->toDateString());
+
                 return ['label' => $day->format('d M'), 'sales' => (float) ($row?->revenue ?? 0),
                     'invoices' => (int) ($row?->invoices ?? 0)];
             })->all(),
             'year' => collect(range(11, 0))->map(function ($offset) use ($date, $monthlySales) {
                 $month = $date->subMonths($offset);
                 $row = $monthlySales->get($month->format('Y-m'));
+
                 return ['label' => $month->format('M'), 'sales' => (float) ($row?->revenue ?? 0),
                     'invoices' => (int) ($row?->invoices ?? 0)];
             })->all(),

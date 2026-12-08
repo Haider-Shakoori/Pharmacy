@@ -5,9 +5,9 @@ namespace App\Http\Controllers\Pharmacy;
 use App\Http\Controllers\Controller;
 use App\Models\Customer;
 use App\Models\CustomerSettlement;
+use App\Models\JournalLine;
 use App\Models\ProductBatch;
 use App\Models\PurchaseInvoice;
-use App\Models\JournalLine;
 use App\Models\Sale;
 use App\Models\Supplier;
 use App\Models\SupplierPayment;
@@ -30,6 +30,7 @@ class AccountStatementController extends Controller
     {
         $batches = ProductBatch::query()->with('medicine')->where('supplier_id', $supplier->id)->where('available_quantity', '>', 0)->orderBy('expires_at')->get();
         $invoices = PurchaseInvoice::query()->where('supplier_id', $supplier->id)->latest('invoice_date')->get(['id', 'invoice_number']);
+
         return $this->statement($request, $supplier, 'accounts_payable', true, compact('batches', 'invoices'));
     }
 

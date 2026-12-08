@@ -37,11 +37,11 @@ class InventoryController extends Controller
 
         // Portfolio totals are deliberately unfiltered: filters only change the table.
         $totals = ProductBatch::query()->when($branch->scoped($request), fn ($query) => $query->whereIn('stock_location_id', $branch->locations($request)->select('id')))->selectRaw(
-            "COALESCE(SUM(CASE WHEN available_quantity > 0 THEN available_quantity * purchase_cost ELSE 0 END), 0) AS stock_cost, "
+            'COALESCE(SUM(CASE WHEN available_quantity > 0 THEN available_quantity * purchase_cost ELSE 0 END), 0) AS stock_cost, '
             ."COALESCE(SUM(CASE WHEN status = 'active' AND available_quantity > 0 AND sale_price IS NOT NULL AND (expires_at IS NULL OR expires_at >= ?) THEN available_quantity * purchase_cost ELSE 0 END), 0) AS sellable_cost, "
             ."COALESCE(SUM(CASE WHEN status = 'active' AND available_quantity > 0 AND sale_price IS NOT NULL AND (expires_at IS NULL OR expires_at >= ?) THEN available_quantity * COALESCE(sale_price, 0) ELSE 0 END), 0) AS sellable_value, "
-            ."COALESCE(SUM(CASE WHEN available_quantity > 0 THEN available_quantity ELSE 0 END), 0) AS quantity, "
-            ."SUM(CASE WHEN available_quantity > 0 THEN 1 ELSE 0 END) AS on_hand_batches, "
+            .'COALESCE(SUM(CASE WHEN available_quantity > 0 THEN available_quantity ELSE 0 END), 0) AS quantity, '
+            .'SUM(CASE WHEN available_quantity > 0 THEN 1 ELSE 0 END) AS on_hand_batches, '
             ."SUM(CASE WHEN status = 'active' AND available_quantity > 0 AND sale_price IS NOT NULL AND (expires_at IS NULL OR expires_at >= ?) THEN 1 ELSE 0 END) AS sellable_batches",
             [today()->toDateString(), today()->toDateString(), today()->toDateString()],
         )->first();
