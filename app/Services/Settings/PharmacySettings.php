@@ -102,6 +102,7 @@ class PharmacySettings
     public const SALES_DEFAULTS = [
         'allow_credit_sales' => true,
         'show_available_medicines' => false,
+        'allow_walk_in_total_override' => false,
     ];
 
     public function sales(Tenant $tenant): array
@@ -109,6 +110,7 @@ class PharmacySettings
         $settings = array_replace(self::SALES_DEFAULTS, $this->record($tenant)->sales_policy ?? []);
         $settings['allow_credit_sales'] = (bool) $settings['allow_credit_sales'];
         $settings['show_available_medicines'] = (bool) $settings['show_available_medicines'];
+        $settings['allow_walk_in_total_override'] = (bool) $settings['allow_walk_in_total_override'];
 
         return $settings;
     }
