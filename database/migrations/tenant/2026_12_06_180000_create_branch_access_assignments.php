@@ -32,7 +32,7 @@ return new class extends Migration
         // Production may already have the later web migration recorded.
         // Never expand an existing restricted assignment on upgrade.
         if (Schema::hasColumn('users', 'branch_access_restricted')) {
-            DB::table('users')->where('branch_access_restricted', true)->update(['branch_access_mode' => 'assigned']);
+            DB::table('users')->where('branch_access_restricted', true)->where('branch_access_mode', 'all')->update(['branch_access_mode' => 'assigned']);
         }
     }
 
