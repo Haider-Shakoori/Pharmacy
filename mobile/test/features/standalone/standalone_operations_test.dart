@@ -10,6 +10,61 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('group correction rolls back all lines and links one replacement', () async {
+    final db = PharmacyDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final now = DateTime(2026, 12, 4, 10);
+    final user = MobileRegistration(
+      tenantId: 'tenant',
+      tenantName: 'Pharmacy',
+      activationId: 'activation',
+      accessToken: '',
+      accessExpiresAt: now.add(const Duration(days: 7)),
+      leaseToken: 'test-only',
+      leaseExpiresAt: now.add(const Duration(days: 7)),
+      userId: '1',
+      userName: 'Owner',
+      userEmail: 'owner@example.test',
+      deviceId: 'device',
+      standalone: true,
+      permissions: [
+        'inventory.manage',
+        'inventory.adjust',
+        'purchases.manage',
+        'purchases.pay',
+        'accounting.manage',
+      ],
+    );
+    final ops = StandaloneOperations(db, user, authorize: () async {}, clock: () => now);
+    await ops.initialize();
+    final location = (await db.customSelect('SELECT id FROM local_stock_locations').getSingle()).read<String>('id');
+    final supplier = await ops.addSupplier('GRP', 'Supplier', '');
+    final m1 = await ops.addMedicine(code: 'G1', brand: 'Medicine 1', unit: 'tablet');
+    final m2 = await ops.addMedicine(code: 'G2', brand: 'Medicine 2', unit: 'tablet');
+    await ops.receiveLines(supplier: supplier, location: location, number: 'GROUP-OLD',
+      lines: [
+        StandalonePurchaseLine(medicine: m1, lot: '', quantity: '10', cost: '4', price: '8', expiry: '2027-12-04'),
+        StandalonePurchaseLine(medicine: m2, lot: '', quantity: '5', cost: '6', price: '10', expiry: '2027-12-04'),
+      ]);
+    final group = (await db.customSelect('SELECT id FROM local_standalone_purchase_groups').getSingle()).read<String>('id');
+    final csv = await ops.groupedCorrectionTemplate(group);
+    Future<String> correct(String input) => ops.correctPurchaseGroup(
+      group: group, replacementNumber: 'GROUP-NEW', csv: input, reason: 'Incorrect receipt');
+    await expectLater(correct(csv.replaceFirst('"2027-12-04"', '"invalid"')), throwsA(anything));
+    expect(await db.customSelect("SELECT id FROM local_finance_invoices WHERE status='cancelled'").get(), isEmpty);
+    expect(await db.customSelect('SELECT id FROM local_standalone_purchase_groups').get(), hasLength(1));
+    final replacement = await correct(csv);
+    expect(await correct(csv), replacement);
+    final groups = await db.customSelect('SELECT id,total,line_count FROM local_standalone_purchase_groups').get();
+    expect(groups, hasLength(2));
+    expect(groups.every((g) => g.read<String>('total') == '70.0000' && g.read<int>('line_count') == 2), isTrue);
+    expect(await db.customSelect("SELECT id FROM local_finance_invoices WHERE status='cancelled'").get(), hasLength(2));
+    expect(await db.customSelect("SELECT id FROM local_finance_invoices WHERE status='open'").get(), hasLength(2));
+    expect(await db.customSelect("SELECT id FROM local_stock_movement_history WHERE type='purchase_correction'").get(), hasLength(2));
+    expect(await db.customSelect("SELECT entry_id FROM local_standalone_journal WHERE source_type='purchase_correction'").get(), hasLength(4));
+    expect(await db.customSelect('SELECT idempotency_key FROM sync_outbox_entries').get(), isEmpty);
+  });
+
   test('unpaid receipt correction is atomic and replay safe', () async {
     final db = PharmacyDatabase(NativeDatabase.memory());
     addTearDown(db.close);
