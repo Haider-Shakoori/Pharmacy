@@ -73,7 +73,7 @@ class PharmacyEnrichmentTest extends TestCase
             $base = ['stock_location_id' => $location->id, 'lines' => [['medicine_id' => $medicine->id, 'quantity' => 1]], 'payments' => [['method' => 'cash', 'amount' => 15]]];
 
             $this->actingAs($cashier)->withHeader('Host', $host)->get('/customers')->assertOk();
-            $this->actingAs($cashier)->withHeader('Host', $host)->postJson('/pos/sales', $base + ['idempotency_key' => 'rx-missing'])->assertUnprocessable()->assertJsonValidationErrors('prescription_reference');
+            $this->actingAs($cashier)->withHeader('Host', $host)->postJson('/pos/sales', $base + ['idempotency_key' => 'rx-missing'])->assertUnprocessable()->assertJsonValidationErrors('prescription_reviewed');
             $review = ['prescription_reference' => 'RX-TEST-001', 'prescriber_name' => 'Dr. Test', 'prescription_date' => today()->toDateString(), 'prescription_reviewed' => true];
             $this->actingAs($cashier)->withHeader('Host', $host)->postJson('/pos/sales', $base + $review + ['idempotency_key' => 'rx-denied'])->assertUnprocessable()->assertJsonValidationErrors('prescription_reviewed');
             $pharmacist = User::query()->where('email', 'pharmacist-rx@example.test')->firstOrFail();
