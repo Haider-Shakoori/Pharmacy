@@ -30,12 +30,22 @@ final class NativePurchaseReturnService
 
     public function post(SyncAccessContext $context, string $key, array $payload): string
     {
+        return $this->execute($context, $key, $payload, false);
+    }
+
+    public function preview(SyncAccessContext $context, array $payload): array
+    {
+        return $this->execute($context, '', $payload, true);
+    }
+
+    private function execute(SyncAccessContext $context, string $key, array $payload, bool $preview): string|array
+    {
         abort_unless(config('pharmacy.native_purchase_return_v1') === true, 409);
         abort_unless(tenancy()->initialized && (string) tenant()->id === (string) $context->tenant->id, 403);
         $permissions = ['inventory.adjust', 'purchases.manage', 'accounting.manage'];
         $money = ['required', 'numeric', 'decimal:0,4', 'min:0', 'max:999999999999'];
         $data = Validator::make($payload, [
-            'idempotency_key' => ['required', 'uuid', Rule::in([$key])],
+            ...($preview ? [] : ['idempotency_key' => ['required', 'uuid', Rule::in([$key])]]),
             'actor_id' => ['required', 'string', Rule::in([(string) $context->userId])],
             'scope_revision' => ['required', 'string', 'max:128'],
             'order_id' => ['required', 'string', 'max:64'],
@@ -46,24 +56,30 @@ final class NativePurchaseReturnService
             'location_id' => ['required', 'string', 'max:64'],
             'business_date' => ['required', 'date_format:Y-m-d'],
             'quantity' => ['required', 'numeric', 'decimal:0,4', 'gt:0', 'max:999999999999'],
-            'expected_quantity' => $money,
-            'expected_total' => $money,
-            'expected_paid' => $money,
-            'expected_due' => $money,
-            'expected_credit' => $money,
-            'expected_inventory_value' => $money,
-            'confirmed_refund' => $money,
+            ...($preview ? [] : [
+                'expected_quantity' => $money,
+                'expected_total' => $money,
+                'expected_paid' => $money,
+                'expected_due' => $money,
+                'expected_credit' => $money,
+                'expected_inventory_value' => $money,
+                'confirmed_refund' => $money,
+            ]),
             'landed_cost_treatment' => ['required', Rule::in(['refundable', 'non_refundable'])],
-            'settlement_method' => ['required', Rule::in(['bank', 'cash', 'credit'])],
-            'refund_reference' => ['nullable', 'string', 'max:160'],
-            'reason' => ['required', 'string', 'max:200'],
+            ...($preview ? [] : [
+                'settlement_method' => ['required', Rule::in(['bank', 'cash', 'credit'])],
+                'refund_reference' => ['nullable', 'string', 'max:160'],
+                'reason' => ['required', 'string', 'max:200'],
+            ]),
         ])->validate();
-        if (BigDecimal::of($data['confirmed_refund'])->isPositive()) {
+        if (! $preview && BigDecimal::of($data['confirmed_refund'])->isPositive()) {
             $permissions[] = 'purchases.pay';
         }
         abort_unless(array_diff($permissions, $context->permissions) === [], 403);
         foreach (['quantity', 'expected_quantity', 'expected_total', 'expected_paid', 'expected_due', 'expected_credit', 'expected_inventory_value', 'confirmed_refund'] as $field) {
-            $data[$field] = (string) BigDecimal::of($data[$field])->toScale(4);
+            if (isset($data[$field])) {
+                $data[$field] = (string) BigDecimal::of($data[$field])->toScale(4);
+            }
         }
         $data['refund_reference'] = $data['refund_reference'] ?? null;
         // Scope revision is an authorization assertion, not business identity.
@@ -72,7 +88,7 @@ final class NativePurchaseReturnService
         ksort($identity);
         $data['native_request_hash'] = hash('sha256', json_encode($identity, JSON_THROW_ON_ERROR));
 
-        return DB::connection('tenant')->transaction(function () use ($context, $data, $permissions, $key): string {
+        return DB::connection('tenant')->transaction(function () use ($context, $data, $permissions, $key, $preview): string|array {
             $scope = $this->scopes->forUser($context->userId);
             abort_unless(array_diff($permissions, $scope['permissions']) === []
                 && hash_equals($scope['revision'], $data['scope_revision'])
@@ -95,7 +111,7 @@ final class NativePurchaseReturnService
                 && (string) $batch->supplier_id === $data['supplier_id']
                 && (string) $batch->medicine_id === (string) $line->medicine_id, 403);
 
-            $existing = StockMovement::query()->where('idempotency_key', 'supplier-return:'.$key)->first();
+            $existing = $preview ? null : StockMovement::query()->where('idempotency_key', 'supplier-return:'.$key)->first();
             if ($existing !== null) {
                 abort_unless((int) $existing->actor_id === $context->userId
                     && ($existing->metadata['native_request_hash'] ?? null) === $data['native_request_hash'], 409);
@@ -106,6 +122,12 @@ final class NativePurchaseReturnService
                 || ! JournalEntry::query()->where('source_type', PurchaseInvoice::class)
                     ->where('source_id', $invoice->id)->where('source_event', 'recorded')->where('status', 'posted')->exists()) {
                 throw ValidationException::withMessages(['purchase_return' => 'Original journal, stock status or business date requires reconciliation.']);
+            }
+            if ($preview) {
+                return [
+                    ...$this->returns->preview($order, $data, $context->userId),
+                    'scope_revision' => $scope['revision'],
+                ];
             }
             $this->returns->record($order, $data, $context->userId);
 

@@ -35,14 +35,25 @@ class RecordPurchaseReturn
      */
     public function record(PurchaseOrder $order, array $data, int $actor): void
     {
-        DB::transaction(function () use ($order, $data, $actor): void {
+        $this->execute($order, $data, $actor, false);
+    }
+
+    /** Read-only calculation using the exact posting validations and allocation. */
+    public function preview(PurchaseOrder $order, array $data, int $actor): array
+    {
+        return $this->execute($order, $data, $actor, true);
+    }
+
+    private function execute(PurchaseOrder $order, array $data, int $actor, bool $preview): ?array
+    {
+        return DB::transaction(function () use ($order, $data, $actor, $preview): ?array {
             $order = PurchaseOrder::query()->lockForUpdate()->findOrFail($order->id);
-            $key = 'supplier-return:'.$data['idempotency_key'];
+            $key = $preview ? null : 'supplier-return:'.$data['idempotency_key'];
             $method = $data['settlement_method'] ?? 'bank';
             $landedTreatment = $data['landed_cost_treatment'] ?? null;
             $this->check($landedTreatment === null || in_array($landedTreatment, ['refundable', 'non_refundable'], true), 'Invalid landed cost treatment.');
             $this->check(in_array($method, ['bank', 'cash', 'credit'], true), 'Unsupported supplier settlement method.');
-            $existing = StockMovement::query()->where('idempotency_key', $key)->first();
+            $existing = $preview ? null : StockMovement::query()->where('idempotency_key', $key)->first();
             if ($existing) {
                 $this->check(($existing->metadata['purchase_order_id'] ?? null) === $order->id
                     && $existing->source_line_id === $data['receipt_line_id']
@@ -54,7 +65,7 @@ class RecordPurchaseReturn
                     && ($existing->metadata['landed_cost_treatment'] ?? null) === $landedTreatment
                     && (! isset($data['native_request_hash']) || ($existing->metadata['native_request_hash'] ?? null) === $data['native_request_hash']), 'Return request conflicts with a previous operation.');
 
-                return;
+                return null;
             }
             $this->check($order->status === 'received', 'Only fully received purchases can use this return workflow.');
             $invoices = $order->invoices()->lockForUpdate()->get();
@@ -110,6 +121,22 @@ class RecordPurchaseReturn
 
             $settlement = PurchaseReturnSettlement::calculate((string) $total, (string) $paid, (string) $amount);
             $refund = BigDecimal::of($settlement['excess']);
+            if ($preview) {
+                return [
+                    'expected_quantity' => (string) BigDecimal::of($batch->available_quantity)->toScale(4),
+                    'expected_total' => (string) $total->toScale(4),
+                    'expected_paid' => (string) $paid->toScale(4),
+                    'expected_due' => (string) $due->toScale(4),
+                    'expected_credit' => (string) $amount->toScale(4),
+                    'expected_inventory_value' => (string) $inventoryValue->toScale(4),
+                    'confirmed_refund' => (string) $refund->toScale(4),
+                    'retained_landed' => (string) $retainedLanded->toScale(4),
+                    'revised_total' => $settlement['total'],
+                    'revised_paid' => $settlement['paid'],
+                    'revised_due' => $settlement['due'],
+                    'business_date' => $date,
+                ];
+            }
             $this->check($refund->isZero() || filled($data['refund_reference'] ?? null), 'Enter the confirmed refund or supplier credit note reference.');
             if ($refund->isPositive() && $method === 'cash') {
                 $shift = CashierShift::query()->where('stock_location_id', $location->id)->where('user_id', $actor)
@@ -185,6 +212,8 @@ class RecordPurchaseReturn
                 'paid_total' => (string) $netPaid, 'balance_due' => (string) $netDue,
                 'status' => $netDue->isZero() ? 'paid' : ($netPaid->isZero() ? 'open' : 'partially_paid'),
             ]);
+
+            return null;
         }, 3);
     }
 
