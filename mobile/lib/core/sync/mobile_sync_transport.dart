@@ -171,9 +171,11 @@ class HttpMobileSyncTransport
     final versionedPurchase = {
       'purchase.return.v1',
       'purchase.correction.v1',
+      'purchase.correction.complete.v1',
     }.contains(event.eventType);
     final location =
-        event.payload[versionedPurchase ||
+        event.payload[(versionedPurchase &&
+                    event.eventType != 'purchase.correction.complete.v1') ||
                 event.eventType == 'mobile.supplier.credit_note'
             ? 'location_id'
             : 'stock_location_id'];
@@ -182,7 +184,8 @@ class HttpMobileSyncTransport
         !scope.hasCurrentPermissions(registration) ||
         (event.eventType == 'purchase.return.v1' &&
             !registration.supportsPurchaseReturn) ||
-        (event.eventType == 'purchase.correction.v1' &&
+        (versionedPurchase &&
+            event.eventType != 'purchase.return.v1' &&
             !registration.supportsPurchaseCorrection) ||
         (versionedPurchase &&
             (registration.accessExpired ||
