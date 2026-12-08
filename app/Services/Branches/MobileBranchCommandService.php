@@ -37,6 +37,7 @@ use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 final class MobileBranchCommandService
 {
     public const TYPES = [
+        'purchase.correction.complete.v1',
         'mobile.branch.purchase.create',
         'mobile.branch.purchase.transition',
         'mobile.branch.purchase.invoice',
@@ -74,7 +75,7 @@ final class MobileBranchCommandService
                 $location = StockLocation::query()->where('is_active', true)
                     ->whereIn('branch_id', $scope['branch_ids'])->lockForUpdate()->findOrFail($identity['stock_location_id']);
                 $permission = match ($type) {
-                    'mobile.branch.purchase.create', 'mobile.branch.receipt.capture' => 'purchases.manage',
+                    'mobile.branch.purchase.create', 'mobile.branch.receipt.capture', 'purchase.correction.complete.v1' => 'purchases.manage',
                     'mobile.branch.purchase.transition' => ($payload['operation'] ?? null) === 'approve' ? 'purchases.approve' : 'purchases.manage',
                     'mobile.branch.receipt.post' => 'inventory.manage',
                     'mobile.branch.purchase.invoice' => 'purchases.manage',
@@ -85,6 +86,11 @@ final class MobileBranchCommandService
                     default => null,
                 };
                 abort_unless($permission !== null && in_array($permission, $scope['permissions'], true), 403);
+                if ($type === 'purchase.correction.complete.v1') {
+                    abort_unless(config('pharmacy.native_purchase_correction_v1') === true
+                        && ($payload['scope_revision'] ?? null) === $scope['revision']
+                        && array_diff(['purchases.manage', 'purchases.approve', 'inventory.manage', 'inventory.adjust', 'accounting.manage'], $scope['permissions']) === [], 403);
+                }
                 $user = User::query()->where('is_active', true)->lockForUpdate()->findOrFail($session->userId);
 
                 $hash = hash('sha256', json_encode($this->canonical($payload), JSON_THROW_ON_ERROR));
@@ -103,6 +109,7 @@ final class MobileBranchCommandService
 
                 $id = match ($type) {
                     'mobile.branch.purchase.create' => $this->createPurchase($payload, $location, $user),
+                    'purchase.correction.complete.v1' => $this->completeCorrectionDraft($payload, $location, $user, $key),
                     'mobile.branch.purchase.transition' => $this->transitionPurchase($payload, $location, $user),
                     'mobile.branch.receipt.capture' => $this->capture($payload, $location, $user, $key),
                     'mobile.branch.receipt.post' => $this->postReceipt($payload, $location, $user),
@@ -213,6 +220,109 @@ final class MobileBranchCommandService
         }
 
         return $order->id;
+    }
+
+    /** Atomically edit and repost a linked native correction draft. The outer
+     * command journal and savepoint bind the exact payload to its receipt. */
+    private function completeCorrectionDraft(array $payload, StockLocation $location, User $user, string $key): string
+    {
+        $data = Validator::make($payload, [
+            'purchase_order_id' => ['required', 'ulid'],
+            'business_date' => ['required', 'date_format:Y-m-d'],
+            'expected_total' => ['required', 'numeric', 'decimal:0,4', 'min:0', 'max:999999999999'],
+            'expected_lines' => ['required', 'array', 'min:1', 'max:250'],
+            'expected_lines.*.id' => ['required', 'ulid', 'distinct:strict'],
+            'expected_lines.*.medicine_id' => ['required', 'ulid'],
+            'expected_lines.*.ordered_quantity' => ['required', 'numeric', 'decimal:0,4', 'gt:0', 'max:999999999'],
+            'expected_lines.*.unit_cost' => ['required', 'numeric', 'decimal:0,4', 'min:0', 'max:999999999999'],
+            'expected_lines.*.discount_amount' => ['required', 'numeric', 'decimal:0,4', 'min:0', 'max:999999999999'],
+            'expected_lines.*.landed_cost_allocated' => ['required', 'numeric', 'decimal:0,4', 'min:0', 'max:999999999999'],
+            'lines' => ['required', 'array', 'min:1', 'max:250'],
+            'lines.*.medicine_id' => ['required', 'ulid', 'distinct:strict'],
+            'lines.*.ordered_quantity' => ['required', 'numeric', 'decimal:0,4', 'gt:0', 'max:999999999'],
+            'lines.*.unit_cost' => ['required', 'numeric', 'decimal:0,4', 'min:0', 'max:999999999999'],
+            'lines.*.discount_amount' => ['required', 'numeric', 'decimal:0,4', 'min:0', 'max:999999999999'],
+            'lines.*.landed_cost_allocated' => ['required', 'numeric', 'decimal:0,4', 'min:0', 'max:999999999999'],
+            'lines.*.batch_number' => ['nullable', 'string', 'max:120'],
+            'lines.*.manufactured_at' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:business_date'],
+            'lines.*.expires_at' => ['nullable', 'date_format:Y-m-d'],
+            'lines.*.sale_price' => ['nullable', 'numeric', 'decimal:0,4', 'min:0', 'max:999999999999'],
+            'due_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:business_date'],
+        ])->validate();
+        $order = $this->order($payload, $location);
+        abort_unless($order->status === 'draft' && $order->currency === 'AFN'
+            && str_starts_with($order->number, 'PO-COR-')
+            && ! $order->receipts()->exists() && ! $order->invoices()->exists()
+            && StockMovement::query()->where('stock_location_id', $location->id)
+                ->where('movement_type', 'purchase_return')
+                ->where('metadata->replacement_order_id', $order->id)
+                ->where('metadata->native_correction_key', strtolower(substr($order->number, 7)))->exists(), 409);
+        abort_unless($data['business_date'] === $this->closing->businessDate()
+            && ! $this->closing->salesBlocked($location, $data['business_date']), 409);
+
+        $fields = ['ordered_quantity', 'unit_cost', 'discount_amount', 'landed_cost_allocated'];
+        $normalize = static function (array $line) use ($fields): array {
+            $result = ['id' => (string) $line['id'], 'medicine_id' => (string) $line['medicine_id']];
+            foreach ($fields as $field) {
+                $result[$field] = (string) BigDecimal::of((string) $line[$field])->toScale(4);
+            }
+
+            return $result;
+        };
+        $current = $order->lines()->lockForUpdate()->get();
+        $actual = $current->map(fn ($line) => $normalize($line->only(['id', 'medicine_id', ...$fields])))
+            ->sortBy('id', SORT_STRING)->values()->all();
+        $expected = collect($data['expected_lines'])->map($normalize)->sortBy('id', SORT_STRING)->values()->all();
+        abort_unless($actual === $expected && BigDecimal::of($order->grand_total)->isEqualTo($data['expected_total'])
+            && $current->every(fn ($line) => BigDecimal::of($line->received_quantity)->isZero()), 409);
+
+        Supplier::query()->where('is_active', true)->lockForUpdate()->findOrFail($order->supplier_id);
+        $medicines = Medicine::query()->where('is_active', true)->whereIn('id', collect($data['lines'])->pluck('medicine_id'))
+            ->get()->keyBy('id');
+        abort_unless($medicines->count() === count($data['lines']), 409);
+        try {
+            $totals = $this->totals->calculate($data['lines']);
+        } catch (\InvalidArgumentException $exception) {
+            throw ValidationException::withMessages(['lines' => $exception->getMessage()]);
+        }
+        if (! BigDecimal::of($totals['grand_total'])->isPositive()
+            || BigDecimal::of($totals['grand_total'])->isGreaterThan('999999999999')) {
+            throw ValidationException::withMessages(['lines' => 'Corrected purchase total is outside the supported range.']);
+        }
+
+        $order->lines()->delete();
+        $receiptLines = [];
+        foreach ($data['lines'] as $line) {
+            $medicine = $medicines->get($line['medicine_id']);
+            if (! empty($line['manufactured_at']) && ! empty($line['expires_at']) && $line['expires_at'] < $line['manufactured_at']) {
+                throw ValidationException::withMessages(['lines' => 'Expiry cannot precede manufacture.']);
+            }
+            $created = $order->lines()->create([
+                'medicine_id' => $medicine->id,
+                'description' => trim($medicine->brand_name.' '.($medicine->strength ?? '')),
+                'ordered_quantity' => $line['ordered_quantity'], 'received_quantity' => '0.0000',
+                'unit_cost' => $line['unit_cost'], 'discount_amount' => $line['discount_amount'],
+                'landed_cost_allocated' => $line['landed_cost_allocated'], 'line_total' => $this->totals->lineTotal($line),
+            ]);
+            $receiptLines[] = [
+                'purchase_order_line_id' => $created->id, 'received_quantity' => $line['ordered_quantity'],
+                'bonus_quantity' => '0.0000', 'unit_cost' => $line['unit_cost'], 'sale_price' => $line['sale_price'] ?? null,
+                'batch_number' => $line['batch_number'] ?? null, 'manufactured_at' => $line['manufactured_at'] ?? null,
+                'expires_at' => $line['expires_at'] ?? null,
+            ];
+        }
+        $order->update([...$totals, 'status' => 'approved', 'submitted_at' => now(),
+            'approved_at' => now(), 'approved_by' => $user->id]);
+        $receiptId = $this->capture([
+            'purchase_order_id' => $order->id, 'stock_location_id' => $location->id,
+            'received_at' => now()->toIso8601String(), 'lines' => $receiptLines,
+        ], $location, $user, $key);
+        $this->postReceipt(['goods_receipt_id' => $receiptId], $location, $user);
+
+        return $this->invoice([
+            'purchase_order_id' => $order->id, 'goods_receipt_id' => $receiptId,
+            'invoice_date' => $data['business_date'], 'due_date' => $data['due_date'],
+        ], $location, $user);
     }
 
     private function order(array $payload, StockLocation $location): PurchaseOrder
