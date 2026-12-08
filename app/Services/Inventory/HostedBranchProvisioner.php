@@ -45,7 +45,7 @@ final class HostedBranchProvisioner
     }
 
     /** Web branch provisioning adds a non-default MAIN location atomically. */
-    public function createWithMainStock(array $attributes, Closure $legacyCapacity): Branch
+    public function createWithMainStock(array $attributes, Closure $legacyCapacity, ?Closure $legacyEnvelope = null): Branch
     {
         $attributes = [...$attributes, 'is_default' => false, 'is_active' => true];
         $create = function (Connection $tenant, bool $legacy) use ($attributes, $legacyCapacity): Branch {
@@ -81,6 +81,7 @@ final class HostedBranchProvisioner
                     return $create($tenant, ! $hasReleased && $policy === null);
                 },
             )),
+            $legacyEnvelope,
         );
     }
 

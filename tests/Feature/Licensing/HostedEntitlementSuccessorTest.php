@@ -3,6 +3,7 @@
 namespace Tests\Feature\Licensing;
 
 use App\Http\Controllers\Pharmacy\EditionTransitionConsentController;
+use App\Models\Branch;
 use App\Models\CommercialPaymentReceipt;
 use App\Models\LicenseActivation;
 use App\Models\Plan;
@@ -11,6 +12,8 @@ use App\Models\Role;
 use App\Models\Subscription;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Services\Branches\BranchProvisioningService;
+use App\Services\Inventory\InventoryProvisioner;
 use App\Services\Licensing\LicenseKeyService;
 use App\Services\Licensing\LicenseLeaseObservations;
 use App\Services\Licensing\ReleasedSubscriptionSupport;
@@ -34,6 +37,7 @@ use App\Services\Subscriptions\HostedTenantShadowInstaller;
 use App\Services\Subscriptions\HostedTenantWriteHoldRehearsal;
 use App\Services\Subscriptions\ReleasedPolicyExecutionScope;
 use App\Services\Subscriptions\ReleasedQuotaUsage;
+use App\Services\Subscriptions\TenantQuotaCapacityExceeded;
 use Carbon\Carbon;
 use DateTimeImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -248,6 +252,24 @@ final class HostedEntitlementSuccessorTest extends TestCase
         self::assertSame(3, $read()['max_windows_devices']);
         self::assertSame(2, $read()['max_branches']);
         self::assertSame(1, $central->table(HostedEntitlementSuccessors::CENTRAL)->count());
+
+        // Direct provisioning must acquire the released successor's transaction
+        // pair instead of pre-opening a legacy central transaction.
+        $main = app(InventoryProvisioner::class)->ensureDefaults($tenant);
+        $tenant->run(function () use ($main): void {
+            $service = app(BranchProvisioningService::class);
+            $branch = $service->create(['code' => 'NORTH', 'name' => 'North']);
+            self::assertSame('MAIN', $branch->locations()->sole()->code);
+            self::assertNotSame($main->id, $branch->locations()->sole()->id);
+            try {
+                $service->create(['code' => 'SOUTH', 'name' => 'South']);
+                self::fail('The released successor must enforce the two-branch limit.');
+            } catch (TenantQuotaCapacityExceeded $exception) {
+                self::assertSame(2, $exception->limit);
+            }
+            self::assertSame(2, Branch::query()->where('is_active', true)->count());
+        });
+        self::assertFalse(tenancy()->initialized);
 
         $cached = ['entitlement_token' => $first['entitlement_token'], 'device_id' => $request['device_id']];
         $this->postJson('/api/v2/desktop/session/challenge', [...$cached, 'email' => 'owner@fixture.test'])->assertUnauthorized();

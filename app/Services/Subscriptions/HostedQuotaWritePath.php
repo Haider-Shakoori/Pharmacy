@@ -26,9 +26,10 @@ final readonly class HostedQuotaWritePath
      *
      * @param  Closure(): T  $legacy
      * @param  Closure(Connection): T  $guarded
+     * @param  (Closure(Closure(): T): T)|null  $legacyEnvelope
      * @return T
      */
-    public function run(Closure $legacy, Closure $guarded): mixed
+    public function run(Closure $legacy, Closure $guarded, ?Closure $legacyEnvelope = null): mixed
     {
         if (! $this->context->has()) {
             throw new LogicException('Hosted quota changes require an active tenant context.');
@@ -48,12 +49,17 @@ final readonly class HostedQuotaWritePath
                 throw new LogicException('Hosted quota state is unavailable for a protected tenant.');
             }
 
-            return $legacy();
+            return $legacyEnvelope === null ? $legacy() : $legacyEnvelope($legacy);
         }
 
-        if ($this->scope->hasTenant($tenant, $tenantId)
-            || $central->transactionLevel() !== 0 || $tenant->transactionLevel() !== 0) {
+        if ($this->scope->hasTenant($tenant, $tenantId) || $tenant->transactionLevel() !== 0) {
             return $guarded($tenant);
+        }
+
+        if ($central->transactionLevel() !== 0) {
+            return $legacyEnvelope === null
+                ? $guarded($tenant)
+                : $legacyEnvelope(fn (): mixed => $guarded($tenant));
         }
 
         // Platform/background provisioners do not enter through web channel
@@ -73,7 +79,9 @@ final readonly class HostedQuotaWritePath
 
         // The actual mutation takes the tenant quota lock even for legacy
         // records. A rollout that starts after this probe is caught there.
-        return $guarded($tenant);
+        return $legacyEnvelope === null
+            ? $guarded($tenant)
+            : $legacyEnvelope(fn (): mixed => $guarded($tenant));
     }
 
     private function hasLocalEvidence(Connection $tenant): bool
