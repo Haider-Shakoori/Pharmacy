@@ -424,8 +424,7 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
   }) => TextField(
     controller: field(name, initial),
     enabled: !_busy,
-    onChanged: _action == 'purchase_return' &&
-            (name == 'qty' || name == 'date')
+    onChanged: _action == 'purchase_return' && (name == 'qty' || name == 'date')
         ? (_) => setState(_clearReturnPreview)
         : null,
     keyboardType: numeric
@@ -686,7 +685,8 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
           throw StateError('Calculate the current return before confirming.');
         }
         final refund = FixedDecimal.parse(decimal('refund_amount'));
-        if (refund != FixedDecimal.parse(preview['confirmed_refund'] as String) ||
+        if (refund !=
+                FixedDecimal.parse(preview['confirmed_refund'] as String) ||
             (refund.isPositive && value('reference').isEmpty)) {
           throw const FormatException(
             'Confirm the exact received refund or supplier credit.',
@@ -701,7 +701,8 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
             'expected_due',
             'expected_credit',
             'expected_inventory_value',
-          ]) name: preview[name],
+          ])
+            name: preview[name],
           'confirmed_refund': refund.toString(),
           'settlement_method': value('method'),
           'refund_reference': value('reference').isEmpty
