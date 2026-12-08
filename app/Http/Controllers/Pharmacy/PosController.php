@@ -21,11 +21,17 @@ class PosController extends Controller
 {
     public function index(TenantContext $tenantContext, PharmacySettings $settings, Request $request, WebBranchContext $branch): View
     {
-        return view('pharmacy.pos.index', [
+        $sales = $settings->sales($tenantContext->tenant());
+        $showAvailableMedicines = (bool) $sales['show_available_medicines'];
+
+        return view($showAvailableMedicines ? 'pharmacy.pos.grid' : 'pharmacy.pos.index', [
             'locations' => ($branch->scoped($request) ? $branch->locations($request) : StockLocation::query())->with('branch:id,name')->where('is_active', true)->orderByDesc('is_default')->orderBy('name')->get(),
             'customers' => Customer::query()->where('is_active', true)->orderBy('name')->limit(500)->get(),
             'recentSales' => Sale::query()->when($branch->scoped($request), fn ($q) => $q->whereIn('stock_location_id', $branch->locations($request)->select('id')))->with('customer:id,name')->where('status', 'completed')->latest('completed_at')->limit(10)->get(),
-            'allowCreditSales' => $request->user()->branch_access_mode === 'all' && $settings->sales($tenantContext->tenant())['allow_credit_sales'],
+            'allowCreditSales' => $request->user()->branch_access_mode === 'all' && $sales['allow_credit_sales'],
+            'showAvailableMedicines' => $showAvailableMedicines,
+            'allowWalkInTotalOverride' => $sales['allow_walk_in_total_override'],
+            'showProfitInCheckout' => $settings->dailyClosing($tenantContext->tenant())['show_profit_in_checkout'] ?? false,
         ]);
     }
 
@@ -63,25 +69,25 @@ class PosController extends Controller
         ]);
     }
 
-    public function search(Request $request, WebBranchContext $branch): JsonResponse
+    public function search(Request $request, TenantContext $tenantContext, PharmacySettings $settings, WebBranchContext $branch): JsonResponse
     {
         $validated = $request->validate([
-            'q' => ['required', 'string', 'max:120'],
+            'q' => ['nullable', 'string', 'max:120'],
+            'page' => ['nullable', 'integer', 'min:1', 'max:10000'],
             'location' => ['required', 'string', 'exists:stock_locations,id'],
         ]);
 
-        $search = trim($validated['q']);
+        $branch->assertLocation($request, $validated['location']);
+        $search = trim((string) ($validated['q'] ?? ''));
+        $browse = $settings->sales($tenantContext->tenant())['show_available_medicines'];
+        if ($search === '' && ! $browse) {
+            return response()->json(['data' => [], 'has_more' => false]);
+        }
         $locationId = $validated['location'];
-        $branch->assertLocation($request, $locationId);
 
         $medicines = Medicine::query()
             ->where('is_active', true)
-            ->where(fn ($query) => $query
-                ->where('barcode', $search)
-                ->orWhere('medicine_code', 'like', "%{$search}%")
-                ->orWhere('brand_name', 'like', "%{$search}%")
-                ->orWhere('generic_name', 'like', "%{$search}%")
-                ->orWhere('strength', 'like', "%{$search}%"))
+            ->when($search !== '', fn ($query) => $this->matchMedicineSearch($query, $search))
             ->whereHas('batches', fn ($query) => $query
                 ->where('stock_location_id', $locationId)
                 ->where('status', 'active')
@@ -97,11 +103,45 @@ class PosController extends Controller
                 ->orderByRaw('CASE WHEN expires_at IS NULL THEN 1 ELSE 0 END')
                 ->orderBy('expires_at')
                 ->orderBy('created_at')])
-            ->limit(20)
-            ->get();
+            ->when($search !== '', fn ($query) => $query->orderByRaw(
+                'CASE WHEN barcode = ? OR LOWER(medicine_code) = ? THEN 0 ELSE 1 END',
+                [$search, mb_strtolower($search)]
+            ))
+            ->orderBy('brand_name')
+            ->orderBy('id')
+            ->simplePaginate($browse ? 30 : 20);
+
+        // If a medicine cannot be sold, explain why instead of displaying
+        // an unhelpful "no match" for expired, recalled or held stock.
+        $warnings = collect();
+        if ($search !== '' && $medicines->isEmpty()) {
+            $blocked = Medicine::query()->where('is_active', true)
+                ->where(fn ($query) => $this->matchMedicineSearch($query, $search))
+                ->whereHas('batches', fn ($query) => $query->where('stock_location_id', $locationId)
+                    ->where('available_quantity', '>', 0))
+                ->with(['batches' => fn ($query) => $query->where('stock_location_id', $locationId)
+                    ->where('available_quantity', '>', 0)
+                    ->select('id', 'medicine_id', 'status', 'expires_at')])
+                ->limit(8)->get();
+            $warnings = $blocked->map(function (Medicine $medicine): array {
+                $batches = $medicine->batches;
+                $status = collect(['recalled', 'quarantined', 'damaged'])
+                    ->first(fn ($status) => $batches->contains('status', $status));
+                if (! $status && $batches->contains(fn ($batch) => $batch->expires_at?->isBefore(today()))) {
+                    $status = 'expired';
+                }
+
+                return [
+                    'medicine' => $medicine->brand_name,
+                    'status' => $status ?? 'unavailable',
+                ];
+            });
+        }
 
         return response()->json([
-            'data' => $medicines->map(function (Medicine $medicine): array {
+            'warnings' => $warnings->values(),
+            'has_more' => $browse && $medicines->hasMorePages(),
+            'data' => $medicines->getCollection()->map(function (Medicine $medicine): array {
                 $stock = $medicine->batches->reduce(
                     fn (BigDecimal $carry, $batch) => $carry->plus(BigDecimal::of($batch->available_quantity)),
                     BigDecimal::zero(),
@@ -127,6 +167,7 @@ class PosController extends Controller
                         'batch_number' => $batch->batch_number,
                         'available' => (string) $batch->available_quantity,
                         'sale_price' => (string) $batch->sale_price,
+                        'purchase_cost' => (string) $batch->purchase_cost,
                         'expires_at' => $batch->expires_at?->toDateString(),
                     ])->values(),
                 ];
@@ -134,9 +175,30 @@ class PosController extends Controller
         ]);
     }
 
+    private function matchMedicineSearch($query, string $search): void
+    {
+        $tokens = preg_split('/\s+/u', trim($search), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+
+        $query->where(function ($match) use ($search, $tokens): void {
+            $match->where('barcode', $search)
+                ->orWhere(function ($words) use ($tokens): void {
+                    foreach ($tokens as $token) {
+                        $pattern = '%'.mb_strtolower($token).'%';
+                        $words->where(function ($word) use ($pattern): void {
+                            $word->whereRaw('LOWER(medicine_code) LIKE ?', [$pattern])
+                                ->orWhereRaw('LOWER(brand_name) LIKE ?', [$pattern])
+                                ->orWhereRaw('LOWER(generic_name) LIKE ?', [$pattern])
+                                ->orWhereRaw('LOWER(strength) LIKE ?', [$pattern]);
+                        });
+                    }
+                });
+        });
+    }
+
     public function store(StorePosSaleRequest $request, PosSaleService $sales, WebBranchContext $branch): JsonResponse
     {
         $data = $request->validated();
+        abort_if(str_starts_with($data['idempotency_key'], 'held:'), 422, 'Use the held invoice checkout endpoint.');
         $branch->assertLocation($request, $data['stock_location_id']);
         if ($branch->scoped($request)) {
             $data['_strict_branch_scope'] = true;
@@ -144,7 +206,7 @@ class PosController extends Controller
         if ($request->user()->branch_access_mode === 'assigned') {
             $data['_branch_no_credit'] = true;
         }
-        $sale = $sales->checkout($request->user(), $data);
+        $sale = $sales->checkout($request->user(), $data, requireWebPrescriptionReview: true);
 
         return response()->json([
             'sale_id' => $sale->id,
