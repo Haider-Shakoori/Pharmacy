@@ -38,6 +38,7 @@ class MobileRegistration {
     this.supportsSupplierCredit = false,
     this.supportsPurchaseReturn = false,
     this.supportsPurchaseCorrection = false,
+    this.supportsNativeCsv = false,
     this.supportsStockTransfers = false,
   });
 
@@ -100,6 +101,7 @@ class MobileRegistration {
       supportsWalkInAdjustment: data['native_walk_in_adjustment_v1'] == true,
       supportsPurchaseReturn: data['native_purchase_return_v1'] == true,
       supportsPurchaseCorrection: data['native_purchase_correction_v1'] == true,
+      supportsNativeCsv: data['native_csv_import_v1'] == true,
       allowWalkInAdjustment: data['allow_walk_in_total_override'] == true,
       supportsSupplierCredit:
           data['mobile_capabilities'] is List &&
@@ -189,6 +191,7 @@ class MobileRegistration {
       supportsWalkInAdjustment: json['native_walk_in_adjustment_v1'] == true,
       supportsPurchaseReturn: json['native_purchase_return_v1'] == true,
       supportsPurchaseCorrection: json['native_purchase_correction_v1'] == true,
+      supportsNativeCsv: json['native_csv_import_v1'] == true,
       allowWalkInAdjustment: json['allow_walk_in_total_override'] == true,
       supportsPaymentReversal: json['supports_payment_reversal'] == true,
       supportsNativeShifts: json['supports_native_shifts'] == true,
@@ -354,6 +357,7 @@ class MobileRegistration {
       supportsWalkInAdjustment: data['native_walk_in_adjustment_v1'] == true,
       supportsPurchaseReturn: data['native_purchase_return_v1'] == true,
       supportsPurchaseCorrection: data['native_purchase_correction_v1'] == true,
+      supportsNativeCsv: data['native_csv_import_v1'] == true,
       allowWalkInAdjustment: data['allow_walk_in_total_override'] == true,
       supportsSupplierCredit:
           data['mobile_capabilities'] is List &&
@@ -424,6 +428,7 @@ class MobileRegistration {
   final bool showAvailableMedicines;
   final bool supportsWalkInAdjustment, allowWalkInAdjustment;
   final bool supportsPurchaseReturn, supportsPurchaseCorrection;
+  final bool supportsNativeCsv;
   bool get canSyncWalkInAdjustment =>
       !standalone &&
       !releasedProtocol &&
@@ -481,6 +486,7 @@ class MobileRegistration {
       'native_walk_in_adjustment_v1': supportsWalkInAdjustment,
       'native_purchase_return_v1': supportsPurchaseReturn,
       'native_purchase_correction_v1': supportsPurchaseCorrection,
+      'native_csv_import_v1': supportsNativeCsv,
       'allow_walk_in_total_override': allowWalkInAdjustment,
       'supports_payment_reversal': supportsPaymentReversal,
       'supports_native_shifts': supportsNativeShifts,

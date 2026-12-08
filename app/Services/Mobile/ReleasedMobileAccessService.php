@@ -371,7 +371,8 @@ final readonly class ReleasedMobileAccessService
             'user' => $snapshot, 'inventory_policy' => $this->settings->inventory($tenant),
             'business_date' => app(BusinessDateResolver::class)->resolve($tenant),
             'native_purchase_return_v1' => $branchAuthority !== null && config('pharmacy.native_purchase_return_v1') === true,
-            'native_purchase_correction_v1' => $branchAuthority !== null && config('pharmacy.native_purchase_correction_v1') === true];
+            'native_purchase_correction_v1' => $branchAuthority !== null && config('pharmacy.native_purchase_correction_v1') === true,
+            'native_csv_import_v1' => $branchAuthority !== null && config('pharmacy.native_csv_import_v1') === true];
     }
 
     private function snapshot(User $user): array

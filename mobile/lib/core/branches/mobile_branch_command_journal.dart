@@ -102,6 +102,17 @@ class MobileBranchCommandJournal {
         'Synchronize retained sales and transfers before creating another request.',
       );
     }
+    final csvImport = type == 'native.csv.import.v1';
+    if (csvImport) {
+      final user = await registrations.load();
+      final csv = payload['csv'];
+      if (user == null || !user.supportsNativeCsv || user.accessExpired ||
+          !grant.scope.matches(user) ||
+          (payload['kind'] == 'medicines' && grant.scope.mode != 'all') ||
+          csv is! String || csv.isEmpty || utf8.encode(csv).length > 48000) {
+        throw const MobileSyncException('Refresh authority or reduce the CSV file to 48 KB.');
+      }
+    }
     final versionedPurchase = {
       'purchase.return.v1',
       'purchase.correction.v1',
@@ -140,7 +151,7 @@ class MobileBranchCommandJournal {
         if (type == 'sale.completed') 'cashier_user_id': grant.scope.userId,
         'idempotency_key': id,
         'actor_id': grant.scope.userId,
-        if (versionedPurchase) 'scope_revision': grant.scope.revision,
+        if (versionedPurchase || csvImport) 'scope_revision': grant.scope.revision,
         if (versionedPurchase || type == 'mobile.supplier.credit_note')
           'location_id': location
         else
@@ -203,7 +214,8 @@ class MobileBranchCommandJournal {
           'purchase.return.v1',
           'purchase.correction.v1',
         }.contains(data['type']);
-        if (versionedPurchase && data['revision'] != grant.scope.revision) {
+        final csvImport = data['type'] == 'native.csv.import.v1';
+        if ((versionedPurchase || csvImport) && data['revision'] != grant.scope.revision) {
           throw const MobileSyncException(
             'Original purchasing scope changed. Command retained for review.',
           );
@@ -214,7 +226,13 @@ class MobileBranchCommandJournal {
             now + (30 * (1 << (attempts - 1))).clamp(30, 21600);
         await store.write(key, jsonEncode(data));
         await store.write('$key.stock_epoch', const Uuid().v4());
-        final result = await transport.pushBranchCommand(
+        final result = csvImport
+            ? await transport.nativeCsvImport(
+                registration: registration, scope: grant.scope,
+                branch: data['branch'] as String, location: data['location'] as String,
+                key: data['id'] as String, payload: data['payload'] as Map<String, dynamic>,
+              )
+            : await transport.pushBranchCommand(
           registration: registration,
           scope: grant.scope,
           branchId: data['branch'] as String,

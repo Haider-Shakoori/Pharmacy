@@ -36,6 +36,15 @@ class BranchCommandPolicy {
     Map<String, dynamic> payload,
     Set<String> granted,
   ) {
+    if (type == 'native.csv.import.v1') {
+      return switch (payload['kind']) {
+        'medicines' => granted.contains('medicines.manage'),
+        'inventory' => granted.containsAll({
+          'inventory.manage', 'inventory.adjust', 'accounting.manage',
+        }),
+        _ => false,
+      };
+    }
     final required = permissions[type];
     if (required == null) return false;
     if (type == 'mobile.branch.purchase.transition' &&
