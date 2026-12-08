@@ -747,6 +747,11 @@ void main() {
         ),
       );
       await settleDatabase(tester);
+      // The available-medicine grid is opt-in; legacy search starts empty.
+      expect(find.text('Test medicine'), findsNothing);
+      await tester.enterText(find.byType(TextField).first, 'Test medicine');
+      await tester.pump(const Duration(milliseconds: 300));
+      await settleDatabase(tester);
       expect(find.text('Test medicine'), findsOneWidget);
       await tester.tap(find.byTooltip('Add'));
       await tester.pump();
