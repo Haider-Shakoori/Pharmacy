@@ -122,6 +122,7 @@ class MobileBranchCommandJournal {
     final versionedPurchase = {
       'purchase.return.v1',
       'purchase.correction.v1',
+      'purchase.correction.complete.v1',
     }.contains(type);
     if (versionedPurchase) {
       final user = await registrations.load();
@@ -131,8 +132,7 @@ class MobileBranchCommandJournal {
           user.serverBusinessDate == null ||
           payload['business_date'] != user.serverBusinessDate ||
           (type == 'purchase.return.v1' && !user.supportsPurchaseReturn) ||
-          (type == 'purchase.correction.v1' &&
-              !user.supportsPurchaseCorrection)) {
+          (type != 'purchase.return.v1' && !user.supportsPurchaseCorrection)) {
         throw const MobileSyncException(
           'Refresh current purchasing authorization.',
         );
@@ -159,7 +159,8 @@ class MobileBranchCommandJournal {
         'actor_id': grant.scope.userId,
         if (versionedPurchase || csvImport)
           'scope_revision': grant.scope.revision,
-        if (versionedPurchase || type == 'mobile.supplier.credit_note')
+        if ((versionedPurchase && type != 'purchase.correction.complete.v1') ||
+            type == 'mobile.supplier.credit_note')
           'location_id': location
         else
           'stock_location_id': location,
@@ -220,6 +221,7 @@ class MobileBranchCommandJournal {
         final versionedPurchase = {
           'purchase.return.v1',
           'purchase.correction.v1',
+          'purchase.correction.complete.v1',
         }.contains(data['type']);
         final csvImport = data['type'] == 'native.csv.import.v1';
         if ((versionedPurchase || csvImport) &&
