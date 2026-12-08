@@ -10,60 +10,167 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('group correction rolls back all lines and links one replacement', () async {
-    final db = PharmacyDatabase(NativeDatabase.memory());
-    addTearDown(db.close);
-    final now = DateTime(2026, 12, 4, 10);
-    final user = MobileRegistration(
-      tenantId: 'tenant',
-      tenantName: 'Pharmacy',
-      activationId: 'activation',
-      accessToken: '',
-      accessExpiresAt: now.add(const Duration(days: 7)),
-      leaseToken: 'test-only',
-      leaseExpiresAt: now.add(const Duration(days: 7)),
-      userId: '1',
-      userName: 'Owner',
-      userEmail: 'owner@example.test',
-      deviceId: 'device',
-      standalone: true,
-      permissions: [
-        'inventory.manage',
-        'inventory.adjust',
-        'purchases.manage',
-        'purchases.pay',
-        'accounting.manage',
-      ],
-    );
-    final ops = StandaloneOperations(db, user, authorize: () async {}, clock: () => now);
-    await ops.initialize();
-    final location = (await db.customSelect('SELECT id FROM local_stock_locations').getSingle()).read<String>('id');
-    final supplier = await ops.addSupplier('GRP', 'Supplier', '');
-    final m1 = await ops.addMedicine(code: 'G1', brand: 'Medicine 1', unit: 'tablet');
-    final m2 = await ops.addMedicine(code: 'G2', brand: 'Medicine 2', unit: 'tablet');
-    await ops.receiveLines(supplier: supplier, location: location, number: 'GROUP-OLD',
-      lines: [
-        StandalonePurchaseLine(medicine: m1, lot: '', quantity: '10', cost: '4', price: '8', expiry: '2027-12-04'),
-        StandalonePurchaseLine(medicine: m2, lot: '', quantity: '5', cost: '6', price: '10', expiry: '2027-12-04'),
-      ]);
-    final group = (await db.customSelect('SELECT id FROM local_standalone_purchase_groups').getSingle()).read<String>('id');
-    final csv = await ops.groupedCorrectionTemplate(group);
-    Future<String> correct(String input) => ops.correctPurchaseGroup(
-      group: group, replacementNumber: 'GROUP-NEW', csv: input, reason: 'Incorrect receipt');
-    await expectLater(correct(csv.replaceFirst('"2027-12-04"', '"invalid"')), throwsA(anything));
-    expect(await db.customSelect("SELECT id FROM local_finance_invoices WHERE status='cancelled'").get(), isEmpty);
-    expect(await db.customSelect('SELECT id FROM local_standalone_purchase_groups').get(), hasLength(1));
-    final replacement = await correct(csv);
-    expect(await correct(csv), replacement);
-    final groups = await db.customSelect('SELECT id,total,line_count FROM local_standalone_purchase_groups').get();
-    expect(groups, hasLength(2));
-    expect(groups.every((g) => g.read<String>('total') == '70.0000' && g.read<int>('line_count') == 2), isTrue);
-    expect(await db.customSelect("SELECT id FROM local_finance_invoices WHERE status='cancelled'").get(), hasLength(2));
-    expect(await db.customSelect("SELECT id FROM local_finance_invoices WHERE status='open'").get(), hasLength(2));
-    expect(await db.customSelect("SELECT id FROM local_stock_movement_history WHERE type='purchase_correction'").get(), hasLength(2));
-    expect(await db.customSelect("SELECT entry_id FROM local_standalone_journal WHERE source_type='purchase_correction'").get(), hasLength(4));
-    expect(await db.customSelect('SELECT idempotency_key FROM sync_outbox_entries').get(), isEmpty);
-  });
+  test(
+    'group correction rolls back all lines and links one replacement',
+    () async {
+      final db = PharmacyDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final now = DateTime(2026, 12, 4, 10);
+      final user = MobileRegistration(
+        tenantId: 'tenant',
+        tenantName: 'Pharmacy',
+        activationId: 'activation',
+        accessToken: '',
+        accessExpiresAt: now.add(const Duration(days: 7)),
+        leaseToken: 'test-only',
+        leaseExpiresAt: now.add(const Duration(days: 7)),
+        userId: '1',
+        userName: 'Owner',
+        userEmail: 'owner@example.test',
+        deviceId: 'device',
+        standalone: true,
+        permissions: [
+          'inventory.manage',
+          'inventory.adjust',
+          'purchases.manage',
+          'purchases.pay',
+          'accounting.manage',
+        ],
+      );
+      final ops = StandaloneOperations(
+        db,
+        user,
+        authorize: () async {},
+        clock: () => now,
+      );
+      await ops.initialize();
+      final location =
+          (await db
+                  .customSelect('SELECT id FROM local_stock_locations')
+                  .getSingle())
+              .read<String>('id');
+      final supplier = await ops.addSupplier('GRP', 'Supplier', '');
+      final m1 = await ops.addMedicine(
+        code: 'G1',
+        brand: 'Medicine 1',
+        unit: 'tablet',
+      );
+      final m2 = await ops.addMedicine(
+        code: 'G2',
+        brand: 'Medicine 2',
+        unit: 'tablet',
+      );
+      await ops.receiveLines(
+        supplier: supplier,
+        location: location,
+        number: 'GROUP-OLD',
+        lines: [
+          StandalonePurchaseLine(
+            medicine: m1,
+            lot: '',
+            quantity: '10',
+            cost: '4',
+            price: '8',
+            expiry: '2027-12-04',
+          ),
+          StandalonePurchaseLine(
+            medicine: m2,
+            lot: '',
+            quantity: '5',
+            cost: '6',
+            price: '10',
+            expiry: '2027-12-04',
+          ),
+        ],
+      );
+      final group =
+          (await db
+                  .customSelect(
+                    'SELECT id FROM local_standalone_purchase_groups',
+                  )
+                  .getSingle())
+              .read<String>('id');
+      final csv = await ops.groupedCorrectionTemplate(group);
+      Future<String> correct(String input) => ops.correctPurchaseGroup(
+        group: group,
+        replacementNumber: 'GROUP-NEW',
+        csv: input,
+        reason: 'Incorrect receipt',
+      );
+      await expectLater(
+        correct(csv.replaceFirst('"2027-12-04"', '"invalid"')),
+        throwsA(anything),
+      );
+      expect(
+        await db
+            .customSelect(
+              "SELECT id FROM local_finance_invoices WHERE status='cancelled'",
+            )
+            .get(),
+        isEmpty,
+      );
+      expect(
+        await db
+            .customSelect('SELECT id FROM local_standalone_purchase_groups')
+            .get(),
+        hasLength(1),
+      );
+      final replacement = await correct(csv);
+      expect(await correct(csv), replacement);
+      final groups = await db
+          .customSelect(
+            'SELECT id,total,line_count FROM local_standalone_purchase_groups',
+          )
+          .get();
+      expect(groups, hasLength(2));
+      expect(
+        groups.every(
+          (g) =>
+              g.read<String>('total') == '70.0000' &&
+              g.read<int>('line_count') == 2,
+        ),
+        isTrue,
+      );
+      expect(
+        await db
+            .customSelect(
+              "SELECT id FROM local_finance_invoices WHERE status='cancelled'",
+            )
+            .get(),
+        hasLength(2),
+      );
+      expect(
+        await db
+            .customSelect(
+              "SELECT id FROM local_finance_invoices WHERE status='open'",
+            )
+            .get(),
+        hasLength(2),
+      );
+      expect(
+        await db
+            .customSelect(
+              "SELECT id FROM local_stock_movement_history WHERE type='purchase_correction'",
+            )
+            .get(),
+        hasLength(2),
+      );
+      expect(
+        await db
+            .customSelect(
+              "SELECT entry_id FROM local_standalone_journal WHERE source_type='purchase_correction'",
+            )
+            .get(),
+        hasLength(4),
+      );
+      expect(
+        await db
+            .customSelect('SELECT idempotency_key FROM sync_outbox_entries')
+            .get(),
+        isEmpty,
+      );
+    },
+  );
 
   test('unpaid receipt correction is atomic and replay safe', () async {
     final db = PharmacyDatabase(NativeDatabase.memory());
@@ -90,36 +197,113 @@ void main() {
         'accounting.manage',
       ],
     );
-    final ops = StandaloneOperations(db, user, authorize: () async {}, clock: () => now);
+    final ops = StandaloneOperations(
+      db,
+      user,
+      authorize: () async {},
+      clock: () => now,
+    );
     await ops.initialize();
-    final location = (await db.customSelect('SELECT id FROM local_stock_locations').getSingle()).read<String>('id');
+    final location =
+        (await db
+                .customSelect('SELECT id FROM local_stock_locations')
+                .getSingle())
+            .read<String>('id');
     final supplier = await ops.addSupplier('COR', 'Supplier', '');
-    final medicine = await ops.addMedicine(code: 'COR-M', brand: 'Medicine', unit: 'tablet');
-    final invoice = await ops.receive(medicine: medicine, supplier: supplier,
-      location: location, number: 'OLD', lot: '', quantity: '10', cost: '4',
-      price: '10', expiry: '2027-12-04');
-    Future<String> correct(String number, String quantity) => ops.correctReceipt(
-      invoice: invoice, replacementNumber: number, lot: '', quantity: quantity,
-      cost: '5', price: '10', expiry: '2027-12-04', reason: 'Incorrect quantity');
+    final medicine = await ops.addMedicine(
+      code: 'COR-M',
+      brand: 'Medicine',
+      unit: 'tablet',
+    );
+    final invoice = await ops.receive(
+      medicine: medicine,
+      supplier: supplier,
+      location: location,
+      number: 'OLD',
+      lot: '',
+      quantity: '10',
+      cost: '4',
+      price: '10',
+      expiry: '2027-12-04',
+    );
+    Future<String> correct(String number, String quantity) =>
+        ops.correctReceipt(
+          invoice: invoice,
+          replacementNumber: number,
+          lot: '',
+          quantity: quantity,
+          cost: '5',
+          price: '10',
+          expiry: '2027-12-04',
+          reason: 'Incorrect quantity',
+        );
     await expectLater(correct('OLD', '8'), throwsStateError);
-    expect((await db.customSelect("SELECT status FROM local_finance_invoices WHERE number='OLD'").getSingle()).read<String>('status'), 'open');
-    expect((await db.customSelect('SELECT available_quantity FROM local_inventory_batches').getSingle()).read<String>('available_quantity'), '10.0000');
+    expect(
+      (await db
+              .customSelect(
+                "SELECT status FROM local_finance_invoices WHERE number='OLD'",
+              )
+              .getSingle())
+          .read<String>('status'),
+      'open',
+    );
+    expect(
+      (await db
+              .customSelect(
+                'SELECT available_quantity FROM local_inventory_batches',
+              )
+              .getSingle())
+          .read<String>('available_quantity'),
+      '10.0000',
+    );
     final replacement = await correct('NEW', '8');
     expect(await correct('NEW', '8'), replacement);
     await expectLater(correct('NEW', '7'), throwsStateError);
-    final old = await db.customSelect("SELECT status,total,due FROM local_finance_invoices WHERE number='OLD'").getSingle();
+    final old = await db
+        .customSelect(
+          "SELECT status,total,due FROM local_finance_invoices WHERE number='OLD'",
+        )
+        .getSingle();
     expect(old.read<String>('status'), 'cancelled');
     expect(old.read<String>('total'), '40.0000');
     expect(old.read<String>('due'), '0.0000');
-    final revised = await db.customSelect("SELECT id,total,due FROM local_finance_invoices WHERE number='NEW'").getSingle();
+    final revised = await db
+        .customSelect(
+          "SELECT id,total,due FROM local_finance_invoices WHERE number='NEW'",
+        )
+        .getSingle();
     expect(revised.read<String>('id'), replacement);
     expect(revised.read<String>('total'), '40.0000');
     expect(revised.read<String>('due'), '40.0000');
-    final stocks = await db.customSelect('SELECT available_quantity FROM local_inventory_batches').get();
-    expect(stocks.map((x) => x.read<String>('available_quantity')), unorderedEquals(['0.0000','8.0000']));
-    expect(await db.customSelect("SELECT id FROM local_stock_movement_history WHERE type='purchase_correction'").get(), hasLength(1));
-    expect(await db.customSelect("SELECT entry_id FROM local_standalone_journal WHERE source_type='purchase_correction'").get(), hasLength(2));
-    expect(await db.customSelect('SELECT idempotency_key FROM sync_outbox_entries').get(), isEmpty);
+    final stocks = await db
+        .customSelect('SELECT available_quantity FROM local_inventory_batches')
+        .get();
+    expect(
+      stocks.map((x) => x.read<String>('available_quantity')),
+      unorderedEquals(['0.0000', '8.0000']),
+    );
+    expect(
+      await db
+          .customSelect(
+            "SELECT id FROM local_stock_movement_history WHERE type='purchase_correction'",
+          )
+          .get(),
+      hasLength(1),
+    );
+    expect(
+      await db
+          .customSelect(
+            "SELECT entry_id FROM local_standalone_journal WHERE source_type='purchase_correction'",
+          )
+          .get(),
+      hasLength(2),
+    );
+    expect(
+      await db
+          .customSelect('SELECT idempotency_key FROM sync_outbox_entries')
+          .get(),
+      isEmpty,
+    );
   });
 
   test(

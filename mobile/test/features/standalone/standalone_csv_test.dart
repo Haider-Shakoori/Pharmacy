@@ -3,7 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   test('short UTF-8 CSV accepts BOM, quotes and multilingual values', () {
-    final csv = '\uFEFFmedicine_code,brand_name,generic_name\r\n'
+    final csv =
+        '\uFEFFmedicine_code,brand_name,generic_name\r\n'
         'M1,"دوای نمونه, 500","a ""quoted"" value"\r\n';
     final rows = StandaloneCsv.decode(csv, ['medicine_code', 'brand_name']);
     expect(rows.single['medicine_code'], 'M1');
@@ -28,8 +29,10 @@ void main() {
       'medicine_code,brand_name\nM1,"broken',
       'medicine_code,brand_name\nM1',
     ]) {
-      expect(() => StandaloneCsv.decode(csv, ['medicine_code', 'brand_name']),
-          throwsFormatException);
+      expect(
+        () => StandaloneCsv.decode(csv, ['medicine_code', 'brand_name']),
+        throwsFormatException,
+      );
     }
   });
 }

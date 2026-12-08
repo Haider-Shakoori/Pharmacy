@@ -418,92 +418,114 @@ class _OperationsPanelState extends ConsumerState<_OperationsPanel> {
         context: context,
         builder: (dialog) => StatefulBuilder(
           builder: (dialog, updateDialog) => AlertDialog(
-          title: Text(title),
-          content: SingleChildScrollView(
-            child: Form(
-              key: form,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (final f in fields)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: f.options == null
-                          ? TextFormField(
-                              key: f.key == 'csv' ? ValueKey(csvRevision) : null,
-                              initialValue: f.key == 'csv' ? values[f.key] : f.initial,
-                              minLines: f.key == 'csv' ? 5 : 1,
-                              maxLines: f.key == 'csv' ? 10 : 1,
-                              keyboardType: f.key == 'csv' ? TextInputType.multiline : f.numeric
-                                  ? const TextInputType.numberWithOptions(
-                                      decimal: true,
-                                    )
-                                  : TextInputType.text,
-                              decoration: InputDecoration(
-                                labelText: f.label,
-                                suffixIcon: f.key != 'csv' ? null : IconButton(
-                                  tooltip: t('Choose CSV file','انتخاب فایل CSV','د CSV فایل وټاکئ'),
-                                  icon: const Icon(Icons.folder_open),
-                                  onPressed: () async {
-                                    try {
-                                      final data = await StandaloneCsvFiles.pick();
-                                      if (data != null && dialog.mounted) {
-                                        updateDialog(() {
-                                          values[f.key] = data;
-                                          csvRevision++;
-                                        });
-                                      }
-                                    } catch (e) {
-                                      if (dialog.mounted) {
-                                        ScaffoldMessenger.of(dialog).showSnackBar(SnackBar(content: Text(e.toString())));
-                                      }
-                                    }
-                                  },
+            title: Text(title),
+            content: SingleChildScrollView(
+              child: Form(
+                key: form,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final f in fields)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: f.options == null
+                            ? TextFormField(
+                                key: f.key == 'csv'
+                                    ? ValueKey(csvRevision)
+                                    : null,
+                                initialValue: f.key == 'csv'
+                                    ? values[f.key]
+                                    : f.initial,
+                                minLines: f.key == 'csv' ? 5 : 1,
+                                maxLines: f.key == 'csv' ? 10 : 1,
+                                keyboardType: f.key == 'csv'
+                                    ? TextInputType.multiline
+                                    : f.numeric
+                                    ? const TextInputType.numberWithOptions(
+                                        decimal: true,
+                                      )
+                                    : TextInputType.text,
+                                decoration: InputDecoration(
+                                  labelText: f.label,
+                                  suffixIcon: f.key != 'csv'
+                                      ? null
+                                      : IconButton(
+                                          tooltip: t(
+                                            'Choose CSV file',
+                                            'انتخاب فایل CSV',
+                                            'د CSV فایل وټاکئ',
+                                          ),
+                                          icon: const Icon(Icons.folder_open),
+                                          onPressed: () async {
+                                            try {
+                                              final data =
+                                                  await StandaloneCsvFiles.pick();
+                                              if (data != null &&
+                                                  dialog.mounted) {
+                                                updateDialog(() {
+                                                  values[f.key] = data;
+                                                  csvRevision++;
+                                                });
+                                              }
+                                            } catch (e) {
+                                              if (dialog.mounted) {
+                                                ScaffoldMessenger.of(
+                                                  dialog,
+                                                ).showSnackBar(
+                                                  SnackBar(
+                                                    content: Text(e.toString()),
+                                                  ),
+                                                );
+                                              }
+                                            }
+                                          },
+                                        ),
                                 ),
-                              ),
-                              onChanged: (v) => values[f.key] = v,
-                              validator: (v) =>
-                                  !f.optional && (v == null || v.trim().isEmpty)
-                                  ? t('Required', 'ضروری', 'اړین')
-                                  : null,
-                            )
-                          : DropdownButtonFormField<String>(
-                              isExpanded: true,
-                              decoration: InputDecoration(labelText: f.label),
-                              items: [
-                                for (final entry in f.options!.entries)
-                                  DropdownMenuItem(
-                                    value: entry.key,
-                                    child: Text(
-                                      entry.value,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
+                                onChanged: (v) => values[f.key] = v,
+                                validator: (v) =>
+                                    !f.optional &&
+                                        (v == null || v.trim().isEmpty)
+                                    ? t('Required', 'ضروری', 'اړین')
+                                    : null,
+                              )
+                            : DropdownButtonFormField<String>(
+                                isExpanded: true,
+                                decoration: InputDecoration(labelText: f.label),
+                                items: [
+                                  for (final entry in f.options!.entries)
+                                    DropdownMenuItem(
+                                      value: entry.key,
+                                      child: Text(
+                                        entry.value,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
                                     ),
-                                  ),
-                              ],
-                              onChanged: (v) => values[f.key] = v ?? '',
-                              validator: (v) => v == null
-                                  ? t('Required', 'ضروری', 'اړین')
-                                  : null,
-                            ),
-                    ),
-                ],
+                                ],
+                                onChanged: (v) => values[f.key] = v ?? '',
+                                validator: (v) => v == null
+                                    ? t('Required', 'ضروری', 'اړین')
+                                    : null,
+                              ),
+                      ),
+                  ],
+                ),
               ),
             ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialog, false),
+                child: Text(MaterialLocalizations.of(dialog).cancelButtonLabel),
+              ),
+              FilledButton(
+                onPressed: () {
+                  if (form.currentState!.validate())
+                    Navigator.pop(dialog, true);
+                },
+                child: Text(t('Post locally', 'ثبت محلی', 'ځايي ثبت')),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialog, false),
-              child: Text(MaterialLocalizations.of(dialog).cancelButtonLabel),
-            ),
-            FilledButton(
-              onPressed: () {
-                if (form.currentState!.validate()) Navigator.pop(dialog, true);
-              },
-              child: Text(t('Post locally', 'ثبت محلی', 'ځايي ثبت')),
-            ),
-          ],
-        ),
         ),
       );
       if (confirmed != true || !mounted) return;
@@ -817,31 +839,69 @@ class _OperationsPanelState extends ConsumerState<_OperationsPanel> {
             t('Import medicine CSV', 'وارد کردن CSV دوا', 'د درملو CSV واردول'),
             Icons.file_upload_outlined,
             ['inventory.manage'],
-            () async => [text('csv', t('Paste CSV content', 'متن CSV را وارد کنید', 'د CSV متن دننه کړئ'))],
-            (o, v) async { await o.importMedicineCsv(v['csv']!); },
+            () async => [
+              text(
+                'csv',
+                t(
+                  'Paste CSV content',
+                  'متن CSV را وارد کنید',
+                  'د CSV متن دننه کړئ',
+                ),
+              ),
+            ],
+            (o, v) async {
+              await o.importMedicineCsv(v['csv']!);
+            },
           ),
           action(
-            t('Import opening stock CSV', 'وارد کردن موجودی افتتاحیه CSV', 'د پیل زېرمتون CSV واردول'),
+            t(
+              'Import opening stock CSV',
+              'وارد کردن موجودی افتتاحیه CSV',
+              'د پیل زېرمتون CSV واردول',
+            ),
             Icons.inventory_2_outlined,
             ['inventory.manage', 'accounting.manage'],
             () async => [
-              pick('location', t('Stock location', 'محل موجودی', 'د زېرمتون ځای'), await locations()),
-              text('csv', t('Paste CSV content', 'متن CSV را وارد کنید', 'د CSV متن دننه کړئ')),
+              pick(
+                'location',
+                t('Stock location', 'محل موجودی', 'د زېرمتون ځای'),
+                await locations(),
+              ),
+              text(
+                'csv',
+                t(
+                  'Paste CSV content',
+                  'متن CSV را وارد کنید',
+                  'د CSV متن دننه کړئ',
+                ),
+              ),
             ],
-            (o, v) async { await o.importInventoryCsv(v['csv']!, v['location']!); },
+            (o, v) async {
+              await o.importInventoryCsv(v['csv']!, v['location']!);
+            },
           ),
           action(
-            t('Save CSV template file', 'ذخیره فایل قالب CSV', 'د CSV نمونه فایل خوندي کړئ'),
+            t(
+              'Save CSV template file',
+              'ذخیره فایل قالب CSV',
+              'د CSV نمونه فایل خوندي کړئ',
+            ),
             Icons.save_alt,
             ['inventory.manage'],
-            () async => [pick('template', t('Template','قالب','نمونه'), {
-              'medicine': t('Medicines','دواها','درمل'),
-              'inventory': t('Inventory','موجودی','زېرمتون'),
-            })],
-            (o,v) async {
+            () async => [
+              pick('template', t('Template', 'قالب', 'نمونه'), {
+                'medicine': t('Medicines', 'دواها', 'درمل'),
+                'inventory': t('Inventory', 'موجودی', 'زېرمتون'),
+              }),
+            ],
+            (o, v) async {
               final medicine = v['template'] == 'medicine';
-              if (!await StandaloneCsvFiles.save(medicine ? 'medicines-template.csv' : 'inventory-template.csv',
-                medicine ? o.medicineCsvTemplate() : await o.inventoryCsvTemplate())) {
+              if (!await StandaloneCsvFiles.save(
+                medicine ? 'medicines-template.csv' : 'inventory-template.csv',
+                medicine
+                    ? o.medicineCsvTemplate()
+                    : await o.inventoryCsvTemplate(),
+              )) {
                 throw StateError('Save cancelled.');
               }
             },
@@ -850,65 +910,203 @@ class _OperationsPanelState extends ConsumerState<_OperationsPanel> {
             t('Copy CSV template', 'کپی قالب CSV', 'د CSV نمونه کاپي کړئ'),
             Icons.copy,
             ['inventory.manage'],
-            () async => [pick('template', t('Template', 'قالب', 'نمونه'), {
-              'medicine': t('Medicines', 'دواها', 'درمل'),
-              'inventory': t('Inventory', 'موجودی', 'زېرمتون'),
-            })],
-            (o, v) async { await Clipboard.setData(ClipboardData(text: v['template'] == 'medicine'
-              ? o.medicineCsvTemplate() : await o.inventoryCsvTemplate())); },
+            () async => [
+              pick('template', t('Template', 'قالب', 'نمونه'), {
+                'medicine': t('Medicines', 'دواها', 'درمل'),
+                'inventory': t('Inventory', 'موجودی', 'زېرمتون'),
+              }),
+            ],
+            (o, v) async {
+              await Clipboard.setData(
+                ClipboardData(
+                  text: v['template'] == 'medicine'
+                      ? o.medicineCsvTemplate()
+                      : await o.inventoryCsvTemplate(),
+                ),
+              );
+            },
           ),
           action(
-            t('Save grouped correction template', 'ذخیره قالب اصلاح گروهی', 'د ډله ییز سمون نمونه خوندي کړئ'),
+            t(
+              'Save grouped correction template',
+              'ذخیره قالب اصلاح گروهی',
+              'د ډله ییز سمون نمونه خوندي کړئ',
+            ),
             Icons.save_alt,
             ['purchases.manage'],
-            () async => [pick('group', t('Original purchase group','گروه خرید اصلی','اصلي پېرود ډله'),
-              await choices("SELECT id,number||' · AFN '||total AS label FROM local_standalone_purchase_groups ORDER BY number"))],
-            (o,v) async {
-              if (!await StandaloneCsvFiles.save('purchase-correction.csv', await o.groupedCorrectionTemplate(v['group']!))) {
+            () async => [
+              pick(
+                'group',
+                t(
+                  'Original purchase group',
+                  'گروه خرید اصلی',
+                  'اصلي پېرود ډله',
+                ),
+                await choices(
+                  "SELECT id,number||' · AFN '||total AS label FROM local_standalone_purchase_groups ORDER BY number",
+                ),
+              ),
+            ],
+            (o, v) async {
+              if (!await StandaloneCsvFiles.save(
+                'purchase-correction.csv',
+                await o.groupedCorrectionTemplate(v['group']!),
+              )) {
                 throw StateError('Save cancelled.');
               }
             },
           ),
           action(
-            t('Copy grouped correction template', 'کپی قالب اصلاح گروهی', 'د ډله ییز سمون نمونه کاپي کړئ'),
+            t(
+              'Copy grouped correction template',
+              'کپی قالب اصلاح گروهی',
+              'د ډله ییز سمون نمونه کاپي کړئ',
+            ),
             Icons.copy,
             ['purchases.manage'],
-            () async => [pick('group', t('Original purchase group', 'گروه خرید اصلی', 'اصلي پېرود ډله'),
-              await choices("SELECT id,number||' · AFN '||total AS label FROM local_standalone_purchase_groups ORDER BY number"))],
-            (o,v) async { await Clipboard.setData(ClipboardData(text: await o.groupedCorrectionTemplate(v['group']!))); },
-          ),
-          action(
-            t('Correct unpaid purchase group', 'اصلاح گروه خرید پرداخت‌نشده', 'د ناتادیه پېرود ډلې سمون'),
-            Icons.edit_note,
-            ['inventory.adjust','inventory.manage','purchases.manage','accounting.manage'],
             () async => [
-              pick('group', t('Original purchase group', 'گروه خرید اصلی', 'اصلي پېرود ډله'),
-                await choices("SELECT id,number||' · AFN '||total AS label FROM local_standalone_purchase_groups ORDER BY number")),
-              text('number', t('New receipt number', 'شماره رسید جدید', 'د نوي رسید شمېره')),
-              text('csv', t('Paste corrected group CSV', 'متن CSV گروه اصلاح‌شده', 'د سمې ډلې CSV متن')),
-              reason,
+              pick(
+                'group',
+                t(
+                  'Original purchase group',
+                  'گروه خرید اصلی',
+                  'اصلي پېرود ډله',
+                ),
+                await choices(
+                  "SELECT id,number||' · AFN '||total AS label FROM local_standalone_purchase_groups ORDER BY number",
+                ),
+              ),
             ],
-            (o,v) async { await o.correctPurchaseGroup(group: v['group']!, replacementNumber: v['number']!, csv: v['csv']!, reason: v['reason']!); },
+            (o, v) async {
+              await Clipboard.setData(
+                ClipboardData(
+                  text: await o.groupedCorrectionTemplate(v['group']!),
+                ),
+              );
+            },
           ),
           action(
-            t('Correct unpaid receipt', 'اصلاح رسید پرداخت‌نشده', 'د ناتادیه رسید سمون'),
+            t(
+              'Correct unpaid purchase group',
+              'اصلاح گروه خرید پرداخت‌نشده',
+              'د ناتادیه پېرود ډلې سمون',
+            ),
             Icons.edit_note,
-            ['inventory.adjust', 'inventory.manage', 'purchases.manage', 'accounting.manage'],
+            [
+              'inventory.adjust',
+              'inventory.manage',
+              'purchases.manage',
+              'accounting.manage',
+            ],
             () async => [
-              pick('invoice', t('Original unpaid invoice', 'فاکتور اصلی پرداخت‌نشده', 'اصلي ناتادیه بل'),
-                await choices("SELECT f.id,f.number||' · AFN '||f.total AS label FROM local_finance_invoices f WHERE f.status='open' AND f.is_deleted=0 AND f.paid IN ('0','0.0000') AND NOT EXISTS (SELECT 1 FROM local_standalone_purchase_lines l WHERE l.invoice_id=f.id) ORDER BY f.number")),
-              text('number', t('New receipt number', 'شماره رسید جدید', 'د نوي رسید شمېره')),
-              text('lot', t('Batch number (optional)', 'شماره بچ (اختیاری)', 'د بچ شمېره (اختیاري)'), optional: true),
-              quantity,
-              text('cost', t('Corrected unit cost', 'قیمت خرید اصلاح‌شده', 'سمه د پېرود بیه'), numeric: true),
-              text('price', t('Sale price', 'قیمت فروش', 'د پلور بیه'), numeric: true),
-              text('expiry', t('Expiry (YYYY-MM-DD)', 'انقضا (YYYY-MM-DD)', 'د ختمېدو نېټه (YYYY-MM-DD)')),
+              pick(
+                'group',
+                t(
+                  'Original purchase group',
+                  'گروه خرید اصلی',
+                  'اصلي پېرود ډله',
+                ),
+                await choices(
+                  "SELECT id,number||' · AFN '||total AS label FROM local_standalone_purchase_groups ORDER BY number",
+                ),
+              ),
+              text(
+                'number',
+                t('New receipt number', 'شماره رسید جدید', 'د نوي رسید شمېره'),
+              ),
+              text(
+                'csv',
+                t(
+                  'Paste corrected group CSV',
+                  'متن CSV گروه اصلاح‌شده',
+                  'د سمې ډلې CSV متن',
+                ),
+              ),
               reason,
             ],
             (o, v) async {
-              await o.correctReceipt(invoice: v['invoice']!, replacementNumber: v['number']!,
-                lot: v['lot'] ?? '', quantity: v['quantity']!, cost: v['cost']!,
-                price: v['price']!, expiry: v['expiry']!, reason: v['reason']!);
+              await o.correctPurchaseGroup(
+                group: v['group']!,
+                replacementNumber: v['number']!,
+                csv: v['csv']!,
+                reason: v['reason']!,
+              );
+            },
+          ),
+          action(
+            t(
+              'Correct unpaid receipt',
+              'اصلاح رسید پرداخت‌نشده',
+              'د ناتادیه رسید سمون',
+            ),
+            Icons.edit_note,
+            [
+              'inventory.adjust',
+              'inventory.manage',
+              'purchases.manage',
+              'accounting.manage',
+            ],
+            () async => [
+              pick(
+                'invoice',
+                t(
+                  'Original unpaid invoice',
+                  'فاکتور اصلی پرداخت‌نشده',
+                  'اصلي ناتادیه بل',
+                ),
+                await choices(
+                  "SELECT f.id,f.number||' · AFN '||f.total AS label FROM local_finance_invoices f WHERE f.status='open' AND f.is_deleted=0 AND f.paid IN ('0','0.0000') AND NOT EXISTS (SELECT 1 FROM local_standalone_purchase_lines l WHERE l.invoice_id=f.id) ORDER BY f.number",
+                ),
+              ),
+              text(
+                'number',
+                t('New receipt number', 'شماره رسید جدید', 'د نوي رسید شمېره'),
+              ),
+              text(
+                'lot',
+                t(
+                  'Batch number (optional)',
+                  'شماره بچ (اختیاری)',
+                  'د بچ شمېره (اختیاري)',
+                ),
+                optional: true,
+              ),
+              quantity,
+              text(
+                'cost',
+                t(
+                  'Corrected unit cost',
+                  'قیمت خرید اصلاح‌شده',
+                  'سمه د پېرود بیه',
+                ),
+                numeric: true,
+              ),
+              text(
+                'price',
+                t('Sale price', 'قیمت فروش', 'د پلور بیه'),
+                numeric: true,
+              ),
+              text(
+                'expiry',
+                t(
+                  'Expiry (YYYY-MM-DD)',
+                  'انقضا (YYYY-MM-DD)',
+                  'د ختمېدو نېټه (YYYY-MM-DD)',
+                ),
+              ),
+              reason,
+            ],
+            (o, v) async {
+              await o.correctReceipt(
+                invoice: v['invoice']!,
+                replacementNumber: v['number']!,
+                lot: v['lot'] ?? '',
+                quantity: v['quantity']!,
+                cost: v['cost']!,
+                price: v['price']!,
+                expiry: v['expiry']!,
+                reason: v['reason']!,
+              );
             },
           ),
           action(
