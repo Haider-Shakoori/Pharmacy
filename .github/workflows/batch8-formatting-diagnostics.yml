@@ -2,7 +2,7 @@ name: Batch 8 Formatting Diagnostics
 
 on:
   push:
-    branches: [feature/batch8-mobile-licensing-integration]
+    branches: [feature/batch8-mobile-licensing-integration, 'integration/darmaltoon-mobile-rehearsal-20261208']
   workflow_dispatch:
 
 permissions:
