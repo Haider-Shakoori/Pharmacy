@@ -16,6 +16,8 @@ concurrency:
   cancel-in-progress: false
 env:
   OFFLINE_PUBLIC_KEY: ${{ vars.DARMALTOON_OFFLINE_PUBLIC_KEY_B64 }}
+  RELEASE_PUBLIC_KEY: ${{ vars.DARMALTOON_RELEASE_PUBLIC_KEY_B64 }}
+  RELEASE_MINIMUM_VERSION: ${{ vars.DARMALTOON_RELEASE_MINIMUM_VERSION }}
 
 jobs:
   validate:

@@ -56,6 +56,10 @@ class ReleaseIntegrity {
     return 0;
   }
 
+  /// Both trusted floors must be valid; the higher one governs every phase.
+  static String effectiveMinimumVersion(String buildFloor, String installed) =>
+      _compare(buildFloor, installed) >= 0 ? buildFloor : installed;
+
   /// Authenticate the exact target before an explicit download. This does
   /// not advance the accepted-version floor or authorize an installation.
   Future<(String, int, String)> verifyMetadata({

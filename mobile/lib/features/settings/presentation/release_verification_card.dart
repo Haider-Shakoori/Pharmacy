@@ -70,6 +70,10 @@ class _ReleaseVerificationCardState extends State<ReleaseVerificationCard> {
       }
       final platform = Platform.isAndroid ? 'android' : 'ios';
       final installed = (await PackageInfo.fromPlatform()).version;
+      final floor = ReleaseIntegrity.effectiveMinimumVersion(
+        ReleaseVerificationCard._minimumVersion,
+        installed,
+      );
       final integrity = ReleaseIntegrity();
       final (name, size, _) = await integrity.verifyMetadata(
         canonicalManifest: manifest,
@@ -77,15 +81,7 @@ class _ReleaseVerificationCardState extends State<ReleaseVerificationCard> {
         platform: platform,
         channel: 'stable',
         expectedVersion: version,
-        minimumVersion: ReleaseVerificationCard._minimumVersion,
-      );
-      await integrity.verifyMetadata(
-        canonicalManifest: manifest,
-        detachedSignature: signature,
-        platform: platform,
-        channel: 'stable',
-        expectedVersion: version,
-        minimumVersion: installed,
+        minimumVersion: floor,
       );
       if (!mounted) return;
       final notice = _t(
@@ -128,7 +124,7 @@ class _ReleaseVerificationCardState extends State<ReleaseVerificationCard> {
         platform: platform,
         channel: 'stable',
         expectedVersion: version,
-        minimumVersion: ReleaseVerificationCard._minimumVersion,
+        minimumVersion: floor,
         privateSpool: spool,
       );
       // Never expose an executable or imply platform installation authority.

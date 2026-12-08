@@ -14,9 +14,12 @@ else
   offline=disabled-missing-public-key
   echo "::warning::No trusted offline public key configured; standalone activation cannot work in this candidate."
 fi
+release_key="${RELEASE_PUBLIC_KEY:-}"
+release_minimum="${RELEASE_MINIMUM_VERSION:-}"
+release_integrity="$(python3 tool/release_trust_pins.py)"
 out="build/release-candidate/$platform"
 mkdir -p "$out"
-args=(--release --dart-define=API_BASE_URL=https://darmaltoon.com "--dart-define=DARMALTOON_OFFLINE_PUBLIC_KEY_B64=$key")
+args=(--release --dart-define=API_BASE_URL=https://darmaltoon.com "--dart-define=DARMALTOON_OFFLINE_PUBLIC_KEY_B64=$key" "--dart-define=DARMALTOON_RELEASE_PUBLIC_KEY_B64=$release_key" "--dart-define=DARMALTOON_RELEASE_MINIMUM_VERSION=$release_minimum")
 if [[ "$platform" == android ]]; then
   unset DARMALTOON_ANDROID_KEYSTORE DARMALTOON_ANDROID_STORE_PASSWORD DARMALTOON_ANDROID_KEY_ALIAS DARMALTOON_ANDROID_KEY_PASSWORD
   # Flutter 3.47 regenerates native plugin registrants in release mode
@@ -67,4 +70,4 @@ fi
   cd "$out"
   shasum -a 256 "$(basename "$file")" > SHA256SUMS.txt
 )
-printf 'version=2.0.5+7\ncommit=%s\nplatform=%s\nsigning=unsigned\nstandalone_license=%s\nproduction_ready=false\n' "$(git rev-parse HEAD)" "$platform" "$offline" > "$out/release-metadata.txt"
+printf 'version=2.0.5+7\ncommit=%s\nplatform=%s\nsigning=unsigned\nstandalone_license=%s\nrelease_integrity=%s\nproduction_ready=false\n' "$(git rev-parse HEAD)" "$platform" "$offline" "$release_integrity" > "$out/release-metadata.txt"
