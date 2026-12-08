@@ -85,6 +85,10 @@ class BranchAccessTest extends TestCase
         $this->onTenantDomain($tenant)->get('/users/create')->assertOk()->assertSee('name="branch_ids[]"', false);
         $this->onTenantDomain($tenant)->get('/inventory/locations')->assertOk();
         $this->onTenantDomain($tenant)->putJson('/users/'.$owner->id, [...$userForm, 'name' => $owner->name, 'email' => $owner->email, 'branch_ids' => [$first->branch_id]])->assertUnprocessable()->assertJsonValidationErrors('branch_access_restricted');
+        config(['branch_access.assignment_enabled' => false]);
+        $this->onTenantDomain($tenant)->postJson('/users', [...$userForm, 'branch_ids' => [$first->branch_id]])
+            ->assertUnprocessable()->assertJsonValidationErrors('branch_access_restricted');
+        config(['branch_access.assignment_enabled' => true]);
         $this->onTenantDomain($tenant)->postJson('/users', $userForm)->assertUnprocessable()->assertJsonValidationErrors('branch_ids');
         $this->onTenantDomain($tenant)->post('/users', [...$userForm, 'branch_ids' => [$first->branch_id]])->assertRedirect();
         $staff = app(TenantContext::class)->run($tenant, fn () => User::query()->where('email', 'restricted@branch.test')->firstOrFail());
