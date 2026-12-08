@@ -22,16 +22,16 @@ final class BranchSyncGateway
         private readonly DesktopBranchInventoryAdjustment $desktopAdjustments,
     ) {}
 
-    public function pull(MobileAccessContext $session, string $stream, ?string $cursor, int $limit, ?string $revision, bool $replayBoundary = false, bool $releasedMobile = false): array
+    public function pull(MobileAccessContext $session, string $stream, ?string $cursor, int $limit, ?string $revision, bool $replayBoundary = false, bool $releasedMobile = false, bool $desktop = false): array
     {
-        return $this->withinTenant($session, function () use ($session, $stream, $cursor, $limit, $revision, $replayBoundary, $releasedMobile): array {
-            return $this->withinSyncTransaction($releasedMobile, function () use ($session, $stream, $cursor, $limit, $revision, $replayBoundary, $releasedMobile): array {
+        return $this->withinTenant($session, function () use ($session, $stream, $cursor, $limit, $revision, $replayBoundary, $releasedMobile, $desktop): array {
+            return $this->withinSyncTransaction($releasedMobile, function () use ($session, $stream, $cursor, $limit, $revision, $replayBoundary, $releasedMobile, $desktop): array {
                 $scope = $this->checkedScope($session, $revision);
                 if ($revision === null) {
                     return $this->pulls->pull($session, $stream, $cursor, $limit, replayBoundary: $replayBoundary);
                 }
 
-                $this->assertStream($scope, $stream, $releasedMobile);
+                $this->assertStream($scope, $stream, $releasedMobile, $desktop);
                 $binding = hash('sha256', json_encode([
                     'branch_sync_v1', $scope['tenant_id'], $scope['user_id'],
                     (string) $session->activation->id, $stream, $scope['revision'],
@@ -207,10 +207,15 @@ final class BranchSyncGateway
         return $scope;
     }
 
-    private function assertStream(array $scope, string $stream, bool $releasedMobile): void
+    private function assertStream(array $scope, string $stream, bool $releasedMobile, bool $desktop): void
     {
         $extended = $releasedMobile && config('pharmacy.branch_management.mobile_operations') === true;
-        if (in_array($stream, ['stock_movements', 'goods_receipts', 'purchase_orders', 'purchase_invoices', 'supplier_payments', 'customer_settlements'], true) && ! $extended) {
+        $desktopPurchasing = $desktop && config('pharmacy.native_desktop_purchase_commands') === true
+            && config('pharmacy.branch_management.desktop_offline_grants') === true
+            && (config('pharmacy.native_purchase_return_v1') === true || config('pharmacy.native_purchase_correction_v1') === true)
+            && in_array('purchases.manage', $scope['permissions'], true)
+            && in_array($stream, ['goods_receipts', 'purchase_orders', 'purchase_invoices'], true);
+        if (in_array($stream, ['stock_movements', 'goods_receipts', 'purchase_orders', 'purchase_invoices', 'supplier_payments', 'customer_settlements'], true) && ! $extended && ! $desktopPurchasing) {
             $this->conflict('branch_stream_not_supported', 'This stream requires enabled released mobile operations.');
         }
         $permissions = match ($stream) {
