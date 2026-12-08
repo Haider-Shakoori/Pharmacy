@@ -781,6 +781,7 @@ class MobileSyncApiTest extends TestCase
 
     public function test_versioned_walk_in_adjustment_is_exact_permission_checked_and_idempotent(): void
     {
+        config(['pharmacy.native_walk_in_adjustment_v1' => true]);
         $refs = $this->tenant->run(function (): array {
             return [
                 'medicine' => Medicine::where('medicine_code', 'SYNC-001')->value('id'),

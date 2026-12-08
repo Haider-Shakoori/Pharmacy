@@ -337,6 +337,9 @@ class DesktopAccessService
             'session_version' => max(1, (int) $activation->session_version),
             'roles' => $user['roles'],
             'permissions' => $user['permissions'],
+            'native_walk_in_adjustment_v1' => config('pharmacy.native_walk_in_adjustment_v1') === true
+                && (bool) ($tenant->business?->desktop_cloud_sync_enabled ?? true)
+                && app(\App\Services\Settings\PharmacySettings::class)->sales($tenant)['allow_walk_in_total_override'],
             'issued_at' => $now->getTimestamp(),
             'expires_at' => $expiresAt->getTimestamp(),
         ];

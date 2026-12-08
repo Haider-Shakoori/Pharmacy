@@ -15,6 +15,7 @@ class OfflinePosCheckoutService {
     this._database, {
     required this.authorizeTransaction,
     this.standaloneAuthority,
+    this.authorizeSyncedWalkInAdjustment,
     String Function()? idGenerator,
     DateTime Function()? clock,
   }) : _idGenerator = idGenerator ?? const Uuid().v4,
@@ -42,6 +43,7 @@ class OfflinePosCheckoutService {
   final PharmacyDatabase _database;
   final PosTransactionAuthorizer authorizeTransaction;
   final String? standaloneAuthority;
+  final Future<bool> Function()? authorizeSyncedWalkInAdjustment;
   final String Function() _idGenerator;
   final DateTime Function() _clock;
 
@@ -128,13 +130,15 @@ class OfflinePosCheckoutService {
           ? null
           : FixedDecimal.parse(request.walkInTotal!);
       if (target != null) {
-        if (standaloneAuthority == null ||
+        final enabled = standaloneAuthority != null
+            ? await walkInEnabled(_database)
+            : await (authorizeSyncedWalkInAdjustment?.call() ?? Future.value(false));
+        if (!enabled ||
             customerId != null ||
             !request.permissions.contains('pos.price_override') ||
             request.payments.any(
               (payment) => payment.method.trim() != 'cash',
-            ) ||
-            !await walkInEnabled(_database)) {
+            )) {
           throw const OfflinePosException(
             'Walk-in total adjustment is not authorized for this sale.',
           );
@@ -233,6 +237,17 @@ class OfflinePosCheckoutService {
           batches: batches,
           now: now,
         );
+        if (target != null && standaloneAuthority == null) {
+          // The legacy catalog prices a line from one unit price. Do not commit
+          // an adjusted sale spanning differently priced batches or manual prices.
+          final prices = {for (final batch in batches) batch.id: batch.salePrice};
+          if (allocations.any((allocation) =>
+              prices[allocation['product_batch_id']] != unitPrice)) {
+            throw const OfflinePosException(
+              'Adjusted synchronized sales require matching original batch prices.',
+            );
+          }
+        }
         final String? singleBatchId = allocations.length == 1
             ? allocations.single['product_batch_id']?.toString()
             : null;

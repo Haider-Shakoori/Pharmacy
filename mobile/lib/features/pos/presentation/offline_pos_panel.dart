@@ -151,6 +151,14 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
       standaloneAuthority: widget.registration.standalone
           ? StandaloneLedger.identity(widget.registration)
           : null,
+      authorizeSyncedWalkInAdjustment: () async {
+        final current = await widget.registrationRepository.load();
+        return current != null &&
+            current.tenantId == widget.registration.tenantId &&
+            current.userId == widget.registration.userId &&
+            current.activationId == widget.registration.activationId &&
+            current.canSyncWalkInAdjustment;
+      },
       authorizeTransaction: () async {
         final AppStrings strings = AppStrings.of(context);
         try {
@@ -794,9 +802,10 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
         _working = false;
       });
       final allowAdjustment =
-          widget.registration.standalone &&
           widget.registration.permissions.contains('pos.price_override') &&
-          await OfflinePosCheckoutService.walkInEnabled(widget.database);
+          (widget.registration.standalone
+              ? await OfflinePosCheckoutService.walkInEnabled(widget.database)
+              : widget.registration.canSyncWalkInAdjustment);
       if (!mounted) return;
       final choice = await Navigator.of(context).push<_CheckoutChoice>(
         MaterialPageRoute(

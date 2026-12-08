@@ -30,6 +30,8 @@ class MobileRegistration {
     this.supportsCreditSales = false,
     this.allowCreditSales = false,
     this.showAvailableMedicines = false,
+    this.supportsWalkInAdjustment = false,
+    this.allowWalkInAdjustment = false,
     this.supportsPaymentReversal = false,
     this.supportsNativeShifts = false,
     this.supportsDailyClosing = false,
@@ -93,6 +95,8 @@ class MobileRegistration {
           ),
       allowCreditSales: data['allow_credit_sales'] == true,
       showAvailableMedicines: data['show_available_medicines'] == true,
+      supportsWalkInAdjustment: data['native_walk_in_adjustment_v1'] == true,
+      allowWalkInAdjustment: data['allow_walk_in_total_override'] == true,
       supportsSupplierCredit:
           data['mobile_capabilities'] is List &&
           (data['mobile_capabilities'] as List).contains(
@@ -178,6 +182,8 @@ class MobileRegistration {
       supportsCreditSales: json['supports_credit_sales'] == true,
       allowCreditSales: json['allow_credit_sales'] == true,
       showAvailableMedicines: json['show_available_medicines'] == true,
+      supportsWalkInAdjustment: json['native_walk_in_adjustment_v1'] == true,
+      allowWalkInAdjustment: json['allow_walk_in_total_override'] == true,
       supportsPaymentReversal: json['supports_payment_reversal'] == true,
       supportsNativeShifts: json['supports_native_shifts'] == true,
       supportsDailyClosing: json['supports_daily_closing'] == true,
@@ -339,6 +345,8 @@ class MobileRegistration {
           ),
       allowCreditSales: data['allow_credit_sales'] == true,
       showAvailableMedicines: data['show_available_medicines'] == true,
+      supportsWalkInAdjustment: data['native_walk_in_adjustment_v1'] == true,
+      allowWalkInAdjustment: data['allow_walk_in_total_override'] == true,
       supportsSupplierCredit:
           data['mobile_capabilities'] is List &&
           (data['mobile_capabilities'] as List).contains(
@@ -406,6 +414,14 @@ class MobileRegistration {
       supportsInventoryWriteOff;
   final bool supportsCreditSales, allowCreditSales, supportsPaymentReversal;
   final bool showAvailableMedicines;
+  final bool supportsWalkInAdjustment, allowWalkInAdjustment;
+  bool get canSyncWalkInAdjustment =>
+      !standalone &&
+      !releasedProtocol &&
+      supportsWalkInAdjustment &&
+      allowWalkInAdjustment &&
+      permissions.contains('pos.sell') &&
+      permissions.contains('pos.price_override');
   final bool supportsNativeShifts,
       supportsStockTransfers,
       supportsDailyClosing,
@@ -453,6 +469,8 @@ class MobileRegistration {
       'supports_credit_sales': supportsCreditSales,
       'allow_credit_sales': allowCreditSales,
       'show_available_medicines': showAvailableMedicines,
+      'native_walk_in_adjustment_v1': supportsWalkInAdjustment,
+      'allow_walk_in_total_override': allowWalkInAdjustment,
       'supports_payment_reversal': supportsPaymentReversal,
       'supports_native_shifts': supportsNativeShifts,
       'supports_daily_closing': supportsDailyClosing,

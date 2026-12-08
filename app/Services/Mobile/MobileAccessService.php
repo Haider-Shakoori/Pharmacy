@@ -269,6 +269,8 @@ class MobileAccessService
             'inventory_policy' => $this->settings->inventory($context->tenant),
             'allow_credit_sales' => (bool) $this->settings->sales($context->tenant)['allow_credit_sales'],
             'show_available_medicines' => (bool) $this->settings->sales($context->tenant)['show_available_medicines'],
+            'native_walk_in_adjustment_v1' => config('pharmacy.native_walk_in_adjustment_v1') === true,
+            'allow_walk_in_total_override' => (bool) $this->settings->sales($context->tenant)['allow_walk_in_total_override'],
             'offline_lease' => [
                 'token' => $this->signer->sign($leasePayload),
                 'expires_at' => $leaseExpiresAt->toIso8601String(),
