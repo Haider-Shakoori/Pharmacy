@@ -28,6 +28,9 @@ void main() {
           previouslyReceivedQuantity: '2',
           receivedQuantity: '3.0000',
           unitCost: '12.5',
+          requiresBatch: true,
+          requiresExpiry: true,
+          expiresAt: '2027-12-01',
         ),
       ],
     );
@@ -38,6 +41,11 @@ void main() {
     expect(events.single.payload['idempotency_key'], key);
     expect(events.single.payload['purchase_order_id'], isNotEmpty);
     expect((events.single.payload['lines'] as List<dynamic>), hasLength(1));
+    final line =
+        (events.single.payload['lines'] as List<dynamic>).single as Map;
+    expect(line['batch_number'], isNull);
+    expect(line['manufactured_at'], isNull);
+    expect(line['expires_at'], '2027-12-01');
   });
 
   test('invalid receipt never creates an outbox event', () async {

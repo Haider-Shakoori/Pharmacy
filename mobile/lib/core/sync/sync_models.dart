@@ -41,7 +41,11 @@ class SyncOutboxEvent {
   Map<String, Object?> toApi() {
     return <String, Object?>{
       'idempotency_key': idempotencyKey,
-      'event_type': eventType,
+      'event_type':
+          eventType == 'sale.completed' &&
+              payload.containsKey('walk_in_adjustment_v1')
+          ? 'sale.walk_in_adjusted.v1'
+          : eventType,
       'payload': payload,
     };
   }

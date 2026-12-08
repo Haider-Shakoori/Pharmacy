@@ -60,6 +60,8 @@ class SettingsController extends Controller
             ],
             [
                 'allow_credit_sales' => $validated['allow_credit_sales'],
+                'show_available_medicines' => $validated['show_available_medicines'],
+                'allow_walk_in_total_override' => $validated['allow_walk_in_total_override'],
             ],
         );
 

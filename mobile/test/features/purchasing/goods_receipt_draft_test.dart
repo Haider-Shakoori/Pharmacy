@@ -49,13 +49,26 @@ void main() {
     expect(errors.join(' '), contains('Previously received quantity exceeds'));
   });
 
-  test('requires batch and expiry for tracked medicines', () {
-    final errors = GoodsReceiptDraftValidator.validate(<GoodsReceiptDraftLine>[
-      line(batch: '', expiry: ''),
-    ], orderStatus: 'approved').join(' ');
-    expect(errors, contains('batch number'));
-    expect(errors, contains('expiry date'));
-  });
+  test(
+    'allows missing batch but still requires expiry for tracked medicines',
+    () {
+      final item = line(batch: '');
+      expect(
+        GoodsReceiptDraftValidator.validate(<GoodsReceiptDraftLine>[
+          item,
+        ], orderStatus: 'approved'),
+        isEmpty,
+      );
+      expect(item.toPayload()['batch_number'], isNull);
+      expect(item.toPayload()['manufactured_at'], isNull);
+      final errors = GoodsReceiptDraftValidator.validate(
+        <GoodsReceiptDraftLine>[line(batch: '', expiry: '')],
+        orderStatus: 'approved',
+      ).join(' ');
+      expect(errors, contains('expiry date'));
+      expect(errors, isNot(contains('batch number')));
+    },
+  );
 
   test('rejects duplicate order line IDs', () {
     expect(

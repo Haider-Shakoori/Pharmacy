@@ -1,0 +1,42 @@
+<?php
+
+namespace App\Services\Access;
+
+use App\Models\StockLocation;
+use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
+
+class BranchAccess
+{
+    public static function restricted(User $user): bool
+    {
+        return (bool) $user->branch_access_restricted;
+    }
+
+    public static function locations(User $user): Builder
+    {
+        $query = StockLocation::query();
+
+        if (self::restricted($user)) {
+            $query->whereIn('branch_id', $user->branches()->where('branches.is_active', true)->select('branches.id'));
+        }
+
+        return $query;
+    }
+
+    public static function scope(Builder $query, User $user, string $column = 'stock_location_id'): Builder
+    {
+        if (self::restricted($user)) {
+            $query->whereIn($column, self::locations($user)->select('stock_locations.id'));
+        }
+
+        return $query;
+    }
+
+    public static function demand(User $user, ?string $locationId): void
+    {
+        if (self::restricted($user)) {
+            abort_unless($locationId !== null && self::locations($user)->whereKey($locationId)->exists(), 403);
+        }
+    }
+}

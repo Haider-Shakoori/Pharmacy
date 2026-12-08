@@ -36,6 +36,33 @@ void main() {
     expect(registration.nearExpiryDays, 45);
     expect(registration.toJson()['low_stock_threshold'], 15);
     expect(registration.toJson()['near_expiry_days'], 45);
+    expect(registration.showAvailableMedicines, isFalse);
+    expect(registration.canSyncWalkInAdjustment, isFalse);
+    final walkIn = registration.toJson();
+    walkIn['native_walk_in_adjustment_v1'] = true;
+    walkIn['allow_walk_in_total_override'] = true;
+    expect(
+      MobileRegistration.fromJson(walkIn).canSyncWalkInAdjustment,
+      isFalse,
+    );
+    walkIn['permissions'] = ['pos.sell', 'pos.price_override'];
+    expect(MobileRegistration.fromJson(walkIn).canSyncWalkInAdjustment, isTrue);
+    walkIn.remove('native_walk_in_adjustment_v1');
+    expect(
+      MobileRegistration.fromJson(walkIn).canSyncWalkInAdjustment,
+      isFalse,
+    );
+    final snapshot = registration.toJson();
+    snapshot['show_available_medicines'] = true;
+    expect(
+      MobileRegistration.fromJson(snapshot).showAvailableMedicines,
+      isTrue,
+    );
+    snapshot.remove('show_available_medicines');
+    expect(
+      MobileRegistration.fromJson(snapshot).showAvailableMedicines,
+      isFalse,
+    );
   });
   test('rejects absent tenant and user identifiers', () {
     final Map<String, dynamic> valid = <String, dynamic>{
