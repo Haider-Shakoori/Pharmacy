@@ -261,9 +261,17 @@ class HttpMobileSyncTransport
       throw const MobileSyncException('Return preview authority changed.');
     }
     for (final key in [
-      'expected_quantity', 'expected_total', 'expected_paid', 'expected_due',
-      'expected_credit', 'expected_inventory_value', 'confirmed_refund',
-      'retained_landed', 'revised_total', 'revised_paid', 'revised_due',
+      'expected_quantity',
+      'expected_total',
+      'expected_paid',
+      'expected_due',
+      'expected_credit',
+      'expected_inventory_value',
+      'confirmed_refund',
+      'retained_landed',
+      'revised_total',
+      'revised_paid',
+      'revised_due',
     ]) {
       if (data[key] is! String ||
           !RegExp(r'^\d+\.\d{4}$').hasMatch(data[key] as String)) {
