@@ -47,11 +47,11 @@ class DashboardController extends Controller
             ]);
         }
         $alertSnapshot = app()->runningUnitTests()
-            ? $alerts->dashboardSnapshot($tenant)
+            ? $alerts->snapshot($tenant)
             : Cache::store('file')->remember(
                 'pharmacy:dashboard:alerts:'.$tenant->getTenantKey(),
                 now()->addSeconds(25),
-                fn (): array => $alerts->dashboardSnapshot($tenant)
+                fn (): array => $alerts->snapshot($tenant)
             );
         $businessDate = $alertSnapshot['business_date'];
         $date = CarbonImmutable::parse($businessDate);
