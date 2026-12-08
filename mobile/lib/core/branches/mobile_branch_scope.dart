@@ -144,8 +144,10 @@ class MobileBranchScope {
             'purchases.manage',
           }.contains,
         ),
+        // Match the server read policy: a transfer is visible to either
+        // endpoint. Posting and transition authorization remain separate.
         'branch_transfers' =>
-          locations.containsKey(row['source_location_id']) &&
+          locations.containsKey(row['source_location_id']) ||
               locations.containsKey(row['destination_location_id']),
         _ =>
           BranchStreamPolicy.shared.contains(stream) ||
