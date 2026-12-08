@@ -307,7 +307,11 @@ class _GoodsReceiptWorksheetState extends State<GoodsReceiptWorksheet> {
                             _field(
                               line,
                               'batch',
-                              '${_t('Batch number', 'شماره بچ', 'د بستې شمېره')}${line.data['batch_tracking_required'] == true ? ' *' : ''}',
+                              _t(
+                                'Batch number (optional)',
+                                'شماره بچ (اختیاری)',
+                                'د بستې شمېره (اختياري)',
+                              ),
                             ),
                             _field(
                               line,
