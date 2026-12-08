@@ -1,5 +1,5 @@
-import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/branches/branch_stream_policy.dart';
+import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/sync/sync_models.dart';
 
 /// An authenticated online scope preview, NOT an offline authorization grant.
@@ -144,6 +144,8 @@ class MobileBranchScope {
             'purchases.manage',
           }.contains,
         ),
+        // Match the server read policy: a transfer is visible to either
+        // endpoint. Posting and transition authorization remain separate.
         'branch_transfers' =>
           locations.containsKey(row['source_location_id']) ||
               locations.containsKey(row['destination_location_id']),
