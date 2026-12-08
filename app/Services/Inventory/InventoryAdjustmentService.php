@@ -24,8 +24,13 @@ class InventoryAdjustmentService
         string $reason,
         int $userId,
         ?string $idempotencyKey = null,
+        ?string $desktopBranchRequestDigest = null,
     ): InventoryAdjustment {
-        return DB::transaction(function () use ($batch, $quantityDelta, $reasonCode, $reason, $userId, $idempotencyKey): InventoryAdjustment {
+        if ($desktopBranchRequestDigest !== null && preg_match('/\A[a-f0-9]{64}\z/', $desktopBranchRequestDigest) !== 1) {
+            throw new \InvalidArgumentException('The trusted desktop branch request digest is malformed.');
+        }
+
+        return DB::transaction(function () use ($batch, $quantityDelta, $reasonCode, $reason, $userId, $idempotencyKey, $desktopBranchRequestDigest): InventoryAdjustment {
             $locked = ProductBatch::query()->lockForUpdate()->findOrFail($batch->id);
 
             if ($idempotencyKey !== null && $idempotencyKey !== '') {
@@ -72,7 +77,9 @@ class InventoryAdjustmentService
                 $line->id,
                 $reason,
                 $locked->purchase_cost,
-                ['reason_code' => $reasonCode],
+                $desktopBranchRequestDigest === null
+                    ? ['reason_code' => $reasonCode]
+                    : ['reason_code' => $reasonCode, 'desktop_branch_request_sha256' => $desktopBranchRequestDigest],
             );
 
             $adjustment->update([

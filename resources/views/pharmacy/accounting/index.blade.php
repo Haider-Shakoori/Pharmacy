@@ -56,6 +56,9 @@
             <dl class="mt-4 space-y-3 text-sm">
                 <div class="flex justify-between gap-4"><dt class="text-slate-500">Ledger inventory</dt><dd class="font-bold">{{ $fmt($inventoryReconciliation['ledger_inventory']) }} AFN</dd></div>
                 <div class="flex justify-between gap-4"><dt class="text-slate-500">Batch stock value</dt><dd class="font-bold">{{ $fmt($inventoryReconciliation['batch_stock_value']) }} AFN</dd></div>
+                <div class="flex justify-between gap-4"><dt class="text-slate-500">{{ __('branches.in_transit_value') }}</dt><dd class="font-bold">{{ $fmt($inventoryReconciliation['in_transit_value']) }} AFN</dd></div>
+                <div class="flex justify-between gap-4"><dt class="text-slate-500">{{ __('branches.total_stock_value') }}</dt><dd class="font-bold">{{ $fmt($inventoryReconciliation['total_stock_value']) }} AFN</dd></div>
+                @if($inventoryReconciliation['unvalued_transfer_lines'] > 0)<p class="text-sm text-amber-800">{{ __('branches.valuation_warning') }}</p>@endif
                 <div class="flex justify-between gap-4 border-t border-slate-100 pt-3"><dt class="font-semibold">Difference</dt><dd class="font-black">{{ $fmt($inventoryReconciliation['difference']) }} AFN</dd></div>
             </dl>
             <p class="mt-3 text-xs leading-5 text-slate-500">Timing differences can exist when supplier invoices and physical receipts occur on different dates. Batch stock is valued using the recorded weighted acquisition cost.</p>

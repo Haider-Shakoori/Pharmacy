@@ -34,6 +34,7 @@
                 </div>
 
                 <div class="dt-locale flex items-center gap-2 text-xs font-semibold">
+                    <a href="{{ route('pharmacy.branches.workspace') }}" class="rounded-md bg-blue-50 px-2.5 py-1.5 text-blue-800">{{ __('branches.workspace') }}</a>
                     <select class="dt-layout-select" x-model="layoutTheme" @change="setLayoutTheme($event.target.value)" aria-label="{{ __('pharmacy.layout') }}" title="{{ __('pharmacy.layout') }}">
                         <option value="classic">{{ __('pharmacy.layout_classic') }}</option>
                         <option value="glassy">{{ __('pharmacy.layout_glassy') }}</option>

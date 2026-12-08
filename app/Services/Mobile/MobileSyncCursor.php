@@ -8,13 +8,21 @@ use JsonException;
 
 class MobileSyncCursor
 {
-    public function decode(?string $cursor): array
+    public function decode(?string $cursor, ?string $binding = null): array
     {
         if ($cursor === null || $cursor === '') {
             return [
                 'updated_at' => CarbonImmutable::createFromTimestampUTC(0),
                 'id' => '',
             ];
+        }
+
+        if ($binding !== null) {
+            $parts = explode('.', $cursor);
+            if (count($parts) !== 3 || $parts[0] !== 'bs1' || ! hash_equals($this->signature($binding, $parts[1]), $parts[2])) {
+                throw $this->invalid();
+            }
+            $cursor = $parts[1];
         }
 
         $raw = $this->decodeBase64Url($cursor);
@@ -43,14 +51,46 @@ class MobileSyncCursor
         ];
     }
 
-    public function encode(object $model): string
+    public function encode(object $model, ?string $binding = null): string
     {
         $payload = json_encode([
             'updated_at' => $model->updated_at->toISOString(),
             'id' => (string) $model->id,
         ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
 
-        return rtrim(strtr(base64_encode($payload), '+/', '-_'), '=');
+        $encoded = rtrim(strtr(base64_encode($payload), '+/', '-_'), '=');
+
+        return $binding === null ? $encoded : 'bs1.'.$encoded.'.'.$this->signature($binding, $encoded);
+    }
+
+    public function decodeTransferSequence(?string $cursor, string $binding): int
+    {
+        if ($cursor === null || $cursor === '') {
+            return 0;
+        }
+        $parts = explode('.', $cursor);
+        if (count($parts) !== 3 || $parts[0] !== 'bt1'
+            || ! preg_match('/^[1-9][0-9]{0,17}$/D', $parts[1])
+            || ! hash_equals($this->signature('transfer-sequence:'.$binding, $parts[1]), $parts[2])) {
+            throw $this->invalid();
+        }
+
+        return (int) $parts[1];
+    }
+
+    public function encodeTransferSequence(int $sequence, string $binding): string
+    {
+        return 'bt1.'.$sequence.'.'.$this->signature('transfer-sequence:'.$binding, (string) $sequence);
+    }
+
+    private function signature(string $binding, string $encoded): string
+    {
+        $key = (string) config('app.key');
+        if ($key === '') {
+            throw new \RuntimeException('Branch cursor signing key is unavailable.');
+        }
+
+        return hash_hmac('sha256', 'darmaltoon-branch-cursor-v1:'.$binding.':'.$encoded, $key);
     }
 
     private function decodeBase64Url(string $value): string
