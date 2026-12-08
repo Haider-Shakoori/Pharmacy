@@ -6,6 +6,7 @@ use App\Models\Branch;
 use App\Models\Plan;
 use App\Models\StockLocation;
 use App\Models\User;
+use App\Services\Access\BranchAccess;
 use App\Services\Access\RbacProvisioner;
 use App\Services\Branches\BranchAccessPolicy;
 use App\Services\Branches\BranchAssignmentService;
@@ -70,6 +71,23 @@ class MultiBranchFoundationTest extends TestCase
         $this->assertNotSame($first->json('data.revision'), $after->json('data.revision'));
         $tenant->run(fn () => StockLocation::query()->whereKey($main->id)->update(['is_active' => false]));
         $this->onTenantDomain($tenant)->actingAs($owner)->getJson($path)->assertOk()->assertJsonPath('data.location_ids', []);
+    }
+
+    public function test_legacy_scope_helper_fails_closed_for_unknown_modes_and_inactive_users(): void
+    {
+        $tenant = $this->createTenant();
+        $main = app(InventoryProvisioner::class)->ensureDefaults($tenant);
+        $owner = app(RbacProvisioner::class)->provisionOwner($tenant, 'Owner', 'scope-owner@example.test', 'password123');
+        $tenant->run(function () use ($main, $owner): void {
+            $user = User::query()->findOrFail($owner->id);
+            $user->branches()->sync([$main->branch_id]);
+            $user->forceFill(['branch_access_mode' => 'unknown', 'branch_access_restricted' => false])->save();
+            $this->assertSame(0, BranchAccess::locations($user->fresh())->count());
+            $this->assertSame(0, app(BranchAccessPolicy::class)->locations($user->fresh())->count());
+            $user->forceFill(['branch_access_mode' => 'all', 'is_active' => false])->save();
+            $this->assertSame(0, BranchAccess::locations($user->fresh())->count());
+            $this->assertSame(0, app(BranchAccessPolicy::class)->locations($user->fresh())->count());
+        });
     }
 
     public function test_draft_assignments_and_policy_are_tenant_local_and_deny_unassigned_locations(): void
