@@ -196,6 +196,9 @@ final class BranchSyncGateway
     private function withinTenant(SyncAccessContext $session, callable $callback): mixed
     {
         $previous = tenant();
+        if ($previous && (string) $previous->id === (string) $session->tenant->id) {
+            return $callback();
+        }
         tenancy()->initialize($session->tenant);
         try {
             return $callback();

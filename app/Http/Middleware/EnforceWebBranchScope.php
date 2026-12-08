@@ -13,7 +13,8 @@ final class EnforceWebBranchScope
 {
     public function handle(Request $request, Closure $next): Response
     {
-        return DB::connection('tenant')->transaction(function () use ($request, $next): Response {
+        $tenant = DB::connection('tenant');
+        $operation = function () use ($request, $next): Response {
             $user = User::query()->whereKey($request->user()->id)->where('is_active', true)->lockForUpdate()->firstOrFail();
             $request->setUserResolver(fn () => $user);
             auth()->setUser($user);
@@ -33,6 +34,19 @@ final class EnforceWebBranchScope
             ), 403, 'This module is not available to branch-restricted users until its branch policy is verified.');
 
             return $next($request);
-        });
+        };
+
+        // Released channel middleware owns the outer tenant transaction.
+        // A nested transaction invalidates the exact quota execution scope.
+        if ($tenant->transactionLevel() !== 0) {
+            return $operation();
+        }
+
+        // Branch provisioning needs central locks before tenant locks.
+        if ($request->routeIs('pharmacy.inventory.branches.store')) {
+            return DB::connection('central')->transaction(fn (): Response => $tenant->transaction($operation));
+        }
+
+        return $tenant->transaction($operation);
     }
 }
