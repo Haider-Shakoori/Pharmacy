@@ -17,8 +17,9 @@ class BackgroundRetry {
           data['attempts'] is! int ||
           (data['attempts'] as int) < 0 ||
           (data['attempts'] as int) > 8 ||
-          data['not_before'] is! int)
+          data['not_before'] is! int) {
         return null;
+      }
       return BackgroundRetry(
         identity,
         data['attempts'] as int,

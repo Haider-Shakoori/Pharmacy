@@ -39,8 +39,9 @@ class StandaloneOperations {
     required String number,
     required List<StandalonePurchaseLine> lines,
   }) async {
-    if (lines.isEmpty)
+    if (lines.isEmpty) {
       throw const FormatException('At least one purchase line is required.');
+    }
     return db.transaction(() async {
       final result = <String>[], groupId = id();
       if (await db
@@ -761,8 +762,9 @@ class StandaloneOperations {
             FixedDecimal.parse(b.read<String>('purchase_cost')),
           ),
           due = FixedDecimal.parse(row.read<String>('due'));
-      if (!credit.isPositive)
+      if (!credit.isPositive) {
         throw const FormatException('Return value rounds to zero.');
+      }
       await _deduct(b, qty, now);
       final key = id(),
           party = row.read<String>('supplier_id'),

@@ -1,12 +1,11 @@
-import 'package:businessos_pharmacy/core/branches/branch_stream_policy.dart';
-import 'package:businessos_pharmacy/core/sync/native_sync_lock.dart';
-
 import 'dart:convert';
 
+import 'package:businessos_pharmacy/core/branches/branch_stream_policy.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_branch_grant_store.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_offline_branch_grant.dart';
 import 'package:businessos_pharmacy/core/database/local_database_scope.dart';
 import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
+import 'package:businessos_pharmacy/core/sync/native_sync_lock.dart';
 import 'package:businessos_pharmacy/core/sync/sync_models.dart';
 import 'package:drift/drift.dart';
 
@@ -68,8 +67,9 @@ class MobileBranchReadWorkspace {
       throw const MobileSyncException('Unsupported branch workspace stream.');
     }
     final allowed = BranchStreamPolicy.allowed(stream, grant.scope.permissions);
-    if (!allowed)
+    if (!allowed) {
       throw const MobileSyncException('Branch stream permission denied.');
+    }
   }
 
   bool _belongs(
@@ -200,10 +200,11 @@ class MobileBranchReadWorkspace {
         break;
       }
     }
-    if (!complete)
+    if (!complete) {
       throw const MobileSyncException(
         'Snapshot is incomplete. Retry while online.',
       );
+    }
     final db = _openDatabase(await grant.databaseScope(branch));
     try {
       await db.transaction(() async {

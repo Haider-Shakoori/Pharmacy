@@ -5,8 +5,9 @@ import 'package:businessos_pharmacy/core/sync/sync_models.dart';
 class BranchOperationMutex {
   static bool _busy = false;
   static Future<T> run<T>(Future<T> Function() operation) async {
-    if (_busy)
+    if (_busy) {
       throw const MobileSyncException('Another branch operation is running.');
+    }
     _busy = true;
     try {
       return await NativeSyncLock.run(operation);
