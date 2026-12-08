@@ -55,8 +55,8 @@ final class HostedBranchProvisioner
                 $legacyCapacity($tenant);
             }
             $branch = $this->branches($tenant)->create($attributes);
-            $branch->locations()->create([
-                'code' => self::MAIN, 'name' => 'Main Stock', 'kind' => 'store',
+            StockLocation::on($tenant->getName())->create([
+                'branch_id' => $branch->id, 'code' => self::MAIN, 'name' => 'Main Stock', 'kind' => 'store',
                 'is_default' => false, 'is_active' => true,
             ]);
 
@@ -65,7 +65,7 @@ final class HostedBranchProvisioner
 
         return $this->writePath->run(
             function () use ($create): Branch {
-                $tenant = (new Branch)->getConnection();
+                $tenant = \Illuminate\Support\Facades\DB::connection('tenant');
 
                 return $this->within($tenant, fn (): Branch => $create($tenant, true));
             },
