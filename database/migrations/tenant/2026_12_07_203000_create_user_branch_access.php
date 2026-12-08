@@ -31,7 +31,7 @@ return new class extends Migration
 
         if (Schema::hasColumn('users', 'branch_access_mode')) {
             DB::table('users')->where('branch_access_mode', '!=', 'all')->update(['branch_access_restricted' => true]);
-            DB::table('users')->where('branch_access_restricted', true)->update(['branch_access_mode' => 'assigned']);
+            DB::table('users')->where('branch_access_restricted', true)->where('branch_access_mode', 'all')->update(['branch_access_mode' => 'assigned']);
         }
     }
 
