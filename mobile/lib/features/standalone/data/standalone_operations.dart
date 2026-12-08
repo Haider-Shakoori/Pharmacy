@@ -4,6 +4,7 @@ import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
 import 'package:businessos_pharmacy/core/decimal/fixed_decimal.dart';
 import 'package:businessos_pharmacy/features/standalone/data/standalone_ledger.dart';
+import 'package:businessos_pharmacy/features/standalone/data/standalone_csv.dart';
 import 'package:businessos_pharmacy/features/pos/data/offline_pos_checkout_service.dart';
 import 'package:businessos_pharmacy/features/purchasing/domain/purchase_return_calculator.dart';
 import 'package:drift/drift.dart';
@@ -282,6 +283,108 @@ class StandaloneOperations {
     );
     return key;
   });
+
+  String medicineCsvTemplate() => StandaloneCsv.encode([StandaloneCsv.medicineColumns]);
+
+  Future<String> inventoryCsvTemplate() async {
+    if (!user.standalone || !user.permissions.contains('inventory.manage')) {
+      throw StateError('Inventory permission denied.');
+    }
+    await authorize();
+    await ledger.assertAuthority(StandaloneLedger.identity(user));
+    final rows = await db.customSelect(
+      'SELECT id,medicine_code,brand_name FROM local_medicines WHERE is_active=1 AND is_deleted=0 ORDER BY brand_name,medicine_code,id',
+    ).get();
+    return StandaloneCsv.encode([
+      StandaloneCsv.inventoryColumns,
+      for (final row in rows) [
+        row.read<String>('id'), row.read<String>('medicine_code'),
+        row.read<String>('brand_name'), '', '', '', '', '',
+      ],
+    ]);
+  }
+
+  Future<int> importMedicineCsv(String input) => _transaction(['inventory.manage'], (now, day) async {
+    final rows = StandaloneCsv.decode(input, ['medicine_code', 'brand_name']);
+    final seen = <String>{};
+    for (var i = 0; i < rows.length; i++) {
+      final row = rows[i];
+      try {
+        final code = requiredText(row['medicine_code']!, max: 80).toUpperCase();
+        if (!seen.add(code)) throw StateError('Duplicate medicine code.');
+        await addMedicine(code: code, brand: row['brand_name']!,
+          unit: (row['sale_unit'] ?? '').isEmpty ? 'unit' : row['sale_unit']!,
+          generic: row['generic_name'] ?? '', barcode: row['barcode'] ?? '',
+          strength: row['strength'] ?? '');
+      } catch (e) {
+        throw StateError('CSV row ${i + 2}: $e');
+      }
+    }
+    return rows.length;
+  });
+
+  Future<int> importInventoryCsv(String input, String location) => _transaction(
+    ['inventory.manage', 'accounting.manage'], (now, day) async {
+      await _location(location);
+      await ledger.assertOpenDay(location, day);
+      final rows = StandaloneCsv.decode(input, [
+        'medicine_id', 'medicine_code', 'quantity', 'purchase_cost', 'sale_price', 'expiry_date',
+      ]);
+      var imported = 0;
+      final seen = <String>{};
+      for (var i = 0; i < rows.length; i++) {
+        final row = rows[i];
+        try {
+          final fields = ['batch_number', 'expiry_date', 'quantity', 'purchase_cost', 'sale_price'];
+          if (fields.every((field) => (row[field] ?? '').isEmpty)) continue;
+          final medicine = await _one(
+            'SELECT id,medicine_code FROM local_medicines WHERE id=? AND is_active=1 AND is_deleted=0',
+            [row['medicine_id']!],
+          );
+          final code = medicine.read<String>('medicine_code');
+          if (row['medicine_code'] != code && row['medicine_code'] != "'$code") {
+            throw StateError('Medicine identity and code differ.');
+          }
+          final qty = amount(row['quantity']!, positive: true);
+          final cost = amount(row['purchase_cost']!);
+          final price = amount(row['sale_price']!, positive: true);
+          final lot = normalizeLot(row['batch_number'] ?? '');
+          final expiry = row['expiry_date']!;
+          final expires = DateTime.tryParse(expiry);
+          if (expires == null || StandaloneLedger.date(expires) != expiry || expiry.compareTo(day) < 0) {
+            throw const FormatException('Use a valid non-expired YYYY-MM-DD date.');
+          }
+          final med = medicine.read<String>('id');
+          final identity = jsonEncode([location, med, lot, expiry, qty.toString(), cost.toString(), price.toString()]);
+          final key = 'inventory.csv.v1:$identity';
+          if (!seen.add(key)) throw StateError('Duplicate inventory row.');
+          if (await db.customSelect('SELECT key FROM app_metadata WHERE key=?',
+            variables: [Variable<String>(key)]).getSingleOrNull() != null) continue;
+          final batch = id();
+          final value = qty.multiply(cost);
+          await db.customStatement(
+            "INSERT INTO local_inventory_batches(id,medicine_id,stock_location_id,batch_number,expires_at,available_quantity,sale_price,purchase_cost,status,is_deleted,server_created_at,server_updated_at) VALUES (?,?,?,?,?,?,?,?,'active',0,?,?)",
+            [batch, med, location, lot, stamp(expires), qty.toString(), price.toString(),
+              cost.toString(), stamp(now), stamp(now)],
+          );
+          await ledger.movement(batch: batch, medicine: med, location: location,
+            type: 'opening_stock', delta: qty, after: qty, source: batch, now: now);
+          if (value.isPositive) {
+            await ledger.post(id: batch, type: 'opening_stock', day: day,
+              location: location, actor: actor, now: now, reason: 'CSV opening stock',
+              postings: [StandalonePosting('inventory', value),
+                StandalonePosting('opening_balance_equity', value, credit: true)]);
+          }
+          await db.customStatement('INSERT INTO app_metadata(key,value,updated_at) VALUES(?,?,?)',
+            [key, batch, stamp(now)]);
+          imported++;
+        } catch (e) {
+          throw StateError('CSV row ${i + 2}: $e');
+        }
+      }
+      return imported;
+    },
+  );
 
   Future<String> addCustomer(String name, String phone, String creditLimit) =>
       _transaction(['customers.manage'], (now, day) async {

@@ -20,6 +20,7 @@ import 'package:businessos_pharmacy/features/standalone/data/standalone_operatio
 import 'package:businessos_pharmacy/features/standalone/presentation/standalone_activation_page.dart';
 import 'package:drift/drift.dart' hide Column;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 class StandaloneShell extends ConsumerStatefulWidget {
@@ -427,7 +428,9 @@ class _OperationsPanelState extends ConsumerState<_OperationsPanel> {
                       child: f.options == null
                           ? TextFormField(
                               initialValue: f.initial,
-                              keyboardType: f.numeric
+                              minLines: f.key == 'csv' ? 5 : 1,
+                              maxLines: f.key == 'csv' ? 10 : 1,
+                              keyboardType: f.key == 'csv' ? TextInputType.multiline : f.numeric
                                   ? const TextInputType.numberWithOptions(
                                       decimal: true,
                                     )
@@ -783,6 +786,34 @@ class _OperationsPanelState extends ConsumerState<_OperationsPanel> {
                 v['reason']!,
               );
             },
+          ),
+          action(
+            t('Import medicine CSV', 'وارد کردن CSV دوا', 'د درملو CSV واردول'),
+            Icons.file_upload_outlined,
+            ['inventory.manage'],
+            () async => [text('csv', t('Paste CSV content', 'متن CSV را وارد کنید', 'د CSV متن دننه کړئ'))],
+            (o, v) async { await o.importMedicineCsv(v['csv']!); },
+          ),
+          action(
+            t('Import opening stock CSV', 'وارد کردن موجودی افتتاحیه CSV', 'د پیل زېرمتون CSV واردول'),
+            Icons.inventory_2_outlined,
+            ['inventory.manage', 'accounting.manage'],
+            () async => [
+              pick('location', t('Stock location', 'محل موجودی', 'د زېرمتون ځای'), await locations()),
+              text('csv', t('Paste CSV content', 'متن CSV را وارد کنید', 'د CSV متن دننه کړئ')),
+            ],
+            (o, v) async { await o.importInventoryCsv(v['csv']!, v['location']!); },
+          ),
+          action(
+            t('Copy CSV template', 'کپی قالب CSV', 'د CSV نمونه کاپي کړئ'),
+            Icons.copy,
+            ['inventory.manage'],
+            () async => [pick('template', t('Template', 'قالب', 'نمونه'), {
+              'medicine': t('Medicines', 'دواها', 'درمل'),
+              'inventory': t('Inventory', 'موجودی', 'زېرمتون'),
+            })],
+            (o, v) async { await Clipboard.setData(ClipboardData(text: v['template'] == 'medicine'
+              ? o.medicineCsvTemplate() : await o.inventoryCsvTemplate())); },
           ),
           action(
             t('Correct unpaid receipt', 'اصلاح رسید پرداخت‌نشده', 'د ناتادیه رسید سمون'),
