@@ -161,3 +161,13 @@ No production, VPS, cPanel, or customer database changes were made.
 - Latest implementation commit before this tracker update: `29671c3aabd57ea6f9e46a534f52a2dff1d190ef`.
 
 The original overlap lists above remain an audit inventory, not an updated unresolved count. This checkpoint is still not a release candidate.
+
+## Integrated CI and security checkpoint
+
+- Backend full regression, formatting, Composer audit and production frontend build passed at `ba6bf52272df8854f5713483bbec36261b43f6d7` (run 48162377194): 627 passed, 4087 assertions, 2 skipped; separate route tests 4 passed. Branch permission and assignment-gate changes subsequently passed CI at `e563734ae339bcc111caeedcd1ddac09183ead42` (48162738268).
+- Integrated mobile CI and Flutter Windows build passed at `f1bb32d791c148cbeba1539886af28970b79e1f4` (48160804548, 48160804718). Integrated WPF desktop CI passed at `873e8f37a1b4e3ad035c5b4df03b685930e93a9a` (48149980197).
+- Corrected the inconsistent branch assignment draft service so it writes only drafts, with explicit branch assignment permissions. HTTP and direct service regressions now assert that a draft does not change the effective branch scope; fresh CI pending.
+- Workflow checkpoint `8a1ac21357c1dfcabb56dc9e76d0f1adf9513fc6` adds the integration branch to dedicated disposable MySQL, cross-platform contract, compile-only Android/iOS, Flutter validation and web UAT triggers. Windows interoperability is pinned to the integrated WPF desktop revision rather than the prior rehearsal source. The ordinary backend, UAT, cross-platform and Flutter validation runs were observed in progress; MySQL and compile-only workflow execution must be confirmed separately. No release artifacts have been approved or published.
+- Latest full source reconciliation is still open: the original overlap inventory is not a certification that all security-sensitive paths were reviewed. Check signed licensing, device replacement, grant lifecycle, native branch CSV and purchasing interoperability, and confirm exact-head automated gate results before practical tests.
+
+No production changes, release signing, feature activation or migrations are authorized by this checkpoint.
