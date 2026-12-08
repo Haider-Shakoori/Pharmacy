@@ -436,12 +436,17 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
                 final current = _lines
                     .where((row) => row['medicine_id'] == id)
                     .firstOrNull;
-                field('qty').text = current?['ordered_quantity']?.toString() ?? '1';
+                field('qty').text =
+                    current?['ordered_quantity']?.toString() ?? '1';
                 field('cost').text = current?['unit_cost']?.toString() ?? '0';
-                field('discount').text = current?['discount_amount']?.toString() ?? '0';
-                field('landed').text = current?['landed_cost_allocated']?.toString() ?? '0';
-                field('batch').text = current?['batch_number']?.toString() ?? '';
-                field('manufactured').text = current?['manufactured_at']?.toString() ?? '';
+                field('discount').text =
+                    current?['discount_amount']?.toString() ?? '0';
+                field('landed').text =
+                    current?['landed_cost_allocated']?.toString() ?? '0';
+                field('batch').text =
+                    current?['batch_number']?.toString() ?? '';
+                field('manufactured').text =
+                    current?['manufactured_at']?.toString() ?? '';
                 field('expiry').text = current?['expires_at']?.toString() ?? '';
                 field('price').text = current?['sale_price']?.toString() ?? '';
               }
@@ -481,17 +486,19 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
   List<Map<String, dynamic>> _correctionExpected() =>
       ((selected('order')['lines'] as List?) ?? [])
           .cast<Map<String, dynamic>>()
-          .map((line) => <String, dynamic>{
-                for (final key in [
-                  'id',
-                  'medicine_id',
-                  'ordered_quantity',
-                  'unit_cost',
-                  'discount_amount',
-                  'landed_cost_allocated',
-                ])
-                  key: line[key],
-              })
+          .map(
+            (line) => <String, dynamic>{
+              for (final key in [
+                'id',
+                'medicine_id',
+                'ordered_quantity',
+                'unit_cost',
+                'discount_amount',
+                'landed_cost_allocated',
+              ])
+                key: line[key],
+            },
+          )
           .toList();
 
   void _addLine() {
@@ -500,7 +507,8 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
       if (action == 'complete_correction') {
         selected('order');
         final medicine = selected('medicine')['id'];
-        String? optional(String name) => value(name).isEmpty ? null : value(name);
+        String? optional(String name) =>
+            value(name).isEmpty ? null : value(name);
         final revised = <String, dynamic>{
           'medicine_id': medicine,
           'ordered_quantity': decimal('qty', positive: true),
@@ -513,7 +521,9 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
           'sale_price': value('price').isEmpty ? null : decimal('price'),
         };
         setState(() {
-          final index = _lines.indexWhere((row) => row['medicine_id'] == medicine);
+          final index = _lines.indexWhere(
+            (row) => row['medicine_id'] == medicine,
+          );
           if (index < 0) {
             _lines.add(revised);
           } else {
@@ -729,7 +739,9 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
             !(draft['number'] as String).startsWith('PO-COR-') ||
             draft['stock_location_id'] != widget.location ||
             _lines.isEmpty) {
-          throw const FormatException('Review the linked draft and receipt lines.');
+          throw const FormatException(
+            'Review the linked draft and receipt lines.',
+          );
         }
         payload.addAll({
           'purchase_order_id': draft['id'],
@@ -912,7 +924,10 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
         .where(
           (entry) =>
               (entry.key != 'purchase_return' || _purchaseReturns) &&
-              (!['purchase_correction', 'complete_correction'].contains(entry.key) ||
+              (![
+                    'purchase_correction',
+                    'complete_correction',
+                  ].contains(entry.key) ||
                   _purchaseCorrections) &&
               BranchCommandPolicy.allowed(entry.value.$1, {
                 'operation': entry.key,
@@ -1130,42 +1145,117 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
                   'پیش‌نویس جایگزین مرتبط',
                   'تړلې بدیله مسوده',
                   rows: (_records['purchase_orders'] ?? [])
-                      .where((row) =>
-                          row['status'] == 'draft' &&
-                          (row['number'] as String? ?? '').startsWith('PO-COR-') &&
-                          row['stock_location_id'] == widget.location)
+                      .where(
+                        (row) =>
+                            row['status'] == 'draft' &&
+                            (row['number'] as String? ?? '').startsWith(
+                              'PO-COR-',
+                            ) &&
+                            row['stock_location_id'] == widget.location,
+                      )
                       .toList(),
                 ),
-                _pick('medicine', 'medicines', 'Medicine to edit or add', 'دوا برای ویرایش یا افزودن', 'د سمون یا زیاتولو درمل'),
-                _input('qty', 'Quantity', 'مقدار', 'مقدار', initial: '1', numeric: true),
-                _input('cost', 'Unit cost', 'قیمت خرید', 'د پېرود بیه', initial: '0', numeric: true),
-                _input('discount', 'Discount', 'تخفیف', 'تخفیف', initial: '0', numeric: true),
-                _input('landed', 'Landed cost', 'هزینه جانبی', 'اضافي لګښت', initial: '0', numeric: true),
-                _input('batch', 'Batch number (optional)', 'شماره بچ (اختیاری)', 'د بچ شمېره (اختیاري)'),
-                _input('manufactured', 'Manufacture date (optional)', 'تاریخ تولید (اختیاری)', 'د جوړېدو نېټه (اختیاري)'),
-                _input('expiry', 'Expiry date (YYYY-MM-DD)', 'تاریخ انقضا', 'د ختمېدو نېټه'),
-                _input('price', 'Sale price (optional)', 'قیمت فروش (اختیاری)', 'د پلور بیه (اختیاري)', numeric: true),
+                _pick(
+                  'medicine',
+                  'medicines',
+                  'Medicine to edit or add',
+                  'دوا برای ویرایش یا افزودن',
+                  'د سمون یا زیاتولو درمل',
+                ),
+                _input(
+                  'qty',
+                  'Quantity',
+                  'مقدار',
+                  'مقدار',
+                  initial: '1',
+                  numeric: true,
+                ),
+                _input(
+                  'cost',
+                  'Unit cost',
+                  'قیمت خرید',
+                  'د پېرود بیه',
+                  initial: '0',
+                  numeric: true,
+                ),
+                _input(
+                  'discount',
+                  'Discount',
+                  'تخفیف',
+                  'تخفیف',
+                  initial: '0',
+                  numeric: true,
+                ),
+                _input(
+                  'landed',
+                  'Landed cost',
+                  'هزینه جانبی',
+                  'اضافي لګښت',
+                  initial: '0',
+                  numeric: true,
+                ),
+                _input(
+                  'batch',
+                  'Batch number (optional)',
+                  'شماره بچ (اختیاری)',
+                  'د بچ شمېره (اختیاري)',
+                ),
+                _input(
+                  'manufactured',
+                  'Manufacture date (optional)',
+                  'تاریخ تولید (اختیاری)',
+                  'د جوړېدو نېټه (اختیاري)',
+                ),
+                _input(
+                  'expiry',
+                  'Expiry date (YYYY-MM-DD)',
+                  'تاریخ انقضا',
+                  'د ختمېدو نېټه',
+                ),
+                _input(
+                  'price',
+                  'Sale price (optional)',
+                  'قیمت فروش (اختیاری)',
+                  'د پلور بیه (اختیاري)',
+                  numeric: true,
+                ),
                 OutlinedButton(
                   onPressed: _busy ? null : _addLine,
-                  child: Text(t('Add or update line', 'افزودن یا به‌روزرسانی قلم', 'توکی زیات یا سم کړئ')),
+                  child: Text(
+                    t(
+                      'Add or update line',
+                      'افزودن یا به‌روزرسانی قلم',
+                      'توکی زیات یا سم کړئ',
+                    ),
+                  ),
                 ),
                 for (var i = 0; i < _lines.length; i++)
                   ListTile(
-                    title: Text(_label((_records['medicines'] ?? []).firstWhere(
-                      (row) => row['id'] == _lines[i]['medicine_id'],
-                      orElse: () => {'id': _lines[i]['medicine_id']},
-                    ))),
-                    subtitle: Text('${_lines[i]['ordered_quantity']} × ${_lines[i]['unit_cost']} AFN'),
+                    title: Text(
+                      _label(
+                        (_records['medicines'] ?? []).firstWhere(
+                          (row) => row['id'] == _lines[i]['medicine_id'],
+                          orElse: () => {'id': _lines[i]['medicine_id']},
+                        ),
+                      ),
+                    ),
+                    subtitle: Text(
+                      '${_lines[i]['ordered_quantity']} × ${_lines[i]['unit_cost']} AFN',
+                    ),
                     trailing: IconButton(
                       icon: const Icon(Icons.delete_outline),
-                      onPressed: _busy ? null : () => setState(() => _lines.removeAt(i)),
+                      onPressed: _busy
+                          ? null
+                          : () => setState(() => _lines.removeAt(i)),
                     ),
                   ),
-                Text(t(
-                  'Posting requires server confirmation of the corrected stock and unpaid supplier invoice.',
-                  'ثبت نیازمند تأیید سرور برای موجودی اصلاح‌شده و فاکتور پرداخت‌نشده است.',
-                  'ثبت د سم شوي زېرمتون او ناتادیه بل لپاره د سرور تایید غواړي.',
-                )),
+                Text(
+                  t(
+                    'Posting requires server confirmation of the corrected stock and unpaid supplier invoice.',
+                    'ثبت نیازمند تأیید سرور برای موجودی اصلاح‌شده و فاکتور پرداخت‌نشده است.',
+                    'ثبت د سم شوي زېرمتون او ناتادیه بل لپاره د سرور تایید غواړي.',
+                  ),
+                ),
               ],
               if (action == 'order') ...[
                 _pick(
