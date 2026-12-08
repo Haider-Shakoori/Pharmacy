@@ -2,10 +2,11 @@ import 'package:businessos_pharmacy/app/router.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
 import 'package:businessos_pharmacy/core/licensing/released_mobile_verification_worker.dart';
 import 'package:businessos_pharmacy/core/localization/app_locale.dart';
+import 'package:businessos_pharmacy/core/localization/app_localization_delegates.dart';
+import 'package:businessos_pharmacy/core/localization/locale_preferences.dart';
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
 import 'package:businessos_pharmacy/core/theme/app_theme.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 class BusinessOsPharmacyApp extends ConsumerStatefulWidget {
@@ -21,12 +22,19 @@ class _BusinessOsPharmacyAppState extends ConsumerState<BusinessOsPharmacyApp>
   late final ReleasedMobileVerificationWorker _verification;
   late final ValueNotifier<AppLocale> _localeNotifier;
   late final RouterConfig<Object> _router;
+  late final LocalePreferences _preferences;
+  bool _restoring = false;
+  bool _selected = false;
+  Future<void> _writes = Future<void>.value();
 
   @override
   void initState() {
     super.initState();
     _localeNotifier = ValueNotifier<AppLocale>(AppLocale.english);
     _router = createAppRouter(_localeNotifier);
+    _preferences = LocalePreferences(ref.read(secureStoreProvider));
+    _localeNotifier.addListener(_persistLocale);
+    _restoreLocale();
     WidgetsBinding.instance.addObserver(this);
     _verification = ReleasedMobileVerificationWorker(
       ref.read(mobileRegistrationRepositoryProvider),
@@ -36,6 +44,31 @@ class _BusinessOsPharmacyAppState extends ConsumerState<BusinessOsPharmacyApp>
       },
     );
     _verification.resume();
+  }
+
+  Future<void> _restoreLocale() async {
+    try {
+      final locale = await _preferences.load();
+      if (!mounted || _selected) return;
+      _restoring = true;
+      _localeNotifier.value = locale;
+      _restoring = false;
+    } catch (_) {
+      // Device storage failure must not prevent opening the offline app.
+    }
+  }
+
+  void _persistLocale() {
+    if (_restoring) return;
+    _selected = true;
+    final locale = _localeNotifier.value;
+    _writes = _writes.then((_) async {
+      try {
+        await _preferences.save(locale);
+      } catch (_) {
+        // Language remains usable for this session if storage is unavailable.
+      }
+    });
   }
 
   @override
@@ -51,6 +84,7 @@ class _BusinessOsPharmacyAppState extends ConsumerState<BusinessOsPharmacyApp>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _verification.dispose();
+    _localeNotifier.removeListener(_persistLocale);
     _localeNotifier.dispose();
     super.dispose();
   }
@@ -69,7 +103,13 @@ class _BusinessOsPharmacyAppState extends ConsumerState<BusinessOsPharmacyApp>
           supportedLocales: AppLocale.values
               .map((AppLocale locale) => locale.locale)
               .toList(growable: false),
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          localizationsDelegates: darmaltoonLocalizationDelegates,
+          builder: (context, child) => Directionality(
+            textDirection: appLocale.isRtl
+                ? TextDirection.rtl
+                : TextDirection.ltr,
+            child: child ?? const SizedBox.shrink(),
+          ),
         );
       },
     );
