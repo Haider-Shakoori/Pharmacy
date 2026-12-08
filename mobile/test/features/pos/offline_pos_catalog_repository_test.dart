@@ -43,6 +43,10 @@ void main() {
       final items = await catalog.search(stockLocationId: 'main', limit: 1);
       expect(items, hasLength(1));
       expect(items.single.medicineId, 'med-stock');
+      expect(
+        await catalog.search(stockLocationId: 'main', limit: 1, offset: 1),
+        isEmpty,
+      );
     },
   );
 

@@ -26,12 +26,16 @@ class OfflinePosCatalogRepository {
     required String stockLocationId,
     String query = '',
     int limit = 30,
+    int offset = 0,
     String? medicineId,
     bool frequent = false,
     int? lowStockThreshold,
   }) async {
     if (limit < 1 || limit > 500) {
       throw RangeError.range(limit, 1, 500, 'limit');
+    }
+    if (offset < 0 || offset > 100000) {
+      throw RangeError.range(offset, 0, 100000, 'offset');
     }
     if (stockLocationId.trim().isEmpty) {
       throw const FormatException('Stock location is required.');
@@ -60,10 +64,22 @@ class OfflinePosCatalogRepository {
                 ? const Constant<bool>(true)
                 : table.id.equals(medicineId)),
       )
-      ..orderBy([(table) => OrderingTerm(expression: table.brandName)]);
+      ..orderBy([
+        (table) => OrderingTerm(expression: table.brandName),
+        (table) => OrderingTerm(expression: table.id),
+      ]);
 
-    final medicines = await medicineQuery.get();
-    if (frequent) {
+    Stream<LocalMedicine> candidates() async* {
+      if (!frequent) {
+        const pageSize = 64;
+        for (var start = 0; ; start += pageSize) {
+          final page = await (medicineQuery..limit(pageSize, offset: start))
+              .get();
+          yield* Stream.fromIterable(page);
+          if (page.length < pageSize) return;
+        }
+      }
+      final medicines = await medicineQuery.get();
       final counts = await _database
           .customSelect(
             """
@@ -83,15 +99,19 @@ class OfflinePosCatalogRepository {
       medicines.removeWhere((medicine) => !scores.containsKey(medicine.id));
       medicines.sort((a, b) {
         final order = (scores[b.id] ?? 0).compareTo(scores[a.id] ?? 0);
-        return order == 0 ? a.brandName.compareTo(b.brandName) : order;
+        if (order != 0) return order;
+        final nameOrder = a.brandName.compareTo(b.brandName);
+        return nameOrder == 0 ? a.id.compareTo(b.id) : nameOrder;
       });
+      yield* Stream.fromIterable(medicines);
     }
     // Use one expiry boundary for the whole search, including large catalogs.
     final DateTime now = DateTime.now();
     final DateTime startOfToday = DateTime(now.year, now.month, now.day);
     final List<OfflinePosCatalogItem> results = <OfflinePosCatalogItem>[];
 
-    for (final medicine in medicines) {
+    var skipped = 0;
+    await for (final medicine in candidates()) {
       final batchQuery = _database.select(_database.localInventoryBatches)
         ..where(
           (table) =>
@@ -165,6 +185,10 @@ class OfflinePosCatalogRepository {
                 FixedDecimal.parse(lowStockThreshold.toString()),
               ) >
               0) {
+        continue;
+      }
+      if (skipped < offset) {
+        skipped++;
         continue;
       }
       results.add(

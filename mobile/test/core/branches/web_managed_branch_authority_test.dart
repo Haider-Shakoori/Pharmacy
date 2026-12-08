@@ -22,9 +22,6 @@ void main() {
     ]) {
       expect(BranchCommandPolicy.allowed(command, {}, granted), isFalse);
     }
-    expect(
-      BranchCommandPolicy.allowed('sale.completed', {}, granted),
-      isTrue,
-    );
+    expect(BranchCommandPolicy.allowed('sale.completed', {}, granted), isTrue);
   });
 }
