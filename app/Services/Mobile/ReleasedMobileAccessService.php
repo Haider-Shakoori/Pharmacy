@@ -462,7 +462,20 @@ final readonly class ReleasedMobileAccessService
             ...($branchAuthority === null ? [] : ['branch_authority' => $branchAuthority]),
             'tenant' => ['id' => $active->tenantId, 'name' => $tenant->business->pharmacy_name,
                 'cloud_base_url' => 'https://darmaltoon.com'],
-            'user' => $snapshot, 'inventory_policy' => $this->settings->inventory($tenant)];
+            'user' => $snapshot, 'inventory_policy' => $this->settings->inventory($tenant),
+            'show_available_medicines' => (bool) $this->settings->sales($tenant)['show_available_medicines'],
+            'native_purchase_return_v1' => $branchAuthority !== null
+                && config('pharmacy.branch_management.mobile_operations') === true
+                && config('pharmacy.branch_management.mobile_extended_transactions') === true
+                && config('pharmacy.native_purchase_return_v1') === true,
+            'native_purchase_correction_v1' => $branchAuthority !== null
+                && config('pharmacy.branch_management.mobile_operations') === true
+                && config('pharmacy.branch_management.mobile_extended_transactions') === true
+                && config('pharmacy.native_purchase_correction_v1') === true,
+            'native_csv_import_v1' => $branchAuthority !== null
+                && config('pharmacy.branch_management.mobile_operations') === true
+                && config('pharmacy.native_csv_import_v1') === true,
+        ];
     }
 
     private function snapshot(User $user): array
