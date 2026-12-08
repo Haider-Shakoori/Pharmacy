@@ -217,7 +217,13 @@ class DesktopSessionApiTest extends TestCase
         $user = $this->tenant->run(function () use ($main, $owner): User {
             $cashier = User::query()->create(['name' => 'Cashier', 'email' => 'cashier@example.test',
                 'password' => Hash::make('secret-password'), 'is_active' => true]);
+            $other = Branch::query()->create(['code' => 'GRANT-B2', 'name' => 'Unassigned grant branch', 'is_active' => true]);
+            $other->locations()->create(['code' => 'MAIN', 'name' => 'Unassigned stock', 'kind' => 'store', 'is_active' => true]);
             app(BranchAssignmentService::class)->saveDraft($owner, $cashier, 'assigned', [$main->branch_id]);
+            $this->assertSame('all', $cashier->fresh()->branch_access_mode);
+            // Explicitly activate the assignment in this disposable fixture.
+            $cashier->forceFill(['branch_access_mode' => 'assigned', 'branch_access_restricted' => true])->save();
+            $cashier->branches()->sync([$main->branch_id]);
 
             return $cashier;
         });
@@ -237,8 +243,18 @@ class DesktopSessionApiTest extends TestCase
         $this->withToken($access)->getJson($route)
             ->assertOk()->assertJsonPath('data.offline_authorized', false)->assertJsonMissingPath('data.offline_grant');
 
+        config([
+            'pharmacy.native_desktop_purchase_commands' => true,
+            'pharmacy.native_purchase_correction_v1' => true,
+        ]);
         $first = $this->withToken($access)->getJson($route, ['X-Darmaltoon-Activation-Lease' => $lease])
-            ->assertOk()->assertJsonPath('data.offline_authorized', true);
+            ->assertOk()->assertJsonPath('data.offline_authorized', true)
+            ->assertJsonPath('data.native_purchase_correction_v1', true)
+            ->assertJsonPath('data.native_purchase_return_v1', false)
+            ->assertJsonPath('data.mode', 'assigned')
+            ->assertJsonPath('data.branch_ids', [$main->branch_id])
+            ->assertJsonPath('data.location_ids', [$main->id]);
+        $this->assertMatchesRegularExpression('/^\d{4}-\d{2}-\d{2}$/D', $first->json('data.business_date'));
         $claims = app(SignedTokenVerifier::class)->verify($first->json('data.offline_grant'), purpose: 'desktop_branch_offline');
         $this->assertSame((string) $user->id, $claims['user_id']);
         $this->assertSame($deviceId, $claims['device_id']);
