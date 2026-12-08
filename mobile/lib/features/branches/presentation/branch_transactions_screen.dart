@@ -216,6 +216,11 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
           _selected.clear();
           _permissions = {};
           _lines.clear();
+          _clearReturnPreview();
+          _csvMedicines = false;
+          _csvInventory = false;
+          _purchaseReturns = false;
+          _purchaseCorrections = false;
           _action = null;
         });
     } finally {
@@ -232,6 +237,7 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
         _records.clear();
         _selected.clear();
         _lines.clear();
+        _clearReturnPreview();
       });
     }
   }
@@ -268,6 +274,12 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
         _selected.clear();
         _permissions = {};
         _lines.clear();
+        _clearReturnPreview();
+        _csvMedicines = false;
+        _csvInventory = false;
+        _purchaseReturns = false;
+        _purchaseCorrections = false;
+        _action = null;
       }
       if (mounted)
         _message = t(
@@ -326,6 +338,7 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
       _selected.clear();
       _lines.clear();
       _pending = pending;
+      _clearReturnPreview();
     });
   });
 
@@ -366,6 +379,10 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
           ? null
           : (id) => setState(() {
               _selected[name] = options.firstWhere((row) => row['id'] == id);
+              if (_action == 'purchase_return') {
+                _clearReturnPreview();
+                if (name == 'purchase_line') _selected.remove('batch');
+              }
               if (name == 'invoice') {
                 _selected.remove('batch');
                 _selected.remove('purchase_line');
@@ -388,6 +405,10 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
   }) => TextField(
     controller: field(name, initial),
     enabled: !_busy,
+    onChanged: _action == 'purchase_return' &&
+            (name == 'qty' || name == 'date')
+        ? (_) => setState(_clearReturnPreview)
+        : null,
     keyboardType: numeric
         ? const TextInputType.numberWithOptions(decimal: true, signed: true)
         : TextInputType.text,
@@ -468,9 +489,14 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
     };
   }
 
-  Future<void> _calculateReturn() => _run(() async {
+  void _clearReturnPreview() {
     _returnPreview = null;
     _returnPreviewInput = null;
+    _fields['refund_amount']?.clear();
+  }
+
+  Future<void> _calculateReturn() => _run(() async {
+    _clearReturnPreview();
     final input = _returnInput();
     final grant = await widget.grants.authorize();
     final registration = await widget.commands.registrations.load();
@@ -635,24 +661,33 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
         final input = _returnInput();
         final preview = _returnPreview;
         final grant = await widget.grants.authorize();
-        if (preview == null || _returnPreviewInput != jsonEncode(input) ||
+        if (preview == null ||
+            _returnPreviewInput != jsonEncode(input) ||
             preview['scope_revision'] != grant.scope.revision) {
           throw StateError('Calculate the current return before confirming.');
         }
         final refund = FixedDecimal.parse(decimal('refund_amount'));
         if (refund != FixedDecimal.parse(preview['confirmed_refund'] as String) ||
             (refund.isPositive && value('reference').isEmpty)) {
-          throw const FormatException('Confirm the exact received refund or supplier credit.');
+          throw const FormatException(
+            'Confirm the exact received refund or supplier credit.',
+          );
         }
         payload.addAll({
           ...input,
           for (final name in [
-            'expected_quantity', 'expected_total', 'expected_paid', 'expected_due',
-            'expected_credit', 'expected_inventory_value',
+            'expected_quantity',
+            'expected_total',
+            'expected_paid',
+            'expected_due',
+            'expected_credit',
+            'expected_inventory_value',
           ]) name: preview[name],
           'confirmed_refund': refund.toString(),
           'settlement_method': value('method'),
-          'refund_reference': value('reference').isEmpty ? null : value('reference'),
+          'refund_reference': value('reference').isEmpty
+              ? null
+              : value('reference'),
           'reason': value('reason'),
         });
       case 'credit':
@@ -680,6 +715,7 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
       payload,
     );
     _pending = await widget.commands.pending();
+    _clearReturnPreview();
     _lines.clear();
     _message = t(
       'Request saved. Synchronize to confirm posting.',
@@ -923,6 +959,7 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
               onChanged: _busy
                   ? null
                   : (value) => setState(() {
+                      _clearReturnPreview();
                       _action = value;
                       _selected.clear();
                       _lines.clear();
@@ -1104,7 +1141,10 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
                   ],
                   onChanged: _busy
                       ? null
-                      : (v) => field('landed_treatment').text = v ?? '',
+                      : (v) => setState(() {
+                          field('landed_treatment').text = v ?? '';
+                          _clearReturnPreview();
+                        }),
                 ),
                 DropdownButtonFormField<String>(
                   decoration: InputDecoration(
@@ -1360,13 +1400,27 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
               if (action == 'purchase_return') ...[
                 OutlinedButton(
                   onPressed: _busy ? null : _calculateReturn,
-                  child: Text(t('Calculate server return','محاسبه برگشت از سرور','د سرور بېرته ورکړه محاسبه کړئ')),
+                  child: Text(
+                    t(
+                      'Calculate server return',
+                      'محاسبه برگشت از سرور',
+                      'د سرور بېرته ورکړه محاسبه کړئ',
+                    ),
+                  ),
                 ),
                 if (_returnPreview != null) ...[
-                  Text(t('Calculated supplier credit','اعتبار محاسبه‌شده تأمین‌کننده','محاسبه شوی د عرضه کوونکي اعتبار') + ': AFN ${_returnPreview!['expected_credit']}'),
-                  Text(t('Stock value removed','ارزش موجودی برگشتی','د بېرته ورکړل شوي زېرمتون ارزښت') + ': AFN ${_returnPreview!['expected_inventory_value']}'),
-                  Text(t('Remaining payable','بدهی باقی‌مانده','پاتې پور') + ': AFN ${_returnPreview!['revised_due']}'),
-                  Text(t('Required confirmed refund or credit','بازپرداخت یا اعتبار لازم','اړینه تایید شوې بېرته ورکړه یا اعتبار') + ': AFN ${_returnPreview!['confirmed_refund']}'),
+                  Text(
+                    '${t('Calculated supplier credit', 'اعتبار محاسبه‌شده تأمین‌کننده', 'محاسبه شوی د عرضه کوونکي اعتبار')}: AFN ${_returnPreview!['expected_credit']}',
+                  ),
+                  Text(
+                    '${t('Stock value removed', 'ارزش موجودی برگشتی', 'د بېرته ورکړل شوي زېرمتون ارزښت')}: AFN ${_returnPreview!['expected_inventory_value']}',
+                  ),
+                  Text(
+                    '${t('Remaining payable', 'بدهی باقی‌مانده', 'پاتې پور')}: AFN ${_returnPreview!['revised_due']}',
+                  ),
+                  Text(
+                    '${t('Required confirmed refund or credit', 'بازپرداخت یا اعتبار لازم', 'اړینه تایید شوې بېرته ورکړه یا اعتبار')}: AFN ${_returnPreview!['confirmed_refund']}',
+                  ),
                 ],
               ],
               FilledButton(
