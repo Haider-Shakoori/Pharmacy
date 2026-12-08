@@ -3,6 +3,7 @@
 namespace Tests\Feature\Desktop;
 
 use App\Models\Branch;
+use App\Models\BranchStockTransfer;
 use App\Models\Customer;
 use App\Models\Medicine;
 use App\Models\Plan;
@@ -13,6 +14,7 @@ use App\Models\Subscription;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\Access\RbacProvisioner;
+use App\Services\Branches\BranchTransferService;
 use App\Services\Inventory\StockMovementService;
 use App\Services\Licensing\LicenseKeyService;
 use App\Services\Licensing\OfflineLeaseSigner;
@@ -107,6 +109,99 @@ class DesktopSyncApiTest extends TestCase
             ->assertOk();
 
         $this->accessToken = (string) $login->json('data.access_token');
+    }
+
+    public function test_desktop_branch_scope_uses_same_contract_and_respects_cloud_sync_setting(): void
+    {
+        $route = '/api/v1/desktop/access/branch-scope';
+        $this->getJson($route)->assertUnauthorized();
+        $before = $this->withToken($this->accessToken)->getJson($route)->assertOk()
+            ->assertJsonPath('data.tenant_id', $this->tenant->id)
+            ->assertJsonPath('data.user_id', (string) $this->userId)
+            ->assertJsonPath('data.mode', 'all')
+            ->assertJsonPath('data.enforcement', 'preview_only')
+            ->assertJsonPath('data.offline_authorized', false);
+        $ids = $this->tenant->run(function (): array {
+            $branch = Branch::query()->create(['code' => 'B2', 'name' => 'Other branch', 'is_active' => true]);
+            $location = $branch->locations()->create(['code' => 'MAIN', 'name' => 'Branch stock', 'kind' => 'store', 'is_active' => true]);
+            $user = User::query()->findOrFail($this->userId);
+            $user->forceFill(['branch_access_mode' => 'assigned'])->save();
+            $user->branches()->sync([$branch->id]);
+
+            return [$branch->id, $location->id];
+        });
+        $after = $this->withToken($this->accessToken)->getJson($route)->assertOk()
+            ->assertJsonPath('data.branch_ids', [$ids[0]])
+            ->assertJsonPath('data.location_ids', [$ids[1]]);
+        $this->assertNotSame($before->json('data.revision'), $after->json('data.revision'));
+        $this->tenant->business->forceFill(['desktop_cloud_sync_enabled' => false])->save();
+        $this->withToken($this->accessToken)->getJson($route)->assertStatus(409)->assertJsonPath('code', 'desktop_sync_disabled');
+    }
+
+    public function test_desktop_scoped_sync_does_not_fall_back_to_unrestricted_legacy_streams(): void
+    {
+        $route = '/api/v1/desktop/access/branch-scope';
+        $pull = '/api/v1/desktop/sync/pull/';
+        $location = $this->tenant->run(function (): string {
+            $branch = Branch::query()->create(['code' => 'B2', 'name' => 'Second branch', 'is_active' => true]);
+            $location = $branch->locations()->create(['code' => 'MAIN', 'name' => 'Other main stock', 'kind' => 'store', 'is_active' => true]);
+            $user = User::query()->findOrFail($this->userId);
+            $user->forceFill(['branch_access_mode' => 'assigned'])->save();
+            $user->branches()->sync([$branch->id]);
+
+            return $location->id;
+        });
+        $this->withToken($this->accessToken)->getJson($pull.'stock_locations')->assertStatus(409)->assertJsonPath('code', 'branch_protocol_required');
+        $revision = $this->getJson($route)->assertOk()->json('data.revision');
+        $this->withHeader('X-Darmaltoon-Branch-Scope', $revision);
+        $this->getJson($pull.'stock_locations')->assertOk()->assertJsonCount(1, 'data.data')->assertJsonPath('data.data.0.id', $location);
+        $this->getJson($pull.'inventory')->assertOk()->assertJsonCount(0, 'data.data');
+        $this->getJson($pull.'supplier_payments')->assertStatus(409)->assertJsonPath('code', 'branch_stream_not_supported');
+        $event = ['idempotency_key' => 'desktop-branch:1', 'event_type' => 'inventory.adjusted', 'payload' => ['stock_location_code' => 'MAIN']];
+        $this->postJson('/api/v1/desktop/sync/push', ['events' => [$event]])->assertOk()->assertJsonPath('data.results.0.code', 'branch_event_not_supported')->assertJsonPath('data.results.0.retryable', true);
+    }
+
+    public function test_branch_transfer_stream_only_exposes_authorized_transfers(): void
+    {
+        $this->freezeTime();
+        $ids = $this->tenant->run(function (): array {
+            $source = StockLocation::query()->where('code', 'MAIN')->sole();
+            $locations = [$source];
+            foreach (['B2', 'B3'] as $code) {
+                $branch = Branch::query()->create(['code' => $code, 'name' => $code, 'is_active' => true]);
+                $locations[] = $branch->locations()->create(['code' => 'MAIN', 'name' => $code.' stock', 'kind' => 'store', 'is_active' => true]);
+            }
+            $batch = ProductBatch::query()->where('stock_location_id', $source->id)->sole();
+            $service = app(BranchTransferService::class);
+            $transfer = $service->request($this->userId, ['source_location_id' => $source->id, 'destination_location_id' => $locations[1]->id, 'lines' => [['source_batch_id' => $batch->id, 'quantity' => '2']]], 'sync-transfer');
+            $service->transition($this->userId, $transfer->id, 'approve', 'sync-approve');
+            $service->transition($this->userId, $transfer->id, 'dispatch', 'sync-dispatch');
+            $user = User::query()->findOrFail($this->userId);
+            $user->forceFill(['branch_access_mode' => 'assigned'])->save();
+            $user->branches()->sync([$locations[1]->branch_id]);
+
+            return [$transfer->id, $locations[2]->branch_id];
+        });
+        $this->withToken($this->accessToken)->getJson('/api/v1/desktop/sync/pull/branch_transfers')->assertStatus(409);
+        $scope = $this->getJson('/api/v1/desktop/access/branch-scope')->assertOk()->json('data.revision');
+        $page = $this->withHeader('X-Darmaltoon-Branch-Scope', $scope)->getJson('/api/v1/desktop/sync/pull/branch_transfers')
+            ->assertOk()->assertJsonCount(1, 'data.data')->assertJsonPath('data.data.0.id', $ids[0])
+            ->assertJsonPath('data.data.0.lines.0.in_transit_quantity', '2.0000');
+        $cursor = $page->json('data.next_cursor');
+        $this->assertStringStartsWith('bt1.', $cursor);
+        $this->tenant->run(function () use ($ids): void {
+            $transfer = BranchStockTransfer::query()->with('lines')->findOrFail($ids[0]);
+            app(BranchTransferService::class)->transition($this->userId, $transfer->id, 'receive', 'sync-receive', [['line_id' => $transfer->lines->sole()->id, 'quantity' => '1']]);
+        });
+        $next = $this->getJson('/api/v1/desktop/sync/pull/branch_transfers?cursor='.urlencode($cursor))->assertOk()
+            ->assertJsonCount(1, 'data.data')->assertJsonPath('data.data.0.status', 'partially_received')
+            ->assertJsonPath('data.data.0.lines.0.in_transit_quantity', '1.0000');
+        $this->getJson('/api/v1/desktop/sync/pull/branch_transfers?cursor='.urlencode($next->json('data.next_cursor')))->assertOk()->assertJsonCount(0, 'data.data');
+        $this->getJson('/api/v1/desktop/sync/pull/inventory?cursor='.urlencode($cursor))->assertUnprocessable();
+
+        $this->tenant->run(fn () => User::query()->findOrFail($this->userId)->branches()->sync([$ids[1]]));
+        $scope = $this->getJson('/api/v1/desktop/access/branch-scope')->assertOk()->json('data.revision');
+        $this->withHeader('X-Darmaltoon-Branch-Scope', $scope)->getJson('/api/v1/desktop/sync/pull/branch_transfers')->assertOk()->assertJsonCount(0, 'data.data');
     }
 
     public function test_platform_can_disable_desktop_cloud_sync_without_disabling_local_session(): void
@@ -515,6 +610,87 @@ class DesktopSyncApiTest extends TestCase
         $this->withToken($mobileToken)
             ->getJson('/api/v1/desktop/sync/pull/medicines?limit=1')
             ->assertUnauthorized();
+    }
+
+    public function test_original_desktop_sale_can_reconcile_once_after_branch_access_is_restored(): void
+    {
+        $references = $this->tenant->run(function (): array {
+            return [
+                'medicine_id' => Medicine::query()
+                    ->where('medicine_code', 'DESKTOP-SYNC-001')
+                    ->value('id'),
+                'location_id' => StockLocation::query()
+                    ->where('code', 'MAIN')
+                    ->value('id'),
+            ];
+        });
+
+        $event = [
+            'idempotency_key' => 'sale:desktop-branch-reconcile:completed',
+            'event_type' => 'sale.completed',
+            'payload' => [
+                'v' => 1,
+                'local_id' => 'desktop-branch-reconcile',
+                'idempotency_key' => 'sale:desktop-branch-reconcile:completed',
+                'stock_location_id' => $references['location_id'],
+                'customer_id' => null,
+                'cashier_user_id' => (string) $this->userId,
+                'business_date' => today()->toDateString(),
+                'currency' => 'AFN',
+                'lines' => [[
+                    'medicine_id' => $references['medicine_id'],
+                    'quantity' => '2.0000',
+                    'unit_price' => '10.0000',
+                    'discount_amount' => '0.0000',
+                ]],
+                'payments' => [[
+                    'method' => 'cash',
+                    'amount' => '20.0000',
+                ]],
+            ],
+        ];
+
+        [$originalBranch, $alternateBranch] = $this->tenant->run(function () use ($references): array {
+            $original = StockLocation::query()->findOrFail($references['location_id']);
+            $alternate = Branch::query()->create(['code' => 'ALT', 'name' => 'Alternate', 'is_active' => true]);
+            $alternate->locations()->create(['code' => 'MAIN', 'name' => 'Alternate Stock', 'kind' => 'store', 'is_active' => true]);
+            User::query()->findOrFail($this->userId)->forceFill(['branch_access_mode' => 'assigned'])->save();
+
+            return [$original->branch_id, $alternate->id];
+        });
+        $assign = fn (string $branchId) => $this->tenant->run(fn () => User::query()->findOrFail($this->userId)->branches()->sync([$branchId]));
+        $readRevision = fn (): string => $this->withToken($this->accessToken)
+            ->getJson('/api/v1/desktop/access/branch-scope')->assertOk()->json('data.revision');
+        $submit = fn (string $revision) => $this->withToken($this->accessToken)
+            ->withHeader('X-Darmaltoon-Branch-Scope', $revision)
+            ->postJson('/api/v1/desktop/sync/push', ['events' => [$event]]);
+
+        $assign($originalBranch);
+        $previousRevision = $readRevision();
+        $assign($alternateBranch);
+        $submit($previousRevision)->assertStatus(409)->assertJsonPath('code', 'branch_scope_changed');
+        $submit($readRevision())->assertOk()
+            ->assertJsonPath('data.results.0.idempotency_key', $event['idempotency_key'])
+            ->assertJsonPath('data.results.0.code', 'branch_location_denied')
+            ->assertJsonPath('data.results.0.requires_reconciliation', true);
+        $this->tenant->run(fn () => $this->assertSame(0, Sale::query()->where('idempotency_key', $event['idempotency_key'])->count()));
+
+        $assign($originalBranch);
+        $restoredRevision = $readRevision();
+        $posted = $submit($restoredRevision)->assertOk()
+            ->assertJsonPath('data.results.0.status', 'accepted')
+            ->json('data.results.0.server_id');
+        $this->assertNotEmpty($posted);
+        $submit($restoredRevision)->assertOk()
+            ->assertJsonPath('data.results.0.status', 'accepted')
+            ->assertJsonPath('data.results.0.server_id', $posted);
+        $this->tenant->run(function () use ($event, $references, $posted): void {
+            $sale = Sale::query()->where('idempotency_key', $event['idempotency_key'])->sole();
+            $this->assertSame($posted, $sale->id);
+            $this->assertSame($references['location_id'], $sale->stock_location_id);
+            $this->assertSame($this->userId, (int) $sale->created_by);
+            $this->assertSame('18.0000', (string) ProductBatch::query()->where('stock_location_id', $references['location_id'])->sole()->available_quantity);
+        });
     }
 
     public function test_desktop_sale_push_is_idempotent(): void
