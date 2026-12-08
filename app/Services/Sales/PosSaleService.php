@@ -87,14 +87,14 @@ class PosSaleService
                 ->where('prescription_required', true)
                 ->exists();
 
-            if ($hasPrescriptionItem && $requireWebPrescriptionReview) {
-                WebPrescriptionReview::validate($user, $data);
-            }
-
             if ($hasPrescriptionItem && blank($data['prescription_reference'] ?? null)) {
                 throw ValidationException::withMessages([
                     'prescription_reference' => 'A prescription reference is required for prescription-only medicines.',
                 ]);
+            }
+
+            if ($hasPrescriptionItem && $requireWebPrescriptionReview) {
+                WebPrescriptionReview::validate($user, $data);
             }
 
             $sale = Sale::query()->create([
