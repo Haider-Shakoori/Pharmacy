@@ -1,7 +1,11 @@
 <?php
 
+use App\Http\Controllers\Api\BranchScopeController;
 use App\Http\Controllers\Api\DarmaltoonLaunchOfferController;
 use App\Http\Controllers\Api\DesktopAccessManagementController;
+use App\Http\Controllers\Api\DesktopBatchImportApprovalController;
+use App\Http\Controllers\Api\DesktopBranchReadController;
+use App\Http\Controllers\Api\DesktopBranchTransferCommandController;
 use App\Http\Controllers\Api\DesktopLicenseRefreshController;
 use App\Http\Controllers\Api\DesktopSessionLoginController;
 use App\Http\Controllers\Api\DesktopSessionRefreshController;
@@ -92,6 +96,18 @@ Route::prefix('/v1/desktop')
     ->group(function (): void {
         Route::get('/update/manifest', DesktopUpdateManifestController::class);
         Route::get('/sync/status', DesktopSyncStatusController::class);
+        Route::get('/access/branch-scope', [BranchScopeController::class, 'desktop']);
+        Route::post('/branches/{branch}/batch-import-approvals', [DesktopBatchImportApprovalController::class, 'store'])->whereUlid('branch');
+        Route::get('/branches/{branch}/batch-import-approvals/{approval}', [DesktopBatchImportApprovalController::class, 'show'])->whereUlid(['branch', 'approval']);
+        Route::post('/branches/{branch}/batch-import-approvals/{approval}/revoke', [DesktopBatchImportApprovalController::class, 'revoke'])->whereUlid(['branch', 'approval']);
+        Route::get('/branches/{branch}/locations/{location}/inventory-batches/{batch}/identity',
+            [DesktopBranchReadController::class, 'batchIdentity'])->whereUlid(['branch', 'location', 'batch']);
+        Route::get('/branches/{branch}/financial-report', [DesktopBranchReadController::class, 'finances'])->whereUlid('branch');
+        Route::get('/branches/{branch}/transfers', [DesktopBranchReadController::class, 'transfers'])->whereUlid('branch');
+        Route::get('/branches/{branch}/transfers/{transfer}', [DesktopBranchReadController::class, 'transfer'])->whereUlid(['branch', 'transfer']);
+        Route::post('/branches/{branch}/transfers', [DesktopBranchTransferCommandController::class, 'store'])->whereUlid('branch');
+        Route::post('/branches/{branch}/transfers/{transfer}/{action}', [DesktopBranchTransferCommandController::class, 'transition'])
+            ->whereUlid(['branch', 'transfer'])->whereIn('action', ['approve', 'cancel', 'dispatch', 'receive']);
         Route::post('/sync/push', DesktopSyncPushController::class);
         Route::get('/sync/pull/{stream}', DesktopSyncPullController::class);
         Route::get('/access', [DesktopAccessManagementController::class, 'index']);
@@ -105,6 +121,7 @@ Route::prefix('/v1/mobile')
     ->middleware(['api.payload', 'throttle:mobile-api'])
     ->group(function (): void {
         Route::post('/session/refresh', MobileSessionRefreshController::class);
+        Route::get('/access/branch-scope', [BranchScopeController::class, 'mobile']);
         Route::post('/medicines/duplicate-check', MobileMedicineDuplicateCheckController::class);
         Route::post('/medicines', MobileMedicineCreateController::class);
         Route::post('/sync/push', MobileSyncPushController::class);
