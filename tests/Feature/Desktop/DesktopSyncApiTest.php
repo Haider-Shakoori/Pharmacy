@@ -8,17 +8,25 @@ use App\Models\Customer;
 use App\Models\Medicine;
 use App\Models\Plan;
 use App\Models\ProductBatch;
+use App\Models\PurchaseInvoice;
+use App\Models\PurchaseOrder;
 use App\Models\Sale;
 use App\Models\StockLocation;
 use App\Models\Subscription;
+use App\Models\Supplier;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\Access\RbacProvisioner;
+use App\Services\Accounting\OperationalAccountingService;
 use App\Services\Branches\BranchTransferService;
+use App\Services\DailyClosing\DailyClosingService;
+use App\Services\Inventory\PostGoodsReceiptToInventory;
 use App\Services\Inventory\StockMovementService;
 use App\Services\Licensing\LicenseKeyService;
 use App\Services\Licensing\OfflineLeaseSigner;
+use App\Services\Mobile\MobileGoodsReceiptService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class DesktopSyncApiTest extends TestCase
@@ -907,6 +915,96 @@ class DesktopSyncApiTest extends TestCase
                 'desktop-sync:seed',
                 $userId,
             );
+        });
+    }
+
+    public function test_linked_native_correction_reposts_once_and_rejects_a_stale_draft(): void
+    {
+        config([
+            'pharmacy.native_purchase_correction_v1' => true,
+            'pharmacy.native_desktop_purchase_commands' => true,
+            'pharmacy.branch_management.desktop_offline_grants' => true,
+        ]);
+        $source = $this->tenant->run(function (): array {
+            $location = StockLocation::query()->where('code', 'MAIN')->sole();
+            $medicine = Medicine::query()->where('medicine_code', 'DESKTOP-SYNC-001')->sole();
+            $supplier = Supplier::query()->create(['code' => 'COR-SUP', 'name' => 'Correction supplier', 'is_active' => true]);
+            $day = app(DailyClosingService::class)->businessDate();
+            $order = PurchaseOrder::query()->create([
+                'supplier_id' => $supplier->id, 'stock_location_id' => $location->id, 'number' => 'PO-ORIGINAL-COR',
+                'status' => 'approved', 'order_date' => $day, 'currency' => 'AFN', 'subtotal' => '40.0000',
+                'discount_total' => '0.0000', 'landed_cost_total' => '0.0000', 'grand_total' => '40.0000',
+                'created_by' => $this->userId, 'approved_by' => $this->userId, 'approved_at' => now(),
+            ]);
+            $line = $order->lines()->create([
+                'medicine_id' => $medicine->id, 'description' => $medicine->brand_name, 'ordered_quantity' => '10.0000',
+                'received_quantity' => '0.0000', 'unit_cost' => '4.0000', 'discount_amount' => '0.0000',
+                'landed_cost_allocated' => '0.0000', 'line_total' => '40.0000',
+            ]);
+            $receipt = app(MobileGoodsReceiptService::class)->capture(User::query()->findOrFail($this->userId), [
+                'purchase_order_id' => $order->id, 'stock_location_id' => $location->id,
+                'received_at' => now()->toIso8601String(),
+                'lines' => [['purchase_order_line_id' => $line->id, 'received_quantity' => '10.0000',
+                    'unit_cost' => '4.0000', 'sale_price' => '10.0000', 'expires_at' => today()->addYear()->toDateString()]],
+            ], (string) Str::uuid());
+            app(PostGoodsReceiptToInventory::class)->post($receipt, $location, $this->userId);
+            $invoice = PurchaseInvoice::query()->create([
+                'supplier_id' => $supplier->id, 'purchase_order_id' => $order->id, 'goods_receipt_id' => $receipt->id,
+                'invoice_number' => 'PINV-ORIGINAL-COR', 'invoice_date' => $day, 'due_date' => $day, 'currency' => 'AFN',
+                'status' => 'open', 'subtotal' => '40.0000', 'discount_total' => '0.0000', 'landed_cost_total' => '0.0000',
+                'grand_total' => '40.0000', 'paid_total' => '0.0000', 'balance_due' => '40.0000', 'created_by' => $this->userId,
+            ]);
+            app(OperationalAccountingService::class)->postPurchaseInvoice($invoice);
+
+            return ['location' => $location->id, 'order' => $order->id, 'invoice' => $invoice->id,
+                'receipt' => $receipt->id, 'supplier' => $supplier->id, 'medicine' => $medicine->id, 'day' => $day];
+        });
+        $scope = $this->withToken($this->accessToken)->getJson('/api/v1/desktop/access/branch-scope')->assertOk()->json('data.revision');
+        $this->withHeader('X-Darmaltoon-Branch-Scope', $scope)
+            ->getJson('/api/v1/desktop/sync/pull/purchase_orders')->assertOk()
+            ->assertJsonPath('data.scope_revision', $scope);
+        $key = (string) Str::uuid();
+        $original = ['idempotency_key' => $key, 'event_type' => 'purchase.correction.v1', 'payload' => [
+            'idempotency_key' => $key, 'actor_id' => (string) $this->userId, 'scope_revision' => $scope,
+            'business_date' => $source['day'], 'order_id' => $source['order'], 'invoice_id' => $source['invoice'],
+            'supplier_id' => $source['supplier'], 'location_id' => $source['location'],
+            'expected_total' => '40.0000', 'expected_receipt_ids' => [$source['receipt']], 'reason' => 'Correct quantity',
+        ]];
+        $route = '/api/v1/desktop/sync/push';
+        $draftId = $this->withHeader('X-Darmaltoon-Branch-Scope', $scope)
+            ->postJson($route, ['events' => [$original]])->assertOk()
+            ->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $expected = $this->tenant->run(fn (): array => PurchaseOrder::query()->findOrFail($draftId)->lines()->get()
+            ->map(fn ($line): array => $line->only(['id', 'medicine_id', 'ordered_quantity', 'unit_cost', 'discount_amount', 'landed_cost_allocated']))->all());
+        $key = (string) Str::uuid();
+        $complete = ['idempotency_key' => $key, 'event_type' => 'purchase.correction.complete.v1', 'payload' => [
+            'idempotency_key' => $key, 'actor_id' => (string) $this->userId, 'scope_revision' => $scope,
+            'business_date' => $source['day'], 'purchase_order_id' => $draftId, 'stock_location_id' => $source['location'],
+            'expected_total' => '40.0000', 'expected_lines' => $expected, 'due_date' => $source['day'],
+            'lines' => [['medicine_id' => $source['medicine'], 'ordered_quantity' => '12.0000', 'unit_cost' => '5.0000',
+                'discount_amount' => '0.0000', 'landed_cost_allocated' => '0.0000', 'sale_price' => '10.0000',
+                'expires_at' => today()->addYear()->toDateString()]],
+        ]];
+        $stale = $complete;
+        $stale['payload']['expected_lines'][0]['unit_cost'] = '3.0000';
+        $this->postJson($route, ['events' => [$stale]])->assertOk()->assertJsonPath('data.results.0.status', 'rejected');
+        $this->tenant->run(function () use ($draftId): void {
+            $draft = PurchaseOrder::query()->findOrFail($draftId);
+            $this->assertSame('draft', $draft->status);
+            $this->assertSame(0, $draft->receipts()->count());
+        });
+        $invoiceId = $this->postJson($route, ['events' => [$complete]])->assertOk()
+            ->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $this->postJson($route, ['events' => [$complete]])->assertOk()
+            ->assertJsonPath('data.results.0.server_id', $invoiceId);
+        $this->tenant->run(function () use ($draftId, $source, $invoiceId): void {
+            $draft = PurchaseOrder::query()->findOrFail($draftId);
+            $this->assertSame('received', $draft->status);
+            $this->assertSame(1, $draft->receipts()->count());
+            $this->assertSame(1, $draft->invoices()->count());
+            $this->assertSame('60.0000', PurchaseInvoice::query()->findOrFail($invoiceId)->balance_due);
+            $this->assertSame('cancelled', PurchaseInvoice::query()->findOrFail($source['invoice'])->status);
+            $this->assertSame('12.0000', ProductBatch::query()->where('purchase_order_id', $draftId)->sole()->available_quantity);
         });
     }
 }

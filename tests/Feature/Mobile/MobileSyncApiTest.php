@@ -1606,4 +1606,79 @@ class MobileSyncApiTest extends TestCase
         $this->assertGreaterThan(time(), $claims['expires_at']);
         $this->withToken($token)->getJson('/api/v1/mobile/sync/pull/medicines')->assertUnauthorized();
     }
+
+    public function test_versioned_walk_in_adjustment_is_exact_permission_checked_and_idempotent(): void
+    {
+        config(['pharmacy.native_walk_in_adjustment_v1' => true]);
+        $refs = $this->tenant->run(function (): array {
+            return [
+                'medicine' => Medicine::where('medicine_code', 'SYNC-001')->value('id'),
+                'location' => StockLocation::where('code', 'MAIN')->value('id'),
+            ];
+        });
+        $event = [
+            'event_type' => 'sale.walk_in_adjusted.v1',
+            'idempotency_key' => 'sale:walk-in-v1:completed',
+            'payload' => [
+                'v' => 1,
+                'local_id' => 'walk-in-v1',
+                'idempotency_key' => 'sale:walk-in-v1:completed',
+                'cashier_user_id' => '1',
+                'stock_location_id' => $refs['location'],
+                'customer_id' => null,
+                'walk_in_adjustment_v1' => ['original_total' => '30', 'target_total' => '31'],
+                'lines' => [
+                    ['medicine_id' => $refs['medicine'], 'quantity' => '1', 'original_line_total' => '10', 'adjusted_line_total' => '10.3333'],
+                    ['medicine_id' => $refs['medicine'], 'quantity' => '2', 'original_line_total' => '20', 'adjusted_line_total' => '20.6667'],
+                ],
+                'payments' => [['method' => 'cash', 'amount' => '31']],
+            ],
+        ];
+        $this->withToken($this->accessToken)->postJson('/api/v1/mobile/sync/push', ['events' => [$event]])
+            ->assertOk()->assertJsonPath('data.results.0.code', 'branch_protocol_required');
+        $post = function (array $e) {
+            $revision = $this->withToken($this->accessToken)->getJson('/api/v1/mobile/access/branch-scope')
+                ->assertOk()->json('data.revision');
+
+            return $this->withHeader('X-Darmaltoon-Branch-Scope', $revision)
+                ->postJson('/api/v1/mobile/sync/push', ['events' => [$e]])->assertOk();
+        };
+        $post($event)->assertJsonPath('data.results.0.status', 'rejected');
+        $this->tenant->run(function (): void {
+            $roles = app(RbacProvisioner::class)->ensureForTenant($this->tenant);
+            User::where('email', 'mobile@sync.test')->firstOrFail()->roles()->sync([$roles['owner']->id]);
+        });
+        $post($event)->assertJsonPath('data.results.0.status', 'rejected');
+        $this->tenant->run(function (): void {
+            app(PharmacySettings::class)->record($this->tenant)->update(['sales_policy' => ['allow_walk_in_total_override' => true]]);
+        });
+        $changed = $event;
+        $changed['payload']['lines'][0]['original_line_total'] = '9';
+        $post($changed)->assertJsonPath('data.results.0.status', 'rejected');
+        $changed = $event;
+        $changed['payload']['lines'][0]['adjusted_line_total'] = '11';
+        $post($changed)->assertJsonPath('data.results.0.status', 'rejected');
+        $legacy = $event;
+        $legacy['event_type'] = 'sale.completed';
+        $post($legacy)->assertJsonPath('data.results.0.code', 'adjustment_contract_mismatch');
+        $missing = $event;
+        unset($missing['payload']['walk_in_adjustment_v1']);
+        $post($missing)->assertJsonPath('data.results.0.code', 'adjustment_contract_mismatch');
+        $this->tenant->run(function (): void {
+            $this->assertSame(0, Sale::count());
+            $this->assertSame('20.0000', ProductBatch::where('batch_number', 'SYNC-LOT')->firstOrFail()->available_quantity);
+        });
+        $id = $post($event)->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $post($event)->assertJsonPath('data.results.0.server_id', $id);
+        $post($changed)->assertJsonPath('data.results.0.status', 'rejected');
+        $this->tenant->run(function () use ($id): void {
+            $sale = Sale::with('lines.allocations')->findOrFail($id);
+            $this->assertSame('31.0000', $sale->grand_total);
+            $this->assertSame('0.0000', $sale->change_total);
+            $this->assertSame(['10.3333', '20.6667'], $sale->lines->pluck('line_total')->sort()->values()->all());
+            $this->assertSame('17.0000', ProductBatch::where('batch_number', 'SYNC-LOT')->firstOrFail()->available_quantity);
+            $this->assertStringContainsString('30.0000 -> 31.0000 AFN', $sale->notes);
+            $this->assertSame(1, Sale::count());
+        });
+    }
 }
