@@ -48,6 +48,7 @@ class DesktopSyncPullController extends Controller
             $validated['cursor'] ?? null,
             (int) ($validated['limit'] ?? $defaultPageSize),
             $request->header('X-Darmaltoon-Branch-Scope'),
+            desktop: true,
         );
 
         return response()->json([
