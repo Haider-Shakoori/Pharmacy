@@ -13,7 +13,7 @@ class StandaloneCsvFiles {
       allowedExtensions: ['csv'],
     );
     if (file == null) return null;
-    if (file.size > maxBytes || !file.name.toLowerCase().endsWith('.csv')) {
+    if (!file.name.toLowerCase().endsWith('.csv')) {
       throw const FormatException('Choose a CSV file no larger than 5 MB.');
     }
     final bytes = await file.readAsBytes();

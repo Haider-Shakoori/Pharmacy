@@ -172,11 +172,11 @@ class HttpMobileSyncTransport
       'purchase.return.v1',
       'purchase.correction.v1',
     }.contains(event.eventType);
-    final location = event.payload[
-      versionedPurchase || event.eventType == 'mobile.supplier.credit_note'
-          ? 'location_id'
-          : 'stock_location_id'
-    ];
+    final location =
+        event.payload[versionedPurchase ||
+                event.eventType == 'mobile.supplier.credit_note'
+            ? 'location_id'
+            : 'stock_location_id'];
     if (!registration.releasedProtocol ||
         !scope.matches(registration) ||
         !scope.hasCurrentPermissions(registration) ||
@@ -187,7 +187,8 @@ class HttpMobileSyncTransport
         (versionedPurchase &&
             (registration.accessExpired ||
                 event.payload['scope_revision'] != scope.revision ||
-                event.payload['business_date'] != registration.serverBusinessDate)) ||
+                event.payload['business_date'] !=
+                    registration.serverBusinessDate)) ||
         !BranchCommandPolicy.allowed(
           event.eventType,
           event.payload,

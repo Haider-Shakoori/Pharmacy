@@ -41,10 +41,13 @@ class NativePurchaseCommands {
         !credit.isPositive ||
         credit.compareTo(total) > 0 ||
         inventoryValue.compareTo(credit) < 0 ||
-        refund != (credit.compareTo(due) > 0 ? credit - due : FixedDecimal.zero) ||
+        refund !=
+            (credit.compareTo(due) > 0 ? credit - due : FixedDecimal.zero) ||
         !{'bank', 'cash', 'credit'}.contains(settlementMethod) ||
         (refund.isPositive && (refundReference?.trim().isEmpty ?? true))) {
-      throw const FormatException('Review the exact supplier return calculation.');
+      throw const FormatException(
+        'Review the exact supplier return calculation.',
+      );
     }
     return _submit(user, scope, branchId, key, invoice, 'purchase.return.v1', {
       'order_id': order,
@@ -61,7 +64,9 @@ class NativePurchaseCommands {
       'expected_credit': credit.toString(),
       'expected_inventory_value': inventoryValue.toString(),
       'confirmed_refund': refund.toString(),
-      'landed_cost_treatment': refundableLanded ? 'refundable' : 'non_refundable',
+      'landed_cost_treatment': refundableLanded
+          ? 'refundable'
+          : 'non_refundable',
       'settlement_method': settlementMethod,
       'refund_reference': refundReference?.trim(),
       'reason': reason.trim(),
@@ -87,15 +92,23 @@ class NativePurchaseCommands {
         receiptIds.toSet().length != receiptIds.length) {
       throw const FormatException('Review the original posted receipts.');
     }
-    return _submit(user, scope, branchId, key, order, 'purchase.correction.v1', {
-      'order_id': order,
-      'invoice_id': invoice,
-      'supplier_id': supplier,
-      'location_id': location,
-      'expected_total': total.toString(),
-      'expected_receipt_ids': [...receiptIds]..sort(),
-      'reason': reason.trim(),
-    });
+    return _submit(
+      user,
+      scope,
+      branchId,
+      key,
+      order,
+      'purchase.correction.v1',
+      {
+        'order_id': order,
+        'invoice_id': invoice,
+        'supplier_id': supplier,
+        'location_id': location,
+        'expected_total': total.toString(),
+        'expected_receipt_ids': [...receiptIds]..sort(),
+        'reason': reason.trim(),
+      },
+    );
   }
 
   Future<String> _submit(
