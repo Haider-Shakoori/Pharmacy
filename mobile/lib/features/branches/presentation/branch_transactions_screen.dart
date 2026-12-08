@@ -125,6 +125,18 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
       'پرداخت صورت‌حساب عرضه‌کننده',
       'د عرضه کوونکي بل ورکول',
     ),
+    'purchase_correction': (
+      'purchase.correction.v1',
+      'Correct unpaid posted purchase',
+      'اصلاح خرید ثبت‌شده پرداخت‌نشده',
+      'د ناتادیه ثبت شوي پېرود سمون',
+    ),
+    'purchase_return': (
+      'purchase.return.v1',
+      'Return stock with confirmed settlement',
+      'برگشت موجودی با تسویه تأییدشده',
+      'زېرمتون له تایید شوې تادیې سره بېرته ورکول',
+    ),
     'credit': (
       'mobile.supplier.credit_note',
       'Return stock to supplier',
@@ -161,6 +173,7 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
   final _fields = <String, TextEditingController>{};
   final _lines = <Map<String, dynamic>>[];
   Set<String> _permissions = {};
+  bool _purchaseReturns = false, _purchaseCorrections = false;
   String? _action, _message;
   Map<String, dynamic>? _pending;
   bool _busy = false;
@@ -285,9 +298,12 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
       loaded[stream] = await widget.reads.rows(widget.branch, stream);
     }
     final pending = await widget.commands.pending();
+    final registration = await widget.commands.registrations.load();
     if (!mounted) return;
     setState(() {
       _permissions = grant.scope.permissions;
+      _purchaseReturns = registration?.supportsPurchaseReturn == true;
+      _purchaseCorrections = registration?.supportsPurchaseCorrection == true;
       _records
         ..clear()
         ..addAll(loaded);
@@ -334,6 +350,10 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
           ? null
           : (id) => setState(() {
               _selected[name] = options.firstWhere((row) => row['id'] == id);
+              if (name == 'invoice') {
+                _selected.remove('batch');
+                _selected.remove('purchase_line');
+              }
               if (name == 'order' || name == 'sale') {
                 _selected.remove('line');
                 _lines.clear();
@@ -530,6 +550,69 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
           'method': value('method').isEmpty ? 'cash' : value('method'),
           'reference': value('reference'),
         });
+      case 'purchase_correction':
+        final document = selected('invoice');
+        final orderId = document['purchase_order_id'];
+        final receipts = (_records['goods_receipts'] ?? []).where((row) =>
+            row['purchase_order_id'] == orderId &&
+            row['stock_location_id'] == widget.location &&
+            row['status'] == 'posted').toList();
+        if (document['status'] != 'open' ||
+            !FixedDecimal.parse(document['paid_total'].toString()).isZero ||
+            orderId == null || receipts.isEmpty ||
+            !receipts.any((row) => row['id'] == document['goods_receipt_id'])) {
+          throw const FormatException('Only unpaid posted purchases can be corrected.');
+        }
+        payload.addAll({
+          'order_id': orderId,
+          'invoice_id': document['id'],
+          'supplier_id': document['supplier_id'],
+          'expected_total': document['grand_total'],
+          'expected_receipt_ids': receipts.map((row) => row['id']).toList(),
+          'reason': value('reason'),
+        });
+      case 'purchase_return':
+        final document = selected('invoice');
+        final lot = selected('batch');
+        final receipt = (_records['goods_receipts'] ?? []).singleWhere(
+          (row) => row['id'] == document['goods_receipt_id']);
+        final line = selected('purchase_line');
+        final qty = FixedDecimal.parse(decimal('qty', positive: true));
+        final available = FixedDecimal.parse(lot['available_quantity'].toString());
+        final total = FixedDecimal.parse(document['grand_total'].toString());
+        final paid = FixedDecimal.parse(document['paid_total'].toString());
+        final due = FixedDecimal.parse(document['balance_due'].toString());
+        final credit = FixedDecimal.parse(decimal('credit_amount', positive: true));
+        final inventoryValue = qty.multiply(FixedDecimal.parse(lot['purchase_cost'].toString()));
+        final refund = FixedDecimal.parse(decimal('refund_amount'));
+        final excess = credit.compareTo(due) > 0 ? credit - due : FixedDecimal.zero;
+        if (qty.compareTo(available) > 0 || total - paid != due ||
+            credit.compareTo(inventoryValue) > 0 || credit.compareTo(total) > 0 ||
+            refund != excess || (refund.isPositive && value('reference').isEmpty) ||
+            lot['goods_receipt_id'] != receipt['id'] ||
+            lot['medicine_id'] != line['medicine_id'] ||
+            lot['supplier_id'] != document['supplier_id']) {
+          throw const FormatException('Review stock, invoice and actual refund amounts.');
+        }
+        payload.addAll({
+          'order_id': document['purchase_order_id'],
+          'invoice_id': document['id'],
+          'supplier_id': document['supplier_id'],
+          'receipt_line_id': line['id'],
+          'batch_id': lot['id'],
+          'quantity': qty.toString(),
+          'expected_quantity': available.toString(),
+          'expected_total': total.toString(),
+          'expected_paid': paid.toString(),
+          'expected_due': due.toString(),
+          'expected_credit': credit.toString(),
+          'expected_inventory_value': inventoryValue.toString(),
+          'confirmed_refund': refund.toString(),
+          'landed_cost_treatment': value('landed_treatment'),
+          'settlement_method': value('method'),
+          'refund_reference': value('reference').isEmpty ? null : value('reference'),
+          'reason': value('reason'),
+        });
       case 'credit':
         payload.addAll({
           'invoice_id': selected('invoice')['id'],
@@ -567,9 +650,13 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
   Widget build(BuildContext context) {
     final options = _actions.entries
         .where(
-          (entry) => BranchCommandPolicy.allowed(entry.value.$1, {
-            'operation': entry.key,
-          }, _permissions),
+          (entry) =>
+              (entry.key != 'purchase_return' || _purchaseReturns) &&
+              (entry.key != 'purchase_correction' || _purchaseCorrections) &&
+              BranchCommandPolicy.allowed(entry.value.$1, {
+                'operation': entry.key,
+                if (entry.key == 'purchase_return') 'confirmed_refund': '0.0000',
+              }, _permissions),
         )
         .toList();
     final action = _action;
@@ -762,7 +849,7 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
                   'صورت‌حساب فروش',
                   'د پلور بل',
                 ),
-              if (['supplier', 'credit'].contains(action))
+              if (['supplier', 'credit', 'purchase_return', 'purchase_correction'].contains(action))
                 _pick(
                   'invoice',
                   'purchase_invoices',
@@ -770,6 +857,47 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
                   'صورت‌حساب عرضه‌کننده',
                   'د عرضه کوونکي بل',
                 ),
+              if (action == 'purchase_return') ...[
+                _pick('purchase_line', '', 'Original receipt line', 'قلم رسید اصلی', 'د اصلي رسید توکی',
+                  rows: (_records['goods_receipts'] ?? [])
+                    .where((r) => r['id'] == _selected['invoice']?['goods_receipt_id'])
+                    .expand((r) => (r['lines'] as List? ?? []).whereType<Map<String,dynamic>>())
+                    .map((r) => {...r, 'name': '${r['batch_number'] ?? ''} · ${r['received_quantity']}'}).toList()),
+                _pick('batch', 'inventory', 'Original batch', 'بچ اصلی', 'اصلي بچ',
+                  rows: (_records['inventory'] ?? []).where((r) =>
+                    r['goods_receipt_id'] == _selected['invoice']?['goods_receipt_id'] &&
+                    r['medicine_id'] == _selected['purchase_line']?['medicine_id']).toList()),
+                _input('qty','Return quantity','مقدار برگشت','د بېرته ورکولو مقدار',initial:'1',numeric:true),
+                _input('credit_amount','Confirmed supplier credit (AFN)','اعتبار تأییدشده عرضه‌کننده','تایید شوی د عرضه کوونکي اعتبار',numeric:true),
+                _input('refund_amount','Actual refund or credit received (AFN)','بازپرداخت یا اعتبار دریافت‌شده','ترلاسه شوې بېرته ورکړه یا اعتبار',initial:'0',numeric:true),
+                DropdownButtonFormField<String>(
+                  decoration: InputDecoration(labelText:t('Landed cost treatment','هزینه جانبی','اضافي لګښت')),
+                  initialValue: value('landed_treatment').isEmpty ? null : value('landed_treatment'),
+                  items: [
+                    DropdownMenuItem(value:'refundable',child:Text(t('Refundable','قابل برگشت','بېرته ورکول کېږي'))),
+                    DropdownMenuItem(value:'non_refundable',child:Text(t('Non-refundable','غیرقابل برگشت','نه بېرته ورکول کېږي'))),
+                  ],
+                  onChanged: _busy ? null : (v) => field('landed_treatment').text = v ?? '',
+                ),
+                DropdownButtonFormField<String>(
+                  decoration: InputDecoration(labelText:t('Settlement method','روش تسویه','د تادیې لاره')),
+                  initialValue: value('method'),
+                  items: [
+                    DropdownMenuItem(value:'cash',child:Text(t('Cash','نقد','نغدې'))),
+                    DropdownMenuItem(value:'bank',child:Text(t('Bank','بانک','بانک'))),
+                    DropdownMenuItem(value:'credit',child:Text(t('Supplier credit','اعتبار عرضه‌کننده','د عرضه کوونکي اعتبار'))),
+                  ],
+                  onChanged: _busy ? null : (v) => field('method').text = v ?? 'cash',
+                ),
+                _input('reference','Settlement reference','مرجع تسویه','د تادیې مرجع'),
+                Text(t('Confirm the credit with the supplier. The server checks the exact allocation before posting.',
+                  'اعتبار را با عرضه‌کننده تأیید کنید. سرور محاسبه دقیق را بررسی می‌کند.',
+                  'اعتبار له عرضه کوونکي سره تایید کړئ. سرور دقیق حساب ګوري.')),
+              ],
+              if (action == 'purchase_correction')
+                Text(t('The original unpaid receipt will be reversed and a linked draft created after server confirmation.',
+                  'پس از تأیید سرور رسید اصلی برگشت و پیش‌نویس مرتبط ایجاد می‌شود.',
+                  'د سرور له تایید وروسته اصلي رسید بېرته ګرځي او تړلې مسوده جوړېږي.')),
               if (['adjust', 'writeoff', 'credit'].contains(action))
                 _pick(
                   'batch',
@@ -954,6 +1082,8 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
                 'reopen',
                 'reverse_customer',
                 'reverse_supplier',
+                'purchase_return',
+                'purchase_correction',
               ].contains(action))
                 _input('reason', 'Reason', 'دلیل', 'لامل'),
               if (action == 'return')

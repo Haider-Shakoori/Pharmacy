@@ -148,7 +148,7 @@ final class BranchSyncGateway
             'suppliers' => ['purchases.manage', 'purchases.pay'],
             'sales' => ['pos.sell', 'returns.manage', 'reports.view', 'accounting.manage'],
             'inventory_adjustments', 'stock_movements' => ['inventory.manage', 'inventory.adjust', 'reports.view'],
-            'goods_receipts', 'purchase_orders' => ['purchases.manage', 'purchases.pay', 'accounting.manage', 'reports.view'],
+            'goods_receipts', 'purchase_orders', 'purchase_invoices', 'supplier_payments' => ['purchases.manage', 'purchases.pay', 'accounting.manage', 'reports.view'],
             'customer_settlements' => ['customers.manage', 'pos.sell', 'accounting.manage', 'reports.view'],
             'cashier_shifts', 'daily_closings' => ['daily_closing.perform', 'daily_closing.approve', 'accounting.manage', 'reports.view'],
             'expenses' => ['accounting.manage', 'reports.view'],

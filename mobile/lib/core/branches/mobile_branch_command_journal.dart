@@ -102,6 +102,17 @@ class MobileBranchCommandJournal {
         'Synchronize retained sales and transfers before creating another request.',
       );
     }
+    final versionedPurchase = {'purchase.return.v1', 'purchase.correction.v1'}.contains(type);
+    if (versionedPurchase) {
+      final user = await registrations.load();
+      if (user == null || !grant.scope.matches(user) || user.accessExpired ||
+          user.serverBusinessDate == null ||
+          payload['business_date'] != user.serverBusinessDate ||
+          (type == 'purchase.return.v1' && !user.supportsPurchaseReturn) ||
+          (type == 'purchase.correction.v1' && !user.supportsPurchaseCorrection)) {
+        throw const MobileSyncException('Refresh current purchasing authorization.');
+      }
+    }
     final id = const Uuid().v4();
     final data = <String, dynamic>{
       'v': 1,
@@ -121,7 +132,8 @@ class MobileBranchCommandJournal {
         if (type == 'sale.completed') 'cashier_user_id': grant.scope.userId,
         'idempotency_key': id,
         'actor_id': grant.scope.userId,
-        if (type == 'mobile.supplier.credit_note')
+        if (versionedPurchase) 'scope_revision': grant.scope.revision,
+        if (versionedPurchase || type == 'mobile.supplier.credit_note')
           'location_id': location
         else
           'stock_location_id': location,
@@ -178,6 +190,10 @@ class MobileBranchCommandJournal {
           throw const MobileSyncException(
             'Sign in to the original account to retry.',
           );
+        }
+        final versionedPurchase = {'purchase.return.v1', 'purchase.correction.v1'}.contains(data['type']);
+        if (versionedPurchase && data['revision'] != grant.scope.revision) {
+          throw const MobileSyncException('Original purchasing scope changed. Command retained for review.');
         }
         final attempts = ((data['attempts'] as int? ?? 0) + 1).clamp(1, 12);
         data['attempts'] = attempts;
