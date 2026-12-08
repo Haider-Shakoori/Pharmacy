@@ -17,6 +17,10 @@ class BranchAccess
     {
         $query = StockLocation::query();
 
+        if (! $user->is_active || ! in_array($user->branch_access_mode, ['all', 'assigned'], true)) {
+            return $query->whereRaw('1 = 0');
+        }
+
         if (self::restricted($user)) {
             $query->where('stock_locations.is_active', true)
                 ->whereIn('branch_id', $user->branches()->where('branches.is_active', true)->select('branches.id'));
@@ -27,7 +31,7 @@ class BranchAccess
 
     public static function scope(Builder $query, User $user, string $column = 'stock_location_id'): Builder
     {
-        if (self::restricted($user)) {
+        if (! $user->is_active || self::restricted($user)) {
             $query->whereIn($column, self::locations($user)->select('stock_locations.id'));
         }
 
@@ -36,6 +40,7 @@ class BranchAccess
 
     public static function demand(User $user, ?string $locationId): void
     {
+        abort_unless($user->is_active, 403);
         if (self::restricted($user)) {
             abort_unless($locationId !== null && self::locations($user)->whereKey($locationId)->exists(), 403);
         }
