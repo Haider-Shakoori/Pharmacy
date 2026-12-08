@@ -26,7 +26,7 @@ final class BranchScopedMobileMutation
             'mobile.cashier.shift' => ['daily_closing.perform'],
             'mobile.customer.payment' => ['customers.manage', 'pos.sell'],
             'mobile.supplier.payment' => ['purchases.manage', 'purchases.pay'],
-            'mobile.supplier.credit_note', 'purchase.return.v1' => ['inventory.adjust', 'purchases.manage', 'accounting.manage'],
+            'mobile.supplier.credit_note', 'purchase.return.v1', 'purchase.correction.v1' => ['inventory.adjust', 'purchases.manage', 'accounting.manage'],
             default => null,
         };
         if ($permissions === null) {
@@ -39,7 +39,7 @@ final class BranchScopedMobileMutation
             || ($payload['actor_id'] ?? null) !== (string) $session->userId) {
             return 'branch_identity_mismatch';
         }
-        $location = $payload[in_array($type, ['mobile.supplier.credit_note', 'purchase.return.v1'], true) ? 'location_id' : 'stock_location_id'] ?? null;
+        $location = $payload[in_array($type, ['mobile.supplier.credit_note', 'purchase.return.v1', 'purchase.correction.v1'], true) ? 'location_id' : 'stock_location_id'] ?? null;
         if (! is_string($location) || ! in_array($location, $scope['location_ids'], true)) {
             return 'branch_location_denied';
         }
@@ -79,7 +79,7 @@ final class BranchScopedMobileMutation
                 ? null : 'branch_reference_denied';
         }
 
-        $party = $payload[in_array($type, ['mobile.supplier.credit_note', 'purchase.return.v1'], true) ? 'supplier_id' : 'party_id'] ?? null;
+        $party = $payload[in_array($type, ['mobile.supplier.credit_note', 'purchase.return.v1', 'purchase.correction.v1'], true) ? 'supplier_id' : 'party_id'] ?? null;
         $invoice = PurchaseInvoice::query()->lockForUpdate()->find($invoiceId);
         if ($invoice === null || ! is_string($party) || (string) $invoice->supplier_id !== $party
             || $invoice->goods_receipt_id === null) {
@@ -89,6 +89,10 @@ final class BranchScopedMobileMutation
             ->where('supplier_id', $party)->lockForUpdate()->find($invoice->goods_receipt_id);
         if ($receipt === null || $receipt->status !== 'posted') {
             return 'branch_reference_denied';
+        }
+        if ($type === 'purchase.correction.v1') {
+            // The correction service locks and checks every receipt and batch.
+            return null;
         }
         if (in_array($type, ['mobile.supplier.credit_note', 'purchase.return.v1'], true)) {
             $batch = $this->batch($payload, $stock);
