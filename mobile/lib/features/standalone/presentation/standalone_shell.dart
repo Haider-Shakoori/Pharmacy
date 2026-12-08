@@ -796,7 +796,9 @@ class _OperationsPanelState extends ConsumerState<_OperationsPanel> {
               pick(
                 'invoice',
                 t('Original invoice', 'بل اصلی', 'اصلي بل'),
-                await invoices(true),
+                await choices(
+                  "SELECT id,number||' · AFN '||total AS label FROM local_finance_invoices WHERE is_deleted=0 AND currency='AFN' AND status NOT IN ('cancelled','draft') AND total NOT IN ('0','0.0000') ORDER BY number",
+                ),
               ),
               pick(
                 'batch',
@@ -805,6 +807,22 @@ class _OperationsPanelState extends ConsumerState<_OperationsPanel> {
               ),
               quantity,
               reason,
+              text(
+                'refund',
+                t('Actual refund received (AFN; 0 if none)', 'مبلغ بازپرداخت دریافت‌شده (افغانی؛ صفر اگر ندارد)', 'ترلاسه شوی بېرته ورکړه (افغانۍ؛ که نه وي صفر)'),
+                initial: '0',
+                numeric: true,
+              ),
+              pick(
+                'refundMethod',
+                t('Refund payment method', 'روش بازپرداخت', 'د بېرته ورکړې ډول'),
+                {
+                  'none': t('No refund', 'بدون بازپرداخت', 'بېرته ورکړه نشته'),
+                  'cash': t('Cash received', 'نقد دریافتی', 'ترلاسه شوې نغدې'),
+                  'bank': t('Bank received', 'دریافت بانکی', 'بانکي ترلاسه'),
+                  'mobile': t('Mobile received', 'دریافت موبایلی', 'موبایلي ترلاسه'),
+                },
+              ),
             ],
             (o, v) async {
               await o.supplierReturn(
@@ -812,6 +830,8 @@ class _OperationsPanelState extends ConsumerState<_OperationsPanel> {
                 v['invoice']!,
                 v['quantity']!,
                 v['reason']!,
+                refundMethod: v['refundMethod'] == 'none' ? null : v['refundMethod'],
+                confirmedRefund: v['refund']!,
               );
             },
           ),

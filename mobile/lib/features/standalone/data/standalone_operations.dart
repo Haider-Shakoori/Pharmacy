@@ -3,6 +3,7 @@ import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
 import 'package:businessos_pharmacy/core/decimal/fixed_decimal.dart';
 import 'package:businessos_pharmacy/features/standalone/data/standalone_ledger.dart';
 import 'package:businessos_pharmacy/features/pos/data/offline_pos_checkout_service.dart';
+import 'package:businessos_pharmacy/features/purchasing/domain/purchase_return_calculator.dart';
 import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
@@ -763,8 +764,10 @@ class StandaloneOperations {
     String batch,
     String invoice,
     String quantity,
-    String reason,
-  ) => _transaction(
+    String reason, {
+    String? refundMethod,
+    String confirmedRefund = '0',
+  }) => _transaction(
     ['inventory.adjust', 'purchases.manage', 'accounting.manage'],
     (now, day) async {
       final b = await _batch(batch),
@@ -772,50 +775,95 @@ class StandaloneOperations {
       await ledger.assertOpenDay(location, day);
       final row = await _one(
         """
-      SELECT f.supplier_id,f.total,f.paid,f.due FROM local_finance_invoices f
+      SELECT f.supplier_id,f.total,f.paid,f.due,i.receipt_id FROM local_finance_invoices f
       JOIN local_return_provenance i ON i.kind='invoice' AND i.id=f.id
       JOIN local_return_provenance p ON p.kind='batch' AND p.id=? AND p.receipt_id=i.receipt_id AND p.supplier_id=i.supplier_id
-      WHERE f.id=? AND f.is_deleted=0 AND f.currency='AFN' AND f.status<>'cancelled'
+      WHERE f.id=? AND f.is_deleted=0 AND f.currency='AFN' AND f.status NOT IN ('cancelled','draft')
       """,
         [batch, invoice],
       );
-      final qty = amount(quantity, positive: true),
-          credit = qty.multiply(
-            FixedDecimal.parse(b.read<String>('purchase_cost')),
-          ),
-          due = FixedDecimal.parse(row.read<String>('due'));
-      if (!credit.isPositive)
+      // Legacy standalone receipts have one original cost, no bonus or landed
+      // charges. Use immutable receipt movements, not remaining stock, as the
+      // allocation denominator. Transferred descendant lots share provenance.
+      final receipt = row.read<String>('receipt_id');
+      final original = await _one(
+        "SELECT delta FROM local_stock_movement_history WHERE source_id=? AND type='receipt' AND is_deleted=0",
+        [receipt],
+      );
+      final originalQty = FixedDecimal.parse(original.read<String>('delta'));
+      final history = await db.customSelect(
+        "SELECT m.delta FROM local_stock_movement_history m JOIN local_return_provenance p ON p.kind='batch' AND p.id=m.batch_id WHERE p.receipt_id=? AND m.type='supplier_return' AND m.is_deleted=0",
+        variables: [Variable<String>(receipt)],
+      ).get();
+      final returned = history.fold(
+        FixedDecimal.zero,
+        (sum, movement) => sum - FixedDecimal.parse(movement.read<String>('delta')),
+      );
+      final qty = amount(quantity, positive: true);
+      final components = PurchaseReturnCalculator.calculate(
+        received: originalQty,
+        bonus: FixedDecimal.zero,
+        ordered: originalQty,
+        unitCost: FixedDecimal.parse(b.read<String>('purchase_cost')),
+        discount: FixedDecimal.zero,
+        landed: FixedDecimal.zero,
+        alreadyReturned: returned,
+        quantity: qty,
+        refundableLanded: false,
+      );
+      final credit = components.supplierCredit;
+      if (!credit.isPositive) {
         throw const FormatException('Return value rounds to zero.');
+      }
+      final total = FixedDecimal.parse(row.read<String>('total'));
+      final paid = FixedDecimal.parse(row.read<String>('paid'));
+      final due = FixedDecimal.parse(row.read<String>('due'));
+      if (total - paid != due) {
+        throw StateError('Invoice settlement requires reconciliation.');
+      }
+      final settlement = PurchaseReturnCalculator.settle(
+        total: total,
+        paid: paid,
+        returned: credit,
+      );
+      final refund = settlement.excess;
+      final confirmation = amount(confirmedRefund);
+      if (confirmation != refund) {
+        throw StateError('Confirm the actual supplier refund: AFN ${refund.compact}.');
+      }
+      final refundAccount = refund.isPositive
+          ? StandaloneLedger.paymentAccount(refundMethod ?? '')
+          : null;
+      if (refund.isPositive && refundMethod == 'cash') {
+        await ledger.assertOpenDay(location, day, requireShift: true, actor: actor);
+      }
       await _deduct(b, qty, now);
-      final key = id(),
-          party = row.read<String>('supplier_id'),
-          total = FixedDecimal.parse(row.read<String>('total')),
-          paid = FixedDecimal.parse(row.read<String>('paid')),
-          unpaidApplied = credit.compareTo(due) > 0 ? due : credit,
-          refund = credit - unpaidApplied,
-          remaining = due - unpaidApplied,
-          revisedTotal = total - credit,
-          revisedPaid = paid.compareTo(revisedTotal) > 0 ? revisedTotal : paid;
+      final key = id(), party = row.read<String>('supplier_id');
+      final unpaidApplied = credit - refund;
+      final remaining = settlement.due;
+      final revisedTotal = settlement.total;
+      final revisedPaid = settlement.paid;
       await db.customStatement(
         'UPDATE local_finance_invoices SET total=?,paid=?,due=?,status=?,server_updated_at=? WHERE id=?',
         [
           revisedTotal.toString(),
           revisedPaid.toString(),
           remaining.toString(),
-          remaining.isZero ? 'paid' : 'partially_paid',
+          remaining.isZero ? 'paid' : revisedPaid.isZero ? 'open' : 'partially_paid',
           stamp(now),
           invoice,
         ],
       );
       if (refund.isPositive) {
         await db.customStatement(
-          "INSERT INTO local_finance_supplier_payments(id,supplier_id,invoice_id,number,amount,currency,method,paid_at,is_deleted,server_updated_at) VALUES (?,?,?,?,?,'AFN','refund',?,0,?)",
+          "INSERT INTO local_finance_supplier_payments(id,supplier_id,invoice_id,number,amount,currency,method,paid_at,is_deleted,server_updated_at) VALUES (?,?,?,?,?,'AFN',?,?,0,?)",
           [
             id(),
             party,
             invoice,
             'refund-$key',
             (FixedDecimal.zero - refund).toString(),
+            refundMethod,
             stamp(now),
             stamp(now),
           ],
@@ -840,8 +888,10 @@ class StandaloneOperations {
         now: now,
         reason: '${requiredText(reason)} · Invoice $invoice',
         postings: [
-          StandalonePosting('accounts_payable', credit, party: party),
-          StandalonePosting('inventory', credit, credit: true, party: party),
+          StandalonePosting('accounts_payable', unpaidApplied, party: party),
+          if (refundAccount != null)
+            StandalonePosting(refundAccount, refund, party: party),
+          StandalonePosting('inventory', components.inventoryValue, credit: true, party: party),
         ],
       );
     },
