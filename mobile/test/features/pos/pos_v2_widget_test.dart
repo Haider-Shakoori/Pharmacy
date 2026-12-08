@@ -659,8 +659,14 @@ void main() {
       ),
     );
     await settleDatabase(tester);
+    await tester.enterText(find.byType(TextField).first, 'Augmentin');
+    await tester.pump(const Duration(milliseconds: 300));
+    await settleDatabase(tester);
     await tester.tap(find.byKey(const ValueKey('pos-add-m1')));
     await tester.pump();
+    await tester.enterText(find.byType(TextField).first, 'Cefixime');
+    await tester.pump(const Duration(milliseconds: 300));
+    await settleDatabase(tester);
     await tester.tap(find.byKey(const ValueKey('pos-add-m2')));
     await tester.pump();
     await tester.tap(find.text('Charge'));
@@ -752,8 +758,9 @@ void main() {
       await tester.enterText(find.byType(TextField).first, 'Test medicine');
       await tester.pump(const Duration(milliseconds: 300));
       await settleDatabase(tester);
-      expect(find.text('Test medicine'), findsOneWidget);
-      await tester.tap(find.byTooltip('Add'));
+      final add = find.byKey(const ValueKey('pos-add-m1'));
+      expect(add, findsOneWidget);
+      await tester.tap(add);
       await tester.pump();
       expect(find.text('AFN 45'), findsWidgets);
       await tester.tap(find.text('Charge'));
@@ -852,6 +859,9 @@ void main() {
         );
         await settleDatabase(tester);
         expect(tester.takeException(), isNull);
+        await tester.enterText(find.byType(TextField).first, 'Paracetamol');
+        await tester.pump(const Duration(milliseconds: 300));
+        await settleDatabase(tester);
         final add = find.byKey(const ValueKey('pos-add-m1'));
         await tester.scrollUntilVisible(
           add,
