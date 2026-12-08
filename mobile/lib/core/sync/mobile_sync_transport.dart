@@ -168,13 +168,26 @@ class HttpMobileSyncTransport
     required String branchId,
     required SyncOutboxEvent event,
   }) async {
-    final location =
-        event.payload[event.eventType == 'mobile.supplier.credit_note'
-            ? 'location_id'
-            : 'stock_location_id'];
+    final versionedPurchase = {
+      'purchase.return.v1',
+      'purchase.correction.v1',
+    }.contains(event.eventType);
+    final location = event.payload[
+      versionedPurchase || event.eventType == 'mobile.supplier.credit_note'
+          ? 'location_id'
+          : 'stock_location_id'
+    ];
     if (!registration.releasedProtocol ||
         !scope.matches(registration) ||
         !scope.hasCurrentPermissions(registration) ||
+        (event.eventType == 'purchase.return.v1' &&
+            !registration.supportsPurchaseReturn) ||
+        (event.eventType == 'purchase.correction.v1' &&
+            !registration.supportsPurchaseCorrection) ||
+        (versionedPurchase &&
+            (registration.accessExpired ||
+                event.payload['scope_revision'] != scope.revision ||
+                event.payload['business_date'] != registration.serverBusinessDate)) ||
         !BranchCommandPolicy.allowed(
           event.eventType,
           event.payload,

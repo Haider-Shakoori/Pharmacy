@@ -36,6 +36,8 @@ class MobileRegistration {
     this.supportsNativeShifts = false,
     this.supportsDailyClosing = false,
     this.supportsSupplierCredit = false,
+    this.supportsPurchaseReturn = false,
+    this.supportsPurchaseCorrection = false,
     this.supportsStockTransfers = false,
   });
 
@@ -96,6 +98,8 @@ class MobileRegistration {
       allowCreditSales: data['allow_credit_sales'] == true,
       showAvailableMedicines: data['show_available_medicines'] == true,
       supportsWalkInAdjustment: data['native_walk_in_adjustment_v1'] == true,
+      supportsPurchaseReturn: data['native_purchase_return_v1'] == true,
+      supportsPurchaseCorrection: data['native_purchase_correction_v1'] == true,
       allowWalkInAdjustment: data['allow_walk_in_total_override'] == true,
       supportsSupplierCredit:
           data['mobile_capabilities'] is List &&
@@ -183,6 +187,8 @@ class MobileRegistration {
       allowCreditSales: json['allow_credit_sales'] == true,
       showAvailableMedicines: json['show_available_medicines'] == true,
       supportsWalkInAdjustment: json['native_walk_in_adjustment_v1'] == true,
+      supportsPurchaseReturn: json['native_purchase_return_v1'] == true,
+      supportsPurchaseCorrection: json['native_purchase_correction_v1'] == true,
       allowWalkInAdjustment: json['allow_walk_in_total_override'] == true,
       supportsPaymentReversal: json['supports_payment_reversal'] == true,
       supportsNativeShifts: json['supports_native_shifts'] == true,
@@ -346,6 +352,8 @@ class MobileRegistration {
       allowCreditSales: data['allow_credit_sales'] == true,
       showAvailableMedicines: data['show_available_medicines'] == true,
       supportsWalkInAdjustment: data['native_walk_in_adjustment_v1'] == true,
+      supportsPurchaseReturn: data['native_purchase_return_v1'] == true,
+      supportsPurchaseCorrection: data['native_purchase_correction_v1'] == true,
       allowWalkInAdjustment: data['allow_walk_in_total_override'] == true,
       supportsSupplierCredit:
           data['mobile_capabilities'] is List &&
@@ -415,6 +423,7 @@ class MobileRegistration {
   final bool supportsCreditSales, allowCreditSales, supportsPaymentReversal;
   final bool showAvailableMedicines;
   final bool supportsWalkInAdjustment, allowWalkInAdjustment;
+  final bool supportsPurchaseReturn, supportsPurchaseCorrection;
   bool get canSyncWalkInAdjustment =>
       !standalone &&
       !releasedProtocol &&
@@ -470,6 +479,8 @@ class MobileRegistration {
       'allow_credit_sales': allowCreditSales,
       'show_available_medicines': showAvailableMedicines,
       'native_walk_in_adjustment_v1': supportsWalkInAdjustment,
+      'native_purchase_return_v1': supportsPurchaseReturn,
+      'native_purchase_correction_v1': supportsPurchaseCorrection,
       'allow_walk_in_total_override': allowWalkInAdjustment,
       'supports_payment_reversal': supportsPaymentReversal,
       'supports_native_shifts': supportsNativeShifts,

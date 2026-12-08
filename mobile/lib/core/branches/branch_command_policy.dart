@@ -12,6 +12,16 @@ class BranchCommandPolicy {
     'mobile.branch.sale.return': {'returns.manage'},
     'mobile.customer.payment': {'customers.manage', 'pos.sell'},
     'mobile.supplier.payment': {'purchases.manage', 'purchases.pay'},
+    'purchase.return.v1': {
+      'inventory.adjust',
+      'purchases.manage',
+      'accounting.manage',
+    },
+    'purchase.correction.v1': {
+      'inventory.adjust',
+      'purchases.manage',
+      'accounting.manage',
+    },
     'mobile.supplier.credit_note': {
       'inventory.adjust',
       'purchases.manage',
@@ -31,6 +41,11 @@ class BranchCommandPolicy {
     if (type == 'mobile.branch.purchase.transition' &&
         payload['operation'] == 'approve') {
       return granted.contains('purchases.approve');
+    }
+    if (type == 'purchase.return.v1' &&
+        payload['confirmed_refund'] != '0.0000' &&
+        !granted.contains('purchases.pay')) {
+      return false;
     }
     return granted.containsAll(required);
   }
