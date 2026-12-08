@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Services\Branches\BranchScopeService;
 use App\Services\Branches\DesktopBranchOfflineGrant;
+use App\Services\DailyClosing\BusinessDateResolver;
 use App\Services\Desktop\DesktopAccessService;
 use App\Services\Mobile\MobileAccessService;
 use Illuminate\Http\JsonResponse;
@@ -49,7 +50,7 @@ final class BranchScopeController extends Controller
             'native_purchase_correction_v1' => config('pharmacy.native_desktop_purchase_commands') === true
                 && config('pharmacy.native_purchase_correction_v1') === true
                 && config('pharmacy.branch_management.desktop_offline_grants') === true,
-            'business_date' => app(\App\Services\DailyClosing\BusinessDateResolver::class)->resolve($session->tenant),
+            'business_date' => app(BusinessDateResolver::class)->resolve($session->tenant),
         ]);
     }
 

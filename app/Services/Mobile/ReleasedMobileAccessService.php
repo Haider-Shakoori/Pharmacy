@@ -13,6 +13,7 @@ use App\Services\Branches\ReleasedMobileBranchGrant;
 use App\Services\DailyClosing\BusinessDateResolver;
 use App\Services\Licensing\CentralDeviceQuotaRuntime;
 use App\Services\Licensing\CentralDeviceQuotaSubject;
+use App\Services\Licensing\CentralDeviceQuotaUnavailable;
 use App\Services\Licensing\DatabaseDeviceChallengeStore;
 use App\Services\Licensing\DeviceKeyChallenge;
 use App\Services\Licensing\DeviceKeyProofVerifier;
@@ -255,7 +256,7 @@ final readonly class ReleasedMobileAccessService
                 });
 
             return $previous?->id === $tenant->id ? $callback() : $this->tenancy->run($tenant, $callback);
-        } catch (LogicException|\App\Services\Licensing\CentralDeviceQuotaUnavailable) {
+        } catch (LogicException|CentralDeviceQuotaUnavailable) {
             throw $this->denied();
         } finally {
             if ($this->tenancy->has() && $this->tenancy->id() !== $previous?->id) {
