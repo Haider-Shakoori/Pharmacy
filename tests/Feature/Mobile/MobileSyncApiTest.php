@@ -788,7 +788,7 @@ class MobileSyncApiTest extends TestCase
             ];
         });
         $event = [
-            'event_type' => 'sale.completed',
+            'event_type' => 'sale.walk_in_adjusted.v1',
             'idempotency_key' => 'sale:walk-in-v1:completed',
             'payload' => [
                 'v' => 1,
@@ -822,6 +822,12 @@ class MobileSyncApiTest extends TestCase
         $changed = $event;
         $changed['payload']['lines'][0]['adjusted_line_total'] = '11';
         $post($changed)->assertJsonPath('data.results.0.status', 'rejected');
+        $legacy = $event;
+        $legacy['event_type'] = 'sale.completed';
+        $post($legacy)->assertJsonPath('data.results.0.code', 'adjustment_contract_mismatch');
+        $missing = $event;
+        unset($missing['payload']['walk_in_adjustment_v1']);
+        $post($missing)->assertJsonPath('data.results.0.code', 'adjustment_contract_mismatch');
         $this->tenant->run(function (): void {
             $this->assertSame(0, Sale::count());
             $this->assertSame('20.0000', ProductBatch::where('batch_number', 'SYNC-LOT')->firstOrFail()->available_quantity);

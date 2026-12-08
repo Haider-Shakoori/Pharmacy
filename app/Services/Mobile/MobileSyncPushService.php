@@ -212,12 +212,16 @@ class MobileSyncPushService
             );
         }
 
-        if ($eventType !== 'sale.completed') {
+        if (! in_array($eventType, ['sale.completed', 'sale.walk_in_adjusted.v1'], true)) {
             return $this->rejected(
                 $idempotencyKey,
                 'unsupported_event',
                 'This synchronization event type is not supported.',
             );
+        }
+
+        if (($eventType === 'sale.walk_in_adjusted.v1') !== array_key_exists('walk_in_adjustment_v1', $payload)) {
+            return $this->rejected($idempotencyKey, 'adjustment_contract_mismatch', 'The adjusted sale requires its versioned event type.');
         }
 
         if (($payload['idempotency_key'] ?? null) !== $idempotencyKey) {

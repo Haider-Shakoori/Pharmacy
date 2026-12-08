@@ -278,11 +278,7 @@ class OfflinePosCheckoutService {
             'The adjusted total cannot be below the original sale total.',
           );
         }
-        final ordered = [...linePayload]
-          ..sort(
-            (a, b) =>
-                a['local_id'].toString().compareTo(b['local_id'].toString()),
-          );
+        final ordered = linePayload;
         final shares = WalkInTotalAllocator.distribute(
           ordered
               .map((line) => FixedDecimal.parse(line['line_total'].toString()))
@@ -313,6 +309,8 @@ class OfflinePosCheckoutService {
           );
           line['unit_price'] = price.toString();
           line['line_total'] = net.toString();
+          line['original_line_total'] = original.toString();
+          line['adjusted_line_total'] = net.toString();
           auditLines.add({
             'line_id': line['local_id'].toString(),
             'original': original.toString(),
@@ -409,6 +407,11 @@ class OfflinePosCheckoutService {
         );
       }
 
+      if (target != null && tendered != target) {
+        throw const OfflinePosException(
+          'Adjusted invoice total must equal the cash received.',
+        );
+      }
       final FixedDecimal change = tendered + credit - total;
       if (change.isPositive && cashTendered.compareTo(change) < 0) {
         throw const OfflinePosException(
@@ -447,6 +450,11 @@ class OfflinePosCheckoutService {
       final Map<String, Object?> payload = <String, Object?>{
         'v': 1,
         if (credit.isPositive) 'mobile_credit_v1': true,
+        if (target != null)
+          'walk_in_adjustment_v1': {
+            'original_total': originalTotal.toString(),
+            'target_total': target.toString(),
+          },
         'local_id': saleId,
         'idempotency_key': idempotencyKey,
         'stock_location_id': stockLocationId,
