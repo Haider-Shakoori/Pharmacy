@@ -286,7 +286,8 @@ class MobileSyncPushService
                 // Never silently discard a versioned adjustment and accept it as a
                 // normal sale with cash change. Both native clients share this route.
                 if (array_key_exists('walk_in_adjustment_v1', $payload)) {
-                    if (! in_array('pos.sell', $context->permissions, true)
+                    if ($data['customer_id'] !== null
+                        || ! in_array('pos.sell', $context->permissions, true)
                         || ! in_array('pos.price_override', $context->permissions, true)) {
                         throw ValidationException::withMessages(['walk_in_adjustment_v1' => 'Walk-in adjustment permission is required.']);
                     }

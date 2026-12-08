@@ -23,6 +23,7 @@ final class SyncedWalkInAdjustment
 
         return hash('sha256', json_encode([
             'location' => $data['stock_location_id'],
+            'customer' => $data['customer_id'] ?? null,
             'original' => self::amount($adjustment['original_total']),
             'target' => self::amount($adjustment['target_total']),
             'lines' => array_map(static fn (array $line): array => [
