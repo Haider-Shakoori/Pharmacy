@@ -22,16 +22,32 @@ class MobileSyncPullController extends Controller
         $validated = $request->validate([
             'cursor' => ['nullable', 'string', 'max:1000'],
             'limit' => ['nullable', 'integer', 'min:1', 'max:'.$maxPageSize],
+            'replay_boundary' => ['nullable', 'boolean'],
         ]);
 
-        $context = $access->authenticate($request);
-        $page = $sync->pull(
-            $context,
-            $stream,
-            $validated['cursor'] ?? null,
-            (int) ($validated['limit'] ?? $defaultPageSize),
-            $request->header('X-Darmaltoon-Branch-Scope'),
-        );
+        $released = $access->usesReleasedProtocol($request);
+        $page = $access->mutate($request, function ($context) use ($request, $stream, $validated, $defaultPageSize, $sync, $released): array {
+            $required = match ($stream) {
+                'sales', 'customer_settlements' => ['customers.manage', 'pos.sell', 'accounting.manage', 'reports.view'],
+                'goods_receipts', 'purchase_invoices', 'supplier_payments' => ['purchases.manage', 'purchases.pay', 'accounting.manage', 'reports.view'],
+                'cashier_shifts' => ['pos.sell', 'daily_closing.perform', 'daily_closing.approve'],
+                'daily_closings' => ['daily_closing.perform', 'daily_closing.approve', 'accounting.manage'],
+                'expenses' => ['accounting.manage', 'reports.view'],
+                'users', 'roles', 'permissions' => ['users.manage', 'roles.manage'],
+                'inventory_adjustments', 'stock_movements' => ['inventory.manage', 'inventory.adjust', 'reports.view'],
+                default => [],
+            };
+            abort_if($request->header('X-Darmaltoon-Branch-Scope') === null && $required !== [] && array_intersect($required, $context->permissions) === [], 403);
+            return $sync->pull(
+                $context,
+                $stream,
+                $validated['cursor'] ?? null,
+                (int) ($validated['limit'] ?? $defaultPageSize),
+                $request->header('X-Darmaltoon-Branch-Scope'),
+                (bool) ($validated['replay_boundary'] ?? false),
+                $released,
+            );
+        });
 
         return response()->json([
             'data' => $page,

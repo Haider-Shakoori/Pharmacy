@@ -29,7 +29,7 @@ class MobileSyncPushController extends Controller
             foreach ($validated['events'] as $event) {
                 try {
                     $results[] = $access->mutate($request, function ($context) use ($sync, $event, $revision): array {
-                        $result = $sync->push($context, [$event], $revision)[0];
+                        $result = $sync->push($context, [$event], $revision, releasedMobile: true)[0];
                         if (($result['status'] ?? null) !== 'accepted') {
                             throw new RejectedReleasedSyncEvent($result);
                         }

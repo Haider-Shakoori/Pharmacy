@@ -20,23 +20,23 @@ final class BranchSyncGateway
         private readonly DesktopBranchInventoryAdjustment $desktopAdjustments,
     ) {}
 
-    public function pull(MobileAccessContext $session, string $stream, ?string $cursor, int $limit, ?string $revision): array
+    public function pull(MobileAccessContext $session, string $stream, ?string $cursor, int $limit, ?string $revision, bool $replayBoundary = false, bool $releasedMobile = false): array
     {
-        return $this->withinTenant($session, function () use ($session, $stream, $cursor, $limit, $revision): array {
-            return DB::connection('tenant')->transaction(function () use ($session, $stream, $cursor, $limit, $revision): array {
+        return $this->withinTenant($session, function () use ($session, $stream, $cursor, $limit, $revision, $replayBoundary, $releasedMobile): array {
+            return DB::connection('tenant')->transaction(function () use ($session, $stream, $cursor, $limit, $revision, $replayBoundary, $releasedMobile): array {
                 $scope = $this->checkedScope($session, $revision);
                 if ($revision === null) {
-                    return $this->pulls->pull($session, $stream, $cursor, $limit);
+                    return $this->pulls->pull($session, $stream, $cursor, $limit, replayBoundary: $replayBoundary);
                 }
 
-                $this->assertStream($scope, $stream);
+                $this->assertStream($scope, $stream, $releasedMobile);
                 $binding = hash('sha256', json_encode([
                     'branch_sync_v1', $scope['tenant_id'], $scope['user_id'],
                     (string) $session->activation->id, $stream, $scope['revision'],
                 ], JSON_THROW_ON_ERROR));
 
                 return [
-                    ...$this->pulls->pull($session, $stream, $cursor, $limit, $scope, $binding),
+                    ...$this->pulls->pull($session, $stream, $cursor, $limit, $scope, $binding, $replayBoundary),
                     'scope_revision' => $scope['revision'],
                     'protocol' => 'branch_sync_v1',
                 ];
@@ -44,10 +44,10 @@ final class BranchSyncGateway
         });
     }
 
-    public function push(SyncAccessContext $session, array $events, ?string $revision, bool $desktop = false): array
+    public function push(SyncAccessContext $session, array $events, ?string $revision, bool $desktop = false, bool $releasedMobile = false): array
     {
-        return $this->withinTenant($session, function () use ($session, $events, $revision, $desktop): array {
-            return DB::connection('tenant')->transaction(function () use ($session, $events, $revision, $desktop): array {
+        return $this->withinTenant($session, function () use ($session, $events, $revision, $desktop, $releasedMobile): array {
+            return DB::connection('tenant')->transaction(function () use ($session, $events, $revision, $desktop, $releasedMobile): array {
                 $scope = $this->checkedScope($session, $revision);
                 if ($revision === null) {
                     if (! $desktop || ! collect($events)->contains(fn (array $event): bool => $this->isDesktopScopedAdjustment($event))) {
@@ -76,7 +76,26 @@ final class BranchSyncGateway
                     // Do not infer branch ownership for legacy purchasing, adjustment,
                     // return, or global master-data mutations. Preserve them for review.
                     if ($event['event_type'] !== 'sale.completed') {
-                        $results[] = $this->defer($key, 'branch_event_not_supported', 'This event requires a branch-aware handler. Keep the original transaction for reconciliation.');
+                        if ($desktop || ! $releasedMobile || config('pharmacy.branch_management.mobile_extended_transactions') !== true
+                            || config('pharmacy.branch_management.mobile_offline_grants') !== true
+                            || config('pharmacy.branch_management.mobile_operations') !== true) {
+                            $results[] = $this->defer($key, 'branch_event_not_supported', 'This event requires a branch-aware handler. Keep the original transaction for reconciliation.');
+
+                            continue;
+                        }
+                        if (in_array($event['event_type'], MobileBranchCommandService::TYPES, true)) {
+                            $results[] = app(MobileBranchCommandService::class)->execute($freshSession, $scope, $event);
+
+                            continue;
+                        }
+                        $code = app(BranchScopedMobileMutation::class)->rejection($freshSession, $scope, $event);
+                        if ($code !== null) {
+                            $results[] = $this->defer($key, $code, 'The original transaction requires authorized exact branch references and current permissions.');
+
+                            continue;
+                        }
+                        // The released controller rolls back rejected events, including partial writes.
+                        $results[] = $this->pushes->push($freshSession, [$event], strictBranchScope: true)[0];
 
                         continue;
                     }
@@ -140,8 +159,12 @@ final class BranchSyncGateway
         return $scope;
     }
 
-    private function assertStream(array $scope, string $stream): void
+    private function assertStream(array $scope, string $stream, bool $releasedMobile): void
     {
+        $extended = $releasedMobile && config('pharmacy.branch_management.mobile_operations') === true;
+        if (in_array($stream, ['stock_movements', 'goods_receipts', 'purchase_orders', 'customer_settlements'], true) && ! $extended) {
+            $this->conflict('branch_stream_not_supported', 'This stream requires enabled released mobile operations.');
+        }
         $permissions = match ($stream) {
             'branches', 'stock_locations' => [],
             'branch_transfers' => BranchTransferService::PERMISSIONS,
@@ -150,6 +173,9 @@ final class BranchSyncGateway
             'suppliers' => ['purchases.manage', 'purchases.pay'],
             'sales' => ['pos.sell', 'returns.manage', 'reports.view', 'accounting.manage'],
             'inventory_adjustments' => ['inventory.manage', 'inventory.adjust'],
+            'stock_movements' => ['inventory.manage', 'inventory.adjust', 'reports.view'],
+            'goods_receipts', 'purchase_orders' => ['purchases.manage', 'purchases.pay', 'accounting.manage', 'reports.view'],
+            'customer_settlements' => ['customers.manage', 'pos.sell', 'accounting.manage', 'reports.view'],
             'cashier_shifts', 'daily_closings' => ['daily_closing.perform', 'daily_closing.approve', 'accounting.manage', 'reports.view'],
             'expenses' => ['accounting.manage', 'reports.view'],
             default => null,
@@ -169,8 +195,9 @@ final class BranchSyncGateway
             'stock_locations' => $query->whereIn('id', $scope['location_ids']),
             'inventory' => $query->whereIn('stock_location_id', $scope['location_ids'])
                 ->whereIn('branch_id', $scope['branch_ids']),
-            'sales', 'inventory_adjustments', 'cashier_shifts', 'daily_closings', 'expenses' => $query->whereIn('stock_location_id', $scope['location_ids']),
+            'sales', 'inventory_adjustments', 'stock_movements', 'goods_receipts', 'purchase_orders', 'cashier_shifts', 'daily_closings', 'expenses' => $query->whereIn('stock_location_id', $scope['location_ids']),
             'branch_transfers' => $query->where(fn ($q) => $q->whereIn('source_location_id', $scope['location_ids'])->orWhereIn('destination_location_id', $scope['location_ids'])),
+            'customer_settlements' => $query->whereHas('sale', fn ($sale) => $sale->whereIn('stock_location_id', $scope['location_ids'])),
             'medicines', 'customers', 'suppliers' => $query,
             default => throw new \LogicException('No branch synchronization policy for stream.'),
         };
