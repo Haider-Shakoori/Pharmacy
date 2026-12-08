@@ -36,6 +36,13 @@ class DailyClosingService
         return $this->businessDates->resolve($this->tenantContext->tenant());
     }
 
+    public function shiftsEnabled(): bool
+    {
+        // The existing closing engine supports cashier shifts; preserve that
+        // behavior for tenants without an explicit shift policy.
+        return (bool) ($this->settings->dailyClosing($this->tenantContext->tenant())['cashier_shifts_enabled'] ?? true);
+    }
+
     public function snapshot(StockLocation $location, ?string $businessDate = null): array
     {
         $date = $businessDate ?? $this->businessDate();
