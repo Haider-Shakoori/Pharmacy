@@ -1,6 +1,8 @@
 name: Licensing MySQL Quota Fixture
 
 on:
+  push:
+    branches: ['integration/darmaltoon-mobile-rehearsal-20261208']
   pull_request:
     branches: [main]
     paths:

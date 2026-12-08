@@ -1,0 +1,114 @@
+name: Integrated cross-platform contract rehearsal
+
+on:
+  push:
+    branches: ['integration/darmaltoon-mobile-rehearsal-20261208']
+    paths:
+      - '.github/workflows/integrated-cross-platform-contracts.yml'
+      - 'app/**'
+      - 'routes/**'
+      - 'database/**'
+      - 'tests/**'
+      - 'tools/desktop-recovery-https/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  issue-via-https:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo_sqlite, sodium
+          coverage: none
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - run: npm install --no-audit --no-fund && npm run build
+      - name: Issue synthetic signed denial and recovery over loopback TLS
+        run: python3 tests/Support/run_desktop_recovery_https.py
+      - name: Issue a signed archive grant from the isolated Laravel test
+        env:
+          DARMALTOON_EXPORT_SYNTHETIC_ARCHIVE: '1'
+        run: vendor/bin/phpunit --filter=test_archive_grant_is_scoped_and_uses_only_the_independent_key
+      - name: Issue a synthetic Desktop Only administrator grant
+        env:
+          DARMALTOON_EXPORT_STANDALONE_ADMIN_FIXTURE: '1'
+        run: vendor/bin/phpunit --filter=test_standalone_bootstrap_proof_matches_the_exact_current_windows_lease
+      - name: Export fresh synthetic administrator batch approval
+        shell: bash
+        run: |
+          set -euo pipefail
+          vendor/bin/phpunit --filter=test_administrator_batch_approval_is_exact_durable_renewable_and_revocable | tee "$RUNNER_TEMP/approval-test.log"
+          python3 - <<'PY'
+          import base64, json, os, pathlib, re
+          root = pathlib.Path(os.environ["RUNNER_TEMP"])
+          raw = (root / "approval-test.log").read_text()
+          matches = re.findall(r"BATCH_APPROVAL_CONTRACT=([A-Za-z0-9+/=]+)", raw)
+          assert len(matches) == 1, "Expected one synthetic contract"
+          value = json.loads(base64.b64decode(matches[0], validate=True))
+          assert set(value) == {"public_key", "token", "expected", "remote_payload_json", "batch_content_json"}
+          (root / "backend-batch-approval.v1.json").write_text(json.dumps(value), encoding="utf-8")
+          PY
+      - name: Pass only the signed synthetic vectors to Windows
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-recovery-disposable-vector
+          path: |
+            ${{ runner.temp }}/darmaltoon-https-recovery-vector.json
+            ${{ runner.temp }}/darmaltoon-lan-archive-vector.json
+            ${{ runner.temp }}/darmaltoon-standalone-admin-vector.json
+            ${{ runner.temp }}/backend-batch-approval.v1.json
+          if-no-files-found: error
+          retention-days: 1
+
+  verify-on-windows:
+    needs: issue-via-https
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: pharmacy
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: Haider-Shakoori/PharmaDesktop
+          ref: eb4fa73398dca1440087c69c167b84cca6058257
+          path: desktop
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-recovery-disposable-vector
+          path: ${{ runner.temp }}/desktop-recovery-vector
+      - name: Verify the HTTPS-issued proof with pinned Desktop code and native DPAPI
+        shell: pwsh
+        run: |
+          dotnet run --project pharmacy/tools/desktop-recovery-https/WindowsProofCheck.csproj -c Release "-p:DarmaltoonDesktopSource=$env:GITHUB_WORKSPACE/desktop" -p:TreatWarningsAsErrors=true -- "$env:RUNNER_TEMP/desktop-recovery-vector/darmaltoon-https-recovery-vector.json"
+
+      - name: Verify fresh Laravel approval in the integrated Windows persistence tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Copy-Item -LiteralPath "$env:RUNNER_TEMP/desktop-recovery-vector/backend-batch-approval.v1.json" -Destination "desktop/tests/BusinessOS.Pharmacy.IntegrationTests/Fixtures/backend-batch-approval.v1.json" -Force
+          dotnet test desktop/tests/BusinessOS.Pharmacy.IntegrationTests/BusinessOS.Pharmacy.IntegrationTests.csproj -c Release --filter "FullyQualifiedName~BackendBatchApprovalContractTests" --logger "console;verbosity=normal"
+          if ($LASTEXITCODE -ne 0) { throw 'Fresh Laravel approval interoperability failed.' }
+
+      - name: Verify signed standalone administrator bootstrap and transaction rollback
+        env:
+          DARMALTOON_USE_STANDALONE_ADMIN_VECTOR: '1'
+        shell: pwsh
+        run: |
+          dotnet test desktop/tests/BusinessOS.Pharmacy.IntegrationTests/BusinessOS.Pharmacy.IntegrationTests.csproj -c Release --filter "FullyQualifiedName~StandaloneAdministratorBootstrapTests|FullyQualifiedName~Adjustment_blocked_at_commit_rolls_back_records_stock_outbox_and_sequence|FullyQualifiedName~Purchase_stock_commit_refusal" --logger "console;verbosity=normal"
+          if ($LASTEXITCODE -ne 0) { throw 'Integrated authority and rollback contract failed.' }
