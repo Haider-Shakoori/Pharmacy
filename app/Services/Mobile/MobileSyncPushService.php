@@ -74,7 +74,7 @@ class MobileSyncPushService
             ? $event['payload']
             : [];
 
-        if (in_array($eventType, ['purchase.return.v1', 'purchase.correction.v1'], true) && ! $strictBranchScope) {
+        if (in_array($eventType, ['purchase.return.v1', 'purchase.correction.v1', 'purchase.correction.complete.v1'], true) && ! $strictBranchScope) {
             return $this->rejected($idempotencyKey, 'branch_protocol_required', 'Current branch authorization is required.', retryable: true);
         }
 
