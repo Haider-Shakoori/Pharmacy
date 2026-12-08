@@ -29,10 +29,20 @@ final class BranchProvisioningService
             return ['limit' => $policy->maxBranches, 'active_only' => true];
         }
 
-        return ['limit' => $this->limit(), 'active_only' => false];
+        return ['limit' => $this->legacyLimit(), 'active_only' => false];
     }
 
     public function limit(): int
+    {
+        return $this->allowance()['limit'];
+    }
+
+    public function usage(): int
+    {
+        return Branch::query()->when($this->allowance()['active_only'], fn ($query) => $query->where('is_active', true))->count();
+    }
+
+    private function legacyLimit(): int
     {
         return max(0, (int) ($this->context->tenant()->subscription()->with('plan')->first()?->plan?->max_branches ?? 0));
     }

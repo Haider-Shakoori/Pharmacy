@@ -464,7 +464,7 @@ class MobileSyncPullService
                 ],
                 'cashier_shifts' => [
                     'id' => $row->id, 'stock_location_id' => $row->stock_location_id,
-                    'user_id' => $row->user_id, 'business_date' => $row->business_date?->toDateString(),
+                    'user_id' => (string) $row->user_id, 'business_date' => $row->business_date?->toDateString(),
                     'status' => $row->status, 'opening_cash' => (string) $row->opening_cash,
                     'expected_cash' => $row->expected_cash === null ? null : (string) $row->expected_cash,
                     'counted_cash' => $row->counted_cash === null ? null : (string) $row->counted_cash,
