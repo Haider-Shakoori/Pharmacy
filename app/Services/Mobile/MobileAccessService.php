@@ -268,6 +268,9 @@ class MobileAccessService
             'subscription_health' => $health->value,
             'inventory_policy' => $this->settings->inventory($context->tenant),
             'allow_credit_sales' => (bool) $this->settings->sales($context->tenant)['allow_credit_sales'],
+            'show_available_medicines' => (bool) $this->settings->sales($context->tenant)['show_available_medicines'],
+            'native_walk_in_adjustment_v1' => false,
+            'allow_walk_in_total_override' => false,
             'offline_lease' => [
                 'token' => $this->signer->sign($leasePayload),
                 'expires_at' => $leaseExpiresAt->toIso8601String(),
