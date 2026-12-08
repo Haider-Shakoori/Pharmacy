@@ -6,7 +6,9 @@ use App\Models\Branch;
 use App\Models\CashSafe;
 use App\Models\Customer;
 use App\Models\Medicine;
+use App\Models\Permission;
 use App\Models\ProductBatch;
+use App\Models\Role;
 use App\Models\Sale;
 use App\Models\StockLocation;
 use App\Models\User;
@@ -32,8 +34,8 @@ class BranchAccessTest extends TestCase
         $owner = app(RbacProvisioner::class)->provisionOwner($tenant, 'Owner', 'owner@permissions.test', 'password123');
         [$staff, $branch, $role] = app(TenantContext::class)->run($tenant, function (): array {
             $branch = Branch::query()->create(['code' => 'EMPTY', 'name' => 'Empty branch', 'is_active' => true]);
-            $role = \App\Models\Role::query()->create(['code' => 'branch-test-custom', 'name' => 'Branch test custom', 'is_system' => false]);
-            $role->permissions()->sync(\App\Models\Permission::query()->whereIn('code', ['inventory.manage', 'users.manage'])->pluck('id'));
+            $role = Role::query()->create(['code' => 'branch-test-custom', 'name' => 'Branch test custom', 'is_system' => false]);
+            $role->permissions()->sync(Permission::query()->whereIn('code', ['inventory.manage', 'users.manage'])->pluck('id'));
             $staff = User::query()->create(['name' => 'Staff', 'email' => 'staff@permissions.test', 'password' => 'password123', 'is_active' => true]);
             $staff->roles()->attach($role->id);
 
@@ -45,7 +47,7 @@ class BranchAccessTest extends TestCase
         $this->onTenantDomain($tenant)->putJson('/inventory/branches/'.$branch->id, ['code' => 'EDIT', 'name' => 'Edited'])->assertForbidden();
         $this->onTenantDomain($tenant)->postJson('/inventory/branches/'.$branch->id.'/status', ['is_active' => false])->assertForbidden();
         $this->onTenantDomain($tenant)->get('/users/create')->assertForbidden();
-        app(TenantContext::class)->run($tenant, fn () => $role->permissions()->attach(\App\Models\Permission::query()->where('code', 'branches.view')->value('id')));
+        app(TenantContext::class)->run($tenant, fn () => $role->permissions()->attach(Permission::query()->where('code', 'branches.view')->value('id')));
         $this->onTenantDomain($tenant)->get('/inventory/locations')->assertOk()->assertSee('Empty branch');
         $this->actingAs($owner);
         $this->onTenantDomain($tenant)->put('/inventory/branches/'.$branch->id, ['code' => 'EMPTY', 'name' => 'Renamed branch'])->assertRedirect();

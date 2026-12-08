@@ -19,8 +19,8 @@ use App\Http\Controllers\Pharmacy\DashboardController as PharmacyDashboardContro
 use App\Http\Controllers\Pharmacy\EditionTransitionConsentController;
 use App\Http\Controllers\Pharmacy\ExpenseController;
 use App\Http\Controllers\Pharmacy\GoodsReceiptController;
-use App\Http\Controllers\Pharmacy\HeldPosInvoiceController;
 use App\Http\Controllers\Pharmacy\GoodsReceiptInventoryController;
+use App\Http\Controllers\Pharmacy\HeldPosInvoiceController;
 use App\Http\Controllers\Pharmacy\InventoryAdjustmentController;
 use App\Http\Controllers\Pharmacy\InventoryController;
 use App\Http\Controllers\Pharmacy\InventoryLocationController;

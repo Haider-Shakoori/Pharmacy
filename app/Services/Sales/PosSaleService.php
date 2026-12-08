@@ -3,7 +3,6 @@
 namespace App\Services\Sales;
 
 use App\Models\Customer;
-use App\Services\Access\BranchAccess;
 use App\Models\Medicine;
 use App\Models\Sale;
 use App\Models\SaleBatchAllocation;
@@ -11,6 +10,7 @@ use App\Models\SaleLine;
 use App\Models\SalePayment;
 use App\Models\StockLocation;
 use App\Models\User;
+use App\Services\Access\BranchAccess;
 use App\Services\Accounting\OperationalAccountingService;
 use App\Services\DailyClosing\BusinessDateResolver;
 use App\Services\DailyClosing\DailyClosingService;
