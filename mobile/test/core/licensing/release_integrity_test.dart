@@ -25,7 +25,10 @@ class _MemoryStore implements SecureStore {
 
 void main() {
   test('effective minimum version preserves both trusted floors', () {
-    expect(ReleaseIntegrity.effectiveMinimumVersion('2.0.5', '2.0.10'), '2.0.10');
+    expect(
+      ReleaseIntegrity.effectiveMinimumVersion('2.0.5', '2.0.10'),
+      '2.0.10',
+    );
     expect(ReleaseIntegrity.effectiveMinimumVersion('3.0.0', '2.9.9'), '3.0.0');
     expect(
       () => ReleaseIntegrity.effectiveMinimumVersion('2.0.5', '2.0'),
