@@ -876,6 +876,24 @@ class StandaloneOperations {
     required String price,
     required String expiry,
     required String reason,
+  }) => _correctReceipt(
+    invoice: invoice, replacementNumber: replacementNumber, lot: lot,
+    quantity: quantity, cost: cost, price: price, expiry: expiry, reason: reason,
+  );
+
+  Future<String> _correctReceipt({
+    required String invoice,
+    required String replacementNumber,
+    required String lot,
+    required String quantity,
+    required String cost,
+    required String price,
+    required String expiry,
+    required String reason,
+    String? groupId,
+    String? expectedLocation,
+    String? expectedSupplier,
+    String? expectedMedicine,
   }) => _transaction(
     ['purchases.manage', 'inventory.manage', 'inventory.adjust', 'accounting.manage'],
     (now, day) async {
@@ -884,7 +902,7 @@ class StandaloneOperations {
       final key = 'purchase.correction.v1:$invoice';
       final fingerprint = jsonEncode([actor, number, normalizeLot(lot),
         amount(quantity, positive: true).toString(), amount(cost, positive: true).toString(),
-        amount(price, positive: true).toString(), expiry, explanation]);
+        amount(price, positive: true).toString(), expiry, explanation, groupId]);
       final saved = await db.customSelect(
         'SELECT value FROM app_metadata WHERE key=?',
         variables: [Variable<String>(key)],
@@ -896,10 +914,11 @@ class StandaloneOperations {
         }
         return record['replacement'] as String;
       }
-      if (await db.customSelect(
-        'SELECT id FROM local_standalone_purchase_lines WHERE invoice_id=?',
+      final membership = await db.customSelect(
+        'SELECT group_id FROM local_standalone_purchase_lines WHERE invoice_id=?',
         variables: [Variable<String>(invoice)],
-      ).getSingleOrNull() != null) {
+      ).getSingleOrNull();
+      if (membership?.read<String>('group_id') != groupId) {
         throw StateError('Grouped receipts require a whole-group correction.');
       }
       final original = await _one(
@@ -931,6 +950,11 @@ class StandaloneOperations {
       final b = await _batch(batch);
       final location = b.read<String>('stock_location_id');
       final medicine = b.read<String>('medicine_id');
+      if ((expectedLocation != null && expectedLocation != location) ||
+          (expectedSupplier != null && expectedSupplier != supplier) ||
+          (expectedMedicine != null && expectedMedicine != medicine)) {
+        throw StateError('Original group provenance requires reconciliation.');
+      }
       await _location(location);
       await ledger.assertOpenDay(location, day);
       final movements = await db.customSelect(
@@ -987,6 +1011,127 @@ class StandaloneOperations {
           'correction': correction, 'originalReceipt': receipt}), stamp(now)],
       );
       return replacement;
+    },
+  );
+
+  Future<String> groupedCorrectionTemplate(String group) async {
+    if (!user.standalone || !user.permissions.contains('purchases.manage')) {
+      throw StateError('Purchase permission denied.');
+    }
+    await authorize();
+    await ledger.assertAuthority(StandaloneLedger.identity(user));
+    final rows = await db.customSelect(
+      'SELECT l.invoice_id,l.medicine_id,m.brand_name,l.lot,l.quantity,l.unit_cost,l.sale_price,l.expiry FROM local_standalone_purchase_lines l JOIN local_medicines m ON m.id=l.medicine_id WHERE l.group_id=? ORDER BY l.id',
+      variables: [Variable<String>(group)],
+    ).get();
+    if (rows.isEmpty) throw StateError('Original purchase group not found.');
+    return StandaloneCsv.encode([
+      ['invoice_id','medicine_id','brand_name','batch_number','quantity','purchase_cost','sale_price','expiry_date'],
+      for (final row in rows) [
+        row.read<String>('invoice_id'), row.read<String>('medicine_id'),
+        row.read<String>('brand_name'), row.read<String>('lot'),
+        row.read<String>('quantity'), row.read<String>('unit_cost'),
+        row.read<String>('sale_price'), row.read<String>('expiry'),
+      ],
+    ]);
+  }
+
+  /// All original line reversals and all replacement lines commit together.
+  /// Keep original receipt groups immutable, including their recorded totals.
+  Future<String> correctPurchaseGroup({
+    required String group,
+    required String replacementNumber,
+    required String csv,
+    required String reason,
+  }) => _transaction(
+    ['purchases.manage','inventory.manage','inventory.adjust','accounting.manage'],
+    (now, day) async {
+      final number = requiredText(replacementNumber, max: 70);
+      final explanation = requiredText(reason);
+      final rows = StandaloneCsv.decode(csv, [
+        'invoice_id','medicine_id','batch_number','quantity','purchase_cost','sale_price','expiry_date',
+      ]);
+      final byInvoice = <String, Map<String, String>>{};
+      for (final row in rows) {
+        if (byInvoice.containsKey(row['invoice_id'])) {
+          throw StateError('Duplicate original invoice in correction.');
+        }
+        byInvoice[row['invoice_id']!] = row;
+      }
+      final keys = byInvoice.keys.toList()..sort();
+      final fingerprint = jsonEncode([actor, number, explanation,
+        for (final invoice in keys) [
+          invoice, byInvoice[invoice]!['medicine_id'],
+          normalizeLot(byInvoice[invoice]!['batch_number']!),
+          amount(byInvoice[invoice]!['quantity']!, positive: true).toString(),
+          amount(byInvoice[invoice]!['purchase_cost']!, positive: true).toString(),
+          amount(byInvoice[invoice]!['sale_price']!, positive: true).toString(),
+          byInvoice[invoice]!['expiry_date'],
+        ],
+      ]);
+      final key = 'purchase.group.correction.v1:$group';
+      final saved = await db.customSelect(
+        'SELECT value FROM app_metadata WHERE key=?',
+        variables: [Variable<String>(key)],
+      ).getSingleOrNull();
+      if (saved != null) {
+        final record = jsonDecode(saved.read<String>('value')) as Map<String,dynamic>;
+        if (record['request'] != fingerprint) {
+          throw StateError('Purchase group was already corrected with different details.');
+        }
+        return record['replacement'] as String;
+      }
+      final original = await _one('SELECT * FROM local_standalone_purchase_groups WHERE id=?', [group]);
+      final supplier = original.read<String>('supplier_id');
+      final location = original.read<String>('location_id');
+      final lines = await db.customSelect(
+        'SELECT * FROM local_standalone_purchase_lines WHERE group_id=? ORDER BY id',
+        variables: [Variable<String>(group)],
+      ).get();
+      if (lines.isEmpty || lines.length != original.read<int>('line_count') || lines.length != rows.length ||
+          lines.any((line) => !byInvoice.containsKey(line.read<String>('invoice_id')))) {
+        throw StateError('Correction must contain every original invoice exactly once.');
+      }
+      if (await db.customSelect(
+        'SELECT id FROM local_standalone_purchase_groups WHERE supplier_id=? AND number=?',
+        variables: [Variable<String>(supplier), Variable<String>(number)],
+      ).getSingleOrNull() != null) {
+        throw StateError('Supplier receipt number already exists.');
+      }
+      final replacementGroup = id();
+      var total = FixedDecimal.zero;
+      for (var i = 0; i < lines.length; i++) {
+        final source = lines[i];
+        final invoice = source.read<String>('invoice_id');
+        final row = byInvoice[invoice]!;
+        final medicine = source.read<String>('medicine_id');
+        if (row['medicine_id'] != medicine) {
+          throw StateError('Medicine identity cannot change in this correction.');
+        }
+        final replacement = await _correctReceipt(invoice: invoice,
+          replacementNumber: '$number-${i+1}', lot: row['batch_number']!,
+          quantity: row['quantity']!, cost: row['purchase_cost']!,
+          price: row['sale_price']!, expiry: row['expiry_date']!,
+          reason: explanation, groupId: group, expectedLocation: location,
+          expectedSupplier: supplier, expectedMedicine: medicine);
+        final qty = amount(row['quantity']!, positive: true);
+        final cost = amount(row['purchase_cost']!, positive: true);
+        final lineTotal = qty.multiply(cost);
+        total += lineTotal;
+        await db.customStatement(
+          'INSERT INTO local_standalone_purchase_lines(id,group_id,invoice_id,medicine_id,lot,quantity,unit_cost,sale_price,expiry,line_total) VALUES(?,?,?,?,?,?,?,?,?,?)',
+          [id(),replacementGroup,replacement,medicine,normalizeLot(row['batch_number']!),
+            qty.toString(),cost.toString(),amount(row['sale_price']!,positive:true).toString(),
+            row['expiry_date'],lineTotal.toString()],
+        );
+      }
+      await db.customStatement(
+        'INSERT INTO local_standalone_purchase_groups(id,supplier_id,location_id,number,line_count,total,created_at) VALUES(?,?,?,?,?,?,?)',
+        [replacementGroup,supplier,location,number,lines.length,total.toString(),stamp(now)],
+      );
+      await db.customStatement('INSERT INTO app_metadata(key,value,updated_at) VALUES(?,?,?)',
+        [key,jsonEncode({'request':fingerprint,'replacement':replacementGroup}),stamp(now)]);
+      return replacementGroup;
     },
   );
 

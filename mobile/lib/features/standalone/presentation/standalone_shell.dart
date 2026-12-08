@@ -816,6 +816,27 @@ class _OperationsPanelState extends ConsumerState<_OperationsPanel> {
               ? o.medicineCsvTemplate() : await o.inventoryCsvTemplate())); },
           ),
           action(
+            t('Copy grouped correction template', 'کپی قالب اصلاح گروهی', 'د ډله ییز سمون نمونه کاپي کړئ'),
+            Icons.copy,
+            ['purchases.manage'],
+            () async => [pick('group', t('Original purchase group', 'گروه خرید اصلی', 'اصلي پېرود ډله'),
+              await choices("SELECT id,number||' · AFN '||total AS label FROM local_standalone_purchase_groups ORDER BY number"))],
+            (o,v) async { await Clipboard.setData(ClipboardData(text: await o.groupedCorrectionTemplate(v['group']!))); },
+          ),
+          action(
+            t('Correct unpaid purchase group', 'اصلاح گروه خرید پرداخت‌نشده', 'د ناتادیه پېرود ډلې سمون'),
+            Icons.edit_note,
+            ['inventory.adjust','inventory.manage','purchases.manage','accounting.manage'],
+            () async => [
+              pick('group', t('Original purchase group', 'گروه خرید اصلی', 'اصلي پېرود ډله'),
+                await choices("SELECT id,number||' · AFN '||total AS label FROM local_standalone_purchase_groups ORDER BY number")),
+              text('number', t('New receipt number', 'شماره رسید جدید', 'د نوي رسید شمېره')),
+              text('csv', t('Paste corrected group CSV', 'متن CSV گروه اصلاح‌شده', 'د سمې ډلې CSV متن')),
+              reason,
+            ],
+            (o,v) async { await o.correctPurchaseGroup(group: v['group']!, replacementNumber: v['number']!, csv: v['csv']!, reason: v['reason']!); },
+          ),
+          action(
             t('Correct unpaid receipt', 'اصلاح رسید پرداخت‌نشده', 'د ناتادیه رسید سمون'),
             Icons.edit_note,
             ['inventory.adjust', 'inventory.manage', 'purchases.manage', 'accounting.manage'],
