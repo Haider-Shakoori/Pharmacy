@@ -53,7 +53,7 @@ class WebBranchWorkspaceTest extends TestCase
             $cashier->forceFill(['branch_access_mode' => 'assigned'])->save();
             $cashier->branches()->sync([$main->branch_id]);
         });
-        $this->actingAs($cashier)->get('/')->assertRedirect(route('pharmacy.branches.workspace'));
+        $this->actingAs($cashier)->get('/')->assertOk()->assertViewIs('pharmacy.branch-dashboard')->assertDontSee('Other branch');
         $this->get('/branches/workspace')->assertOk()->assertDontSee('Other branch');
         $this->postJson('/branches/select', ['branch_id' => $second->branch_id])->assertForbidden();
         $this->get('/pos')->assertOk()->assertDontSee('Other stock');
@@ -64,8 +64,10 @@ class WebBranchWorkspaceTest extends TestCase
         $this->getJson('/pos/search?q=Sample&location='.$main->id)->assertOk()->assertJsonPath('data.0.available', '10.0000');
         $payload = ['stock_location_id' => $second->id, 'idempotency_key' => 'branch-web-test', 'lines' => [['medicine_id' => $medicine->id, 'quantity' => 1]], 'payments' => [['method' => 'cash', 'amount' => 5]]];
         $this->postJson('/pos/sales', $payload)->assertForbidden();
-        $this->getJson('/reports')->assertForbidden();
-        $this->getJson('/customers')->assertForbidden();
+        $this->get('/reports')->assertOk()->assertViewIs('pharmacy.reports.branch')->assertDontSee('Other branch');
+        $this->getJson('/reports/export?type=purchases')->assertForbidden();
+        $this->get('/customers')->assertOk()->assertViewHas('customers');
+        $this->getJson('/customers/create')->assertForbidden();
         $this->getJson('/users')->assertForbidden();
         $tenant->run(function (): void {
             $this->assertSame(0, Sale::query()->count());

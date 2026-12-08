@@ -18,7 +18,8 @@ class BranchAccess
         $query = StockLocation::query();
 
         if (self::restricted($user)) {
-            $query->whereIn('branch_id', $user->branches()->where('branches.is_active', true)->select('branches.id'));
+            $query->where('stock_locations.is_active', true)
+                ->whereIn('branch_id', $user->branches()->where('branches.is_active', true)->select('branches.id'));
         }
 
         return $query;
