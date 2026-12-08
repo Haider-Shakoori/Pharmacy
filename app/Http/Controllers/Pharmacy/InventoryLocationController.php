@@ -66,6 +66,34 @@ class InventoryLocationController extends Controller
         return back()->with('success', __('branch_access.branch_saved'));
     }
 
+    public function webBranchStatus(Request $request, Branch $branch, HostedBranchProvisioner $provisioner): RedirectResponse
+    {
+        abort_if(BranchAccess::restricted($request->user()), 403);
+        $input = $request->validate(['is_active' => ['required', 'boolean']]);
+        $active = (bool) $input['is_active'];
+        $current = Branch::query()->lockForUpdate()->findOrFail($branch->id);
+        if (! $active && ($current->is_default || $current->code === 'MAIN' ||
+            $current->locations()->exists() || DB::table('branch_user')->where('branch_id', $current->id)->exists())) {
+            throw ValidationException::withMessages(['branch' => __('branch_access.deactivate_blocked')]);
+        }
+        if ((bool) $current->is_active !== $active) {
+            if (config('tenant_quotas.enabled') === true ||
+                app(ReleasedPolicyExecutionScope::class)->hasTenant(DB::connection('tenant'), app(TenantContext::class)->id())) {
+                try {
+                    $provisioner->setActive($current, $active);
+                } catch (TenantQuotaCapacityExceeded) {
+                    throw ValidationException::withMessages(['branch' => 'The active branch allowance is exhausted.']);
+                }
+            } else {
+                // Legacy quotas count all branch records, including inactive ones.
+                // This transition cannot create a branch or increase that count.
+                $current->update(['is_active' => $active]);
+            }
+        }
+
+        return back()->with('success', __('branch_access.branch_saved'));
+    }
+
     public function branchStatus(Request $request, Branch $branch, HostedBranchProvisioner $provisioner): RedirectResponse
     {
         abort_if(BranchAccess::restricted($request->user()), 403);
