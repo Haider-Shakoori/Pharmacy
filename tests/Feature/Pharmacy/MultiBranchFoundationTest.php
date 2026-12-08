@@ -13,6 +13,7 @@ use App\Services\Inventory\InventoryProvisioner;
 use App\Services\Subscriptions\TrialProvisioner;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
@@ -103,6 +104,12 @@ class MultiBranchFoundationTest extends TestCase
             }
             $assign->saveDraft($owner, $cashier, 'assigned', [$otherBranch->id]);
             $cashier->refresh();
+            $this->assertSame('all', $cashier->branch_access_mode);
+            $this->assertSame(0, $cashier->branches()->count());
+            $this->assertSame([$otherBranch->id], json_decode(DB::table('branch_assignment_drafts')->where('user_id', $cashier->id)->value('branch_ids'), true));
+            // Simulate an explicitly activated assignment in the test database.
+            $cashier->forceFill(['branch_access_mode' => 'assigned', 'branch_access_restricted' => true])->save();
+            $cashier->branches()->sync([$otherBranch->id]);
             $this->assertSame([$otherLocation->id], $policy->locations($cashier)->pluck('id')->all());
             $policy->assertLocation($cashier, $otherLocation->id);
             try {
@@ -113,6 +120,10 @@ class MultiBranchFoundationTest extends TestCase
             $otherBranch->update(['is_active' => false]);
             $this->assertSame(0, $policy->locations($cashier)->count());
             $assign->saveDraft($owner, $cashier, 'all', []);
+            $this->assertSame('assigned', $cashier->fresh()->branch_access_mode);
+            $this->assertSame(0, $policy->locations($cashier->fresh())->count());
+            $cashier->forceFill(['branch_access_mode' => 'all', 'branch_access_restricted' => false])->save();
+            $cashier->branches()->sync([]);
             $this->assertSame([$main->id], $policy->locations($cashier->fresh())->pluck('id')->all());
             $this->assertSame(0, $cashier->branches()->count());
         });

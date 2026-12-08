@@ -5,10 +5,10 @@ namespace App\Http\Controllers\Pharmacy;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Services\Branches\BranchAccessPolicy;
+use App\Services\Branches\BranchAssignmentService;
 use App\Services\Branches\WebBranchContext;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
@@ -31,7 +31,7 @@ final class BranchWorkspaceController extends Controller
         return redirect()->route('pharmacy.branches.workspace');
     }
 
-    public function draft(Request $request, User $user): RedirectResponse
+    public function draft(Request $request, User $user, BranchAssignmentService $assignments): RedirectResponse
     {
         abort_unless($request->user()->branch_access_mode === 'all' && $request->user()->hasPermission('users.manage'), 403);
         $data = $request->validate([
@@ -39,11 +39,7 @@ final class BranchWorkspaceController extends Controller
             'branch_ids' => ['required_if:mode,assigned', 'prohibited_if:mode,all', 'array', 'max:1000'],
             'branch_ids.*' => ['required', 'string', 'distinct', Rule::exists('branches', 'id')->where('is_active', true)],
         ]);
-        abort_if($data['mode'] === 'assigned' && $request->user()->is($user), 422, 'You cannot restrict your own administrator account.');
-        DB::table('branch_assignment_drafts')->updateOrInsert(['user_id' => $user->id], [
-            'mode' => $data['mode'], 'branch_ids' => json_encode($data['branch_ids'] ?? [], JSON_THROW_ON_ERROR),
-            'prepared_by' => $request->user()->id, 'created_at' => now(), 'updated_at' => now(),
-        ]);
+        $assignments->saveDraft($request->user(), $user, $data['mode'], $data['branch_ids'] ?? []);
 
         return back()->with('success', __('branches.draft_saved'));
     }

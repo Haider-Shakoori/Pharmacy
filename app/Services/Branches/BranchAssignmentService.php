@@ -22,7 +22,7 @@ final class BranchAssignmentService
         $this->context->tenant();
         DB::transaction(function () use ($administrator, $target, $mode, $branchIds): void {
             $actor = User::query()->findOrFail($administrator->getKey());
-            if (! $actor->is_active || ! $actor->hasPermission('users.manage') || $actor->branch_access_mode !== 'all') {
+            if (! $actor->is_active || ! $actor->hasPermission('users.manage') || ! $actor->hasPermission('branches.assign_users') || $actor->branch_access_mode !== 'all') {
                 throw new AuthorizationException('Only a pharmacy-wide user administrator can prepare branch assignments.');
             }
 
@@ -35,8 +35,13 @@ final class BranchAssignmentService
                 throw ValidationException::withMessages(['branch_ids' => 'Choose valid active branches or pharmacy-wide access. You cannot restrict your own administrator account.']);
             }
 
-            $user->forceFill(['branch_access_mode' => $mode, 'branch_access_restricted' => $mode === 'assigned'])->save();
-            $user->branches()->sync($ids);
+            if ($mode === 'all' && ! $actor->hasPermission('branches.assign_all')) {
+                throw new AuthorizationException('All-branch assignment permission is required.');
+            }
+            DB::table('branch_assignment_drafts')->updateOrInsert(['user_id' => $user->id], [
+                'mode' => $mode, 'branch_ids' => json_encode($ids, JSON_THROW_ON_ERROR),
+                'prepared_by' => $actor->id, 'created_at' => now(), 'updated_at' => now(),
+            ]);
         });
     }
 }
