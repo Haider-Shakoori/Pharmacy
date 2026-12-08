@@ -51,8 +51,9 @@ class StandaloneCsv {
       finishField();
       if (row.any((value) => value.isNotEmpty)) records.add(row);
       row = <String>[];
-      if (records.length > 10001)
+      if (records.length > 10001) {
         throw const FormatException('CSV exceeds 10,000 rows.');
+      }
     }
 
     for (var i = 0; i < text.length; i++) {
@@ -80,8 +81,9 @@ class StandaloneCsv {
         quoted = true;
         started = true;
       } else {
-        if (closed || c == '"')
+        if (closed || c == '"') {
           throw const FormatException('Invalid CSV quoting.');
+        }
         field.write(c);
         started = true;
       }

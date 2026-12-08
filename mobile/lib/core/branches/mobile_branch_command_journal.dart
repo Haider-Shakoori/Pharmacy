@@ -210,8 +210,9 @@ class MobileBranchCommandJournal {
         if (automatic &&
             (data['state'] == 'rejected' ||
                 (data['next_attempt'] is int &&
-                    now < (data['next_attempt'] as int))))
+                    now < (data['next_attempt'] as int)))) {
           return null;
+        }
         final registration = await registrations.load();
         if (registration == null || !grant.scope.matches(registration)) {
           throw const MobileSyncException(

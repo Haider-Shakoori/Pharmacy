@@ -32,8 +32,6 @@ class StandaloneCsvFiles {
       fileName: name,
       bytes: bytes,
       mimeType: 'text/csv',
-      type: FileType.custom,
-      allowedExtensions: ['csv'],
     );
     return result != null;
   }

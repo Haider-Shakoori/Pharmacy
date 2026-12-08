@@ -1,5 +1,5 @@
-import 'package:businessos_pharmacy/core/branches/branch_stream_policy.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
+import 'package:businessos_pharmacy/core/branches/branch_stream_policy.dart';
 import 'package:businessos_pharmacy/core/sync/sync_models.dart';
 
 /// An authenticated online scope preview, NOT an offline authorization grant.
