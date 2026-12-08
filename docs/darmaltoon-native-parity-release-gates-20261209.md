@@ -1,0 +1,36 @@
+# Native parity and release integration checkpoint — 2026-12-09
+
+Status: native correction coding landed on parity feature branches; release integration remains open. This checkpoint supplements, not replaces, the existing reconciliation tracker. No production or feature-flag changes.
+
+## Verified source checkpoints
+
+| Source | Exact revision | Evidence |
+| --- | --- | --- |
+| Pharmacy parity | 6c2cc2e5ce57cf14557521c396ec504e4c2360a2 | Latest CI 48148548122 in progress at checkpoint |
+| Desktop parity | b9346efe6c5350be741b33a06ca398ce134bc2de | desktop-ci 48148262814 passed |
+| Mobile parity before new correction UI | 2fe089cdf909f79452a0d1858f3b16b143c11d50 | Flutter Mobile CI 48146511229 passed |
+| Native backend correction test | ae4dc68c0d4806ae90ecf1a37840e6363e4874ae | 575 Laravel tests passed, 3337 assertions, 2 skipped; formatting subsequently corrected; full CI pending |
+| Licensing backend/web | e28a3d6372981bbfa9223f911ae96c1142864ff9 | CI and compile-only mobile rehearsal passed |
+| Licensing desktop | faaa80c815e7b9ac44b84497a7be4aded17b0059 | desktop-ci and compile-only Windows rehearsal passed |
+| Separate mobile PR #132 | e9aabc5716d1be0b9e81e8e52f65f84d732547e7 | CI, Flutter Mobile CI and UAT failed |
+| Separate multi-branch PR #133 | 90e594ac61204e7ee8658af94deabad731088a7c | CI passed |
+| Separate desktop PR #81 | 5a0817d3f2a3d30339620e211f6964acd01c41e0 | desktop-ci passed |
+| Deployed web branch work (PR #136) | c9462f46cac36aff3c372e6fabb5b21793a85ffd | exact-head CI failed; retain deployed file-level changes and reconcile explicitly |
+
+## Completed on native parity feature branches
+
+- Connected correction draft completion command: original line snapshot, branch/scope/business-date checks, exact authorization, linked replacement provenance, atomic receipt and supplier invoice posting, idempotent retained retry.
+- Desktop and mobile draft editors: add, modify and remove medicine lines, quantity/cost/discount/landed cost, optional batch and manufacture date, expiry and sale price, due date, server-confirmed stock and payable. Standalone local workflow preserved.
+- Regression fixture exercises correction, rejected stale snapshot, accepted repost and identical replay. The fixture passed at the cited checkpoint.
+- Mobile transfer read policy aligned with the server's authorized-endpoint visibility; mutation permissions remain separately enforced.
+- Earlier POS, held invoice, CSV, return/refund and session changes remain on parity branches.
+
+## Release gates still open
+
+1. Obtain exact-head full Flutter and Laravel results after the correction editor and formatting changes. Check additional desktop tests and concurrent head changes rather than overwriting them.
+2. Fix separate mobile PR #132 failing checks. Reconcile PR #133, #81 and the deployed web hotfix paths without taking over the separate branch work. Validate exact shared API, migrations, signed grant, LAN, stock and accounting behavior.
+3. Reconcile the parity branches into the licensing/release integration baseline using the existing three-way review inventory. Recheck the complete source trees at the refreshed heads. No blind merge, no source branch reset and no blanket conflict resolution.
+4. Run full integrated automated regression; confirm native correction/CSV capabilities, web-managed branch assignment, signed permission expiry, subscription limits, offline/LAN isolation and reconciliation under feature-off and feature-on test configurations.
+5. Practical Windows, Android, iOS and LAN tests and release packaging are intentionally deferred until coding/integration acceptance. No production deployment without separate approval.
+
+Do not activate dormant policy switches, run production migrations, or publish packages based on this checkpoint.
