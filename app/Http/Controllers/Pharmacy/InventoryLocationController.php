@@ -7,6 +7,7 @@ use App\Http\Requests\Pharmacy\StoreBranchRequest;
 use App\Http\Requests\Pharmacy\StoreStockLocationRequest;
 use App\Models\Branch;
 use App\Models\StockLocation;
+use App\Services\Access\BranchAccess;
 use App\Services\Branches\BranchProvisioningService;
 use App\Services\Inventory\HostedBranchProvisioner;
 use App\Services\Subscriptions\ReleasedPolicyExecutionScope;
@@ -15,21 +16,29 @@ use App\Support\Tenancy\TenantContext;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class InventoryLocationController extends Controller
 {
-    public function index(BranchProvisioningService $provisioning): View
+    public function index(BranchProvisioningService $provisioning, Request $request): View
     {
+        $user = $request->user();
+        $branches = Branch::query();
+        if (BranchAccess::restricted($user)) {
+            $branches->whereIn('id', $user->branches()->where('branches.is_active', true)->select('branches.id'));
+        }
         return view('pharmacy.inventory.locations', [
-            'branches' => Branch::query()->with('locations')->orderByDesc('is_default')->orderBy('name')->get(),
+            'branches' => $branches->with('locations')->orderByDesc('is_default')->orderBy('name')->get(),
             'branchAllowance' => $provisioning->allowance(),
+            'branchLimit' => $provisioning->limit(),
         ]);
     }
 
     public function storeBranch(StoreBranchRequest $request, BranchProvisioningService $provisioner): RedirectResponse
     {
+        abort_if(BranchAccess::restricted($request->user()), 403);
         try {
             $provisioner->create($request->validated());
         } catch (TenantQuotaCapacityExceeded) {
@@ -41,8 +50,25 @@ class InventoryLocationController extends Controller
         return back()->with('success', 'Branch and main stock location created.');
     }
 
+    public function updateBranch(Request $request, Branch $branch): RedirectResponse
+    {
+        abort_if(BranchAccess::restricted($request->user()), 403);
+        $data = $request->validate([
+            'code' => ['required', 'string', 'max:60', Rule::unique('branches', 'code')->ignore($branch->id)],
+            'name' => ['required', 'string', 'max:160'],
+            'address' => ['nullable', 'string', 'max:255'],
+        ]);
+        if ($branch->is_default && $data['code'] !== $branch->code) {
+            throw ValidationException::withMessages(['code' => 'The default branch code cannot change.']);
+        }
+        $branch->update($data);
+
+        return back()->with('success', __('branch_access.branch_saved'));
+    }
+
     public function branchStatus(Request $request, Branch $branch, HostedBranchProvisioner $provisioner): RedirectResponse
     {
+        abort_if(BranchAccess::restricted($request->user()), 403);
         abort_unless(config('tenant_quotas.enabled') === true ||
             app(ReleasedPolicyExecutionScope::class)
                 ->hasTenant(DB::connection('tenant'), app(TenantContext::class)->id()), 404);
@@ -58,6 +84,7 @@ class InventoryLocationController extends Controller
 
     public function storeLocation(StoreStockLocationRequest $request): RedirectResponse
     {
+        abort_if(BranchAccess::restricted($request->user()), 403);
         $input = $request->validated();
         DB::connection('tenant')->transaction(function () use ($input): void {
             $branch = Branch::query()->lockForUpdate()->findOrFail($input['branch_id']);
