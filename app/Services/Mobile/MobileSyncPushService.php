@@ -14,12 +14,14 @@ use App\Services\Inventory\InventoryAdjustmentService;
 use App\Services\Purchasing\RecordSupplierPayment;
 use App\Services\Sales\PosSaleService;
 use App\Services\Sync\SyncAccessContext;
+use Closure;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Throwable;
 
 class MobileSyncPushService
@@ -54,7 +56,7 @@ class MobileSyncPushService
         return $result;
     }
 
-    private function withinTenant(SyncAccessContext $context, \Closure $operation): mixed
+    private function withinTenant(SyncAccessContext $context, Closure $operation): mixed
     {
         if (tenancy()->initialized && (string) tenancy()->tenant->id === (string) $context->tenant->id) {
             return $operation();
@@ -91,7 +93,7 @@ class MobileSyncPushService
                 return $this->rejected($idempotencyKey, 'validation_failed', (string) collect($exception->errors())->flatten()->first());
             } catch (ModelNotFoundException) {
                 return $this->rejected($idempotencyKey, 'reference_missing', 'Exact purchase references are unavailable.');
-            } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $exception) {
+            } catch (HttpExceptionInterface $exception) {
                 return $this->rejected($idempotencyKey, 'permission_or_identity', 'Purchase correction authority or identity could not be verified.');
             } catch (Throwable $exception) {
                 report($exception);
@@ -113,7 +115,7 @@ class MobileSyncPushService
                 return $this->rejected($idempotencyKey, 'validation_failed', (string) collect($exception->errors())->flatten()->first());
             } catch (ModelNotFoundException) {
                 return $this->rejected($idempotencyKey, 'reference_missing', 'Exact purchase references are unavailable.');
-            } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $exception) {
+            } catch (HttpExceptionInterface $exception) {
                 return $this->rejected($idempotencyKey, 'permission_or_identity', 'Purchase return authority or identity could not be verified.');
             } catch (Throwable $exception) {
                 report($exception);
@@ -124,95 +126,107 @@ class MobileSyncPushService
 
         if ($eventType === 'mobile.supplier.credit_note') {
             try {
-                $id=app(MobileSupplierReturnService::class)->post($context,$idempotencyKey,$payload);
-                return ['idempotency_key'=>$idempotencyKey,'status'=>'accepted','server_id'=>$id];
+                $id = app(MobileSupplierReturnService::class)->post($context, $idempotencyKey, $payload);
+
+                return ['idempotency_key' => $idempotencyKey, 'status' => 'accepted', 'server_id' => $id];
             } catch (ValidationException $exception) {
-                return $this->rejected($idempotencyKey,'validation_failed',(string)collect($exception->errors())->flatten()->first());
+                return $this->rejected($idempotencyKey, 'validation_failed', (string) collect($exception->errors())->flatten()->first());
             } catch (ModelNotFoundException) {
-                return $this->rejected($idempotencyKey,'reference_missing','Exact invoice, batch or location unavailable.');
-            } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $exception) {
-                return $this->rejected($idempotencyKey,'permission_or_identity','Credit note permission or identity could not be verified.');
+                return $this->rejected($idempotencyKey, 'reference_missing', 'Exact invoice, batch or location unavailable.');
+            } catch (HttpExceptionInterface $exception) {
+                return $this->rejected($idempotencyKey, 'permission_or_identity', 'Credit note permission or identity could not be verified.');
             } catch (Throwable $exception) {
                 report($exception);
-                return $this->rejected($idempotencyKey,'server_error','Check the server before retrying this supplier credit note.',retryable:true);
+
+                return $this->rejected($idempotencyKey, 'server_error', 'Check the server before retrying this supplier credit note.', retryable: true);
             }
         }
 
         if ($eventType === 'mobile.stock.transfer') {
             try {
-                $id=app(MobileStockTransferService::class)->transfer($context,$idempotencyKey,$payload);
-                return ['idempotency_key'=>$idempotencyKey,'status'=>'accepted','server_id'=>$id];
+                $id = app(MobileStockTransferService::class)->transfer($context, $idempotencyKey, $payload);
+
+                return ['idempotency_key' => $idempotencyKey, 'status' => 'accepted', 'server_id' => $id];
             } catch (ValidationException $exception) {
-                return $this->rejected($idempotencyKey,'validation_failed',(string)collect($exception->errors())->flatten()->first());
+                return $this->rejected($idempotencyKey, 'validation_failed', (string) collect($exception->errors())->flatten()->first());
             } catch (ModelNotFoundException) {
-                return $this->rejected($idempotencyKey,'reference_missing','Batch or location is not available.');
-            } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $exception) {
-                return $this->rejected($idempotencyKey,'permission_or_identity','Transfer permission or request identity could not be verified.');
+                return $this->rejected($idempotencyKey, 'reference_missing', 'Batch or location is not available.');
+            } catch (HttpExceptionInterface $exception) {
+                return $this->rejected($idempotencyKey, 'permission_or_identity', 'Transfer permission or request identity could not be verified.');
             } catch (Throwable $exception) {
                 report($exception);
-                return $this->rejected($idempotencyKey,'server_error','Check the server before retrying this transfer.',retryable:true);
+
+                return $this->rejected($idempotencyKey, 'server_error', 'Check the server before retrying this transfer.', retryable: true);
             }
         }
 
         if ($eventType === 'mobile.cashier.shift') {
             try {
-                $id=app(MobileCashierShiftService::class)->post($context,$idempotencyKey,$payload);
-                return ['idempotency_key'=>$idempotencyKey,'status'=>'accepted','server_id'=>$id];
+                $id = app(MobileCashierShiftService::class)->post($context, $idempotencyKey, $payload);
+
+                return ['idempotency_key' => $idempotencyKey, 'status' => 'accepted', 'server_id' => $id];
             } catch (ValidationException $exception) {
-                return $this->rejected($idempotencyKey,'validation_failed',(string)collect($exception->errors())->flatten()->first());
+                return $this->rejected($idempotencyKey, 'validation_failed', (string) collect($exception->errors())->flatten()->first());
             } catch (ModelNotFoundException) {
-                return $this->rejected($idempotencyKey,'reference_missing','Shift or location is not available.');
-            } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $exception) {
-                return $this->rejected($idempotencyKey,'permission_or_identity','Shift permission or request identity could not be verified.');
+                return $this->rejected($idempotencyKey, 'reference_missing', 'Shift or location is not available.');
+            } catch (HttpExceptionInterface $exception) {
+                return $this->rejected($idempotencyKey, 'permission_or_identity', 'Shift permission or request identity could not be verified.');
             } catch (Throwable $exception) {
                 report($exception);
-                return $this->rejected($idempotencyKey,'server_error','Check the server before retrying this shift operation.',retryable:true);
+
+                return $this->rejected($idempotencyKey, 'server_error', 'Check the server before retrying this shift operation.', retryable: true);
             }
         }
 
         if ($eventType === 'mobile.payment.reverse') {
             try {
                 $id = app(MobilePaymentReversalService::class)->reverse($context, $idempotencyKey, $payload);
+
                 return ['idempotency_key' => $idempotencyKey, 'status' => 'accepted', 'server_id' => $id];
             } catch (ValidationException $exception) {
                 return $this->rejected($idempotencyKey, 'validation_failed', (string) collect($exception->errors())->flatten()->first());
             } catch (ModelNotFoundException) {
                 return $this->rejected($idempotencyKey, 'reference_missing', 'Payment or party no longer exists.');
-            } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $exception) {
+            } catch (HttpExceptionInterface $exception) {
                 return $this->rejected($idempotencyKey, 'permission_or_identity', 'Payment reversal permission or identity could not be verified.');
             } catch (Throwable $exception) {
                 report($exception);
+
                 return $this->rejected($idempotencyKey, 'server_error', 'Check the server before retrying this reversal.', retryable: true);
             }
         }
 
         if ($eventType === 'mobile.inventory.write_off') {
             try {
-                $adjustment=app(MobileExpiredStockService::class)->writeOff($context,$idempotencyKey,$payload);
-                return ['idempotency_key'=>$idempotencyKey,'status'=>'accepted','server_id'=>(string)$adjustment->id];
+                $adjustment = app(MobileExpiredStockService::class)->writeOff($context, $idempotencyKey, $payload);
+
+                return ['idempotency_key' => $idempotencyKey, 'status' => 'accepted', 'server_id' => (string) $adjustment->id];
             } catch (ValidationException $exception) {
-                return $this->rejected($idempotencyKey,'validation_failed',(string)collect($exception->errors())->flatten()->first());
+                return $this->rejected($idempotencyKey, 'validation_failed', (string) collect($exception->errors())->flatten()->first());
             } catch (ModelNotFoundException) {
-                return $this->rejected($idempotencyKey,'reference_missing','The exact inventory batch does not exist.');
-            } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $exception) {
-                return $this->rejected($idempotencyKey,'request_conflict','Write-off permission or request identity could not be verified.');
+                return $this->rejected($idempotencyKey, 'reference_missing', 'The exact inventory batch does not exist.');
+            } catch (HttpExceptionInterface $exception) {
+                return $this->rejected($idempotencyKey, 'request_conflict', 'Write-off permission or request identity could not be verified.');
             } catch (Throwable $exception) {
                 report($exception);
-                return $this->rejected($idempotencyKey,'server_error','The server could not post this write-off.',retryable:true);
+
+                return $this->rejected($idempotencyKey, 'server_error', 'The server could not post this write-off.', retryable: true);
             }
         }
 
         if ($eventType === 'mobile.medicine.create') {
             try {
-                $medicine = app(MobileMedicineCatalogService::class)->createFromRequest($context,$idempotencyKey,$payload);
-                return ['idempotency_key'=>$idempotencyKey,'status'=>'accepted','server_id'=>(string)$medicine->id];
+                $medicine = app(MobileMedicineCatalogService::class)->createFromRequest($context, $idempotencyKey, $payload);
+
+                return ['idempotency_key' => $idempotencyKey, 'status' => 'accepted', 'server_id' => (string) $medicine->id];
             } catch (ValidationException $exception) {
-                return $this->rejected($idempotencyKey,'validation_failed',(string)collect($exception->errors())->flatten()->first());
-            } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $exception) {
-                return $this->rejected($idempotencyKey,'request_conflict','Medicine request identity or permission could not be verified.');
+                return $this->rejected($idempotencyKey, 'validation_failed', (string) collect($exception->errors())->flatten()->first());
+            } catch (HttpExceptionInterface $exception) {
+                return $this->rejected($idempotencyKey, 'request_conflict', 'Medicine request identity or permission could not be verified.');
             } catch (Throwable $exception) {
                 report($exception);
-                return $this->rejected($idempotencyKey,'server_error','The server could not process this catalog request.',retryable:true);
+
+                return $this->rejected($idempotencyKey, 'server_error', 'The server could not process this catalog request.', retryable: true);
             }
         }
 
@@ -659,10 +673,11 @@ class MobileSyncPushService
             return $this->rejected($key, 'validation_failed', (string) collect($exception->errors())->flatten()->first());
         } catch (ModelNotFoundException) {
             return $this->rejected($key, 'reference_missing', 'The payment invoice, party or stock location no longer exists.');
-        } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $exception) {
+        } catch (HttpExceptionInterface $exception) {
             return $this->rejected($key, $exception->getStatusCode() === 403 ? 'permission_denied' : 'payment_conflict', 'Payment permission or request identity could not be verified.');
         } catch (Throwable $exception) {
             report($exception);
+
             return $this->rejected($key, 'server_error', 'The server could not process this payment request.', retryable: true);
         }
     }
