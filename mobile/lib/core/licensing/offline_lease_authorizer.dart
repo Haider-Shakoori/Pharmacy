@@ -46,6 +46,16 @@ class OfflineLeaseAuthorizer {
         'The released mobile enrollment must be recovered.',
       );
     }
+    if (registration.standalone &&
+        (registration.releasedProtocol ||
+            registration.deviceId == null ||
+            registration.deviceId!.isEmpty ||
+            (await secureStore.read('installation_id')) != registration.deviceId)) {
+      throw const OfflineLeaseException(
+        OfflineLeaseFailure.invalid,
+        'Standalone license does not belong to this installation.',
+      );
+    }
     final OfflineLeaseClaims claims = await verifier.verify(registration);
     final DateTime now = clock().toUtc();
     final int nowEpoch = now.millisecondsSinceEpoch ~/ 1000;

@@ -1,8 +1,9 @@
 import 'dart:convert';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
-import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
+import 'package:businessos_pharmacy/features/standalone/data/standalone_license.dart';
 import 'package:cryptography/cryptography.dart';
+import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
 
 enum OfflineLeaseFailure { missing, invalid, expired, clockRollback }
 
@@ -30,6 +31,12 @@ class OfflineLeaseVerifier {
   final SignatureAlgorithm _algorithm;
 
   Future<OfflineLeaseClaims> verify(MobileRegistration registration) async {
+    if (registration.standalone && registration.releasedProtocol) {
+      throw const OfflineLeaseException(
+        OfflineLeaseFailure.invalid,
+        'Conflicting offline license modes.',
+      );
+    }
     if (registration.releasedProtocol) {
       try {
         final claims = await ReleasedMobileProtocol().verifyRegistration(
@@ -50,6 +57,20 @@ class OfflineLeaseVerifier {
         throw const OfflineLeaseException(
           OfflineLeaseFailure.invalid,
           'Released mobile license or offline user authority is unavailable.',
+        );
+      }
+    }
+    if (registration.standalone) {
+      try {
+        final issued = await const StandaloneLicense().issuedAt(registration);
+        return OfflineLeaseClaims(
+          issuedAt: issued,
+          expiresAt: registration.leaseExpiresAt,
+        );
+      } catch (_) {
+        throw const OfflineLeaseException(
+          OfflineLeaseFailure.invalid,
+          'Standalone license signature or identity is invalid.',
         );
       }
     }
