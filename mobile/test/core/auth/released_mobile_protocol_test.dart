@@ -1,6 +1,18 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
+import 'package:businessos_pharmacy/core/auth/mobile_registration_repository.dart';
+import 'package:businessos_pharmacy/core/branches/mobile_branch_grant_store.dart';
+import 'package:businessos_pharmacy/core/branches/mobile_branch_pos_workspace.dart';
+import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
+import 'package:businessos_pharmacy/core/database/local_database_scope.dart';
+import 'package:businessos_pharmacy/core/sync/sync_models.dart';
+import 'package:businessos_pharmacy/core/sync/mobile_sync_repository.dart';
+import 'package:businessos_pharmacy/features/pos/domain/offline_pos_models.dart';
+import 'package:drift/native.dart';
+import 'package:businessos_pharmacy/core/branches/mobile_branch_scope.dart';
+import 'package:businessos_pharmacy/core/branches/mobile_offline_branch_grant.dart';
 import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
 import 'package:cryptography/cryptography.dart';
@@ -27,7 +39,6 @@ String _url(List<int> bytes) => base64UrlEncode(bytes).replaceAll('=', '');
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-
   test(
     'released offline authority binds key, user, policy and pinned signer',
     () async {
@@ -54,6 +65,7 @@ void main() {
         store: store,
         publicKey: public,
         platform: 'android',
+        useNativeKey: false,
       );
       Future<String> sign(Map<String, Object?> claims) async {
         final bytes = utf8.encode(jsonEncode(claims));
@@ -178,7 +190,302 @@ void main() {
         ).verifyRegistration(valid, requireOffline: true),
         throwsFormatException,
       );
+      final revision = List.filled(64, 'a').join();
+      final preview = <String, dynamic>{
+        'schema_version': 1,
+        'tenant_id': valid.tenantId,
+        'user_id': valid.userId,
+        'mode': 'assigned',
+        'revision': revision,
+        'enforcement': 'preview_only',
+        'offline_authorized': false,
+        'permissions': ['pos.sell'],
+        'branch_ids': ['b'],
+        'location_ids': ['loc'],
+        'branches': [
+          {'id': 'b', 'name': 'Branch'},
+        ],
+        'locations': [
+          {'id': 'loc', 'branch_id': 'b', 'name': 'Stock'},
+        ],
+      };
+      final claims = <String, Object?>{
+        ...identity,
+        'schema_version': 1,
+        'purpose': 'released_mobile_branch_offline',
+        'user_id': valid.userId,
+        'session_version': 2,
+        'mode': 'assigned',
+        'revision': revision,
+        'branch_ids': ['b'],
+        'location_ids': ['loc'],
+        'permissions': ['pos.sell'],
+        'locations': [
+          {'id': 'loc', 'branch_id': 'b'},
+        ],
+        'session_sha256': _hex(
+          (await Sha256().hash(utf8.encode(access))).bytes,
+        ),
+        'activation_lease_sha256': _hex(
+          (await Sha256().hash(utf8.encode(lease))).bytes,
+        ),
+        'offline_session_sha256': _hex(
+          (await Sha256().hash(utf8.encode(session))).bytes,
+        ),
+        'expires_at': now + 900,
+      };
+      var clock = DateTime.fromMillisecondsSinceEpoch(now * 1000, isUtc: true);
+      final grant = await sign(claims);
+      final scope = MobileBranchScope.fromJson(preview, valid);
+      final branchVerifier = MobileOfflineBranchGrantVerifier(
+        released: verifier,
+      );
+      final registrations = MobileRegistrationRepository(store);
+      final withAuthority = MobileRegistration.fromJson({
+        ...valid.toJson(),
+        'branch_authority': {'token': grant, 'scope': preview},
+      });
+      expect(withAuthority.branchAuthority?['token'], grant);
+      await registrations.save(withAuthority);
+      final grants = MobileBranchGrantStore(
+        store: store,
+        registrations: registrations,
+        released: verifier,
+        clock: () => clock,
+      );
+      await grants.installCurrentReleased();
+      expect((await grants.authorize()).scope.revision, revision);
+      final directory = await Directory.systemTemp.createTemp(
+        'branch-pos-test-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      PharmacyDatabase open(LocalDatabaseScope namespace) => PharmacyDatabase(
+        NativeDatabase(
+          File('${directory.path}/${namespace.databaseName}.sqlite'),
+        ),
+      );
+      var badSnapshot = false;
+      var includeStock = true;
+      var badAck = true;
+      final sent = <String>[];
+      final stamp = clock.toIso8601String();
+      final workspace = MobileBranchPosWorkspace(
+        grants: grants,
+        registrations: registrations,
+        store: store,
+        openDatabase: open,
+        pull: (registration, authority, stream, cursor) async {
+          expect(cursor, isNull);
+          final rows = switch (stream) {
+            'medicines' => <Map<String, dynamic>>[
+              {
+                'id': 'med',
+                'brand_name': 'Medicine',
+                'sale_unit': 'tablet',
+                'is_active': true,
+                'is_deleted': false,
+                'prescription_required': false,
+                'server_updated_at': stamp,
+              },
+            ],
+            'stock_locations' => <Map<String, dynamic>>[
+              {
+                'id': 'loc',
+                'branch_id': 'b',
+                'code': 'MAIN',
+                'name': 'Stock',
+                'is_active': true,
+                'is_deleted': false,
+                'server_updated_at': stamp,
+              },
+            ],
+            'inventory' => <Map<String, dynamic>>[
+              if (includeStock)
+                {
+                  'id': 'batch',
+                  'branch_id': 'b',
+                  'stock_location_id': badSnapshot ? 'foreign' : 'loc',
+                  'medicine_id': 'med',
+                  'batch_number': 'LOT',
+                  'available_quantity': '10',
+                  'sale_price': '10',
+                  'purchase_cost': '4',
+                  'status': 'active',
+                  'is_deleted': false,
+                  'server_updated_at': stamp,
+                },
+            ],
+            _ => throw StateError(stream),
+          };
+          return SyncPullPage(
+            stream: stream,
+            data: rows,
+            nextCursor: rows.isEmpty ? null : 'cursor',
+            hasMore: false,
+          );
+        },
+        push: (registration, authority, branch, events) async {
+          expect(branch, 'b');
+          expect(events.single.payload['stock_location_id'], 'loc');
+          sent.add(events.single.idempotencyKey);
+          return [
+            SyncPushResult(
+              idempotencyKey: events.single.idempotencyKey,
+              status: 'accepted',
+              serverId: badAck ? null : 'server-sale',
+            ),
+          ];
+        },
+      );
+      final request = OfflinePosCheckoutRequest(
+        stockLocationId: 'loc',
+        cashierUserId: '7',
+        permissions: {'pos.sell'},
+        lines: [
+          const OfflinePosLineInput(
+            medicineId: 'med',
+            quantity: '1',
+            unitPrice: '10',
+          ),
+        ],
+        payments: [const OfflinePosPaymentInput(method: 'cash', amount: '10')],
+      );
+      await expectLater(
+        workspace.checkout('b', request),
+        throwsA(isA<MobileSyncException>()),
+      );
+      await workspace.prepare('b');
+      expect(
+        (await workspace.catalog(
+          'b',
+          'loc',
+          '',
+        )).single.availableQuantity.toString(),
+        '10.0000',
+      );
+      badSnapshot = true;
+      await expectLater(
+        workspace.prepare('b'),
+        throwsA(isA<MobileSyncException>()),
+      );
+      expect((await workspace.catalog('b', 'loc', '')).length, 1);
+      badSnapshot = false;
+      await expectLater(
+        workspace.catalog('b', 'foreign', ''),
+        throwsA(isA<MobileSyncException>()),
+      );
+      final result = await workspace.checkout('b', request);
+      await expectLater(
+        workspace.prepare('b'),
+        throwsA(isA<MobileSyncException>()),
+      );
+      await expectLater(
+        workspace.syncSales('b'),
+        throwsA(isA<MobileSyncException>()),
+      );
+      final branchDb = open(
+        await (await grants.authorize()).databaseScope('b'),
+      );
+      final status = await MobileSyncRepository(branchDb).status();
+      expect(status.pending, 1);
+      await branchDb.customStatement(
+        "UPDATE sync_outbox_entries SET next_attempt_at=NULL WHERE status='retry'",
+      );
+      await branchDb.close();
+      badAck = false;
+      expect((await workspace.syncSales('b')).pending, 0);
+      expect(sent, [result.idempotencyKey, result.idempotencyKey]);
+      includeStock = false;
+      await workspace.prepare('b');
+      expect(await workspace.catalog('b', 'loc', ''), isEmpty);
+      includeStock = true;
+      await workspace.prepare('b');
+      final transferHash = await Sha256().hash(
+        utf8.encode(
+          jsonEncode(['branch-transfer-v1', valid.tenantId, valid.userId]),
+        ),
+      );
+      final transferKey =
+          'pharmacy.branch.transfer.${base64UrlEncode(transferHash.bytes)}';
+      await store.write('$transferKey.stock_epoch', 'changed');
+      await expectLater(
+        workspace.checkout('b', request),
+        throwsA(isA<MobileSyncException>()),
+      );
+      await workspace.prepare('b');
+      await store.write(transferKey, '{}');
+      await expectLater(
+        workspace.prepare('b'),
+        throwsA(isA<MobileSyncException>()),
+      );
+      await expectLater(
+        workspace.checkout('b', request),
+        throwsA(isA<MobileSyncException>()),
+      );
+      await store.delete(transferKey);
+      final originalScope = await (await grants.authorize()).databaseScope('b');
+      final retainedSale = await workspace.checkout('b', request);
+      final newRevision = List.filled(64, 'b').join();
+      clock = clock.add(const Duration(seconds: 1));
+      final renewedToken = await sign({
+        ...claims,
+        'issued_at': now + 1,
+        'revision': newRevision,
+      });
+      final renewed = MobileRegistration.fromJson({
+        ...valid.toJson(),
+        'branch_authority': {
+          'token': renewedToken,
+          'scope': {...preview, 'revision': newRevision},
+        },
+      });
+      await registrations.save(renewed);
+      await grants.installCurrentReleased();
+      await expectLater(
+        workspace.checkout('b', request),
+        throwsA(isA<MobileSyncException>()),
+      );
+      expect(await workspace.reconcileRetainedSales('b'), 1);
+      expect(sent.last, retainedSale.idempotencyKey);
+      final originalDb = open(originalScope);
+      expect((await MobileSyncRepository(originalDb).status()).pending, 0);
+      await originalDb.close();
+      await workspace.prepare('b');
+      expect(await workspace.catalog('b', 'loc', ''), hasLength(1));
+      for (final change in [
+        {'purpose': 'mobile_branch_offline'},
+        {'session_version': 3},
+        {'offline_session_sha256': 'wrong'},
+        {'device_key_fingerprint': 'wrong'},
+        {'entitlement_version': 2},
+        {'expires_at': now + 901},
+        {
+          'location_ids': ['foreign'],
+        },
+        {
+          'permissions': ['users.manage'],
+        },
+      ]) {
+        await expectLater(
+          branchVerifier.verify(
+            token: await sign({...claims, ...change}),
+            registration: valid,
+            scope: scope,
+            now: clock,
+            lastSeen: clock,
+          ),
+          throwsFormatException,
+        );
+      }
+      await registrations.save(valid);
+      await expectLater(grants.authorize(), throwsFormatException);
+      await expectLater(grants.installCurrentReleased(), throwsFormatException);
+      await registrations.save(withAuthority);
+      clock = clock.add(const Duration(minutes: 15));
+      await expectLater(grants.authorize(), throwsFormatException);
+      clock = clock.subtract(const Duration(minutes: 15));
       await verifier.markDenied(valid);
+      await expectLater(grants.authorize(), throwsFormatException);
       await expectLater(
         verifier.verifyRegistration(valid, requireOffline: true),
         throwsFormatException,

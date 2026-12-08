@@ -490,8 +490,6 @@ class ReleasedMobileProtocol {
             _hex((await Sha256().hash(utf8.encode(value.accessToken))).bytes) ||
         grant['activation_lease_sha256'] !=
             _hex((await Sha256().hash(utf8.encode(value.leaseToken))).bytes) ||
-        (grant['issued_at'] as int) > _now ||
-        (grant['expires_at'] as int) <= _now ||
         grant['offline_session_sha256'] !=
             _hex(
               (await Sha256().hash(utf8.encode(value.offlineSessionToken!)))

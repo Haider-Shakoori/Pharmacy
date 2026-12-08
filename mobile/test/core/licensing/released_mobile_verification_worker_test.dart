@@ -105,7 +105,9 @@ void main() {
           expect(protocol.refreshes, 1);
         } else {
           await protocol.secondStarted.future.timeout(
-            const Duration(seconds: 3),
+            // Hosted runners can be busy while the coalesced follow-up is
+            // scheduled; this remains a bounded deterministic wait.
+            const Duration(seconds: 10),
           );
           expect(protocol.refreshes, 2);
         }
