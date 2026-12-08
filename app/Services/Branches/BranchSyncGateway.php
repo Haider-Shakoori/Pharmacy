@@ -96,6 +96,31 @@ final class BranchSyncGateway
 
                         continue;
                     }
+                    if (in_array($event['event_type'], ['purchase.return.v1', 'purchase.correction.v1'], true)) {
+                        $flag = $event['event_type'] === 'purchase.return.v1'
+                            ? 'pharmacy.native_purchase_return_v1' : 'pharmacy.native_purchase_correction_v1';
+                        $channelEnabled = $desktop
+                            ? config('pharmacy.native_desktop_purchase_commands') === true
+                                && config('pharmacy.branch_management.desktop_offline_grants') === true
+                            : $releasedMobile && config('pharmacy.branch_management.mobile_extended_transactions') === true
+                                && config('pharmacy.branch_management.mobile_offline_grants') === true
+                                && config('pharmacy.branch_management.mobile_operations') === true;
+                        if (count($events) !== 1 || ! $channelEnabled || config($flag) !== true ||
+                            ($payload['scope_revision'] ?? null) !== $revision) {
+                            $results[] = $this->defer($key, 'native_purchase_contract_disabled', 'Current purchasing authority is required.');
+
+                            continue;
+                        }
+                        $code = app(BranchScopedMobileMutation::class)->rejection($freshSession, $scope, $event);
+                        if ($code !== null) {
+                            $results[] = $this->defer($key, $code, 'Exact branch references and current permissions are required.');
+
+                            continue;
+                        }
+                        $results[] = $this->pushes->push($freshSession, [$event], strictBranchScope: true)[0];
+
+                        continue;
+                    }
                     // Do not infer branch ownership for legacy purchasing, adjustment,
                     // return, or global master-data mutations. Preserve them for review.
                     if ($event['event_type'] !== 'sale.completed') {
