@@ -2,25 +2,27 @@
 
 namespace App\Services\Branches;
 
-use App\Models\GoodsReceipt;
-use App\Models\DailyClosing;
 use App\Models\CustomerSettlement;
-use App\Models\SupplierPayment;
-use App\Models\PurchaseInvoice;
-use App\Services\Accounting\OperationalAccountingService;
+use App\Models\DailyClosing;
+use App\Models\GoodsReceipt;
 use App\Models\Medicine;
 use App\Models\ProductBatch;
+use App\Models\PurchaseInvoice;
 use App\Models\PurchaseOrder;
 use App\Models\Sale;
 use App\Models\SaleReturn;
+use App\Models\SaleReturnRefund;
 use App\Models\StockLocation;
 use App\Models\StockMovement;
 use App\Models\Supplier;
+use App\Models\SupplierPayment;
 use App\Models\User;
+use App\Services\Accounting\OperationalAccountingService;
 use App\Services\DailyClosing\DailyClosingService;
 use App\Services\Inventory\InventoryAdjustmentService;
 use App\Services\Inventory\PostGoodsReceiptToInventory;
 use App\Services\Mobile\MobileGoodsReceiptService;
+use App\Services\Mobile\MobilePaymentReversalService;
 use App\Services\Purchasing\PurchaseTotalsCalculator;
 use App\Services\Sales\SaleReturnService;
 use App\Services\Sync\SyncAccessContext;
@@ -32,6 +34,7 @@ use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use InvalidArgumentException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 final class MobileBranchCommandService
@@ -159,7 +162,7 @@ final class MobileBranchCommandService
                 ->lockForUpdate()->findOrFail($data['payment_id']);
         }
 
-        return app(\App\Services\Mobile\MobilePaymentReversalService::class)->reverse(
+        return app(MobilePaymentReversalService::class)->reverse(
             $session, 'mobile-reversal:'.$data['kind'].':'.$data['payment_id'], $payload);
     }
 
@@ -200,7 +203,7 @@ final class MobileBranchCommandService
         }
         try {
             $totals = $this->totals->calculate($data['lines']);
-        } catch (\InvalidArgumentException $exception) {
+        } catch (InvalidArgumentException $exception) {
             throw ValidationException::withMessages(['lines' => $exception->getMessage()]);
         }
         $order = PurchaseOrder::query()->create([
@@ -282,7 +285,7 @@ final class MobileBranchCommandService
         abort_unless($medicines->count() === count($data['lines']), 409);
         try {
             $totals = $this->totals->calculate($data['lines']);
-        } catch (\InvalidArgumentException $exception) {
+        } catch (InvalidArgumentException $exception) {
             throw ValidationException::withMessages(['lines' => $exception->getMessage()]);
         }
         if (! BigDecimal::of($totals['grand_total'])->isPositive()
@@ -482,14 +485,14 @@ final class MobileBranchCommandService
                 $available[$payment->method] = $available[$payment->method]->plus($payment->amount);
             }
         }
-        $settlements = \App\Models\CustomerSettlement::query()->where('sale_id', $sale->id)
+        $settlements = CustomerSettlement::query()->where('sale_id', $sale->id)
             ->whereHas('paymentJournal', fn ($q) => $q->where('status', 'posted'))->lockForUpdate()->get();
         foreach ($settlements as $payment) {
             if (isset($available[$payment->method])) {
                 $available[$payment->method] = $available[$payment->method]->plus($payment->amount);
             }
         }
-        $prior = \App\Models\SaleReturnRefund::query()
+        $prior = SaleReturnRefund::query()
             ->whereIn('sale_return_id', SaleReturn::query()->select('id')->where('sale_id', $sale->id)->where('status', 'completed'))
             ->lockForUpdate()->get();
         foreach ($prior as $refund) {
