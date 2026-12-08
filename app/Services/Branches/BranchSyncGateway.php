@@ -168,7 +168,7 @@ final class BranchSyncGateway
     private function assertStream(array $scope, string $stream, bool $releasedMobile): void
     {
         $extended = $releasedMobile && config('pharmacy.branch_management.mobile_operations') === true;
-        if (in_array($stream, ['stock_movements', 'goods_receipts', 'purchase_orders', 'customer_settlements'], true) && ! $extended) {
+        if (in_array($stream, ['stock_movements', 'goods_receipts', 'purchase_orders', 'purchase_invoices', 'supplier_payments', 'customer_settlements'], true) && ! $extended) {
             $this->conflict('branch_stream_not_supported', 'This stream requires enabled released mobile operations.');
         }
         $permissions = match ($stream) {
@@ -180,7 +180,7 @@ final class BranchSyncGateway
             'sales' => ['pos.sell', 'returns.manage', 'reports.view', 'accounting.manage'],
             'inventory_adjustments' => ['inventory.manage', 'inventory.adjust'],
             'stock_movements' => ['inventory.manage', 'inventory.adjust', 'reports.view'],
-            'goods_receipts', 'purchase_orders' => ['purchases.manage', 'purchases.pay', 'accounting.manage', 'reports.view'],
+            'goods_receipts', 'purchase_orders', 'purchase_invoices', 'supplier_payments' => ['purchases.manage', 'purchases.pay', 'accounting.manage', 'reports.view'],
             'customer_settlements' => ['customers.manage', 'pos.sell', 'accounting.manage', 'reports.view'],
             'cashier_shifts', 'daily_closings' => ['daily_closing.perform', 'daily_closing.approve', 'accounting.manage', 'reports.view'],
             'expenses' => ['accounting.manage', 'reports.view'],
@@ -203,6 +203,16 @@ final class BranchSyncGateway
                 ->whereIn('branch_id', $scope['branch_ids']),
             'sales', 'inventory_adjustments', 'stock_movements', 'goods_receipts', 'purchase_orders', 'cashier_shifts', 'daily_closings', 'expenses' => $query->whereIn('stock_location_id', $scope['location_ids']),
             'branch_transfers' => $query->where(fn ($q) => $q->whereIn('source_location_id', $scope['location_ids'])->orWhereIn('destination_location_id', $scope['location_ids'])),
+            'purchase_invoices' => $query->whereHas('goodsReceipt', fn ($receipt) => $receipt
+                ->where('status', 'posted')->whereIn('stock_location_id', $scope['location_ids'])
+                ->whereColumn('goods_receipts.supplier_id', 'purchase_invoices.supplier_id')),
+            'supplier_payments' => $query->whereIn('stock_location_id', $scope['location_ids'])
+                ->whereHas('invoice', fn ($invoice) => $invoice
+                    ->whereColumn('purchase_invoices.supplier_id', 'supplier_payments.supplier_id')
+                    ->whereHas('goodsReceipt', fn ($receipt) => $receipt
+                        ->where('status', 'posted')->whereIn('stock_location_id', $scope['location_ids'])
+                        ->whereColumn('goods_receipts.supplier_id', 'purchase_invoices.supplier_id')
+                        ->whereColumn('goods_receipts.stock_location_id', 'supplier_payments.stock_location_id'))),
             'customer_settlements' => $query->whereHas('sale', fn ($sale) => $sale->whereIn('stock_location_id', $scope['location_ids'])),
             'medicines', 'customers', 'suppliers' => $query,
             default => throw new LogicException('No branch synchronization policy for stream.'),

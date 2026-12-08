@@ -200,6 +200,84 @@ class MobileSyncApiTest extends TestCase
         });
     }
 
+    public function test_released_branch_financial_pull_requires_receipt_bound_invoice_and_matching_payment_location(): void
+    {
+        $refs = $this->tenant->run(function (): array {
+            $user = User::query()->where('email', 'mobile@sync.test')->sole();
+            $roles = app(RbacProvisioner::class)->ensureForTenant($this->tenant);
+            $user->roles()->sync([$roles['owner']->id]);
+            $location = StockLocation::query()->sole();
+            $user->forceFill(['branch_access_mode' => 'assigned'])->save();
+            $user->branches()->sync([$location->branch_id]);
+            $foreign = Branch::query()->create(['code' => 'FIN-OTHER', 'name' => 'Foreign', 'is_active' => true]);
+            $foreignLocation = $foreign->locations()->create(['code' => 'MAIN', 'name' => 'Foreign stock', 'kind' => 'store', 'is_active' => true]);
+            $supplier = Supplier::query()->create(['code' => 'FIN-SUP', 'name' => 'Financial supplier', 'is_active' => true]);
+            $invoice = function (string $name, ?StockLocation $stock, string $status = 'posted') use ($supplier, $user): PurchaseInvoice {
+                $order = PurchaseOrder::query()->create([
+                    'supplier_id' => $supplier->id, 'stock_location_id' => $stock?->id,
+                    'number' => 'PO-'.$name, 'status' => 'draft', 'order_date' => today(),
+                    'currency' => 'AFN', 'created_by' => $user->id,
+                ]);
+                $receipt = $stock === null ? null : GoodsReceipt::query()->create([
+                    'purchase_order_id' => $order->id, 'supplier_id' => $supplier->id,
+                    'stock_location_id' => $stock->id, 'receipt_number' => 'GR-'.$name,
+                    'status' => $status, 'received_at' => now(), 'created_by' => $user->id,
+                ]);
+
+                return PurchaseInvoice::query()->create([
+                    'supplier_id' => $supplier->id, 'purchase_order_id' => $order->id,
+                    'goods_receipt_id' => $receipt?->id, 'invoice_number' => 'INV-'.$name,
+                    'invoice_date' => today(), 'status' => 'open', 'currency' => 'AFN',
+                    'subtotal' => 100, 'grand_total' => 100, 'balance_due' => 100, 'created_by' => $user->id,
+                ]);
+            };
+            $local = $invoice('LOCAL', $location);
+            $other = $invoice('OTHER', $foreignLocation);
+            $unowned = $invoice('UNOWNED', null);
+            $draft = $invoice('DRAFT', $location, 'draft');
+            $payment = function (string $name, PurchaseInvoice $invoice, StockLocation $stock) use ($supplier, $user): SupplierPayment {
+                return SupplierPayment::query()->create([
+                    'purchase_invoice_id' => $invoice->id, 'supplier_id' => $supplier->id,
+                    'stock_location_id' => $stock->id, 'payment_number' => 'PAY-'.$name,
+                    'amount' => 10, 'currency' => 'AFN', 'method' => 'cash',
+                    'paid_at' => now(), 'created_by' => $user->id,
+                ]);
+            };
+            $valid = $payment('LOCAL', $local, $location);
+            $payment('FOREIGN', $other, $foreignLocation);
+            $payment('WRONG-LOCATION', $other, $location);
+            $payment('UNOWNED', $unowned, $location);
+            $payment('DRAFT', $draft, $location);
+
+            return ['invoice' => $local->id, 'payment' => $valid->id, 'location' => $location->id];
+        });
+        $revision = $this->withToken($this->accessToken)->getJson('/api/v1/mobile/access/branch-scope')->assertOk()->json('data.revision');
+        $headers = ['X-Darmaltoon-Branch-Scope' => $revision];
+        $this->getJson('/api/v1/mobile/sync/pull/purchase_invoices', $headers)->assertConflict()
+            ->assertJsonPath('code', 'branch_stream_not_supported');
+
+        $request = Request::create('/');
+        $request->headers->set('Authorization', 'Bearer '.$this->accessToken);
+        $context = app(MobileAccessService::class)->authenticate($request);
+        $mock = $this->mock(MobileAccessService::class);
+        $mock->shouldReceive('usesReleasedProtocol')->andReturn(true);
+        $mock->shouldReceive('mutate')->andReturnUsing(fn ($request, $operation) => $context->tenant->run(
+            fn () => DB::connection('tenant')->transaction(fn () => $operation($context)),
+        ));
+        foreach (app('router')->getRoutes() as $route) {
+            $route->flushController();
+        }
+        $this->getJson('/api/v1/mobile/sync/pull/purchase_invoices', $headers)->assertConflict()
+            ->assertJsonPath('code', 'branch_stream_not_supported');
+        config(['pharmacy.branch_management.mobile_operations' => true]);
+        foreach (['purchase_invoices' => 'invoice', 'supplier_payments' => 'payment'] as $stream => $key) {
+            $this->getJson('/api/v1/mobile/sync/pull/'.$stream, $headers)->assertOk()
+                ->assertJsonCount(1, 'data.data')
+                ->assertJsonPath('data.data.0.id', $refs[$key])
+                ->assertJsonPath('data.data.0.stock_location_id', $refs['location']);
+        }
+    }
+
     public function test_released_scoped_extended_transactions_require_exact_persisted_branch_references(): void
     {
         $refs = $this->tenant->run(function (): array {
