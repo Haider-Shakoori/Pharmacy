@@ -858,6 +858,18 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
       location: widget.location,
       kind: kind,
     );
+    final current = await widget.grants.authorize();
+    final currentUser = await widget.commands.registrations.load();
+    if (!mounted ||
+        current.scope.revision != grant.scope.revision ||
+        current.scope.revision != _loadedScopeRevision ||
+        !current.scope.locationsFor(widget.branch).contains(widget.location) ||
+        currentUser == null ||
+        currentUser.tenantId != user.tenantId ||
+        currentUser.userId != user.userId ||
+        currentUser.activationId != user.activationId) {
+      throw StateError('Refresh authorization before saving the CSV.');
+    }
     await StandaloneCsvFiles.save('$kind-template.csv', csv);
   });
 
