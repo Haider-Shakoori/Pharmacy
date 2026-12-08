@@ -11,6 +11,7 @@ use App\Models\Sale;
 use App\Models\StockLocation;
 use App\Models\User;
 use App\Services\Access\RbacProvisioner;
+use App\Services\Branches\BranchScopeService;
 use App\Services\Inventory\InventoryProvisioner;
 use App\Services\Subscriptions\TrialProvisioner;
 use App\Support\Tenancy\TenantContext;
@@ -86,6 +87,13 @@ class BranchAccessTest extends TestCase
         $this->onTenantDomain($tenant)->post('/users', [...$userForm, 'branch_ids' => [$first->branch_id]])->assertRedirect();
         $staff = app(TenantContext::class)->run($tenant, fn () => User::query()->where('email', 'restricted@branch.test')->firstOrFail());
         $this->assertTrue($staff->branch_access_restricted);
+        $this->assertSame('assigned', $staff->branch_access_mode);
+        app(TenantContext::class)->run($tenant, function () use ($staff, $first): void {
+            $this->assertSame([$first->branch_id], $staff->branches()->pluck('branches.id')->all());
+            $scope = app(BranchScopeService::class)->forUser($staff->id);
+            $this->assertSame('assigned', $scope['mode']);
+            $this->assertSame([$first->id], $scope['location_ids']);
+        });
         $this->onTenantDomain($tenant)->get('/users')->assertOk()->assertSee($first->branch->name)->assertSee(__('branch_access.all_branches'));
         $customer = app(TenantContext::class)->run($tenant, fn () => Customer::query()->create(['name' => 'Shared customer', 'is_active' => true]));
         $payload = fn ($location, $key) => [
@@ -144,5 +152,38 @@ class BranchAccessTest extends TestCase
         });
         $this->onTenantDomain($tenant)->getJson('/pos/search?'.http_build_query(['location' => $first->id, 'q' => 'BA-1']))->assertForbidden();
         $this->onTenantDomain($tenant)->get('/pos')->assertOk()->assertViewHas('locations', fn ($locations) => $locations->isEmpty());
+    }
+
+    public function test_shared_assignment_migrations_preserve_existing_restricted_users(): void
+    {
+        $tenant = $this->createTenant(['slug' => 'branch-schema-reconcile']);
+        app(TrialProvisioner::class)->provision($tenant);
+        $location = app(InventoryProvisioner::class)->ensureDefaults($tenant);
+
+        app(TenantContext::class)->run($tenant, function () use ($location): void {
+            $staff = User::query()->create([
+                'name' => 'Restricted staff', 'email' => 'staff@schema.test',
+                'password' => 'password123', 'is_active' => true, 'branch_access_restricted' => true,
+            ]);
+            $staff->branches()->attach($location->branch_id);
+            $native = require database_path('migrations/tenant/2026_12_06_180000_create_branch_access_assignments.php');
+            $web = require database_path('migrations/tenant/2026_12_07_203000_create_user_branch_access.php');
+            $native->up();
+            $web->up();
+            $this->assertSame('assigned', $staff->fresh()->getRawOriginal('branch_access_mode'));
+            $this->assertTrue($staff->fresh()->branch_access_restricted);
+            $this->assertSame([$location->branch_id], $staff->branches()->pluck('branches.id')->all());
+
+            $staff->forceFill(['branch_access_mode' => 'assigned', 'branch_access_restricted' => false])->save();
+            $this->assertTrue($staff->fresh()->branch_access_restricted);
+            $web->up();
+            $this->assertTrue((bool) $staff->fresh()->getRawOriginal('branch_access_restricted'));
+            $this->assertSame([$location->branch_id], $staff->branches()->pluck('branches.id')->all());
+
+            // Rolling back either compatibility migration must never drop the shared assignment table.
+            $web->down();
+            $native->down();
+            $this->assertSame([$location->branch_id], $staff->branches()->pluck('branches.id')->all());
+        });
     }
 }
