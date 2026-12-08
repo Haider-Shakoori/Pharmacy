@@ -175,6 +175,7 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
   final _fields = <String, TextEditingController>{};
   final _lines = <Map<String, dynamic>>[];
   Set<String> _permissions = {};
+  String? _loadedScopeRevision;
   bool _purchaseReturns = false, _purchaseCorrections = false;
   bool _csvMedicines = false, _csvInventory = false;
   Map<String, dynamic>? _returnPreview;
@@ -202,27 +203,33 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) => _load(false));
   }
 
+  void _clearAuthorizedView() {
+    _records.clear();
+    _selected.clear();
+    _permissions = {};
+    _loadedScopeRevision = null;
+    _lines.clear();
+    _clearReturnPreview();
+    _csvMedicines = false;
+    _csvInventory = false;
+    _purchaseReturns = false;
+    _purchaseCorrections = false;
+    _action = null;
+    _pending = null;
+  }
+
   Future<void> _checkAuthority() async {
     if (_checkingAuthority || _busy || !mounted) return;
     _checkingAuthority = true;
     try {
       final grant = await widget.grants.authorize();
-      if (!grant.scope.locationsFor(widget.branch).contains(widget.location))
+      if (!grant.scope.locationsFor(widget.branch).contains(widget.location) ||
+          (_loadedScopeRevision != null &&
+              _loadedScopeRevision != grant.scope.revision)) {
         throw StateError('revoked');
+      }
     } on Object {
-      if (mounted)
-        setState(() {
-          _records.clear();
-          _selected.clear();
-          _permissions = {};
-          _lines.clear();
-          _clearReturnPreview();
-          _csvMedicines = false;
-          _csvInventory = false;
-          _purchaseReturns = false;
-          _purchaseCorrections = false;
-          _action = null;
-        });
+      if (mounted) setState(_clearAuthorizedView);
     } finally {
       _checkingAuthority = false;
     }
@@ -259,27 +266,33 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
       _message = null;
     });
     try {
-      await widget.grants.authorize();
+      final initial = await widget.grants.authorize();
+      if (!initial.scope.locationsFor(widget.branch).contains(widget.location)) {
+        throw StateError('revoked');
+      }
+      if (_loadedScopeRevision != null &&
+          _loadedScopeRevision != initial.scope.revision) {
+        if (mounted) setState(_clearAuthorizedView);
+        throw StateError('Refresh records after authority changes.');
+      }
       await work();
       final grant = await widget.grants.authorize();
-      if (!grant.scope.branches.containsKey(widget.branch))
+      if (!grant.scope.locationsFor(widget.branch).contains(widget.location) ||
+          initial.scope.revision != grant.scope.revision) {
         throw StateError('revoked');
+      }
     } on Object {
       // Never render cached data after authority failure. Requests remain in
       // secure storage, including those whose server response was interrupted.
       try {
-        await widget.grants.authorize();
+        final grant = await widget.grants.authorize();
+        if (!grant.scope.locationsFor(widget.branch).contains(widget.location) ||
+            (_loadedScopeRevision != null &&
+                _loadedScopeRevision != grant.scope.revision)) {
+          throw StateError('revoked');
+        }
       } on Object {
-        _records.clear();
-        _selected.clear();
-        _permissions = {};
-        _lines.clear();
-        _clearReturnPreview();
-        _csvMedicines = false;
-        _csvInventory = false;
-        _purchaseReturns = false;
-        _purchaseCorrections = false;
-        _action = null;
+        if (mounted) setState(_clearAuthorizedView);
       }
       if (mounted)
         _message = t(
@@ -316,8 +329,14 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
     }
     final pending = await widget.commands.pending();
     final registration = await widget.commands.registrations.load();
+    final current = await widget.grants.authorize();
+    if (current.scope.revision != grant.scope.revision ||
+        !current.scope.locationsFor(widget.branch).contains(widget.location)) {
+      throw StateError('Authority changed while loading records.');
+    }
     if (!mounted) return;
     setState(() {
+      _loadedScopeRevision = grant.scope.revision;
       _permissions = grant.scope.permissions;
       _purchaseReturns = registration?.supportsPurchaseReturn == true;
       _purchaseCorrections = registration?.supportsPurchaseCorrection == true;
@@ -776,6 +795,11 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
       ),
     );
     if (confirmed != true || !mounted) return;
+    final current = await widget.grants.authorize();
+    if (current.scope.revision != _loadedScopeRevision ||
+        !current.scope.locationsFor(widget.branch).contains(widget.location)) {
+      throw StateError('Refresh authorization before importing CSV.');
+    }
     await widget.commands.enqueue(
       widget.branch,
       widget.location,
