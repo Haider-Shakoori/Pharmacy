@@ -13,6 +13,7 @@ use App\Models\Supplier;
 use App\Services\Access\BranchAccess;
 use App\Services\Alerts\OperationalAlertService;
 use App\Services\DailyClosing\BusinessDateResolver;
+use App\Services\Subscriptions\SubscriptionHealthService;
 use App\Support\Tenancy\TenantContext;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
@@ -29,6 +30,7 @@ class DashboardController extends Controller
         Request $request,
         TenantContext $tenantContext,
         OperationalAlertService $alerts,
+        SubscriptionHealthService $health,
     ): View {
         $tenant = $tenantContext->tenant();
         if (BranchAccess::restricted($request->user())) {
@@ -133,7 +135,44 @@ class DashboardController extends Controller
             "COALESCE(SUM(CASE WHEN direction = 'in' THEN amount ELSE -amount END), 0) AS balance"
         )->value('balance');
 
+        $selectedPeriod = (string) $request->query('period', 'week');
+        if (! in_array($selectedPeriod, ['today', 'week', 'month', 'year'], true)) {
+            $selectedPeriod = 'week';
+        }
+        $periodStart = match ($selectedPeriod) {
+            'today' => $date,
+            'week' => $date->startOfWeek(),
+            'month' => $date->startOfMonth(),
+            'year' => $date->startOfYear(),
+        };
+        $period = Sale::query()->where('status', 'completed')
+            ->whereBetween('business_date', [$periodStart->toDateString(), $businessDate])
+            ->selectRaw('COUNT(*) AS invoices, COALESCE(SUM(grand_total), 0) AS revenue')->first();
+        $salesTrend = collect(range(6, 0))->map(function (int $offset) use ($date, $dailySales): array {
+            $day = $date->subDays($offset)->toDateString();
+            $row = $dailySales->get($day);
+
+            return ['date' => $day, 'revenue' => (float) ($row?->revenue ?? 0), 'invoices' => (int) ($row?->invoices ?? 0)];
+        })->all();
+
         return view('pharmacy.dashboard', [
+            'subscriptionHealth' => $health->forTenant($tenant),
+            'selectedPeriod' => $selectedPeriod,
+            'periodSales' => (float) ($period?->revenue ?? 0),
+            'periodInvoiceCount' => (int) ($period?->invoices ?? 0),
+            'salesTrend' => $salesTrend,
+            'overviewMonthSales' => (float) ($monthlySales->get($date->format('Y-m'))?->revenue ?? 0),
+            'overviewMonthPurchases' => PurchaseOrder::query()->whereBetween('order_date', [$date->startOfMonth()->toDateString(), $businessDate])->count(),
+            'stats' => [
+                ['label' => __('pharmacy.stats.today_sales'), 'value' => 'AFN '.number_format($todaySales, 2)],
+                ['label' => __('pharmacy.stats.low_stock'), 'value' => (string) $alertSnapshot['counts']['low_stock']],
+                ['label' => __('pharmacy.stats.expiring'), 'value' => (string) $alertSnapshot['counts']['near_expiry']],
+                ['label' => __('pharmacy.stats.alerts'), 'value' => (string) $alertSnapshot['counts']['total']],
+                ['label' => __('pharmacy.stats.today_transactions'), 'value' => (string) $todayTransactions],
+                ['label' => __('pharmacy.stats.stock_value'), 'value' => 'AFN '.number_format((float) ProductBatch::query()->where('status', 'active')->where('available_quantity', '>', 0)->selectRaw('COALESCE(SUM(available_quantity * purchase_cost), 0) AS value')->value('value'), 2)],
+                ['label' => __('pharmacy.stats.customers'), 'value' => (string) Customer::query()->where('is_active', true)->count()],
+                ['label' => __('pharmacy.stats.credit_due'), 'value' => 'AFN '.number_format((float) Sale::query()->where('status', 'completed')->sum('due_total'), 2)],
+            ],
             'tenant' => $tenant,
             'alerts' => $alertSnapshot,
             'businessDate' => $businessDate,
