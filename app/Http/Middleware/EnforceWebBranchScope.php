@@ -23,15 +23,16 @@ final class EnforceWebBranchScope
             if ($user->branch_access_mode === 'all') {
                 return $next($request);
             }
-            if ($request->routeIs('pharmacy.dashboard')) {
-                return redirect()->route('pharmacy.branches.workspace');
-            }
             abort_unless($user->branch_access_mode === 'assigned' && $request->routeIs(
                 'pharmacy.branches.workspace', 'pharmacy.branches.select', 'pharmacy.access.branch-scope',
                 'pharmacy.transfers.index', 'pharmacy.transfers.store', 'pharmacy.transfers.transition',
                 'pharmacy.branches.reports.index', 'pharmacy.branches.reports.export',
                 'pharmacy.pos.index', 'pharmacy.pos.search', 'pharmacy.pos.invoices', 'pharmacy.pos.store', 'pharmacy.pos.receipt',
                 'pharmacy.inventory.index', 'pharmacy.inventory.show',
+                'pharmacy.dashboard', 'pharmacy.reports.index', 'pharmacy.reports.export',
+                'pharmacy.customers.index', 'pharmacy.customers.show',
+                'pharmacy.inventory.locations', 'pharmacy.inventory.import-template',
+                'pharmacy.daily-closing.index', 'pharmacy.safe.index',
             ), 403, 'This module is not available to branch-restricted users until its branch policy is verified.');
 
             return $next($request);
