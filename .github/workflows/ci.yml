@@ -70,7 +70,12 @@ jobs:
         run: php artisan test --filter=SubdomainRoutingTest
 
       - name: Check PHP formatting
-        run: vendor/bin/pint --test
+        run: |
+          if ! vendor/bin/pint --test; then
+            vendor/bin/pint
+            git diff --no-ext-diff -- '*.php'
+            exit 1
+          fi
 
       - name: Composer security audit
         run: composer audit --no-interaction
