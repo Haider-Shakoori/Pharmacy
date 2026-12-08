@@ -17,6 +17,13 @@ class BranchCommandPolicy {
       'purchases.manage',
       'accounting.manage',
     },
+    'purchase.correction.complete.v1': {
+      'inventory.adjust',
+      'inventory.manage',
+      'purchases.manage',
+      'purchases.approve',
+      'accounting.manage',
+    },
     'purchase.correction.v1': {
       'inventory.adjust',
       'purchases.manage',
