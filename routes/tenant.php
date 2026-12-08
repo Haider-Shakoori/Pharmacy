@@ -169,7 +169,9 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
                 Route::get('/inventory', [InventoryController::class, 'index'])->name('inventory.index');
                 Route::get('/inventory/locations', [InventoryLocationController::class, 'index'])->middleware('permission:branches.view')->name('inventory.locations');
                 Route::post('/inventory/branches', [InventoryLocationController::class, 'storeBranch'])->middleware('permission:branches.create')->name('inventory.branches.store');
+                Route::put('/inventory/branches/{branch}', [InventoryLocationController::class, 'updateBranch'])->middleware('permission:branches.edit')->name('inventory.branches.update');
                 Route::patch('/inventory/branches/{branch}/status', [InventoryLocationController::class, 'branchStatus'])->middleware('permission:branches.deactivate')->name('inventory.branches.status');
+                Route::post('/inventory/branches/{branch}/status', [InventoryLocationController::class, 'webBranchStatus'])->middleware('permission:branches.deactivate')->name('inventory.branches.web-status');
                 Route::post('/inventory/locations', [InventoryLocationController::class, 'storeLocation'])->middleware('permission:branches.manage_locations')->name('inventory.locations.store');
                 Route::get('/inventory/export', [InventoryController::class, 'export'])->name('inventory.export');
                 Route::get('/inventory/import-template', [InventoryController::class, 'template'])->name('inventory.import-template');
