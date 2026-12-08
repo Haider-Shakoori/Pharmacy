@@ -460,6 +460,52 @@ class ReleasedMobileProtocol {
     }
   }
 
+  /// Validate a branch grant using the same pinned authority and installed
+  /// device key as the released offline session. Never trust a key from JSON.
+  Future<Map<String, dynamic>> verifyBranchGrant(
+    MobileRegistration value,
+    String token,
+  ) async {
+    final entitlement = await verifyRegistration(value, requireOffline: true);
+    final access = await _signed(value.accessToken, 'released_mobile_access');
+    final grant = await _signed(token, 'released_mobile_branch_offline');
+    for (final field in [
+      'tenant_id',
+      'subscription_id',
+      'license_id',
+      'license_version',
+      'entitlement_version',
+      'activation_id',
+      'device_id',
+      'platform',
+      'device_key_fingerprint',
+    ]) {
+      if (grant[field] != entitlement[field]) {
+        throw const FormatException('Branch grant identity mismatch.');
+      }
+    }
+    if (grant['session_version'] != access['session_version'] ||
+        grant['user_id'] != value.userId ||
+        grant['session_sha256'] !=
+            _hex((await Sha256().hash(utf8.encode(value.accessToken))).bytes) ||
+        grant['activation_lease_sha256'] !=
+            _hex((await Sha256().hash(utf8.encode(value.leaseToken))).bytes) ||
+        (grant['issued_at'] as int) > _now ||
+        (grant['expires_at'] as int) <= _now ||
+        grant['offline_session_sha256'] !=
+            _hex(
+              (await Sha256().hash(utf8.encode(value.offlineSessionToken!)))
+                  .bytes,
+            ) ||
+        (grant['issued_at'] as int) < (entitlement['issued_at'] as int) ||
+        (grant['issued_at'] as int) < (access['issued_at'] as int) ||
+        (grant['expires_at'] as int) > (entitlement['expires_at'] as int) ||
+        (grant['expires_at'] as int) > (access['expires_at'] as int)) {
+      throw const FormatException('Branch grant session mismatch.');
+    }
+    return grant;
+  }
+
   Future<Map<String, dynamic>> verifyRegistration(
     MobileRegistration value, {
     required bool requireOffline,

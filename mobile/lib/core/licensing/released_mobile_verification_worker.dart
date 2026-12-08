@@ -4,6 +4,7 @@ import 'package:businessos_pharmacy/core/auth/mobile_registration_repository.dar
 import 'package:businessos_pharmacy/core/licensing/released_mobile_clock.dart';
 import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
+import 'package:businessos_pharmacy/core/sync/native_sync_lock.dart';
 import 'package:http/http.dart' as http;
 
 /// Licensing-only verification: never sends the pharmacy outbox, medicines,
@@ -30,10 +31,12 @@ class ReleasedMobileVerificationWorker {
   bool _lastSuccess = false;
   bool _busy = false;
   bool _resumePending = false;
+  bool _paused = true;
   bool _disposed = false;
 
   void resume() {
     if (_disposed) return;
+    _paused = false;
     _timer ??= Timer.periodic(
       const Duration(seconds: 60),
       (_) => unawaited(check()),
@@ -42,12 +45,31 @@ class ReleasedMobileVerificationWorker {
   }
 
   void pause() {
+    _paused = true;
     _timer?.cancel();
     _timer = null;
     _resumePending = false;
   }
 
   Future<void> check({bool forceOnline = false}) async {
+    if (_disposed) return;
+    try {
+      await NativeSyncLock.run(() => _check(forceOnline: forceOnline));
+    } on SyncLockBusy {
+      // The active foreground/background sync refreshes its own authority.
+      if (forceOnline && !_disposed && !_paused) _resumePending = true;
+      return;
+    }
+    if (_resumePending && !_disposed && !_paused) {
+      _resumePending = false;
+      // Yield after the native lock is released so a coalesced resume
+      // cannot reenter the in-flight worker's completion microtask.
+      await Future<void>.delayed(Duration.zero);
+      if (!_disposed && !_paused) await check(forceOnline: true);
+    }
+  }
+
+  Future<void> _check({bool forceOnline = false}) async {
     if (_disposed) return;
     if (_busy) {
       // A 60-second tick may be in flight when the app returns to foreground.
@@ -114,10 +136,6 @@ class ReleasedMobileVerificationWorker {
       if (!_disposed) onChanged();
     } finally {
       _busy = false;
-      if (_resumePending && !_disposed) {
-        _resumePending = false;
-        unawaited(check(forceOnline: true));
-      }
     }
   }
 
