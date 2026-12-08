@@ -56,12 +56,15 @@ final class BranchSyncGateway
             return $this->withinSyncTransaction($releasedMobile, function () use ($session, $events, $revision, $desktop, $releasedMobile): array {
                 $scope = $this->checkedScope($session, $revision);
                 if ($revision === null) {
-                    if (! $desktop || ! collect($events)->contains(fn (array $event): bool => $this->isDesktopScopedAdjustment($event))) {
+                    $requiresScope = fn (array $event): bool => in_array($event['event_type'], [
+                        'purchase.return.v1', 'purchase.correction.v1', 'purchase.correction.complete.v1', 'sale.walk_in_adjusted.v1',
+                    ], true) || ($desktop && $this->isDesktopScopedAdjustment($event));
+                    if (! collect($events)->contains($requiresScope)) {
                         return $this->pushes->push($session, $events);
                     }
 
-                    return array_map(fn (array $event): array => $this->isDesktopScopedAdjustment($event)
-                        ? $this->defer($event['idempotency_key'], 'branch_protocol_required', 'Refresh branch scope; retain the original adjustment.')
+                    return array_map(fn (array $event): array => $requiresScope($event)
+                        ? $this->defer($event['idempotency_key'], 'branch_protocol_required', 'Refresh branch scope; retain the original command.')
                         : $this->pushes->push($session, [$event])[0], $events);
                 }
 
@@ -76,6 +79,20 @@ final class BranchSyncGateway
                     if ($desktop && $event['event_type'] === 'inventory.adjusted'
                         && config('pharmacy.branch_management.desktop_adjustment_sync') === true) {
                         $results[] = $this->desktopAdjustments->push($freshSession, $scope, $key, $payload);
+
+                        continue;
+                    }
+                    if ($desktop && $event['event_type'] === 'purchase.correction.complete.v1') {
+                        if (count($events) !== 1 ||
+                            config('pharmacy.native_desktop_purchase_commands') !== true ||
+                            config('pharmacy.branch_management.desktop_offline_grants') !== true ||
+                            config('pharmacy.native_purchase_correction_v1') !== true ||
+                            ($payload['scope_revision'] ?? null) !== $revision) {
+                            $results[] = $this->defer($key, 'desktop_purchase_contract_disabled', 'Current desktop purchasing authority is required.');
+
+                            continue;
+                        }
+                        $results[] = app(MobileBranchCommandService::class)->execute($freshSession, $scope, $event);
 
                         continue;
                     }
