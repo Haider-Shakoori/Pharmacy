@@ -470,7 +470,9 @@ class HttpMobileSyncTransport
         );
       }
       if (registration.standalone) {
-        throw const MobileSyncException('Standalone records cannot be sent to a server.');
+        throw const MobileSyncException(
+          'Standalone records cannot be sent to a server.',
+        );
       }
       if (registration.releasedProtocol &&
           !ReleasedMobileProtocol.isAuthority(uri)) {

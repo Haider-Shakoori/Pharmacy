@@ -393,7 +393,8 @@ class MobileSyncEngine {
               (page.nextCursor == null ||
                   page.nextCursor!.trim().isEmpty ||
                   seenCursors.contains(page.nextCursor) ||
-                  (page.nextCursor == cursor && !(pageCount == 0 && replayBoundary)))) {
+                  (page.nextCursor == cursor &&
+                      !(pageCount == 0 && replayBoundary)))) {
             throw MobileSyncException(
               'Synchronization returned an invalid continuation cursor for '
               '$stream. Local data was not changed for this page.',

@@ -140,7 +140,8 @@ class MobileRegistration {
       tenantName: _requiredString(json['tenant_name'], 'tenant_name'),
       activationId: _requiredString(json['activation_id'], 'activation_id'),
       deviceId: json['device_id']?.toString(),
-      accessToken: json['standalone'] == true &&
+      accessToken:
+          json['standalone'] == true &&
               json['released_protocol'] != true &&
               json['access_token'] == ''
           ? ''

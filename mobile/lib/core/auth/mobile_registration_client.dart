@@ -146,8 +146,7 @@ class MobileRegistrationClient {
     required String email,
     required String password,
   }) async {
-    final released =
-        releasedProtocol ?? ReleasedMobileProtocol();
+    final released = releasedProtocol ?? ReleasedMobileProtocol();
     if (await released.requiredForInstallation()) {
       try {
         return await released.register(
@@ -244,8 +243,7 @@ class MobileRegistrationClient {
     required String email,
     required String password,
   }) async {
-    final released =
-        releasedProtocol ?? ReleasedMobileProtocol();
+    final released = releasedProtocol ?? ReleasedMobileProtocol();
     if (await released.requiredForInstallation()) {
       throw const MobileRegistrationException(
         'Use the approved seven-day trial license key to enroll this device.',

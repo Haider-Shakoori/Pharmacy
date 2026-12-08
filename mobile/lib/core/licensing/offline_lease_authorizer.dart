@@ -50,7 +50,8 @@ class OfflineLeaseAuthorizer {
         (registration.releasedProtocol ||
             registration.deviceId == null ||
             registration.deviceId!.isEmpty ||
-            (await secureStore.read('installation_id')) != registration.deviceId)) {
+            (await secureStore.read('installation_id')) !=
+                registration.deviceId)) {
       throw const OfflineLeaseException(
         OfflineLeaseFailure.invalid,
         'Standalone license does not belong to this installation.',
