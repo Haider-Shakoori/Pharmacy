@@ -205,7 +205,7 @@ final class BranchSyncGateway
             'branch_transfers' => $query->where(fn ($q) => $q->whereIn('source_location_id', $scope['location_ids'])->orWhereIn('destination_location_id', $scope['location_ids'])),
             'customer_settlements' => $query->whereHas('sale', fn ($sale) => $sale->whereIn('stock_location_id', $scope['location_ids'])),
             'medicines', 'customers', 'suppliers' => $query,
-            default => throw new \LogicException('No branch synchronization policy for stream.'),
+            default => throw new LogicException('No branch synchronization policy for stream.'),
         };
     }
 
