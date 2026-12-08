@@ -30,6 +30,16 @@ class StandaloneOperations {
     return s;
   }
 
+  /// Printed batch numbers are optional; the generated batch ID is the
+  /// authoritative identity, including for otherwise identical receipts.
+  String normalizeLot(String value) {
+    final lot = value.trim();
+    if (lot.length > 120) {
+      throw const FormatException('Batch number is too long.');
+    }
+    return lot;
+  }
+
   /// Records a multi-line supplier receipt as one atomic local submission.
   /// Each line receives a deterministic invoice suffix so legacy single-line
   /// storage remains compatible while the caller gets the complete group.
@@ -81,7 +91,7 @@ class StandaloneOperations {
             groupId,
             invoice,
             line.medicine,
-            line.lot,
+            normalizeLot(line.lot),
             quantity.toString(),
             cost.toString(),
             amount(line.price, positive: true).toString(),
@@ -348,7 +358,7 @@ class StandaloneOperations {
           batch,
           medicine,
           location,
-          requiredText(lot, max: 120),
+          normalizeLot(lot),
           stamp(expires),
           qty.toString(),
           salePrice.toString(),

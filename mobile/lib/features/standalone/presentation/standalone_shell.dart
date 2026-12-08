@@ -626,7 +626,15 @@ class _OperationsPanelState extends ConsumerState<_OperationsPanel> {
               ),
               pick('location', t('Location', 'محل', 'ځای'), await locations()),
               text('number', t('Invoice number', 'شماره بل', 'د بل شمېره')),
-              text('lot', t('Batch number', 'شماره بچ', 'د بستې شمېره')),
+              text(
+                'lot',
+                t(
+                  'Batch number (optional)',
+                  'شماره بچ (اختیاری)',
+                  'د بستې شمېره (اختیاري)',
+                ),
+                optional: true,
+              ),
               quantity,
               text(
                 'cost',
@@ -657,7 +665,7 @@ class _OperationsPanelState extends ConsumerState<_OperationsPanel> {
                 supplier: v['supplier']!,
                 location: v['location']!,
                 number: v['number']!,
-                lot: v['lot']!,
+                lot: v['lot'] ?? '',
                 quantity: v['quantity']!,
                 cost: v['cost']!,
                 price: v['price']!,

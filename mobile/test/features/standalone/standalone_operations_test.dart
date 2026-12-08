@@ -10,6 +10,81 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('optional printed lots retain distinct receipt identities', () async {
+    final db = PharmacyDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final now = DateTime(2026, 12, 4, 10);
+    final user = MobileRegistration(
+      tenantId: 'tenant',
+      tenantName: 'Pharmacy',
+      activationId: 'activation',
+      accessToken: '',
+      accessExpiresAt: now.add(const Duration(days: 7)),
+      leaseToken: 'test-only',
+      leaseExpiresAt: now.add(const Duration(days: 7)),
+      userId: '1',
+      userName: 'Owner',
+      userEmail: 'owner@example.test',
+      deviceId: 'device',
+      standalone: true,
+      permissions: [
+        'inventory.manage',
+        'purchases.manage',
+        'accounting.manage',
+      ],
+    );
+    final ops = StandaloneOperations(
+      db,
+      user,
+      authorize: () async {},
+      clock: () => now,
+    );
+    await ops.initialize();
+    final location =
+        (await db.customSelect('SELECT id FROM local_stock_locations').getSingle())
+            .read<String>('id');
+    final medicine = await ops.addMedicine(
+      code: 'M1',
+      brand: 'Test medicine',
+      unit: 'tablet',
+    );
+    final supplier = await ops.addSupplier('S1', 'Supplier', '');
+
+    Future<String> receive(String number, String lot) => ops.receive(
+      medicine: medicine,
+      supplier: supplier,
+      location: location,
+      number: number,
+      lot: lot,
+      quantity: '5',
+      cost: '4',
+      price: '10',
+      expiry: '2027-12-04',
+    );
+
+    final first = await receive('INV1', '');
+    final second = await receive('INV2', '   ');
+    expect(first, isNot(second));
+    final batches = await db
+        .customSelect('SELECT id, batch_number FROM local_inventory_batches')
+        .get();
+    expect(batches, hasLength(2));
+    expect(batches.map((row) => row.read<String>('id')).toSet(), hasLength(2));
+    expect(batches.every((row) => row.read<String>('batch_number').isEmpty), isTrue);
+    final provenance = await db
+        .customSelect("SELECT receipt_id FROM local_return_provenance WHERE kind='batch'")
+        .get();
+    expect(provenance.map((row) => row.read<String>('receipt_id')).toSet(), hasLength(2));
+    await expectLater(
+      receive('INV3', List.filled(121, 'X').join()),
+      throwsFormatException,
+    );
+    expect(
+      await db.customSelect('SELECT id FROM local_inventory_batches').get(),
+      hasLength(2),
+    );
+  });
+
   test('standalone owner posts an entire pharmacy day without sync', () async {
     final db = PharmacyDatabase(NativeDatabase.memory());
     addTearDown(db.close);
