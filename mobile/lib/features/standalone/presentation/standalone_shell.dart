@@ -16,6 +16,7 @@ import 'package:businessos_pharmacy/features/pos/presentation/offline_pos_panel.
 import 'package:businessos_pharmacy/features/reports/data/offline_sales_summary.dart';
 import 'package:businessos_pharmacy/features/reports/presentation/reports_workspace.dart';
 import 'package:businessos_pharmacy/features/standalone/data/standalone_ledger.dart';
+import 'package:businessos_pharmacy/features/standalone/data/standalone_csv_files.dart';
 import 'package:businessos_pharmacy/features/standalone/data/standalone_operations.dart';
 import 'package:businessos_pharmacy/features/standalone/presentation/standalone_activation_page.dart';
 import 'package:drift/drift.dart' hide Column;
@@ -412,9 +413,11 @@ class _OperationsPanelState extends ConsumerState<_OperationsPanel> {
       if (!mounted) return;
       final values = {for (final f in fields) f.key: f.initial};
       final form = GlobalKey<FormState>();
+      var csvRevision = 0;
       final confirmed = await showDialog<bool>(
         context: context,
-        builder: (dialog) => AlertDialog(
+        builder: (dialog) => StatefulBuilder(
+          builder: (dialog, updateDialog) => AlertDialog(
           title: Text(title),
           content: SingleChildScrollView(
             child: Form(
@@ -427,7 +430,8 @@ class _OperationsPanelState extends ConsumerState<_OperationsPanel> {
                       padding: const EdgeInsets.only(bottom: 12),
                       child: f.options == null
                           ? TextFormField(
-                              initialValue: f.initial,
+                              key: f.key == 'csv' ? ValueKey(csvRevision) : null,
+                              initialValue: f.key == 'csv' ? values[f.key] : f.initial,
                               minLines: f.key == 'csv' ? 5 : 1,
                               maxLines: f.key == 'csv' ? 10 : 1,
                               keyboardType: f.key == 'csv' ? TextInputType.multiline : f.numeric
@@ -435,7 +439,28 @@ class _OperationsPanelState extends ConsumerState<_OperationsPanel> {
                                       decimal: true,
                                     )
                                   : TextInputType.text,
-                              decoration: InputDecoration(labelText: f.label),
+                              decoration: InputDecoration(
+                                labelText: f.label,
+                                suffixIcon: f.key != 'csv' ? null : IconButton(
+                                  tooltip: t('Choose CSV file','انتخاب فایل CSV','د CSV فایل وټاکئ'),
+                                  icon: const Icon(Icons.folder_open),
+                                  onPressed: () async {
+                                    try {
+                                      final data = await StandaloneCsvFiles.pick();
+                                      if (data != null && dialog.mounted) {
+                                        updateDialog(() {
+                                          values[f.key] = data;
+                                          csvRevision++;
+                                        });
+                                      }
+                                    } catch (e) {
+                                      if (dialog.mounted) {
+                                        ScaffoldMessenger.of(dialog).showSnackBar(SnackBar(content: Text(e.toString())));
+                                      }
+                                    }
+                                  },
+                                ),
+                              ),
                               onChanged: (v) => values[f.key] = v,
                               validator: (v) =>
                                   !f.optional && (v == null || v.trim().isEmpty)
@@ -478,6 +503,7 @@ class _OperationsPanelState extends ConsumerState<_OperationsPanel> {
               child: Text(t('Post locally', 'ثبت محلی', 'ځايي ثبت')),
             ),
           ],
+        ),
         ),
       );
       if (confirmed != true || !mounted) return;
@@ -805,6 +831,22 @@ class _OperationsPanelState extends ConsumerState<_OperationsPanel> {
             (o, v) async { await o.importInventoryCsv(v['csv']!, v['location']!); },
           ),
           action(
+            t('Save CSV template file', 'ذخیره فایل قالب CSV', 'د CSV نمونه فایل خوندي کړئ'),
+            Icons.save_alt,
+            ['inventory.manage'],
+            () async => [pick('template', t('Template','قالب','نمونه'), {
+              'medicine': t('Medicines','دواها','درمل'),
+              'inventory': t('Inventory','موجودی','زېرمتون'),
+            })],
+            (o,v) async {
+              final medicine = v['template'] == 'medicine';
+              if (!await StandaloneCsvFiles.save(medicine ? 'medicines-template.csv' : 'inventory-template.csv',
+                medicine ? o.medicineCsvTemplate() : await o.inventoryCsvTemplate())) {
+                throw StateError('Save cancelled.');
+              }
+            },
+          ),
+          action(
             t('Copy CSV template', 'کپی قالب CSV', 'د CSV نمونه کاپي کړئ'),
             Icons.copy,
             ['inventory.manage'],
@@ -814,6 +856,18 @@ class _OperationsPanelState extends ConsumerState<_OperationsPanel> {
             })],
             (o, v) async { await Clipboard.setData(ClipboardData(text: v['template'] == 'medicine'
               ? o.medicineCsvTemplate() : await o.inventoryCsvTemplate())); },
+          ),
+          action(
+            t('Save grouped correction template', 'ذخیره قالب اصلاح گروهی', 'د ډله ییز سمون نمونه خوندي کړئ'),
+            Icons.save_alt,
+            ['purchases.manage'],
+            () async => [pick('group', t('Original purchase group','گروه خرید اصلی','اصلي پېرود ډله'),
+              await choices("SELECT id,number||' · AFN '||total AS label FROM local_standalone_purchase_groups ORDER BY number"))],
+            (o,v) async {
+              if (!await StandaloneCsvFiles.save('purchase-correction.csv', await o.groupedCorrectionTemplate(v['group']!))) {
+                throw StateError('Save cancelled.');
+              }
+            },
           ),
           action(
             t('Copy grouped correction template', 'کپی قالب اصلاح گروهی', 'د ډله ییز سمون نمونه کاپي کړئ'),
