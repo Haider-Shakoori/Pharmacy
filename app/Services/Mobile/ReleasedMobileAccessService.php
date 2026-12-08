@@ -39,7 +39,9 @@ use LogicException;
 final readonly class ReleasedMobileAccessService
 {
     public const ACCESS = 'released_mobile_access';
+
     private const REGISTER = 'released_mobile_register_challenge';
+
     private const REFRESH = 'released_mobile_refresh_challenge';
 
     public function __construct(
