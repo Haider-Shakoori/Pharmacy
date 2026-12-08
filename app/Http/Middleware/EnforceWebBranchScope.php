@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\Plan;
 use App\Models\User;
 use Closure;
 use Illuminate\Http\Request;
@@ -47,7 +48,7 @@ final class EnforceWebBranchScope
             return DB::connection('central')->transaction(function () use ($tenant, $operation): Response {
                 $subscription = tenant()->subscription()->lockForUpdate()->first();
                 if ($subscription !== null) {
-                    \App\Models\Plan::query()->lockForUpdate()->find($subscription->plan_id);
+                    Plan::query()->lockForUpdate()->find($subscription->plan_id);
                 }
 
                 return $tenant->transaction($operation);

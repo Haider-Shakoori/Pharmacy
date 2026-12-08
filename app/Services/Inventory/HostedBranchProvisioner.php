@@ -5,12 +5,14 @@ namespace App\Services\Inventory;
 use App\Models\Branch;
 use App\Models\StockLocation;
 use App\Services\Subscriptions\HostedQuotaWritePath;
+use App\Services\Subscriptions\ReleasedPolicyExecutionScope;
 use App\Services\Subscriptions\TenantQuotaGuard;
 use App\Services\Subscriptions\TenantQuotaResource;
 use App\Support\Tenancy\TenantContext;
 use Closure;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use LogicException;
 
@@ -65,14 +67,14 @@ final class HostedBranchProvisioner
 
         return $this->writePath->run(
             function () use ($create): Branch {
-                $tenant = \Illuminate\Support\Facades\DB::connection('tenant');
+                $tenant = DB::connection('tenant');
 
                 return $this->within($tenant, fn (): Branch => $create($tenant, true));
             },
             fn (Connection $tenant): Branch => $this->within($tenant, fn (): Branch => $this->quotas->create(
                 $tenant, TenantQuotaResource::Branch, true,
                 function () use ($tenant, $create): Branch {
-                    $scope = app(\App\Services\Subscriptions\ReleasedPolicyExecutionScope::class);
+                    $scope = app(ReleasedPolicyExecutionScope::class);
                     $hasReleased = $scope->hasTenant($tenant, app(TenantContext::class)->id());
                     $policy = $tenant->table(TenantQuotaGuard::TABLE)->where('id', 1)->lockForUpdate()->value('active_quota_policy');
 

@@ -38,6 +38,7 @@ class MobileSyncPullController extends Controller
                 default => [],
             };
             abort_if($request->header('X-Darmaltoon-Branch-Scope') === null && $required !== [] && array_intersect($required, $context->permissions) === [], 403);
+
             return $sync->pull(
                 $context,
                 $stream,

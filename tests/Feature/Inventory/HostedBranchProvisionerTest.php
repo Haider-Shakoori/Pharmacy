@@ -5,6 +5,7 @@ namespace Tests\Feature\Inventory;
 use App\Models\Branch;
 use App\Models\StockLocation;
 use App\Models\Tenant;
+use App\Services\Branches\BranchProvisioningService;
 use App\Services\Inventory\HostedBranchProvisioner;
 use App\Services\Inventory\InventoryProvisioner;
 use App\Services\Subscriptions\TenantQuotaCapacityExceeded;
@@ -123,7 +124,7 @@ class HostedBranchProvisionerTest extends TestCase
         $this->setProjectedBranchLimit($tenant, 2);
         $main = app(InventoryProvisioner::class)->ensureDefaults($tenant);
         $tenant->run(function () use ($main): void {
-            $service = app(\App\Services\Branches\BranchProvisioningService::class);
+            $service = app(BranchProvisioningService::class);
             $this->assertSame(2, $service->limit());
             $branch = $service->create(['code' => 'NORTH', 'name' => 'North']);
             $this->assertSame('MAIN', $branch->locations()->sole()->code);
