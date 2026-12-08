@@ -151,3 +151,13 @@ The overlap lists are comparisons, not a count of textual merge conflicts; some 
 4. Complete practical testing and release packaging only after code integration is green. Production deployment requires explicit approval.
 
 No production, VPS, cPanel, or customer database changes were made.
+
+## 2026-12-09 schema and mobile contract checkpoint
+
+- First integrated CI exposed duplicate branch_user creation from the independently developed web and native migrations. Both migrations now preserve the shared pivot and backfill existing restricted modes without widening access; rollback retains the shared data. Fresh-tenant and upgrade/rollback regression coverage added; no production migration executed.
+- Web user controller and branch assignment model now use the quota-protected writer for atomic role and branch changes; native assignment writes maintain both representations. Web route permission and controller reconciliation remains open.
+- Reviewed mobile command policy, transfer read scope, registration capability fields, command journal and transport are reconciled against pinned sources. Preserved the rehearsal's released-protocol standalone-token condition and standalone transport rejection instead of copying weaker alternatives.
+- Exact Flutter formatting correction applied to the rehearsal catalog repository. Further POS parity and CI are open.
+- Latest implementation commit before this tracker update: `29671c3aabd57ea6f9e46a534f52a2dff1d190ef`.
+
+The original overlap lists above remain an audit inventory, not an updated unresolved count. This checkpoint is still not a release candidate.
