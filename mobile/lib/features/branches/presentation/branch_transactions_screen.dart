@@ -267,7 +267,9 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
     });
     try {
       final initial = await widget.grants.authorize();
-      if (!initial.scope.locationsFor(widget.branch).contains(widget.location)) {
+      if (!initial.scope
+          .locationsFor(widget.branch)
+          .contains(widget.location)) {
         throw StateError('revoked');
       }
       if (_loadedScopeRevision != null &&
@@ -286,7 +288,9 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
       // secure storage, including those whose server response was interrupted.
       try {
         final grant = await widget.grants.authorize();
-        if (!grant.scope.locationsFor(widget.branch).contains(widget.location) ||
+        if (!grant.scope
+                .locationsFor(widget.branch)
+                .contains(widget.location) ||
             (_loadedScopeRevision != null &&
                 _loadedScopeRevision != grant.scope.revision)) {
           throw StateError('revoked');
