@@ -46,6 +46,18 @@ class PosSaleService
             $existing = Sale::query()->where('idempotency_key', $data['idempotency_key'])->first();
 
             if ($existing) {
+                if (isset($data['walk_in_adjustment_v1'])) {
+                    $hash = SyncedWalkInAdjustment::fingerprint($data);
+                    if ((string) $existing->stock_location_id !== (string) $data['stock_location_id']
+                        || (int) $existing->created_by !== (int) $user->id
+                        || $existing->status !== 'completed'
+                        || ! str_starts_with((string) $existing->notes, SyncedWalkInAdjustment::AUDIT_PREFIX)
+                        || ! str_ends_with((string) $existing->notes, '; hash='.$hash)) {
+                        throw ValidationException::withMessages(['walk_in_adjustment_v1' => 'The existing sale does not match this adjustment.']);
+                    }
+                } elseif (str_starts_with((string) $existing->notes, SyncedWalkInAdjustment::AUDIT_PREFIX)) {
+                    throw ValidationException::withMessages(['idempotency_key' => 'The existing adjusted sale requires its original event.']);
+                }
                 if (($requireWebPrescriptionReview || ($data['_strict_branch_scope'] ?? false)) && (
                     (string) $existing->stock_location_id !== (string) $data['stock_location_id']
                     || (int) $existing->created_by !== (int) $user->id
@@ -80,6 +92,15 @@ class PosSaleService
                     $customerQuery->where('is_active', true);
                 }
                 $customer = $customerQuery->lockForUpdate()->findOrFail($data['customer_id']);
+            }
+
+            if (isset($data['walk_in_adjustment_v1']) && (
+                $customer !== null
+                || ! $this->settings->sales($tenant)['allow_walk_in_total_override']
+                || ! $user->hasPermission('pos.sell')
+                || ! $user->hasPermission('pos.price_override')
+            )) {
+                throw ValidationException::withMessages(['walk_in_adjustment_v1' => 'Walk-in total adjustment is not authorized.']);
             }
 
             $hasPrescriptionItem = Medicine::query()
@@ -127,6 +148,7 @@ class PosSaleService
                 ])->save();
             }
 
+            $adjustmentLines = [];
             $subtotal = BigDecimal::zero();
             $discountTotal = BigDecimal::zero();
 
@@ -226,6 +248,9 @@ class PosSaleService
 
                 $subtotal = $subtotal->plus($lineSubtotal);
                 $discountTotal = $discountTotal->plus($discount);
+                if (isset($data['walk_in_adjustment_v1'])) {
+                    $adjustmentLines[] = $line;
+                }
             }
 
             if (isset($data['walk_in_total'])) {
@@ -287,6 +312,14 @@ class PosSaleService
             }
 
             $grandTotal = $subtotal->minus($discountTotal);
+            if (isset($data['walk_in_adjustment_v1'])) {
+                $grandTotal = SyncedWalkInAdjustment::apply($sale, $adjustmentLines, $data);
+                $discountTotal = collect($adjustmentLines)->reduce(
+                    static fn (BigDecimal $sum, SaleLine $line): BigDecimal => $sum->plus($line->discount_amount),
+                    BigDecimal::zero(),
+                );
+                $subtotal = $grandTotal->plus($discountTotal);
+            }
             [$paidTotal, $dueTotal, $changeTotal] = $this->postSettlements(
                 $sale,
                 $user,

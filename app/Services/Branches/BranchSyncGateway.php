@@ -123,7 +123,7 @@ final class BranchSyncGateway
                     }
                     // Do not infer branch ownership for legacy purchasing, adjustment,
                     // return, or global master-data mutations. Preserve them for review.
-                    if ($event['event_type'] !== 'sale.completed') {
+                    if (! in_array($event['event_type'], ['sale.completed', 'sale.walk_in_adjusted.v1'], true)) {
                         if ($desktop || ! $releasedMobile || config('pharmacy.branch_management.mobile_extended_transactions') !== true
                             || config('pharmacy.branch_management.mobile_offline_grants') !== true
                             || config('pharmacy.branch_management.mobile_operations') !== true) {
