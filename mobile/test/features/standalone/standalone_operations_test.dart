@@ -10,6 +10,104 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('standalone walk-in adjustment is audited and never queued', () async {
+    final db = PharmacyDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final now = DateTime(2026, 12, 4, 10);
+    final user = MobileRegistration(
+      tenantId: 'tenant',
+      tenantName: 'Pharmacy',
+      activationId: 'activation',
+      accessToken: '',
+      accessExpiresAt: now.add(const Duration(days: 7)),
+      leaseToken: 'test-only',
+      leaseExpiresAt: now.add(const Duration(days: 7)),
+      userId: '1',
+      userName: 'Owner',
+      userEmail: 'owner@example.test',
+      deviceId: 'device',
+      standalone: true,
+      permissions: [
+        'pos.sell',
+        'pos.price_override',
+        'inventory.manage',
+        'purchases.manage',
+        'accounting.manage',
+        'daily_closing.perform',
+        'settings.manage',
+      ],
+    );
+    final ops = StandaloneOperations(
+      db,
+      user,
+      authorize: () async {},
+      clock: () => now,
+    );
+    await ops.initialize();
+    final location =
+        (await db.customSelect('SELECT id FROM local_stock_locations').getSingle())
+            .read<String>('id');
+    final supplier = await ops.addSupplier('S1', 'Supplier', '');
+    final a = await ops.addMedicine(code: 'A', brand: 'A', unit: 'tablet');
+    final b = await ops.addMedicine(code: 'B', brand: 'B', unit: 'tablet');
+    for (final (medicine, price) in [(a, '200'), (b, '280')]) {
+      await ops.receive(
+        medicine: medicine,
+        supplier: supplier,
+        location: location,
+        number: medicine,
+        lot: '',
+        quantity: '10',
+        cost: '20',
+        price: price,
+        expiry: '2027-12-04',
+      );
+    }
+    await ops.openShift(location, '100');
+    final pos = OfflinePosCheckoutService(
+      db,
+      authorizeTransaction: () async {},
+      standaloneAuthority: StandaloneLedger.identity(user),
+      clock: () => now,
+    );
+    OfflinePosCheckoutRequest request({
+      String target = '500',
+      String method = 'cash',
+      bool allowed = true,
+    }) => OfflinePosCheckoutRequest(
+      stockLocationId: location,
+      cashierUserId: user.userId,
+      permissions: allowed ? user.permissions.toSet() : {'pos.sell'},
+      walkInTotal: target,
+      lines: [
+        OfflinePosLineInput(medicineId: a, quantity: '1', unitPrice: '200'),
+        OfflinePosLineInput(medicineId: b, quantity: '1', unitPrice: '280'),
+      ],
+      payments: [OfflinePosPaymentInput(method: method, amount: '500')],
+    );
+
+    await expectLater(pos.checkout(request()), throwsA(isA<OfflinePosException>()));
+    await ops.setWalkInAdjustmentEnabled(true);
+    await expectLater(pos.checkout(request(target: '479')), throwsA(isA<OfflinePosException>()));
+    await expectLater(pos.checkout(request(method: 'bank')), throwsA(isA<OfflinePosException>()));
+    await expectLater(pos.checkout(request(allowed: false)), throwsA(isA<OfflinePosException>()));
+    final result = await pos.checkout(request());
+    expect(result.total.toString(), '500.0000');
+    expect(result.changeAmount.isZero, isTrue);
+    final lines = await db.customSelect('SELECT medicine_id,line_total FROM local_sale_lines').get();
+    expect({
+      for (final row in lines)
+        row.read<String>('medicine_id'): row.read<String>('line_total'),
+    }, {a: '208.3333', b: '291.6667'});
+    final audit = await db.customSelect("SELECT value FROM app_metadata WHERE key LIKE 'sale.walk_in_adjustment.v1:%'").getSingle();
+    expect(audit.read<String>('value'), contains('"original":"480.0000"'));
+    expect(audit.read<String>('value'), contains('"adjusted":"500.0000"'));
+    expect(await db.customSelect('SELECT idempotency_key FROM sync_outbox_entries').get(), isEmpty);
+    final stock = await db.customSelect('SELECT sale_price,available_quantity FROM local_inventory_batches').get();
+    expect(stock.map((row) => row.read<String>('sale_price')).toSet(), {'200.0000', '280.0000'});
+    expect(stock.every((row) => row.read<String>('available_quantity') == '9.0000'), isTrue);
+  });
+
   test('optional printed lots retain distinct receipt identities', () async {
     final db = PharmacyDatabase(NativeDatabase.memory());
     addTearDown(db.close);
