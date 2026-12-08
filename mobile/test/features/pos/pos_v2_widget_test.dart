@@ -804,6 +804,7 @@ void main() {
       'registered POS and checkout fit 320px at large text: ${locale.code}',
       (tester) async {
         final db = PharmacyDatabase(NativeDatabase.memory());
+        final store = _MemorySecureStore();
         addTearDown(db.close);
         await tester.runAsync(() async {
           await db.customStatement(
@@ -834,6 +835,7 @@ void main() {
         await tester.pumpWidget(
           ProviderScope(
             overrides: [
+              secureStoreProvider.overrideWithValue(store),
               mobileRegistrationProvider.overrideWith(
                 (ref) async => registration,
               ),
@@ -859,7 +861,13 @@ void main() {
         );
         await settleDatabase(tester);
         expect(tester.takeException(), isNull);
-        await tester.enterText(find.byType(TextField).first, 'Paracetamol');
+        final search = find.byType(TextField);
+        await tester.scrollUntilVisible(
+          search,
+          100,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.enterText(search.first, 'Paracetamol');
         await tester.pump(const Duration(milliseconds: 300));
         await settleDatabase(tester);
         final add = find.byKey(const ValueKey('pos-add-m1'));
