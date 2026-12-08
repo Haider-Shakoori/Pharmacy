@@ -2,8 +2,8 @@
 
 namespace App\Services\Branches;
 
-use App\Models\GoodsReceipt;
 use App\Models\CashierShift;
+use App\Models\GoodsReceipt;
 use App\Models\ProductBatch;
 use App\Models\PurchaseInvoice;
 use App\Models\Sale;

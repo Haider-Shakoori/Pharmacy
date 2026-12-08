@@ -5,6 +5,7 @@ return [
     // Activate only after exact server/client contract and branch reconciliation.
     'native_purchase_return_v1' => false,
     'native_purchase_correction_v1' => false,
+    'native_desktop_purchase_commands' => false,
     'branch_management' => [
         // Do not enable until the supported desktop independently enforces signed scope.
         'desktop_offline_grants' => false,

@@ -43,13 +43,23 @@ final class BranchSyncGateway
         });
     }
 
-    public function push(SyncAccessContext $session, array $events, ?string $revision, bool $releasedMobile = false): array
+    public function push(SyncAccessContext $session, array $events, ?string $revision, bool $releasedMobile = false, bool $desktopPurchaseCommands = false): array
     {
-        return $this->withinTenant($session, function () use ($session, $events, $revision, $releasedMobile): array {
-            return DB::connection('tenant')->transaction(function () use ($session, $events, $revision, $releasedMobile): array {
+        return $this->withinTenant($session, function () use ($session, $events, $revision, $releasedMobile, $desktopPurchaseCommands): array {
+            return DB::connection('tenant')->transaction(function () use ($session, $events, $revision, $releasedMobile, $desktopPurchaseCommands): array {
                 $scope = $this->checkedScope($session, $revision);
                 if ($revision === null) {
-                    return $this->pushes->push($session, $events);
+                    $results = [];
+                    foreach ($events as $event) {
+                        if (in_array($event['event_type'], ['purchase.return.v1', 'purchase.correction.v1'], true)) {
+                            $results[] = $this->defer($event['idempotency_key'], 'branch_protocol_required', 'A current explicit branch scope is required for purchasing commands.');
+
+                            continue;
+                        }
+                        $results[] = $this->pushes->push($session, [$event])[0];
+                    }
+
+                    return $results;
                 }
 
                 $freshSession = new SyncAccessContext(
@@ -60,6 +70,25 @@ final class BranchSyncGateway
                 foreach ($events as $event) {
                     $key = $event['idempotency_key'];
                     $payload = $event['payload'];
+                    if (in_array($event['event_type'], ['purchase.return.v1', 'purchase.correction.v1'], true)
+                        && $desktopPurchaseCommands && ! $releasedMobile) {
+                        if (config('pharmacy.native_desktop_purchase_commands') !== true
+                            || config('pharmacy.branch_management.desktop_offline_grants') !== true
+                            || ($payload['scope_revision'] ?? null) !== $revision) {
+                            $results[] = $this->defer($key, 'desktop_purchase_contract_disabled', 'Retain this purchase command until the current desktop branch contract is authorized.');
+
+                            continue;
+                        }
+                        $code = app(BranchScopedMobileMutation::class)->rejection($freshSession, $scope, $event);
+                        if ($code !== null) {
+                            $results[] = $this->defer($key, $code, 'Exact branch references and current permissions are required.');
+
+                            continue;
+                        }
+                        $results[] = $this->pushes->push($freshSession, [$event], strictBranchScope: true)[0];
+
+                        continue;
+                    }
                     // Do not infer branch ownership for legacy purchasing, adjustment,
                     // return, or global master-data mutations. Preserve them for review.
                     if (! in_array($event['event_type'], ['sale.completed', 'sale.walk_in_adjusted.v1'], true)) {
