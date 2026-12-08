@@ -6,6 +6,7 @@ use App\Enums\LicenseStatus;
 use App\Models\LicenseActivation;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Services\DailyClosing\BusinessDateResolver;
 use App\Services\Licensing\HostedChannelAccess;
 use App\Services\Licensing\OfflineLeaseSigner;
 use App\Services\Licensing\SignedTokenVerifier;
@@ -14,6 +15,7 @@ use App\Services\Subscriptions\SubscriptionHealthService;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Schema;
 
 class MobileAccessService
 {
@@ -36,16 +38,24 @@ class MobileAccessService
             throw new AuthenticationException('A mobile access token is required.');
         }
 
+        $lan = MobileLanAuthority::serviceOrigin() !== null;
+        if ($lan && $allowExpired) {
+            throw new AuthenticationException('Renew mobile access on the trusted cloud server.');
+        }
         $payload = $this->tokens->verify($token, allowExpired: $allowExpired);
         if (($payload['purpose'] ?? null) === ReleasedMobileAccessService::ACCESS) {
-            if ($allowExpired) {
-                throw new AuthenticationException('Use the released mobile device-proof refresh endpoint.');
+            if ($lan || $allowExpired) {
+                throw new AuthenticationException('Use the released mobile device-proof cloud endpoint.');
             }
 
             return $this->released->authenticate($token);
         }
-        if (($payload['purpose'] ?? null) !== 'mobile_access') {
+        if (($payload['purpose'] ?? null) !== ($lan ? 'mobile_lan_access' : 'mobile_access')) {
             throw new AuthenticationException('The mobile access token purpose is invalid.');
+        }
+
+        if ($lan) {
+            MobileLanAuthority::assertRequest($request, $payload);
         }
 
         foreach (['activation_id', 'tenant_id', 'device_id', 'user_id'] as $field) {
@@ -148,7 +158,12 @@ class MobileAccessService
             throw new AuthenticationException('A mobile access token is required.');
         }
 
-        return ($this->tokens->verify($token)['purpose'] ?? null) === ReleasedMobileAccessService::ACCESS;
+        $released = ($this->tokens->verify($token)['purpose'] ?? null) === ReleasedMobileAccessService::ACCESS;
+        if ($released && MobileLanAuthority::serviceOrigin() !== null) {
+            throw new AuthenticationException('Released mobile credentials require the cloud authority.');
+        }
+
+        return $released;
     }
 
     public function mutate(Request $request, \Closure $operation): mixed
@@ -230,12 +245,29 @@ class MobileAccessService
             'expires_at' => $leaseExpiresAt->getTimestamp(),
         ];
 
+        $capabilities = $context->tenant->run(fn () => [
+            ...(Schema::hasTable('customer_settlements') && Schema::hasColumn('supplier_payments', 'stock_location_id') ? ['invoice_payment_requests_v2'] : []),
+            ...(Schema::hasTable('mobile_catalog_request_receipts') ? ['catalog_create_requests_v1'] : []),
+            ...(Schema::hasTable('supplier_credit_notes') ? ['mobile_supplier_credit_v1'] : []),
+            ...(Schema::hasTable('mobile_stock_transfer_receipts') ? ['mobile_stock_transfer_v1'] : []),
+            ...(Schema::hasTable('mobile_shift_request_receipts') ? ['mobile_cashier_shift_v1', 'mobile_daily_closing_v1'] : []),
+            'inventory_write_off_v1', 'mobile_credit_sale_v1', 'mobile_payment_reversal_v1',
+        ]);
+
         return [
+            'tenant_id' => (string) $context->tenant->id,
+            'activation_id' => (string) $activation->id,
+            'subscription_expires_at' => $effectiveEnd?->toIso8601String(),
+            'subscription_status' => $subscription->status->value,
+            'business_date' => app(BusinessDateResolver::class)->resolve($context->tenant),
+            'mobile_capabilities' => $capabilities,
             'access_token' => $this->signer->sign($accessPayload),
+            'lan_access_token' => app(MobileLanAuthority::class)->issue($accessPayload, $leaseExpiresAt),
             'device_id' => $activation->device_id,
             'access_expires_at' => $leaseExpiresAt->toIso8601String(),
             'subscription_health' => $health->value,
             'inventory_policy' => $this->settings->inventory($context->tenant),
+            'allow_credit_sales' => (bool) $this->settings->sales($context->tenant)['allow_credit_sales'],
             'offline_lease' => [
                 'token' => $this->signer->sign($leasePayload),
                 'expires_at' => $leaseExpiresAt->toIso8601String(),

@@ -8,6 +8,8 @@ use App\Models\License;
 use App\Models\LicenseActivation;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Services\Branches\BranchScopeService;
+use App\Services\Branches\ReleasedMobileBranchGrant;
 use App\Services\Licensing\CentralDeviceQuotaRuntime;
 use App\Services\Licensing\CentralDeviceQuotaSubject;
 use App\Services\Licensing\CentralDeviceQuotaUnavailable;
@@ -440,9 +442,24 @@ final readonly class ReleasedMobileAccessService
                 ]))];
         }
 
-        return ['license_protocol' => 2, 'access_token' => $this->signer->sign($payload), 'access_expires_at' => now()->setTimestamp($end)->toIso8601String(),
+        $accessToken = $this->signer->sign($payload);
+        $branchAuthority = null;
+        if ($offline !== null && config('pharmacy.branch_management.mobile_offline_grants') === true) {
+            // Device proof has already been consumed, and current published
+            // entitlement, user and tenant locks remain held.
+            $scope = app(BranchScopeService::class)->forUser((int) $user->id);
+            $grant = app(ReleasedMobileBranchGrant::class)->issue(
+                $scope, $accessToken, $offline['token'], $offline['session_token'],
+            );
+            if ($grant !== null) {
+                $branchAuthority = ['scope' => $scope, 'token' => $grant];
+            }
+        }
+
+        return ['license_protocol' => 2, 'access_token' => $accessToken, 'access_expires_at' => now()->setTimestamp($end)->toIso8601String(),
             'activation_id' => $activation->id, 'device_id' => $activation->device_id, 'policy' => $policy,
             'offline_lease' => $offline, 'tenant_id' => $active->tenantId,
+            ...($branchAuthority === null ? [] : ['branch_authority' => $branchAuthority]),
             'tenant' => ['id' => $active->tenantId, 'name' => $tenant->business->pharmacy_name,
                 'cloud_base_url' => 'https://darmaltoon.com'],
             'user' => $snapshot, 'inventory_policy' => $this->settings->inventory($tenant)];
