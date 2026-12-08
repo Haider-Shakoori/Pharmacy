@@ -127,6 +127,12 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
       'پرداخت صورت‌حساب عرضه‌کننده',
       'د عرضه کوونکي بل ورکول',
     ),
+    'complete_correction': (
+      'purchase.correction.complete.v1',
+      'Edit and post replacement draft',
+      'ویرایش و ثبت پیش‌نویس جایگزین',
+      'بدیله مسوده سمه او ثبت کړئ',
+    ),
     'purchase_correction': (
       'purchase.correction.v1',
       'Correct unpaid posted purchase',
@@ -413,6 +419,31 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
               if (name == 'order' || name == 'sale') {
                 _selected.remove('line');
                 _lines.clear();
+                if (_action == 'complete_correction' && name == 'order') {
+                  _selected.remove('medicine');
+                  for (final item in _correctionExpected()) {
+                    _lines.add({
+                      'medicine_id': item['medicine_id'],
+                      'ordered_quantity': item['ordered_quantity'],
+                      'unit_cost': item['unit_cost'],
+                      'discount_amount': item['discount_amount'],
+                      'landed_cost_allocated': item['landed_cost_allocated'],
+                    });
+                  }
+                }
+              }
+              if (_action == 'complete_correction' && name == 'medicine') {
+                final current = _lines
+                    .where((row) => row['medicine_id'] == id)
+                    .firstOrNull;
+                field('qty').text = current?['ordered_quantity']?.toString() ?? '1';
+                field('cost').text = current?['unit_cost']?.toString() ?? '0';
+                field('discount').text = current?['discount_amount']?.toString() ?? '0';
+                field('landed').text = current?['landed_cost_allocated']?.toString() ?? '0';
+                field('batch').text = current?['batch_number']?.toString() ?? '';
+                field('manufactured').text = current?['manufactured_at']?.toString() ?? '';
+                field('expiry').text = current?['expires_at']?.toString() ?? '';
+                field('price').text = current?['sale_price']?.toString() ?? '';
               }
             }),
     );
@@ -447,9 +478,50 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
     return text;
   }
 
+  List<Map<String, dynamic>> _correctionExpected() =>
+      ((selected('order')['lines'] as List?) ?? [])
+          .cast<Map<String, dynamic>>()
+          .map((line) => <String, dynamic>{
+                for (final key in [
+                  'id',
+                  'medicine_id',
+                  'ordered_quantity',
+                  'unit_cost',
+                  'discount_amount',
+                  'landed_cost_allocated',
+                ])
+                  key: line[key],
+              })
+          .toList();
+
   void _addLine() {
     try {
       final action = _action;
+      if (action == 'complete_correction') {
+        selected('order');
+        final medicine = selected('medicine')['id'];
+        String? optional(String name) => value(name).isEmpty ? null : value(name);
+        final revised = <String, dynamic>{
+          'medicine_id': medicine,
+          'ordered_quantity': decimal('qty', positive: true),
+          'unit_cost': decimal('cost'),
+          'discount_amount': decimal('discount'),
+          'landed_cost_allocated': decimal('landed'),
+          'batch_number': optional('batch'),
+          'manufactured_at': optional('manufactured'),
+          'expires_at': optional('expiry'),
+          'sale_price': value('price').isEmpty ? null : decimal('price'),
+        };
+        setState(() {
+          final index = _lines.indexWhere((row) => row['medicine_id'] == medicine);
+          if (index < 0) {
+            _lines.add(revised);
+          } else {
+            _lines[index] = revised;
+          }
+        });
+        return;
+      }
       final line = action == 'sale'
           ? <String, dynamic>{
               'medicine_id': selected('medicine')['id'],
@@ -651,6 +723,21 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
           'method': value('method').isEmpty ? 'cash' : value('method'),
           'reference': value('reference'),
         });
+      case 'complete_correction':
+        final draft = selected('order');
+        if (draft['status'] != 'draft' ||
+            !(draft['number'] as String).startsWith('PO-COR-') ||
+            draft['stock_location_id'] != widget.location ||
+            _lines.isEmpty) {
+          throw const FormatException('Review the linked draft and receipt lines.');
+        }
+        payload.addAll({
+          'purchase_order_id': draft['id'],
+          'expected_total': draft['grand_total'],
+          'expected_lines': _correctionExpected(),
+          'lines': List.of(_lines),
+          'due_date': value('due'),
+        });
       case 'purchase_correction':
         final document = selected('invoice');
         final orderId = document['purchase_order_id'];
@@ -825,7 +912,8 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
         .where(
           (entry) =>
               (entry.key != 'purchase_return' || _purchaseReturns) &&
-              (entry.key != 'purchase_correction' || _purchaseCorrections) &&
+              (!['purchase_correction', 'complete_correction'].contains(entry.key) ||
+                  _purchaseCorrections) &&
               BranchCommandPolicy.allowed(entry.value.$1, {
                 'operation': entry.key,
                 if (entry.key == 'purchase_return')
@@ -1033,6 +1121,51 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
                     'دا پلور د سرور له خوا د ذخیرې او اعتبار تر تایید پورې پاتې دی. په نالیکي حالت کې یې بشپړ پلور مه ګڼئ.',
                   ),
                 ),
+              ],
+              if (action == 'complete_correction') ...[
+                _pick(
+                  'order',
+                  'purchase_orders',
+                  'Linked replacement draft',
+                  'پیش‌نویس جایگزین مرتبط',
+                  'تړلې بدیله مسوده',
+                  rows: (_records['purchase_orders'] ?? [])
+                      .where((row) =>
+                          row['status'] == 'draft' &&
+                          (row['number'] as String? ?? '').startsWith('PO-COR-') &&
+                          row['stock_location_id'] == widget.location)
+                      .toList(),
+                ),
+                _pick('medicine', 'medicines', 'Medicine to edit or add', 'دوا برای ویرایش یا افزودن', 'د سمون یا زیاتولو درمل'),
+                _input('qty', 'Quantity', 'مقدار', 'مقدار', initial: '1', numeric: true),
+                _input('cost', 'Unit cost', 'قیمت خرید', 'د پېرود بیه', initial: '0', numeric: true),
+                _input('discount', 'Discount', 'تخفیف', 'تخفیف', initial: '0', numeric: true),
+                _input('landed', 'Landed cost', 'هزینه جانبی', 'اضافي لګښت', initial: '0', numeric: true),
+                _input('batch', 'Batch number (optional)', 'شماره بچ (اختیاری)', 'د بچ شمېره (اختیاري)'),
+                _input('manufactured', 'Manufacture date (optional)', 'تاریخ تولید (اختیاری)', 'د جوړېدو نېټه (اختیاري)'),
+                _input('expiry', 'Expiry date (YYYY-MM-DD)', 'تاریخ انقضا', 'د ختمېدو نېټه'),
+                _input('price', 'Sale price (optional)', 'قیمت فروش (اختیاری)', 'د پلور بیه (اختیاري)', numeric: true),
+                OutlinedButton(
+                  onPressed: _busy ? null : _addLine,
+                  child: Text(t('Add or update line', 'افزودن یا به‌روزرسانی قلم', 'توکی زیات یا سم کړئ')),
+                ),
+                for (var i = 0; i < _lines.length; i++)
+                  ListTile(
+                    title: Text(_label((_records['medicines'] ?? []).firstWhere(
+                      (row) => row['id'] == _lines[i]['medicine_id'],
+                      orElse: () => {'id': _lines[i]['medicine_id']},
+                    ))),
+                    subtitle: Text('${_lines[i]['ordered_quantity']} × ${_lines[i]['unit_cost']} AFN'),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.delete_outline),
+                      onPressed: _busy ? null : () => setState(() => _lines.removeAt(i)),
+                    ),
+                  ),
+                Text(t(
+                  'Posting requires server confirmation of the corrected stock and unpaid supplier invoice.',
+                  'ثبت نیازمند تأیید سرور برای موجودی اصلاح‌شده و فاکتور پرداخت‌نشده است.',
+                  'ثبت د سم شوي زېرمتون او ناتادیه بل لپاره د سرور تایید غواړي.',
+                )),
               ],
               if (action == 'order') ...[
                 _pick(
@@ -1398,7 +1531,7 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
                   'مرجع پرداخت / صورت‌حساب',
                   'د تادیې / بل حواله',
                 ),
-              if (action == 'invoice')
+              if (action == 'invoice' || action == 'complete_correction')
                 _input(
                   'due',
                   'Due date (YYYY-MM-DD)',
