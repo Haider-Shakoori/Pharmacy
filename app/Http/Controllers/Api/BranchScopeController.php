@@ -36,12 +36,12 @@ final class BranchScopeController extends Controller
         }
 
         $lease = $request->header('X-Darmaltoon-Activation-Lease');
-        if (config('pharmacy.branch_management.desktop_offline_grants') === true && is_string($lease) && $lease !== '') {
-            return $this->preview($offline->issue($session, (string) $request->bearerToken(), $lease));
-        }
+        $authority = config('pharmacy.branch_management.desktop_offline_grants') === true && is_string($lease) && $lease !== ''
+            ? $offline->issue($session, (string) $request->bearerToken(), $lease)
+            : $scope->forSession($session);
 
         return $this->preview([
-            ...$scope->forSession($session),
+            ...$authority,
             'native_csv_import_v1' => config('pharmacy.native_csv_import_v1') === true
                 && config('pharmacy.native_desktop_purchase_commands') === true,
             'native_purchase_return_v1' => config('pharmacy.native_desktop_purchase_commands') === true

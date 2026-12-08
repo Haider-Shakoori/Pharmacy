@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Services\Licensing\HostedChannelAccess;
 use App\Services\Licensing\OfflineLeaseSigner;
 use App\Services\Licensing\SignedTokenVerifier;
+use App\Services\Settings\PharmacySettings;
 use App\Services\Subscriptions\SubscriptionHealthService;
 use App\Services\Sync\SyncAccessContext;
 use Carbon\CarbonImmutable;
@@ -357,6 +358,10 @@ class DesktopAccessService
             'access_token' => $this->signer->sign($payload),
             'access_expires_at' => $expiresAt->toIso8601String(),
             'subscription_health' => $health->value,
+            'native_walk_in_adjustment_v1' => config('pharmacy.native_walk_in_adjustment_v1') === true
+                && config('pharmacy.branch_management.desktop_offline_grants') === true
+                && (bool) ($tenant->business?->desktop_cloud_sync_enabled ?? true)
+                && app(PharmacySettings::class)->sales($tenant)['allow_walk_in_total_override'],
             'user' => $user,
         ];
     }

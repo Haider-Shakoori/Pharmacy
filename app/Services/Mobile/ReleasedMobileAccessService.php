@@ -10,6 +10,7 @@ use App\Models\Tenant;
 use App\Models\User;
 use App\Services\Branches\BranchScopeService;
 use App\Services\Branches\ReleasedMobileBranchGrant;
+use App\Services\DailyClosing\BusinessDateResolver;
 use App\Services\Licensing\CentralDeviceQuotaRuntime;
 use App\Services\Licensing\CentralDeviceQuotaSubject;
 use App\Services\Licensing\CentralDeviceQuotaUnavailable;
@@ -463,6 +464,7 @@ final readonly class ReleasedMobileAccessService
             'tenant' => ['id' => $active->tenantId, 'name' => $tenant->business->pharmacy_name,
                 'cloud_base_url' => 'https://darmaltoon.com'],
             'user' => $snapshot, 'inventory_policy' => $this->settings->inventory($tenant),
+            'business_date' => app(BusinessDateResolver::class)->resolve($tenant),
             'show_available_medicines' => (bool) $this->settings->sales($tenant)['show_available_medicines'],
             'native_walk_in_adjustment_v1' => $branchAuthority !== null && config('pharmacy.native_walk_in_adjustment_v1') === true,
             'allow_walk_in_total_override' => (bool) $this->settings->sales($tenant)['allow_walk_in_total_override'],
