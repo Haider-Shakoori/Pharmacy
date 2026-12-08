@@ -29,10 +29,16 @@ class MobileRegistration {
     this.supportsInventoryWriteOff = false,
     this.supportsCreditSales = false,
     this.allowCreditSales = false,
+    this.showAvailableMedicines = false,
+    this.supportsWalkInAdjustment = false,
+    this.allowWalkInAdjustment = false,
     this.supportsPaymentReversal = false,
     this.supportsNativeShifts = false,
     this.supportsDailyClosing = false,
     this.supportsSupplierCredit = false,
+    this.supportsPurchaseReturn = false,
+    this.supportsPurchaseCorrection = false,
+    this.supportsNativeCsv = false,
     this.supportsStockTransfers = false,
   });
 
@@ -91,6 +97,12 @@ class MobileRegistration {
             'mobile_credit_sale_v1',
           ),
       allowCreditSales: data['allow_credit_sales'] == true,
+      showAvailableMedicines: data['show_available_medicines'] == true,
+      supportsWalkInAdjustment: data['native_walk_in_adjustment_v1'] == true,
+      supportsPurchaseReturn: data['native_purchase_return_v1'] == true,
+      supportsPurchaseCorrection: data['native_purchase_correction_v1'] == true,
+      supportsNativeCsv: data['native_csv_import_v1'] == true,
+      allowWalkInAdjustment: data['allow_walk_in_total_override'] == true,
       supportsSupplierCredit:
           data['mobile_capabilities'] is List &&
           (data['mobile_capabilities'] as List).contains(
@@ -178,6 +190,12 @@ class MobileRegistration {
       supportsInventoryWriteOff: json['supports_inventory_write_off'] == true,
       supportsCreditSales: json['supports_credit_sales'] == true,
       allowCreditSales: json['allow_credit_sales'] == true,
+      showAvailableMedicines: json['show_available_medicines'] == true,
+      supportsWalkInAdjustment: json['native_walk_in_adjustment_v1'] == true,
+      supportsPurchaseReturn: json['native_purchase_return_v1'] == true,
+      supportsPurchaseCorrection: json['native_purchase_correction_v1'] == true,
+      supportsNativeCsv: json['native_csv_import_v1'] == true,
+      allowWalkInAdjustment: json['allow_walk_in_total_override'] == true,
       supportsPaymentReversal: json['supports_payment_reversal'] == true,
       supportsNativeShifts: json['supports_native_shifts'] == true,
       supportsDailyClosing: json['supports_daily_closing'] == true,
@@ -338,6 +356,12 @@ class MobileRegistration {
             'mobile_credit_sale_v1',
           ),
       allowCreditSales: data['allow_credit_sales'] == true,
+      showAvailableMedicines: data['show_available_medicines'] == true,
+      supportsWalkInAdjustment: data['native_walk_in_adjustment_v1'] == true,
+      supportsPurchaseReturn: data['native_purchase_return_v1'] == true,
+      supportsPurchaseCorrection: data['native_purchase_correction_v1'] == true,
+      supportsNativeCsv: data['native_csv_import_v1'] == true,
+      allowWalkInAdjustment: data['allow_walk_in_total_override'] == true,
       supportsSupplierCredit:
           data['mobile_capabilities'] is List &&
           (data['mobile_capabilities'] as List).contains(
@@ -396,8 +420,7 @@ class MobileRegistration {
   final List<String> permissions;
   final int lowStockThreshold;
   final int nearExpiryDays;
-  final String? cloudBaseUrl;
-  final String? lanAccessToken;
+  final String? cloudBaseUrl, lanAccessToken;
   final bool standalone;
   final DateTime? subscriptionExpiresAt;
   final String? subscriptionStatus, serverBusinessDate;
@@ -405,6 +428,17 @@ class MobileRegistration {
       supportsCatalogRequests,
       supportsInventoryWriteOff;
   final bool supportsCreditSales, allowCreditSales, supportsPaymentReversal;
+  final bool showAvailableMedicines;
+  final bool supportsWalkInAdjustment, allowWalkInAdjustment;
+  final bool supportsPurchaseReturn, supportsPurchaseCorrection;
+  final bool supportsNativeCsv;
+  bool get canSyncWalkInAdjustment =>
+      !standalone &&
+      !releasedProtocol &&
+      supportsWalkInAdjustment &&
+      allowWalkInAdjustment &&
+      permissions.contains('pos.sell') &&
+      permissions.contains('pos.price_override');
   final bool supportsNativeShifts,
       supportsStockTransfers,
       supportsDailyClosing,
@@ -451,6 +485,12 @@ class MobileRegistration {
       'supports_inventory_write_off': supportsInventoryWriteOff,
       'supports_credit_sales': supportsCreditSales,
       'allow_credit_sales': allowCreditSales,
+      'show_available_medicines': showAvailableMedicines,
+      'native_walk_in_adjustment_v1': supportsWalkInAdjustment,
+      'native_purchase_return_v1': supportsPurchaseReturn,
+      'native_purchase_correction_v1': supportsPurchaseCorrection,
+      'native_csv_import_v1': supportsNativeCsv,
+      'allow_walk_in_total_override': allowWalkInAdjustment,
       'supports_payment_reversal': supportsPaymentReversal,
       'supports_native_shifts': supportsNativeShifts,
       'supports_daily_closing': supportsDailyClosing,

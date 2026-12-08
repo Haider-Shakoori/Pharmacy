@@ -102,6 +102,42 @@ class MobileBranchCommandJournal {
         'Synchronize retained sales and transfers before creating another request.',
       );
     }
+    final csvImport = type == 'native.csv.import.v1';
+    if (csvImport) {
+      final user = await registrations.load();
+      final csv = payload['csv'];
+      if (user == null ||
+          !user.supportsNativeCsv ||
+          user.accessExpired ||
+          !grant.scope.matches(user) ||
+          (payload['kind'] == 'medicines' && grant.scope.mode != 'all') ||
+          csv is! String ||
+          csv.isEmpty ||
+          utf8.encode(csv).length > 48000) {
+        throw const MobileSyncException(
+          'Refresh authority or reduce the CSV file to 48 KB.',
+        );
+      }
+    }
+    final versionedPurchase = {
+      'purchase.return.v1',
+      'purchase.correction.v1',
+      'purchase.correction.complete.v1',
+    }.contains(type);
+    if (versionedPurchase) {
+      final user = await registrations.load();
+      if (user == null ||
+          !grant.scope.matches(user) ||
+          user.accessExpired ||
+          user.serverBusinessDate == null ||
+          payload['business_date'] != user.serverBusinessDate ||
+          (type == 'purchase.return.v1' && !user.supportsPurchaseReturn) ||
+          (type != 'purchase.return.v1' && !user.supportsPurchaseCorrection)) {
+        throw const MobileSyncException(
+          'Refresh current purchasing authorization.',
+        );
+      }
+    }
     final id = const Uuid().v4();
     final data = <String, dynamic>{
       'v': 1,
@@ -121,7 +157,10 @@ class MobileBranchCommandJournal {
         if (type == 'sale.completed') 'cashier_user_id': grant.scope.userId,
         'idempotency_key': id,
         'actor_id': grant.scope.userId,
-        if (type == 'mobile.supplier.credit_note')
+        if (versionedPurchase || csvImport)
+          'scope_revision': grant.scope.revision,
+        if ((versionedPurchase && type != 'purchase.correction.complete.v1') ||
+            type == 'mobile.supplier.credit_note')
           'location_id': location
         else
           'stock_location_id': location,
@@ -171,13 +210,24 @@ class MobileBranchCommandJournal {
         if (automatic &&
             (data['state'] == 'rejected' ||
                 (data['next_attempt'] is int &&
-                    now < (data['next_attempt'] as int)))) {
+                    now < (data['next_attempt'] as int))))
           return null;
-        }
         final registration = await registrations.load();
         if (registration == null || !grant.scope.matches(registration)) {
           throw const MobileSyncException(
             'Sign in to the original account to retry.',
+          );
+        }
+        final versionedPurchase = {
+          'purchase.return.v1',
+          'purchase.correction.v1',
+          'purchase.correction.complete.v1',
+        }.contains(data['type']);
+        final csvImport = data['type'] == 'native.csv.import.v1';
+        if ((versionedPurchase || csvImport) &&
+            data['revision'] != grant.scope.revision) {
+          throw const MobileSyncException(
+            'Original purchasing scope changed. Command retained for review.',
           );
         }
         final attempts = ((data['attempts'] as int? ?? 0) + 1).clamp(1, 12);
@@ -186,17 +236,26 @@ class MobileBranchCommandJournal {
             now + (30 * (1 << (attempts - 1))).clamp(30, 21600);
         await store.write(key, jsonEncode(data));
         await store.write('$key.stock_epoch', const Uuid().v4());
-        final result = await transport.pushBranchCommand(
-          registration: registration,
-          scope: grant.scope,
-          branchId: data['branch'] as String,
-          event: SyncOutboxEvent(
-            idempotencyKey: data['id'] as String,
-            aggregateId: data['id'] as String,
-            eventType: data['type'] as String,
-            payload: data['payload'] as Map<String, dynamic>,
-          ),
-        );
+        final result = csvImport
+            ? await transport.nativeCsvImport(
+                registration: registration,
+                scope: grant.scope,
+                branch: data['branch'] as String,
+                location: data['location'] as String,
+                key: data['id'] as String,
+                payload: data['payload'] as Map<String, dynamic>,
+              )
+            : await transport.pushBranchCommand(
+                registration: registration,
+                scope: grant.scope,
+                branchId: data['branch'] as String,
+                event: SyncOutboxEvent(
+                  idempotencyKey: data['id'] as String,
+                  aggregateId: data['id'] as String,
+                  eventType: data['type'] as String,
+                  payload: data['payload'] as Map<String, dynamic>,
+                ),
+              );
         final current = await grants.authorize();
         if (!current.scope.matches(registration) ||
             current.scope.revision != grant.scope.revision) {

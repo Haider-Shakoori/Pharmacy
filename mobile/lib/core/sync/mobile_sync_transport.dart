@@ -1,11 +1,12 @@
+import 'package:businessos_pharmacy/core/branches/branch_command_policy.dart';
+import 'package:businessos_pharmacy/core/branches/branch_stream_policy.dart';
+
 import 'dart:async';
 import 'dart:convert';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
-import 'package:businessos_pharmacy/core/branches/branch_command_policy.dart';
-import 'package:businessos_pharmacy/core/branches/branch_stream_policy.dart';
-import 'package:businessos_pharmacy/core/branches/mobile_branch_scope.dart';
 import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
+import 'package:businessos_pharmacy/core/branches/mobile_branch_scope.dart';
 import 'package:businessos_pharmacy/core/network/lan_access_verifier.dart';
 import 'package:businessos_pharmacy/core/network/registered_server_policy.dart';
 import 'package:businessos_pharmacy/core/network/server_endpoint.dart';
@@ -167,13 +168,30 @@ class HttpMobileSyncTransport
     required String branchId,
     required SyncOutboxEvent event,
   }) async {
+    final versionedPurchase = {
+      'purchase.return.v1',
+      'purchase.correction.v1',
+      'purchase.correction.complete.v1',
+    }.contains(event.eventType);
     final location =
-        event.payload[event.eventType == 'mobile.supplier.credit_note'
+        event.payload[(versionedPurchase &&
+                    event.eventType != 'purchase.correction.complete.v1') ||
+                event.eventType == 'mobile.supplier.credit_note'
             ? 'location_id'
             : 'stock_location_id'];
     if (!registration.releasedProtocol ||
         !scope.matches(registration) ||
         !scope.hasCurrentPermissions(registration) ||
+        (event.eventType == 'purchase.return.v1' &&
+            !registration.supportsPurchaseReturn) ||
+        (versionedPurchase &&
+            event.eventType != 'purchase.return.v1' &&
+            !registration.supportsPurchaseCorrection) ||
+        (versionedPurchase &&
+            (registration.accessExpired ||
+                event.payload['scope_revision'] != scope.revision ||
+                event.payload['business_date'] !=
+                    registration.serverBusinessDate)) ||
         !BranchCommandPolicy.allowed(
           event.eventType,
           event.payload,
@@ -214,6 +232,162 @@ class HttpMobileSyncTransport
     return result;
   }
 
+  Future<Map<String, dynamic>> nativeReturnPreview({
+    required MobileRegistration registration,
+    required MobileBranchScope scope,
+    required String branch,
+    required String location,
+    required Map<String, dynamic> input,
+  }) async {
+    if (!registration.releasedProtocol ||
+        !registration.supportsPurchaseReturn ||
+        registration.accessExpired ||
+        !scope.matches(registration) ||
+        !scope.hasCurrentPermissions(registration) ||
+        !scope.locationsFor(branch).contains(location) ||
+        !BranchCommandPolicy.allowed('purchase.return.v1', {
+          'confirmed_refund': '0.0000',
+        }, scope.permissions)) {
+      throw const MobileSyncException('Current purchasing authority required.');
+    }
+    final data = await _request(
+      method: 'POST',
+      uri: ReleasedMobileProtocol.endpoint.uri.resolve(
+        '/api/v1/mobile/purchases/return-preview',
+      ),
+      registration: registration,
+      branchRevision: scope.revision,
+      body: {...input, 'location_id': location},
+    );
+    if (data['scope_revision'] != scope.revision ||
+        data['business_date'] != registration.serverBusinessDate) {
+      throw const MobileSyncException('Return preview authority changed.');
+    }
+    for (final key in [
+      'expected_quantity',
+      'expected_total',
+      'expected_paid',
+      'expected_due',
+      'expected_credit',
+      'expected_inventory_value',
+      'confirmed_refund',
+      'retained_landed',
+      'revised_total',
+      'revised_paid',
+      'revised_due',
+    ]) {
+      if (data[key] is! String ||
+          !RegExp(r'^\d+\.\d{4}$').hasMatch(data[key] as String)) {
+        throw const MobileSyncException('Invalid purchase return calculation.');
+      }
+    }
+    return data;
+  }
+
+  void _requireCsvScope(
+    MobileRegistration registration,
+    MobileBranchScope scope,
+    String branch,
+    String location,
+    String kind,
+  ) {
+    if (!registration.releasedProtocol ||
+        !registration.supportsNativeCsv ||
+        registration.accessExpired ||
+        !scope.matches(registration) ||
+        !scope.hasCurrentPermissions(registration) ||
+        !scope.locationsFor(branch).contains(location) ||
+        (kind == 'medicines' && scope.mode != 'all') ||
+        !BranchCommandPolicy.allowed('native.csv.import.v1', {
+          'kind': kind,
+        }, scope.permissions)) {
+      throw const MobileSyncException('Current CSV import authority required.');
+    }
+  }
+
+  Future<String> nativeCsvTemplate({
+    required MobileRegistration registration,
+    required MobileBranchScope scope,
+    required String branch,
+    required String location,
+    required String kind,
+  }) async {
+    _requireCsvScope(registration, scope, branch, location, kind);
+    final data = await _request(
+      method: 'GET',
+      uri: ReleasedMobileProtocol.endpoint.uri
+          .resolve('/api/v1/mobile/csv/template')
+          .replace(
+            queryParameters: {
+              'kind': kind,
+              if (kind == 'inventory') 'location_id': location,
+            },
+          ),
+      registration: registration,
+      branchRevision: scope.revision,
+    );
+    final csv = data['csv'];
+    if (data['kind'] != kind ||
+        data['scope_revision'] != scope.revision ||
+        data['location_id'] != (kind == 'inventory' ? location : null) ||
+        csv is! String ||
+        utf8.encode(csv).length > 5 * 1024 * 1024) {
+      throw const MobileSyncException('Invalid CSV template response.');
+    }
+    return csv;
+  }
+
+  Future<SyncPushResult> nativeCsvImport({
+    required MobileRegistration registration,
+    required MobileBranchScope scope,
+    required String branch,
+    required String location,
+    required String key,
+    required Map<String, dynamic> payload,
+  }) async {
+    final kind = payload['kind'];
+    final csv = payload['csv'];
+    if (kind is! String ||
+        csv is! String ||
+        csv.isEmpty ||
+        utf8.encode(csv).length > 48000 ||
+        payload['scope_revision'] != scope.revision ||
+        payload['idempotency_key'] != key ||
+        payload['actor_id'] != registration.userId) {
+      throw const MobileSyncException('Invalid retained CSV request.');
+    }
+    _requireCsvScope(registration, scope, branch, location, kind);
+    final data = await _request(
+      method: 'POST',
+      uri: ReleasedMobileProtocol.endpoint.uri.resolve(
+        '/api/v1/mobile/csv/import',
+      ),
+      registration: registration,
+      branchRevision: scope.revision,
+      body: {
+        'idempotency_key': key,
+        'kind': kind,
+        'location_id': kind == 'inventory' ? location : null,
+        'csv': csv,
+      },
+    );
+    if (data['idempotency_key'] != key ||
+        data['created'] is! int ||
+        data['skipped'] is! int ||
+        (data['created'] as int) < 0 ||
+        (data['skipped'] as int) < 0) {
+      throw const MobileSyncException(
+        'Unknown CSV import outcome. Retain the request.',
+      );
+    }
+    return SyncPushResult(
+      idempotencyKey: key,
+      status: 'accepted',
+      serverId: key,
+      message: '${data['created']} created; ${data['skipped']} skipped',
+    );
+  }
+
   Future<Map<String, dynamic>> branchFinancialReport({
     required MobileRegistration registration,
     required MobileBranchScope scope,
@@ -250,7 +424,7 @@ class HttpMobileSyncTransport
         rows is! List ||
         rows.length != 1 ||
         rows.single is! Map ||
-        (rows.single as Map)['branch_id'] != branchId ||
+        rows.single['branch_id'] != branchId ||
         data['total'] is! Map<String, dynamic>) {
       throw const MobileSyncException(
         'Invalid branch financial report response.',
