@@ -10,7 +10,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 
-#[Fillable(['name', 'email', 'password', 'is_active', 'last_login_at'])]
+#[Fillable(['name', 'email', 'password', 'is_active', 'last_login_at', 'branch_access_restricted'])]
 #[Hidden(['password', 'remember_token'])]
 class User extends Authenticatable
 {
@@ -25,6 +25,22 @@ class User extends Authenticatable
     public function branches(): BelongsToMany
     {
         return $this->belongsToMany(Branch::class)->withTimestamps();
+    }
+
+    // During schema reconciliation either legacy representation may restrict
+    // access. A disagreement must never silently broaden a user's scope.
+    public function getBranchAccessModeAttribute(?string $value): string
+    {
+        if ($value !== null && $value !== 'all') {
+            return $value;
+        }
+
+        return (bool) ($this->attributes['branch_access_restricted'] ?? false) ? 'assigned' : 'all';
+    }
+
+    public function getBranchAccessRestrictedAttribute(mixed $value): bool
+    {
+        return (bool) $value || ($this->attributes['branch_access_mode'] ?? 'all') !== 'all';
     }
 
     public function hasPermission(string $permissionCode): bool
