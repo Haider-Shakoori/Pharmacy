@@ -24,6 +24,7 @@ use App\Models\User;
 use App\Services\Access\RbacProvisioner;
 use App\Services\Accounting\OperationalAccountingService;
 use App\Services\Branches\BranchScopeService;
+use App\Services\Branches\BranchSyncGateway;
 use App\Services\DailyClosing\BusinessDateResolver;
 use App\Services\Inventory\PostGoodsReceiptToInventory;
 use App\Services\Inventory\StockMovementService;
@@ -32,6 +33,8 @@ use App\Services\Mobile\MobileAccessService;
 use App\Services\Mobile\MobileGoodsReceiptService;
 use App\Services\Mobile\MobileLanAuthority;
 use App\Services\Mobile\MobileSyncCursor;
+use App\Services\Mobile\MobileSyncPullService;
+use App\Services\Mobile\MobileSyncPushService;
 use App\Services\Mobile\StandaloneLicenseIssuer;
 use App\Services\Purchasing\RecordSupplierPayment;
 use App\Services\Settings\PharmacySettings;
@@ -42,6 +45,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use LogicException;
 use Tests\TestCase;
 
 class MobileSyncApiTest extends TestCase
@@ -152,6 +156,48 @@ class MobileSyncApiTest extends TestCase
         ])->assertOk();
 
         $this->accessToken = $registration->json('data.access_token');
+    }
+
+    public function test_released_sync_gateway_keeps_outer_authority_transaction_and_requires_single_event(): void
+    {
+        $request = Request::create('/');
+        $request->headers->set('Authorization', 'Bearer '.$this->accessToken);
+        $context = app(MobileAccessService::class)->authenticate($request);
+        $event = ['idempotency_key' => 'boundary-fixture', 'event_type' => 'fixture', 'payload' => []];
+        $accepted = ['idempotency_key' => 'boundary-fixture', 'status' => 'accepted'];
+
+        $this->mock(MobileSyncPushService::class, function ($mock) use ($accepted): void {
+            $mock->shouldReceive('push')->once()->andReturnUsing(function () use ($accepted): array {
+                $this->assertSame(1, DB::connection('tenant')->transactionLevel());
+
+                return [$accepted];
+            });
+        });
+        $this->mock(MobileSyncPullService::class, function ($mock): void {
+            $mock->shouldReceive('pull')->once()->andReturnUsing(function (): array {
+                $this->assertSame(1, DB::connection('tenant')->transactionLevel());
+
+                return ['data' => []];
+            });
+        });
+
+        $this->tenant->run(function () use ($context, $event, $accepted): void {
+            $gateway = app(BranchSyncGateway::class);
+            DB::connection('tenant')->transaction(function () use ($gateway, $context, $event, $accepted): void {
+                $this->assertSame([$accepted], $gateway->push($context, [$event], null, releasedMobile: true));
+                $this->assertSame(['data' => []], $gateway->pull($context, 'medicines', null, 10, null, releasedMobile: true));
+                try {
+                    $gateway->push($context, [$event, $event], null, releasedMobile: true);
+                    $this->fail('Released synchronization must reject a multi-event transaction.');
+                } catch (LogicException $exception) {
+                    $this->assertStringContainsString('one event', $exception->getMessage());
+                }
+            });
+
+            $this->expectException(LogicException::class);
+            $this->expectExceptionMessage('outer tenant transaction');
+            $gateway->pull($context, 'medicines', null, 10, null, releasedMobile: true);
+        });
     }
 
     public function test_released_scoped_extended_transactions_require_exact_persisted_branch_references(): void

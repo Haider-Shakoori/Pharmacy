@@ -7,9 +7,11 @@ use App\Services\Mobile\MobileAccessContext;
 use App\Services\Mobile\MobileSyncPullService;
 use App\Services\Mobile\MobileSyncPushService;
 use App\Services\Sync\SyncAccessContext;
+use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Facades\DB;
+use LogicException;
 
 final class BranchSyncGateway
 {
@@ -23,7 +25,7 @@ final class BranchSyncGateway
     public function pull(MobileAccessContext $session, string $stream, ?string $cursor, int $limit, ?string $revision, bool $replayBoundary = false, bool $releasedMobile = false): array
     {
         return $this->withinTenant($session, function () use ($session, $stream, $cursor, $limit, $revision, $replayBoundary, $releasedMobile): array {
-            return DB::connection('tenant')->transaction(function () use ($session, $stream, $cursor, $limit, $revision, $replayBoundary, $releasedMobile): array {
+            return $this->withinSyncTransaction($releasedMobile, function () use ($session, $stream, $cursor, $limit, $revision, $replayBoundary, $releasedMobile): array {
                 $scope = $this->checkedScope($session, $revision);
                 if ($revision === null) {
                     return $this->pulls->pull($session, $stream, $cursor, $limit, replayBoundary: $replayBoundary);
@@ -46,8 +48,12 @@ final class BranchSyncGateway
 
     public function push(SyncAccessContext $session, array $events, ?string $revision, bool $desktop = false, bool $releasedMobile = false): array
     {
+        if ($releasedMobile && ($desktop || count($events) !== 1)) {
+            throw new LogicException('Released mobile synchronization requires one event per authorized transaction.');
+        }
+
         return $this->withinTenant($session, function () use ($session, $events, $revision, $desktop, $releasedMobile): array {
-            return DB::connection('tenant')->transaction(function () use ($session, $events, $revision, $desktop, $releasedMobile): array {
+            return $this->withinSyncTransaction($releasedMobile, function () use ($session, $events, $revision, $desktop, $releasedMobile): array {
                 $scope = $this->checkedScope($session, $revision);
                 if ($revision === null) {
                     if (! $desktop || ! collect($events)->contains(fn (array $event): bool => $this->isDesktopScopedAdjustment($event))) {
@@ -218,6 +224,23 @@ final class BranchSyncGateway
     private function conflict(string $code, string $message): never
     {
         throw new HttpResponseException(response()->json(['code' => $code, 'message' => $message], 409));
+    }
+
+    private function withinSyncTransaction(bool $releasedMobile, Closure $operation): mixed
+    {
+        $tenant = DB::connection('tenant');
+        if (! $releasedMobile) {
+            return $tenant->transaction($operation);
+        }
+
+        // ReleasedMobileAccessService owns the exact authorized transaction.
+        // The controller throws on a rejected result, rolling back that event.
+        // Opening an extra savepoint here invalidates released quota evidence.
+        if ($tenant->transactionLevel() !== 1) {
+            throw new LogicException('Released mobile synchronization requires the outer tenant transaction.');
+        }
+
+        return $operation();
     }
 
     private function withinTenant(SyncAccessContext $session, callable $callback): mixed
