@@ -51,7 +51,7 @@ final class BranchSyncGateway
                 if ($revision === null) {
                     $results = [];
                     foreach ($events as $event) {
-                        if (in_array($event['event_type'], ['purchase.return.v1', 'purchase.correction.v1'], true)) {
+                        if (in_array($event['event_type'], ['purchase.return.v1', 'purchase.correction.v1', 'purchase.correction.complete.v1'], true)) {
                             $results[] = $this->defer($event['idempotency_key'], 'branch_protocol_required', 'A current explicit branch scope is required for purchasing commands.');
 
                             continue;
@@ -70,6 +70,20 @@ final class BranchSyncGateway
                 foreach ($events as $event) {
                     $key = $event['idempotency_key'];
                     $payload = $event['payload'];
+                    if ($event['event_type'] === 'purchase.correction.complete.v1'
+                        && $desktopPurchaseCommands && ! $releasedMobile) {
+                        if (config('pharmacy.native_desktop_purchase_commands') !== true
+                            || config('pharmacy.branch_management.desktop_offline_grants') !== true
+                            || config('pharmacy.native_purchase_correction_v1') !== true
+                            || ($payload['scope_revision'] ?? null) !== $revision) {
+                            $results[] = $this->defer($key, 'desktop_purchase_contract_disabled', 'Current desktop purchasing authority is required.');
+
+                            continue;
+                        }
+                        $results[] = app(MobileBranchCommandService::class)->execute($freshSession, $scope, $event);
+
+                        continue;
+                    }
                     if (in_array($event['event_type'], ['purchase.return.v1', 'purchase.correction.v1'], true)
                         && $desktopPurchaseCommands && ! $releasedMobile) {
                         if (config('pharmacy.native_desktop_purchase_commands') !== true
