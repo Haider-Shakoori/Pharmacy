@@ -102,15 +102,23 @@ class MobileBranchCommandJournal {
         'Synchronize retained sales and transfers before creating another request.',
       );
     }
-    final versionedPurchase = {'purchase.return.v1', 'purchase.correction.v1'}.contains(type);
+    final versionedPurchase = {
+      'purchase.return.v1',
+      'purchase.correction.v1',
+    }.contains(type);
     if (versionedPurchase) {
       final user = await registrations.load();
-      if (user == null || !grant.scope.matches(user) || user.accessExpired ||
+      if (user == null ||
+          !grant.scope.matches(user) ||
+          user.accessExpired ||
           user.serverBusinessDate == null ||
           payload['business_date'] != user.serverBusinessDate ||
           (type == 'purchase.return.v1' && !user.supportsPurchaseReturn) ||
-          (type == 'purchase.correction.v1' && !user.supportsPurchaseCorrection)) {
-        throw const MobileSyncException('Refresh current purchasing authorization.');
+          (type == 'purchase.correction.v1' &&
+              !user.supportsPurchaseCorrection)) {
+        throw const MobileSyncException(
+          'Refresh current purchasing authorization.',
+        );
       }
     }
     final id = const Uuid().v4();
@@ -191,9 +199,14 @@ class MobileBranchCommandJournal {
             'Sign in to the original account to retry.',
           );
         }
-        final versionedPurchase = {'purchase.return.v1', 'purchase.correction.v1'}.contains(data['type']);
+        final versionedPurchase = {
+          'purchase.return.v1',
+          'purchase.correction.v1',
+        }.contains(data['type']);
         if (versionedPurchase && data['revision'] != grant.scope.revision) {
-          throw const MobileSyncException('Original purchasing scope changed. Command retained for review.');
+          throw const MobileSyncException(
+            'Original purchasing scope changed. Command retained for review.',
+          );
         }
         final attempts = ((data['attempts'] as int? ?? 0) + 1).clamp(1, 12);
         data['attempts'] = attempts;

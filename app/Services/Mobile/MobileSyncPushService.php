@@ -74,6 +74,10 @@ class MobileSyncPushService
             ? $event['payload']
             : [];
 
+        if (in_array($eventType, ['purchase.return.v1', 'purchase.correction.v1'], true) && ! $strictBranchScope) {
+            return $this->rejected($idempotencyKey, 'branch_protocol_required', 'Current branch authorization is required.', retryable: true);
+        }
+
         if ($eventType === 'purchase.correction.v1') {
             if (config('pharmacy.native_purchase_correction_v1') !== true) {
                 return $this->rejected($idempotencyKey, 'purchase_correction_contract_disabled', 'Retain this correction until the server supports the versioned contract.', retryable: true);
@@ -87,7 +91,7 @@ class MobileSyncPushService
                 return $this->rejected($idempotencyKey, 'validation_failed', (string) collect($exception->errors())->flatten()->first());
             } catch (ModelNotFoundException) {
                 return $this->rejected($idempotencyKey, 'reference_missing', 'Exact purchase references are unavailable.');
-            } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface) {
+            } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $exception) {
                 return $this->rejected($idempotencyKey, 'permission_or_identity', 'Purchase correction authority or identity could not be verified.');
             } catch (Throwable $exception) {
                 report($exception);
@@ -109,7 +113,7 @@ class MobileSyncPushService
                 return $this->rejected($idempotencyKey, 'validation_failed', (string) collect($exception->errors())->flatten()->first());
             } catch (ModelNotFoundException) {
                 return $this->rejected($idempotencyKey, 'reference_missing', 'Exact purchase references are unavailable.');
-            } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface) {
+            } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $exception) {
                 return $this->rejected($idempotencyKey, 'permission_or_identity', 'Purchase return authority or identity could not be verified.');
             } catch (Throwable $exception) {
                 report($exception);
@@ -126,7 +130,7 @@ class MobileSyncPushService
                 return $this->rejected($idempotencyKey,'validation_failed',(string)collect($exception->errors())->flatten()->first());
             } catch (ModelNotFoundException) {
                 return $this->rejected($idempotencyKey,'reference_missing','Exact invoice, batch or location unavailable.');
-            } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface) {
+            } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $exception) {
                 return $this->rejected($idempotencyKey,'permission_or_identity','Credit note permission or identity could not be verified.');
             } catch (Throwable $exception) {
                 report($exception);
@@ -158,7 +162,7 @@ class MobileSyncPushService
                 return $this->rejected($idempotencyKey,'validation_failed',(string)collect($exception->errors())->flatten()->first());
             } catch (ModelNotFoundException) {
                 return $this->rejected($idempotencyKey,'reference_missing','Shift or location is not available.');
-            } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface) {
+            } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $exception) {
                 return $this->rejected($idempotencyKey,'permission_or_identity','Shift permission or request identity could not be verified.');
             } catch (Throwable $exception) {
                 report($exception);
@@ -190,7 +194,7 @@ class MobileSyncPushService
                 return $this->rejected($idempotencyKey,'validation_failed',(string)collect($exception->errors())->flatten()->first());
             } catch (ModelNotFoundException) {
                 return $this->rejected($idempotencyKey,'reference_missing','The exact inventory batch does not exist.');
-            } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface) {
+            } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $exception) {
                 return $this->rejected($idempotencyKey,'request_conflict','Write-off permission or request identity could not be verified.');
             } catch (Throwable $exception) {
                 report($exception);

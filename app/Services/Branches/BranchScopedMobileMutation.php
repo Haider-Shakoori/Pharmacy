@@ -87,7 +87,7 @@ final class BranchScopedMobileMutation
         }
         $receipt = GoodsReceipt::query()->where('stock_location_id', $location)
             ->where('supplier_id', $party)->lockForUpdate()->find($invoice->goods_receipt_id);
-        if ($receipt === null || $receipt->status !== 'posted') {
+        if ($receipt === null || ($receipt->status !== 'posted' && $type !== 'purchase.correction.v1')) {
             return 'branch_reference_denied';
         }
         if ($type === 'purchase.correction.v1') {

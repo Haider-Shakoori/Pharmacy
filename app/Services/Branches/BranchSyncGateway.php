@@ -169,6 +169,11 @@ final class BranchSyncGateway
 
     private function assertStream(array $scope, string $stream): void
     {
+        if (in_array($stream, ['purchase_invoices', 'supplier_payments'], true)
+            && config('pharmacy.native_purchase_return_v1') !== true
+            && config('pharmacy.native_purchase_correction_v1') !== true) {
+            $this->conflict('branch_stream_not_supported', 'This finance stream is not enabled for native purchasing.');
+        }
         $permissions = match ($stream) {
             'branches', 'stock_locations' => [],
             'branch_transfers' => BranchTransferService::PERMISSIONS,
