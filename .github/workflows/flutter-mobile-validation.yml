@@ -2,7 +2,7 @@ name: Flutter Mobile Validation
 
 on:
   push:
-    branches: [main, feature/batch8-mobile-licensing-integration, 'integration/darmaltoon-mobile-rehearsal-20261208']
+    branches: [main, feature/batch8-mobile-licensing-integration, 'integration/darmaltoon-mobile-rehearsal-20261208', 'feat/backend-mobile-release-reconciliation-20261209']
     paths:
       - 'mobile/**'
       - '.github/workflows/flutter-mobile-validation.yml'

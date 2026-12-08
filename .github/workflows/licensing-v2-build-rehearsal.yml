@@ -4,7 +4,7 @@ name: Licensing v2 compile-only mobile rehearsal
 # operational account or distributable package. Only a build receipt is kept.
 on:
   push:
-    branches: [feat/darmaltoon-licensing-v2-activation-rehearsal]
+    branches: [feat/darmaltoon-licensing-v2-activation-rehearsal, 'feat/backend-mobile-release-reconciliation-20261209']
     paths:
       - '.github/workflows/licensing-v2-build-rehearsal.yml'
   workflow_dispatch:
@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   mobile:
-    if: github.ref == 'refs/heads/feat/darmaltoon-licensing-v2-activation-rehearsal'
+    if: github.ref == 'refs/heads/feat/darmaltoon-licensing-v2-activation-rehearsal' || github.ref == 'refs/heads/feat/backend-mobile-release-reconciliation-20261209'
     strategy:
       fail-fast: false
       matrix:

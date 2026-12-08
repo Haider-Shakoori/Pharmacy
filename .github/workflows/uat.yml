@@ -2,7 +2,7 @@ name: Release Candidate UAT
 
 on:
   push:
-    branches: [feature/batch8-mobile-licensing-integration, 'integration/darmaltoon-mobile-rehearsal-20261208']
+    branches: [feature/batch8-mobile-licensing-integration, 'integration/darmaltoon-mobile-rehearsal-20261208', 'feat/backend-mobile-release-reconciliation-20261209']
   workflow_dispatch:
     inputs:
       run_android:

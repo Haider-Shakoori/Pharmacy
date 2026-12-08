@@ -2,7 +2,7 @@ name: Integrated cross-platform contract rehearsal
 
 on:
   push:
-    branches: ['integration/darmaltoon-mobile-rehearsal-20261208']
+    branches: ['integration/darmaltoon-mobile-rehearsal-20261208', 'feat/backend-mobile-release-reconciliation-20261209']
     paths:
       - '.github/workflows/integrated-cross-platform-contracts.yml'
       - 'app/**'
@@ -82,7 +82,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Haider-Shakoori/PharmaDesktop
-          ref: eb4fa73398dca1440087c69c167b84cca6058257
+          ref: 873e8f37a1b4e3ad035c5b4df03b685930e93a9a
           path: desktop
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
