@@ -4,13 +4,33 @@ namespace App\Services\Branches;
 
 use App\Models\Branch;
 use App\Models\Plan;
+use App\Services\Inventory\HostedBranchProvisioner;
+use App\Services\Subscriptions\TenantActiveQuotaPolicy;
+use App\Services\Subscriptions\TenantQuotaGuard;
 use App\Support\Tenancy\TenantContext;
+use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\ValidationException;
 
 final class BranchProvisioningService
 {
-    public function __construct(private readonly TenantContext $context) {}
+    public function __construct(
+        private readonly TenantContext $context,
+        private readonly HostedBranchProvisioner $hosted,
+    ) {}
+
+    /** A display hint only; the guarded mutation decides capacity. */
+    public function allowance(): array
+    {
+        $tenant = DB::connection('tenant');
+        $policy = $tenant->getSchemaBuilder()->hasTable(TenantQuotaGuard::TABLE)
+            ? TenantActiveQuotaPolicy::fromStorage($tenant->table(TenantQuotaGuard::TABLE)->where('id', 1)->value('active_quota_policy'))
+            : null;
+        if ($policy !== null) {
+            return ['limit' => $policy->maxBranches, 'active_only' => true];
+        }
+
+        return ['limit' => $this->limit(), 'active_only' => false];
+    }
 
     public function limit(): int
     {
@@ -20,42 +40,19 @@ final class BranchProvisioningService
     public function create(array $data): Branch
     {
         $tenant = $this->context->tenant();
-
-        // Serialize plan changes and branch provisioning on the plan row.
-        // The tenant database transaction locks the existing default branch,
-        // which serializes competing branch-create requests for this tenant.
-        return DB::connection('central')->transaction(function () use ($tenant, $data): Branch {
-            $subscription = $tenant->subscription()->lockForUpdate()->first();
-            $plan = $subscription ? Plan::query()->lockForUpdate()->find($subscription->plan_id) : null;
-            $limit = max(0, (int) ($plan?->max_branches ?? 0));
-
-            return DB::connection('tenant')->transaction(function () use ($limit, $data): Branch {
-                $main = Branch::query()->where('code', 'MAIN')->lockForUpdate()->first();
-                if (! $main) {
-                    throw ValidationException::withMessages(['branch' => 'The main branch must be provisioned first.']);
-                }
-                // Count all existing branches, including inactive ones.
-                if ($limit === 0 || Branch::query()->lockForUpdate()->get(['id'])->count() >= $limit) {
+        $central = DB::connection('central');
+        $operation = fn (): Branch => $this->hosted->createWithMainStock($data,
+            function (Connection $local) use ($tenant): void {
+                // Called under the guarded tenant mutex; do not use the plan
+                // template to override an active released policy.
+                $subscription = $tenant->subscription()->lockForUpdate()->first();
+                $plan = $subscription ? Plan::query()->lockForUpdate()->find($subscription->plan_id) : null;
+                $limit = max(0, (int) ($plan?->max_branches ?? 0));
+                if ($limit === 0 || Branch::on($local->getName())->lockForUpdate()->get(['id'])->count() >= $limit) {
                     abort(403, 'Your subscription does not allow another branch.');
                 }
-                $branch = Branch::query()->create([
-                    'code' => $data['code'],
-                    'name' => $data['name'],
-                    'address' => $data['address'] ?? null,
-                    'is_default' => false,
-                    'is_active' => true,
-                ]);
-                $branch->locations()->create([
-                    'code' => 'MAIN',
-                    'name' => 'Main Stock',
-                    'kind' => 'store',
-                    // Preserve the tenant-wide default stock location.
-                    'is_default' => false,
-                    'is_active' => true,
-                ]);
-
-                return $branch;
             });
-        });
+
+        return $central->transactionLevel() === 0 ? $central->transaction($operation) : $operation();
     }
 }

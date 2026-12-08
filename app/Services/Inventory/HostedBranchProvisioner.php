@@ -7,6 +7,7 @@ use App\Models\StockLocation;
 use App\Services\Subscriptions\HostedQuotaWritePath;
 use App\Services\Subscriptions\TenantQuotaGuard;
 use App\Services\Subscriptions\TenantQuotaResource;
+use App\Support\Tenancy\TenantContext;
 use Closure;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\Builder;
@@ -37,6 +38,46 @@ final class HostedBranchProvisioner
                 TenantQuotaResource::Branch,
                 true,
                 fn (): Branch => $this->branches($tenant)->create($attributes),
+            )),
+        );
+    }
+
+    /** Web branch provisioning adds a non-default MAIN location atomically. */
+    public function createWithMainStock(array $attributes, Closure $legacyCapacity): Branch
+    {
+        $attributes = [...$attributes, 'is_default' => false, 'is_active' => true];
+        $create = function (Connection $tenant, bool $legacy) use ($attributes, $legacyCapacity): Branch {
+            $main = $this->branches($tenant)->where('code', self::MAIN)->lockForUpdate()->first();
+            if ($main === null) {
+                throw ValidationException::withMessages(['branch' => 'The main branch must be provisioned first.']);
+            }
+            if ($legacy) {
+                $legacyCapacity($tenant);
+            }
+            $branch = $this->branches($tenant)->create($attributes);
+            $branch->locations()->create([
+                'code' => self::MAIN, 'name' => 'Main Stock', 'kind' => 'store',
+                'is_default' => false, 'is_active' => true,
+            ]);
+
+            return $branch;
+        };
+
+        return $this->writePath->run(
+            function () use ($create): Branch {
+                $tenant = (new Branch)->getConnection();
+
+                return $this->within($tenant, fn (): Branch => $create($tenant, true));
+            },
+            fn (Connection $tenant): Branch => $this->within($tenant, fn (): Branch => $this->quotas->create(
+                $tenant, TenantQuotaResource::Branch, true,
+                function () use ($tenant, $create): Branch {
+                    $scope = app(\App\Services\Subscriptions\ReleasedPolicyExecutionScope::class);
+                    $hasReleased = $scope->hasTenant($tenant, app(TenantContext::class)->id());
+                    $policy = $tenant->table(TenantQuotaGuard::TABLE)->where('id', 1)->lockForUpdate()->value('active_quota_policy');
+
+                    return $create($tenant, ! $hasReleased && $policy === null);
+                },
             )),
         );
     }

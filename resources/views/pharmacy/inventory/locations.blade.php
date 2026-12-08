@@ -9,6 +9,8 @@
     <div class="grid gap-5 lg:grid-cols-2">
         <section class="rounded-2xl border border-slate-200 bg-white p-5">
             <h2 class="font-bold">Add branch</h2>
+            @php($branchUsed = $branchAllowance['active_only'] ? $branches->where('is_active', true)->count() : $branches->count())
+            <p class="mt-1 text-sm text-slate-500">{{ $branchUsed }} of {{ $branchAllowance['limit'] }} {{ $branchAllowance['active_only'] ? 'active branches' : 'branches' }} used (subject to current license validation). A main stock location is created automatically.</p>
             <form method="POST" action="{{ route('pharmacy.inventory.branches.store') }}" class="mt-4 grid gap-3">
                 @csrf
                 <div class="grid gap-3 sm:grid-cols-2"><input name="code" required placeholder="Code" class="rounded-xl border border-slate-300 px-3 py-2.5"><input name="name" required placeholder="Branch name" class="rounded-xl border border-slate-300 px-3 py-2.5"></div>

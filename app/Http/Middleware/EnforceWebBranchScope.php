@@ -44,7 +44,14 @@ final class EnforceWebBranchScope
 
         // Branch provisioning needs central locks before tenant locks.
         if ($request->routeIs('pharmacy.inventory.branches.store')) {
-            return DB::connection('central')->transaction(fn (): Response => $tenant->transaction($operation));
+            return DB::connection('central')->transaction(function () use ($tenant, $operation): Response {
+                $subscription = tenant()->subscription()->lockForUpdate()->first();
+                if ($subscription !== null) {
+                    \App\Models\Plan::query()->lockForUpdate()->find($subscription->plan_id);
+                }
+
+                return $tenant->transaction($operation);
+            });
         }
 
         return $tenant->transaction($operation);
