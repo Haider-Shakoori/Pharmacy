@@ -693,6 +693,15 @@ final class StandaloneDeviceActivationApiTest extends TestCase
             ->assertJsonPath('data.scope_revision', $freshScope['revision'])
             ->assertJsonPath('data.inventory.stocked_batches', 1)
             ->assertJsonPath('data.sales.completed_today', 0);
+        $catalogPath = '/api/v2/desktop/pos/catalog?branch_id='.$location->branch_id.'&stock_location_id='.$location->id.'&q=WINDOWS-SALE';
+        $this->getJson($catalogPath, $scoped)->assertStatus(409)->assertJsonPath('code', 'branch_scope_changed');
+        $this->getJson($catalogPath, $freshHeaders)->assertOk()
+            ->assertJsonPath('data.items.0.code', 'WINDOWS-SALE')
+            ->assertJsonCount(1, 'data.items')
+            ->assertJsonMissingPath('data.items.0.purchase_cost');
+        $this->getJson('/api/v2/desktop/pos/catalog?branch_id='.$location->branch_id.'&stock_location_id='.(string) Str::ulid().'&q=WINDOWS', $freshHeaders)
+            ->assertForbidden();
+
         $eventKey = 'windows:fixture:sale';
         $saleEvent = ['event_type' => 'sale.completed', 'idempotency_key' => $eventKey, 'payload' => [
             'idempotency_key' => $eventKey, 'cashier_user_id' => $owner->id, 'stock_location_id' => $location->id,

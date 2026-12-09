@@ -103,6 +103,7 @@ Route::prefix('/v2/desktop')
     ->group(function (): void {
         Route::get('/access/branch-scope', [ConnectedWindowsSyncController::class, 'scope']);
         Route::get('/dashboard', [ConnectedWindowsSyncController::class, 'dashboard']);
+        Route::get('/pos/catalog', [ConnectedWindowsSyncController::class, 'posCatalog']);
         Route::get('/sync/status', [ConnectedWindowsSyncController::class, 'status']);
         Route::get('/sync/pull/{stream}', [ConnectedWindowsSyncController::class, 'pull']);
         Route::post('/sync/push/challenge', [ConnectedWindowsSyncController::class, 'pushChallenge'])->middleware('throttle:license-activation');

@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Services\Branches\BranchScopeService;
 use App\Services\Branches\BranchSyncGateway;
 use App\Services\Branches\ConnectedWindowsDashboard;
+use App\Services\Branches\ConnectedWindowsPosCatalog;
 use App\Services\Branches\ConnectedWindowsWritePolicy;
 use App\Services\Licensing\StandaloneDeviceActivationService;
 use App\Services\Mobile\MobileAccessContext;
@@ -33,6 +34,19 @@ final class ConnectedWindowsSyncController extends Controller
 
         return $this->response($this->authorized($request, $access,
             fn (MobileAccessContext $context): array => $dashboard->read($context, $input['branch_id'], $this->revision($request))));
+    }
+
+    public function posCatalog(Request $request, StandaloneDeviceActivationService $access, ConnectedWindowsPosCatalog $catalog): JsonResponse
+    {
+        $input = $request->validate([
+            'branch_id' => ['required', 'ulid'],
+            'stock_location_id' => ['required', 'ulid'],
+            'q' => ['required', 'string', 'min:1', 'max:120'],
+        ]);
+
+        return $this->response($this->authorized($request, $access,
+            fn (MobileAccessContext $context): array => $catalog->read($context, $input['branch_id'],
+                $input['stock_location_id'], $this->revision($request), trim($input['q']))));
     }
 
     public function status(Request $request, StandaloneDeviceActivationService $access): JsonResponse
