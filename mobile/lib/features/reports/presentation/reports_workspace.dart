@@ -1,3 +1,6 @@
+import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_view.dart';
+import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
 import 'package:businessos_pharmacy/core/database/database_providers.dart';
@@ -28,7 +31,7 @@ class ReportsWorkspace extends ConsumerWidget {
         .watch(mobileRegistrationProvider)
         .when(
           loading: () => const LinearProgressIndicator(),
-          error: (_, _) => Text(s.registerToViewReports),
+          error: (error, _) => AppErrorView(failure: classifyFailure(error), onRetry: () => ref.invalidate(mobileRegistrationProvider)),
           data: (user) {
             if (user == null) return Text(s.registerToViewReports);
             if (!user.permissions.contains('reports.view')) {
@@ -38,7 +41,7 @@ class ReportsWorkspace extends ConsumerWidget {
                 .watch(pharmacyDatabaseProvider)
                 .when(
                   loading: () => const LinearProgressIndicator(),
-                  error: (_, _) => Text(s.unableToReadSales),
+                  error: (error, _) => AppErrorView(failure: classifyFailure(error)),
                   data: (db) => _ReportsBody(
                     key: ValueKey((db, user.userId)),
                     db: db,
@@ -788,7 +791,9 @@ class _ReportsBodyState extends State<_ReportsBody> {
                         )) {
                           return;
                         }
-                      } catch (_) {}
+                      } catch (error) {
+                        reportAppFailure(FailureArea.reports, error);
+                      }
                       if (context.mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
@@ -887,7 +892,7 @@ class _ReportsBodyState extends State<_ReportsBody> {
             if (snapshot.connectionState != ConnectionState.done) {
               return const LinearProgressIndicator();
             }
-            if (snapshot.hasError) return Text(s.unableToReadSales);
+            if (snapshot.hasError) return AppErrorView(failure: classifyFailure(snapshot.error!));
             final data = snapshot.data!;
             if (kind == null) {
               return Column(
