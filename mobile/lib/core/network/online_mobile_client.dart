@@ -62,13 +62,13 @@ class OnlineMobileClient {
   OnlineMobileClient({
     required this.registration,
     required this.protocol,
-    required http.Client client,
+    required this.client,
     this.timeout = const Duration(seconds: 20),
-  }) : _client = client;
+  });
 
   final MobileRegistration registration;
   final ReleasedMobileProtocol protocol;
-  final http.Client _client;
+  final http.Client client;
   final Duration timeout;
   bool _submitting = false;
 
@@ -87,7 +87,7 @@ class OnlineMobileClient {
         .resolve('/api/v2/mobile/online/$path')
         .replace(queryParameters: query);
     final response = await ReleasedMobileProtocol.send(
-      _client,
+      client,
       method,
       uri,
       {
