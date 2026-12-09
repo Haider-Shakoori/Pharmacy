@@ -102,6 +102,7 @@ Route::prefix('/v2/desktop')
     ->middleware(['api.payload', 'throttle:desktop-api'])
     ->group(function (): void {
         Route::get('/access/branch-scope', [ConnectedWindowsSyncController::class, 'scope']);
+        Route::get('/dashboard', [ConnectedWindowsSyncController::class, 'dashboard']);
         Route::get('/sync/status', [ConnectedWindowsSyncController::class, 'status']);
         Route::get('/sync/pull/{stream}', [ConnectedWindowsSyncController::class, 'pull']);
         Route::post('/sync/push/challenge', [ConnectedWindowsSyncController::class, 'pushChallenge'])->middleware('throttle:license-activation');

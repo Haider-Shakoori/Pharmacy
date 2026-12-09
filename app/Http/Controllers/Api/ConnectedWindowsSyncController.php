@@ -8,6 +8,7 @@ use App\Models\Tenant;
 use App\Models\User;
 use App\Services\Branches\BranchScopeService;
 use App\Services\Branches\BranchSyncGateway;
+use App\Services\Branches\ConnectedWindowsDashboard;
 use App\Services\Branches\ConnectedWindowsWritePolicy;
 use App\Services\Licensing\StandaloneDeviceActivationService;
 use App\Services\Mobile\MobileAccessContext;
@@ -24,6 +25,14 @@ final class ConnectedWindowsSyncController extends Controller
     {
         return $this->response($this->authorized($request, $access,
             fn (MobileAccessContext $context): array => $scopes->forUser($context->userId)));
+    }
+
+    public function dashboard(Request $request, StandaloneDeviceActivationService $access, ConnectedWindowsDashboard $dashboard): JsonResponse
+    {
+        $input = $request->validate(['branch_id' => ['required', 'ulid']]);
+
+        return $this->response($this->authorized($request, $access,
+            fn (MobileAccessContext $context): array => $dashboard->read($context, $input['branch_id'], $this->revision($request))));
     }
 
     public function status(Request $request, StandaloneDeviceActivationService $access): JsonResponse

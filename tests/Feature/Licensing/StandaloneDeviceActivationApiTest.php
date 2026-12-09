@@ -684,6 +684,15 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         self::assertContains('pos.sell', $freshScope['permissions']);
         self::assertContains($location->id, $freshScope['location_ids']);
         $freshHeaders = [...$headers, 'X-Darmaltoon-Branch-Scope' => $freshScope['revision']];
+        $dashboardPath = '/api/v2/desktop/dashboard?branch_id='.$location->branch_id;
+        $this->getJson($dashboardPath, $scoped)->assertStatus(409)->assertJsonPath('code', 'branch_scope_changed');
+        $this->getJson('/api/v2/desktop/dashboard?branch_id='.(string) Str::ulid(), $freshHeaders)
+            ->assertStatus(409)->assertJsonPath('code', 'branch_location_denied');
+        $this->getJson($dashboardPath, $freshHeaders)->assertOk()
+            ->assertJsonPath('data.branch_id', $location->branch_id)
+            ->assertJsonPath('data.scope_revision', $freshScope['revision'])
+            ->assertJsonPath('data.inventory.stocked_batches', 1)
+            ->assertJsonPath('data.sales.completed_today', 0);
         $eventKey = 'windows:fixture:sale';
         $saleEvent = ['event_type' => 'sale.completed', 'idempotency_key' => $eventKey, 'payload' => [
             'idempotency_key' => $eventKey, 'cashier_user_id' => $owner->id, 'stock_location_id' => $location->id,
@@ -721,6 +730,7 @@ final class StandaloneDeviceActivationApiTest extends TestCase
             ->assertOk()->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
         $this->postJson('/api/v2/desktop/sync/push', ['events' => [$saleEvent]], $originalProof)->assertUnauthorized();
         $postSale($saleEvent)->assertOk()->assertJsonPath('data.results.0.server_id', $saleId);
+        $this->getJson($dashboardPath, $freshHeaders)->assertOk()->assertJsonPath('data.sales.completed_today', 1);
         $tenant->run(function () use ($saleId, $eventKey): void {
             self::assertSame('20.0000', Sale::query()->findOrFail($saleId)->grand_total);
             self::assertSame(1, Sale::query()->where('idempotency_key', $eventKey)->count());
