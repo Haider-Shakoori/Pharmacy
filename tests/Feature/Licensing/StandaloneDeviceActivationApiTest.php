@@ -1312,6 +1312,17 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         config(['license_standalone_activation.connected_windows_expense_enabled' => false]);
 
         $financePath = '/api/v2/desktop/finance/workspace?branch_id='.$location->branch_id.'&stock_location_id='.$location->id;
+
+        $historyPath = '/api/v2/desktop/finance/history?branch_id='.$location->branch_id.'&stock_location_id='.$location->id.'&from='.$day.'&to='.$day;
+        $this->getJson($historyPath, $scoped)->assertStatus(409);
+        $this->getJson($historyPath, $freshHeaders)->assertOk()
+            ->assertJsonPath('data.from', $day)->assertJsonPath('data.to', $day)
+            ->assertJsonPath('data.currency', 'AFN')
+            ->assertJsonPath('data.stock_and_receivables_basis', 'current_snapshot')
+            ->assertJsonPath('data.cash_balance_basis', 'through_period_end')
+            ->assertJsonStructure(['data' => ['metrics' => ['revenue', 'cogs', 'gross_profit', 'expenses', 'net_income', 'cash_balance']]]);
+        $this->getJson(str_replace('from='.$day, 'from=2000-01-01', $historyPath), $freshHeaders)->assertUnprocessable();
+
         $this->getJson($financePath, $scoped)->assertStatus(409);
         $this->getJson($financePath, $freshHeaders)->assertOk()
             ->assertJsonPath('data.expenses.0.id', $expenseId)->assertJsonPath('data.can_reverse_expense', false);
