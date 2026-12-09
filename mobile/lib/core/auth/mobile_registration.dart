@@ -37,6 +37,9 @@ class MobileRegistration {
     this.supportsPurchaseReturn = false,
     this.supportsPurchaseCorrection = false,
     this.supportsNativeCsv = false,
+    this.showAvailableMedicines = false,
+    this.supportsWalkInAdjustment = false,
+    this.allowWalkInAdjustment = false,
   });
 
   factory MobileRegistration.fromApi(Map<String, dynamic> data) {
@@ -91,6 +94,9 @@ class MobileRegistration {
       supportsPurchaseReturn: data['native_purchase_return_v1'] == true,
       supportsPurchaseCorrection: data['native_purchase_correction_v1'] == true,
       supportsNativeCsv: data['native_csv_import_v1'] == true,
+      showAvailableMedicines: data['show_available_medicines'] == true,
+      supportsWalkInAdjustment: data['native_walk_in_adjustment_v1'] == true,
+      allowWalkInAdjustment: data['allow_walk_in_total_override'] == true,
       supportsCreditSales:
           data['mobile_capabilities'] is List &&
           (data['mobile_capabilities'] as List).contains(
@@ -182,6 +188,9 @@ class MobileRegistration {
       supportsPurchaseReturn: json['native_purchase_return_v1'] == true,
       supportsPurchaseCorrection: json['native_purchase_correction_v1'] == true,
       supportsNativeCsv: json['native_csv_import_v1'] == true,
+      showAvailableMedicines: json['show_available_medicines'] == true,
+      supportsWalkInAdjustment: json['native_walk_in_adjustment_v1'] == true,
+      allowWalkInAdjustment: json['allow_walk_in_total_override'] == true,
       supportsInvoicePayments: json['supports_invoice_payments'] == true,
       supportsCatalogRequests: json['supports_catalog_requests'] == true,
       supportsInventoryWriteOff: json['supports_inventory_write_off'] == true,
@@ -344,6 +353,9 @@ class MobileRegistration {
       supportsPurchaseReturn: data['native_purchase_return_v1'] == true,
       supportsPurchaseCorrection: data['native_purchase_correction_v1'] == true,
       supportsNativeCsv: data['native_csv_import_v1'] == true,
+      showAvailableMedicines: data['show_available_medicines'] == true,
+      supportsWalkInAdjustment: data['native_walk_in_adjustment_v1'] == true,
+      allowWalkInAdjustment: data['allow_walk_in_total_override'] == true,
       supportsCreditSales:
           data['mobile_capabilities'] is List &&
           (data['mobile_capabilities'] as List).contains(
@@ -416,6 +428,11 @@ class MobileRegistration {
   final bool supportsPurchaseReturn,
       supportsPurchaseCorrection,
       supportsNativeCsv;
+  final bool showAvailableMedicines;
+  final bool supportsWalkInAdjustment, allowWalkInAdjustment;
+
+  // Hosted posting must remain disabled until server parity is reconciled.
+  bool get canSyncWalkInAdjustment => false;
   final bool supportsInvoicePayments,
       supportsCatalogRequests,
       supportsInventoryWriteOff;
@@ -464,6 +481,9 @@ class MobileRegistration {
       'native_purchase_return_v1': supportsPurchaseReturn,
       'native_purchase_correction_v1': supportsPurchaseCorrection,
       'native_csv_import_v1': supportsNativeCsv,
+      'show_available_medicines': showAvailableMedicines,
+      'native_walk_in_adjustment_v1': supportsWalkInAdjustment,
+      'allow_walk_in_total_override': allowWalkInAdjustment,
       'supports_invoice_payments': supportsInvoicePayments,
       'supports_catalog_requests': supportsCatalogRequests,
       'supports_inventory_write_off': supportsInventoryWriteOff,

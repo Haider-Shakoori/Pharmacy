@@ -8,8 +8,8 @@ import 'package:businessos_pharmacy/core/branches/mobile_branch_grant_store.dart
 import 'package:businessos_pharmacy/core/branches/mobile_branch_read_workspace.dart';
 import 'package:businessos_pharmacy/core/decimal/fixed_decimal.dart';
 import 'package:businessos_pharmacy/features/medicines/presentation/medicine_ui_strings.dart';
-import 'package:flutter/material.dart';
 import 'package:businessos_pharmacy/features/standalone/data/standalone_csv_files.dart';
+import 'package:flutter/material.dart';
 
 class BranchTransactionsScreen extends StatefulWidget {
   const BranchTransactionsScreen({
@@ -480,8 +480,9 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
   String decimal(String name, {bool positive = false}) {
     final text = value(name);
     if (!RegExp(r'^-?\d{1,12}(?:\.\d{1,4})?$').hasMatch(text) ||
-        positive && !FixedDecimal.parse(text).isPositive)
+        positive && !FixedDecimal.parse(text).isPositive) {
       throw const FormatException('Invalid amount');
+    }
     return text;
   }
 
@@ -564,8 +565,9 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
           : action == 'capture'
           ? 'purchase_order_line_id'
           : 'sale_line_id';
-      if (_lines.any((row) => row[idKey] == line[idKey]))
+      if (_lines.any((row) => row[idKey] == line[idKey])) {
         throw const FormatException('Duplicate line');
+      }
       setState(() => _lines.add(line));
     } on Object {
       setState(
@@ -653,8 +655,9 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
               .multiply(FixedDecimal.parse(line['unit_price'] as String));
         }
         final paid = FixedDecimal.parse(decimal('amount'));
-        if (paid.isNegative || paid.compareTo(total) > 0)
+        if (paid.isNegative || paid.compareTo(total) > 0) {
           throw const FormatException('Invalid payment');
+        }
         final credit = total - paid;
         payload.addAll({
           'lines': List.of(_lines),
