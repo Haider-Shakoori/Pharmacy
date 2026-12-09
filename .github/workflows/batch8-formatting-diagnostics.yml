@@ -2,10 +2,7 @@ name: Batch 8 Formatting Diagnostics
 
 on:
   push:
-    branches: [feature/batch8-mobile-licensing-integration, 'integration/darmaltoon-mobile-rehearsal-20261208', 'feat/darmaltoon-unified-release-rehearsal-20261209']
-    paths:
-      - '.github/workflows/batch8-formatting-diagnostics.yml'
-      - 'app/Services/Branches/MobileBranchCommandService.php'
+    branches: [feature/batch8-mobile-licensing-integration, 'integration/darmaltoon-mobile-rehearsal-20261208']
   workflow_dispatch:
 
 permissions:
