@@ -156,7 +156,7 @@ class AppDiagnosticsView extends StatelessWidget {
             tooltip: failureText(context, 'Copy diagnostics', 'کاپی گزارش', 'راپور کاپي کړئ'),
             onPressed: entries.isEmpty ? null : () async {
               try {
-                await Clipboard.setData(ClipboardData(text: entries.map((e) => '${e.at.toIso8601String()} ${e.code} ${e.kind.name}').join('\n')));
+                await Clipboard.setData(ClipboardData(text: entries.map((e) => '${e.at.toIso8601String()} ${e.code} ${e.kind.name} ${e.source ?? ''}').join('\n')));
               } on Object catch (error) {
                 AppFailures.instance.record(FailureArea.provider, error, notify: true);
               }
