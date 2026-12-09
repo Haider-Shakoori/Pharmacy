@@ -143,6 +143,22 @@ final class BranchSyncGateway
 
                         continue;
                     }
+                    if ($releasedWindows && in_array($event['event_type'], ['mobile.customer.payment', 'mobile.supplier.payment', 'mobile.inventory.write_off'], true)) {
+                        if (($payload['scope_revision'] ?? null) !== $revision) {
+                            $results[] = $this->defer($key, 'branch_operation_denied', 'Refresh the current branch scope.');
+
+                            continue;
+                        }
+                        $code = app(BranchScopedMobileMutation::class)->rejection($freshSession, $scope, $event);
+                        if ($code !== null) {
+                            $results[] = $this->defer($key, $code, 'Exact branch references and current permissions are required.');
+
+                            continue;
+                        }
+                        $results[] = $this->pushes->push($freshSession, [$event], strictBranchScope: true)[0];
+
+                        continue;
+                    }
                     // Do not infer branch ownership for legacy purchasing, adjustment,
                     // return, or global master-data mutations. Preserve them for review.
                     if (! in_array($event['event_type'], ['sale.completed', 'sale.walk_in_adjusted.v1'], true)) {

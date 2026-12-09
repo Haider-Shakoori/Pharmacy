@@ -12,6 +12,9 @@ final class ConnectedWindowsWritePolicy
         'purchase.correction.complete.v1' => 'connected_windows_purchase_write_enabled',
         'inventory.adjusted' => 'connected_windows_adjustment_write_enabled',
         'connected.purchase.receive.v1' => 'connected_windows_receive_purchase_enabled',
+        'mobile.customer.payment' => 'connected_windows_settlement_enabled',
+        'mobile.supplier.payment' => 'connected_windows_settlement_enabled',
+        'mobile.inventory.write_off' => 'connected_windows_write_off_enabled',
     ];
 
     public static function enabled(string $type): bool
@@ -39,6 +42,8 @@ final class ConnectedWindowsWritePolicy
             'purchase.return.v1', 'purchase.correction.v1', 'purchase.correction.complete.v1' => 'windows_purchase_write_disabled',
             'inventory.adjusted' => 'windows_adjustment_write_disabled',
             'connected.purchase.receive.v1' => 'windows_receive_purchase_disabled',
+            'mobile.customer.payment', 'mobile.supplier.payment' => 'windows_settlement_disabled',
+            'mobile.inventory.write_off' => 'windows_write_off_disabled',
             default => 'branch_event_not_supported',
         };
     }

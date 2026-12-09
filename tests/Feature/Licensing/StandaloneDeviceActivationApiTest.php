@@ -1037,6 +1037,26 @@ final class StandaloneDeviceActivationApiTest extends TestCase
             self::assertSame('3.0000', ProductBatch::query()->where('batch_number', 'WINDOWS-NEW-RECEIPT')->sole()->available_quantity);
         });
         config(['license_standalone_activation.connected_windows_receive_purchase_enabled' => false]);
+        $paymentKey = (string) Str::uuid();
+        $payment = ['event_type' => 'mobile.customer.payment', 'idempotency_key' => $paymentKey, 'payload' => [
+            'idempotency_key' => $paymentKey, 'actor_id' => (string) $owner->id,
+            'scope_revision' => $freshScope['revision'], 'stock_location_id' => $location->id,
+            'invoice_id' => $creditId, 'party_id' => $creditCustomer, 'amount' => '5',
+            'expected_balance' => '15', 'currency' => 'AFN', 'method' => 'cash', 'business_date' => $day,
+        ]];
+        $postSale($payment)->assertOk()->assertJsonPath('data.results.0.code', 'windows_settlement_disabled');
+        config(['license_standalone_activation.connected_windows_settlement_enabled' => true]);
+        $settlementPath = '/api/v2/desktop/settlements/choices?branch_id='.$location->branch_id.'&stock_location_id='.$location->id.'&kind=customer&q=Windows%20credit';
+        $this->getJson($settlementPath, $freshHeaders)->assertOk()
+            ->assertJsonPath('data.items.0.id', $creditId)->assertJsonPath('data.items.0.due', '15.0000');
+        $this->getJson($settlementPath, $scoped)->assertStatus(409);
+        $wrongBalance = $payment;
+        $wrongBalance['payload']['expected_balance'] = '14';
+        $postSale($wrongBalance)->assertOk()->assertJsonPath('data.results.0.status', 'rejected');
+        $paymentId = $postSale($payment)->assertOk()->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $postSale($payment)->assertOk()->assertJsonPath('data.results.0.server_id', $paymentId);
+        $tenant->run(fn () => self::assertSame('10.0000', Sale::query()->findOrFail($creditId)->due_total));
+        config(['license_standalone_activation.connected_windows_settlement_enabled' => false]);
 
         $tenant->run(fn () => User::query()->findOrFail($owner->id)->roles()->detach());
         $postSale($saleEvent)->assertStatus(409)->assertJsonPath('code', 'branch_scope_changed');

@@ -6,6 +6,7 @@ use App\Models\Medicine;
 use App\Models\ProductBatch;
 use App\Models\PurchaseInvoice;
 use App\Models\PurchaseOrder;
+use App\Models\Sale;
 use App\Models\StockLocation;
 use App\Models\StockMovement;
 use App\Models\Supplier;
@@ -70,6 +71,11 @@ final class ConnectedWindowsStockWorkspace
                 && config('pharmacy.branch_management.desktop_adjustment_sync') === true,
             'purchase_write_enabled' => $inventory && $purchases && ConnectedWindowsWritePolicy::enabled('purchase.return.v1')
                 && config('pharmacy.native_desktop_purchase_commands') === true,
+            'write_off_enabled' => $inventory && ConnectedWindowsWritePolicy::enabled('mobile.inventory.write_off'),
+            'customer_settlement_enabled' => ConnectedWindowsWritePolicy::enabled('mobile.customer.payment')
+                && array_diff(['customers.manage', 'pos.sell'], $scope['permissions']) === [],
+            'supplier_settlement_enabled' => ConnectedWindowsWritePolicy::enabled('mobile.supplier.payment')
+                && array_diff(['purchases.manage', 'purchases.pay'], $scope['permissions']) === [],
             'batches_has_more' => $batches->count() > 50,
             'invoices_has_more' => $invoices->count() > 50,
             'batches' => $batches->take(50)->map(fn (ProductBatch $batch) => [
@@ -197,6 +203,39 @@ final class ConnectedWindowsStockWorkspace
             'medicines' => $query->take(50)->map(fn (Medicine $medicine) => [
                 'id' => $medicine->id, 'code' => $medicine->medicine_code,
                 'name' => $medicine->brand_name, 'strength' => $medicine->strength,
+            ])->values()->all()];
+    }
+
+    public function settlementChoices(MobileAccessContext $session, string $branch, string $location, string $revision, string $kind, string $search): array
+    {
+        $scope = $this->scope($session, $branch, $location, $revision);
+        $supplier = $kind === 'supplier';
+        $permissions = $supplier ? ['purchases.manage', 'purchases.pay'] : ['customers.manage', 'pos.sell'];
+        abort_unless(ConnectedWindowsWritePolicy::enabled($supplier ? 'mobile.supplier.payment' : 'mobile.customer.payment')
+            && array_diff($permissions, $scope['permissions']) === [], 403);
+        abort_unless(trim($search) !== '', 422);
+        if ($supplier) {
+            $rows = PurchaseInvoice::query()->where('currency', 'AFN')->whereIn('status', ['open', 'partially_paid'])
+                ->where('balance_due', '>', 0)
+                ->whereHas('goodsReceipt', fn ($query) => $query->where('stock_location_id', $location)->where('status', 'posted'))
+                ->whereHas('purchaseOrder', fn ($query) => $query->where('stock_location_id', $location))
+                ->where(fn ($query) => $query->where('invoice_number', 'like', '%'.$search.'%')
+                    ->orWhereHas('supplier', fn ($query) => $query->where('name', 'like', '%'.$search.'%')))
+                ->with('supplier:id,name')->orderByDesc('invoice_date')->orderByDesc('id')->limit(51)->get();
+        } else {
+            $rows = Sale::query()->where('stock_location_id', $location)->where('status', 'completed')->where('currency', 'AFN')
+                ->whereNotNull('customer_id')->where('due_total', '>', 0)
+                ->where(fn ($query) => $query->where('sale_number', 'like', '%'.$search.'%')
+                    ->orWhereHas('customer', fn ($query) => $query->where('name', 'like', '%'.$search.'%')))
+                ->with('customer:id,name')->orderByDesc('completed_at')->orderByDesc('id')->limit(51)->get();
+        }
+
+        return [...$this->identity($scope, $branch, $location), 'kind' => $kind, 'has_more' => $rows->count() > 50,
+            'items' => $rows->take(50)->map(fn ($row) => [
+                'id' => $row->id, 'number' => $supplier ? $row->invoice_number : $row->sale_number,
+                'party_id' => $supplier ? $row->supplier_id : $row->customer_id,
+                'party_name' => $supplier ? $row->supplier?->name : $row->customer?->name,
+                'due' => $supplier ? $row->balance_due : $row->due_total,
             ])->values()->all()];
     }
 
