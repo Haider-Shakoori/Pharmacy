@@ -214,6 +214,7 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
 
   Future<void> _acknowledge() => _run(() async {
     final client = await _client();
+    if (!mounted) return;
     await _journal().acknowledge(
       client,
       _revision,
@@ -267,6 +268,10 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
             else if (_pending != null) ...[
               Text(t('Retained checkout', 'فروش در انتظار تأیید', 'د تایید په تمه پلور')),
               Text(_pending!.key),
+              TextButton(
+                onPressed: _busy ? null : _initialize,
+                child: Text(t('Refresh access', 'تازه‌سازی دسترسی', 'لاسرسی تازه کړئ')),
+              ),
               if (_receipt != null) ...[
                 Text(t('Sale confirmed', 'فروش تأیید شد', 'پلور تایید شو')),
                 Text('${_receipt!['sale_number']} · ${_receipt!['total']} AFN'),
