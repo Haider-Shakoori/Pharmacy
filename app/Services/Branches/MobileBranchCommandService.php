@@ -61,13 +61,13 @@ final class MobileBranchCommandService
         private readonly DailyClosingService $closing,
     ) {}
 
-    public function execute(SyncAccessContext $session, array $scope, array $event): array
+    public function execute(SyncAccessContext $session, array $scope, array $event, bool $connectedWindows = false): array
     {
         $key = $event['idempotency_key'];
         try {
             // This savepoint rolls back reservation, stock, journals and result
             // together even if a caller handles a rejected acknowledgement.
-            return DB::connection('tenant')->transaction(function () use ($session, $scope, $event, $key): array {
+            return DB::connection('tenant')->transaction(function () use ($session, $scope, $event, $key, $connectedWindows): array {
                 $type = $event['event_type'];
                 $payload = $event['payload'];
                 $identity = Validator::make($payload, [
@@ -84,6 +84,7 @@ final class MobileBranchCommandService
                     'mobile.branch.purchase.invoice' => 'purchases.manage',
                     'mobile.branch.inventory.adjust' => 'inventory.adjust',
                     'mobile.branch.sale.return' => 'returns.manage',
+                    'connected.branch.transfer.request.v1' => 'transfers.request',
                     'mobile.branch.closing.transition' => 'daily_closing.approve',
                     'mobile.branch.payment.reverse' => 'accounting.manage',
                     default => null,
@@ -98,6 +99,13 @@ final class MobileBranchCommandService
                     abort_unless(ConnectedWindowsWritePolicy::enabled($type)
                         && ($payload['scope_revision'] ?? null) === $scope['revision']
                         && array_diff(['purchases.manage', 'purchases.approve', 'inventory.manage', 'accounting.manage'], $scope['permissions']) === [], 403);
+                }
+                if ($connectedWindows && in_array($type, ['mobile.branch.sale.return', 'connected.branch.transfer.request.v1'], true)) {
+                    abort_unless(ConnectedWindowsWritePolicy::enabled($type)
+                        && ($payload['scope_revision'] ?? null) === $scope['revision'], 403);
+                }
+                if ($type === 'connected.branch.transfer.request.v1') {
+                    abort_unless($connectedWindows && in_array($payload['destination_location_id'] ?? null, $scope['location_ids'], true), 403);
                 }
                 $user = User::query()->where('is_active', true)->lockForUpdate()->findOrFail($session->userId);
 
@@ -124,7 +132,13 @@ final class MobileBranchCommandService
                     'mobile.branch.receipt.post' => $this->postReceipt($payload, $location, $user),
                     'mobile.branch.purchase.invoice' => $this->invoice($payload, $location, $user),
                     'mobile.branch.inventory.adjust' => $this->adjust($payload, $location, $user, $key),
-                    'mobile.branch.sale.return' => $this->returnSale($payload, $location, $user, $key),
+                    'mobile.branch.sale.return' => $this->returnSale($payload, $location, $user, $key, $connectedWindows),
+                    'connected.branch.transfer.request.v1' => app(BranchTransferService::class)->request($user->id, [
+                        'source_location_id' => $location->id,
+                        'destination_location_id' => $payload['destination_location_id'],
+                        'notes' => $payload['notes'] ?? null,
+                        'lines' => $payload['lines'] ?? [],
+                    ], $key)->id,
                     'mobile.branch.closing.transition' => $this->closingTransition($payload, $location, $user),
                     'mobile.branch.payment.reverse' => $this->reversePayment($session, $payload, $location),
                 };
@@ -487,7 +501,7 @@ final class MobileBranchCommandService
         return $this->adjustments->post($batch, (string) $delta, $data['reason_code'], $data['reason'], $user->id, $key)->id;
     }
 
-    private function returnSale(array $payload, StockLocation $location, User $user, string $key): string
+    private function returnSale(array $payload, StockLocation $location, User $user, string $key, bool $connectedWindows = false): string
     {
         $data = Validator::make($payload, [
             'sale_id' => ['required', 'ulid'],
@@ -498,8 +512,9 @@ final class MobileBranchCommandService
             'lines.*.quantity' => ['required', 'numeric', 'decimal:0,4', 'gt:0'],
             // Older mobile clients did not send expected_due; bind that
             // compatibility field to the locked sale balance below.
-            'expected_due' => ['sometimes', 'numeric', 'decimal:0,4', 'min:0'],
-            'refunds' => ['sometimes', 'array', 'max:4'],
+            'expected_due' => [$connectedWindows ? 'required' : 'sometimes', 'numeric', 'decimal:0,4', 'min:0'],
+            'expected_return_total' => [$connectedWindows ? 'required' : 'sometimes', 'numeric', 'decimal:0,4', 'gt:0'],
+            'refunds' => [$connectedWindows ? 'required' : 'sometimes', 'array', 'max:4'],
             'refunds.*.method' => ['required', Rule::in(['cash', 'bank', 'mobile', 'credit'])],
             'refunds.*.amount' => ['required', 'numeric', 'decimal:0,4', 'gt:0'],
             'refunds.*.reference' => ['nullable', 'string', 'max:160'],
@@ -553,6 +568,15 @@ final class MobileBranchCommandService
             }
         }
         $allocation = app(BranchRefundAllocator::class)->allocate((string) $returnTotal, (string) $sale->due_total, $available);
+        if ($connectedWindows) {
+            $confirmed = collect($data['refunds'])->map(fn (array $refund) => [
+                'method' => $refund['method'], 'amount' => (string) BigDecimal::of($refund['amount'])->toScale(4),
+            ])->sortBy('method')->values()->all();
+            $actual = collect($allocation['refunds'])->sortBy('method')->values()->all();
+            if (! $returnTotal->isEqualTo($data['expected_return_total']) || $confirmed !== $actual) {
+                throw ValidationException::withMessages(['refunds' => 'Return value or settlement changed. Review the current refund before posting.']);
+            }
+        }
         $returned = $this->returns->process($sale, $user, [...$data, 'refunds' => $allocation['refunds'], 'idempotency_key' => $key]);
         $due = BigDecimal::of($sale->due_total)->minus($allocation['credit']);
         $sale->update(['due_total' => (string) $due, 'payment_status' => $due->isZero() ? 'paid' : 'partial']);
