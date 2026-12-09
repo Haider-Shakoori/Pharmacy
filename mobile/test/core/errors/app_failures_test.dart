@@ -20,6 +20,15 @@ void main() {
     expect(classifyFailure(StateError('private')), FailureKind.unexpected);
   });
 
+  test('source diagnostics keep only app package file and line', () {
+    final stack = StackTrace.fromString(
+      '#0 token=SECRET /private/user/credentials\n'
+      '#1 checkout (package:businessos_pharmacy/features/pos/checkout.dart:42:5)',
+    );
+    expect(AppFailures.sourceOf(stack), 'features/pos/checkout.dart:42');
+    expect(AppFailures.sourceOf(StackTrace.fromString('/private/SECRET')), isNull);
+  });
+
   test('diagnostics are bounded and notice dismisses only its own record', () {
     final failures = AppFailures(capacity: 2);
     addTearDown(failures.history.dispose);
