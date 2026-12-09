@@ -7,14 +7,21 @@ use App\Models\Medicine;
 use App\Models\Plan;
 use App\Models\PlatformAdmin;
 use App\Models\ProductBatch;
+use App\Models\PurchaseInvoice;
+use App\Models\PurchaseOrder;
 use App\Models\Role;
 use App\Models\Sale;
+use App\Models\StockMovement;
 use App\Models\Subscription;
+use App\Models\Supplier;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\Access\RbacProvisioner;
+use App\Services\Accounting\OperationalAccountingService;
 use App\Services\Branches\ReleasedMobileBranchGrant;
+use App\Services\DailyClosing\DailyClosingService;
 use App\Services\Inventory\InventoryProvisioner;
+use App\Services\Inventory\PostGoodsReceiptToInventory;
 use App\Services\Inventory\StockMovementService;
 use App\Services\Licensing\ConnectedWindowsActivationGrant;
 use App\Services\Licensing\DevicePublicKey;
@@ -27,6 +34,7 @@ use App\Services\Licensing\SignedTokenVerifier;
 use App\Services\Licensing\StandaloneDeviceActivationService;
 use App\Services\Licensing\StandaloneInstallationAllocation;
 use App\Services\Licensing\StandaloneV2Enrollment;
+use App\Services\Mobile\MobileGoodsReceiptService;
 use App\Services\Settings\PharmacySettings;
 use App\Services\Subscriptions\EntitlementPolicy;
 use App\Services\Subscriptions\HostedCentralRolloutReservation;
@@ -755,6 +763,73 @@ final class StandaloneDeviceActivationApiTest extends TestCase
             'pharmacy.native_desktop_purchase_commands' => true, 'pharmacy.native_purchase_return_v1' => true]);
         $unsigned($purchase)->assertUnauthorized();
         $postSale($purchase)->assertOk()->assertJsonPath('data.results.0.code', 'branch_reference_denied');
+
+        // Build a genuine posted receipt and supplier journal, not an invented invoice balance.
+        $source = $tenant->run(function () use ($owner, $location): array {
+            $day = app(DailyClosingService::class)->businessDate();
+            $supplier = Supplier::query()->create(['code' => 'WINDOWS-PURCHASE', 'name' => 'Fixture supplier']);
+            $medicine = Medicine::query()->create([
+                'medicine_code' => 'WINDOWS-PURCHASE', 'brand_name' => 'Return fixture', 'purchase_unit' => 'tablet',
+                'sale_unit' => 'tablet', 'units_per_purchase_unit' => 1,
+            ]);
+            $order = PurchaseOrder::query()->create([
+                'supplier_id' => $supplier->id, 'stock_location_id' => $location->id,
+                'number' => 'PO-WINDOWS-RETURN', 'status' => 'approved', 'order_date' => $day, 'currency' => 'AFN',
+                'subtotal' => '50', 'discount_total' => '0', 'landed_cost_total' => '0',
+                'grand_total' => '50', 'created_by' => $owner->id,
+            ]);
+            $line = $order->lines()->create([
+                'medicine_id' => $medicine->id, 'description' => 'Return fixture', 'ordered_quantity' => '10',
+                'received_quantity' => '0', 'unit_cost' => '5', 'discount_amount' => '0',
+                'landed_cost_allocated' => '0', 'line_total' => '50',
+            ]);
+            $user = User::query()->findOrFail($owner->id);
+            $receipt = app(MobileGoodsReceiptService::class)->capture($user, [
+                'purchase_order_id' => $order->id, 'received_at' => now()->toDateTimeString(),
+                'lines' => [[
+                    'purchase_order_line_id' => $line->id, 'received_quantity' => '10', 'bonus_quantity' => '0',
+                    'batch_number' => 'WINDOWS-RETURN-LOT', 'expires_at' => today()->addYear()->toDateString(), 'unit_cost' => '5',
+                ]],
+            ], 'windows-return-fixture-receipt');
+            $posted = app(PostGoodsReceiptToInventory::class)->post($receipt, $location, $owner->id);
+            $receiptLine = $posted->lines()->sole();
+            $batch = ProductBatch::query()->where('goods_receipt_id', $posted->id)->sole();
+            $invoice = PurchaseInvoice::query()->create([
+                'supplier_id' => $supplier->id, 'purchase_order_id' => $order->id, 'goods_receipt_id' => $posted->id,
+                'invoice_number' => 'PINV-WINDOWS-RETURN', 'invoice_date' => $day, 'due_date' => $day,
+                'currency' => 'AFN', 'status' => 'open', 'subtotal' => '50', 'discount_total' => '0',
+                'landed_cost_total' => '0', 'grand_total' => '50', 'paid_total' => '0', 'balance_due' => '50',
+                'created_by' => $owner->id,
+            ]);
+            app(OperationalAccountingService::class)->postPurchaseInvoice($invoice);
+
+            return ['order' => $order->id, 'invoice' => $invoice->id, 'supplier' => $supplier->id,
+                'receipt_line' => $receiptLine->id, 'batch' => $batch->id, 'day' => $day];
+        });
+        $returnKey = (string) Str::uuid();
+        $returnEvent = ['event_type' => 'purchase.return.v1', 'idempotency_key' => $returnKey, 'payload' => [
+            'idempotency_key' => $returnKey, 'actor_id' => (string) $owner->id, 'scope_revision' => $freshScope['revision'],
+            'order_id' => $source['order'], 'invoice_id' => $source['invoice'], 'supplier_id' => $source['supplier'],
+            'receipt_line_id' => $source['receipt_line'], 'batch_id' => $source['batch'], 'location_id' => $location->id,
+            'business_date' => $source['day'], 'quantity' => '2', 'expected_quantity' => '10',
+            'expected_total' => '50', 'expected_paid' => '0', 'expected_due' => '50', 'expected_credit' => '10',
+            'expected_inventory_value' => '10', 'confirmed_refund' => '0', 'landed_cost_treatment' => 'non_refundable',
+            'settlement_method' => 'credit', 'reason' => 'Fixture supplier return',
+        ]];
+        $staleReturn = $returnEvent;
+        $staleReturn['payload']['expected_due'] = '49';
+        $postSale($staleReturn)->assertOk()->assertJsonPath('data.results.0.status', 'rejected');
+        $tenant->run(fn () => self::assertSame('10.0000', ProductBatch::query()->findOrFail($source['batch'])->available_quantity));
+        $returnId = $postSale($returnEvent)->assertOk()->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $postSale($returnEvent)->assertOk()->assertJsonPath('data.results.0.server_id', $returnId);
+        $changedReturn = $returnEvent;
+        $changedReturn['payload']['reason'] = 'Changed return';
+        $postSale($changedReturn)->assertOk()->assertJsonPath('data.results.0.status', 'rejected');
+        $tenant->run(function () use ($source, $returnKey): void {
+            self::assertSame('8.0000', ProductBatch::query()->findOrFail($source['batch'])->available_quantity);
+            self::assertSame('40.0000', PurchaseInvoice::query()->findOrFail($source['invoice'])->balance_due);
+            self::assertSame(1, StockMovement::query()->where('idempotency_key', 'supplier-return:'.$returnKey)->count());
+        });
         config(['license_standalone_activation.connected_windows_purchase_write_enabled' => false,
             'license_standalone_activation.connected_windows_adjustment_write_enabled' => false]);
 
