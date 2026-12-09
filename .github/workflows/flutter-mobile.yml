@@ -6,6 +6,7 @@ on:
     paths:
       - 'mobile/**'
       - '.github/workflows/flutter-mobile.yml'
+      - '.github/workflows/integrated-cross-platform-contracts.yml'
   pull_request:
     branches: [main]
     paths:
