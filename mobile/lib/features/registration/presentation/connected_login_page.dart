@@ -11,6 +11,7 @@ import 'package:businessos_pharmacy/core/localization/app_locale.dart';
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
 import 'package:businessos_pharmacy/core/theme/darmaltoon_widgets.dart';
 import 'package:businessos_pharmacy/features/medicines/presentation/medicine_ui_strings.dart';
+import 'package:businessos_pharmacy/features/online/presentation/online_pos_workspace.dart';
 import 'package:businessos_pharmacy/features/standalone/presentation/standalone_activation_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -38,6 +39,7 @@ class _ConnectedLoginGateState extends ConsumerState<ConnectedLoginGate> {
   String? unlocked, error;
   bool busy = false, checked = false, online = false, releasedRequired = false;
   int generation = 0;
+  bool unlockedOnlineOnly = false;
   String t(String en, String fa, String ps) =>
       medicineText(context, en, fa, ps);
   @override
@@ -76,8 +78,12 @@ class _ConnectedLoginGateState extends ConsumerState<ConnectedLoginGate> {
           user?.releasedProtocol == true ||
           await ReleasedMobileProtocol(store: ref.read(secureStoreProvider))
               .requiredForInstallation();
+      final onlineOnly = user != null &&
+          await ReleasedMobileProtocol(store: ref.read(secureStoreProvider))
+              .isOnlineOnlyCredential(user);
       final mustOnline =
           user == null ||
+          onlineOnly ||
           (released && !user.releasedProtocol) ||
           !await ref.read(connectedCredentialsProvider).enrolled(user);
       if (mounted && attempt == generation) {
@@ -182,7 +188,14 @@ class _ConnectedLoginGateState extends ConsumerState<ConnectedLoginGate> {
           );
         }
         if (!mounted) return;
-        setState(() => unlocked = ConnectedCredentials.identity(fresh));
+        final mode = await ReleasedMobileProtocol(
+          store: ref.read(secureStoreProvider),
+        ).isOnlineOnlyCredential(fresh);
+        if (!mounted) return;
+        setState(() {
+          unlockedOnlineOnly = mode;
+          unlocked = ConnectedCredentials.identity(fresh);
+        });
         ref.invalidate(mobileRegistrationProvider);
       } else {
         final creds = ref.read(connectedCredentialsProvider);
@@ -207,7 +220,10 @@ class _ConnectedLoginGateState extends ConsumerState<ConnectedLoginGate> {
               .verifyRegistration(current, requireOffline: true);
         }
         if (mounted) {
-          setState(() => unlocked = ConnectedCredentials.identity(user));
+          setState(() {
+            unlockedOnlineOnly = false;
+            unlocked = ConnectedCredentials.identity(user);
+          });
         }
       }
     } catch (e) {
@@ -229,6 +245,19 @@ class _ConnectedLoginGateState extends ConsumerState<ConnectedLoginGate> {
   Widget build(BuildContext context) {
     final user = widget.user;
     if (user != null && unlocked == ConnectedCredentials.identity(user)) {
+      if (unlockedOnlineOnly) {
+        return OnlinePosWorkspace(
+          key: ValueKey(unlocked),
+          registration: user,
+          onLock: () {
+            setState(() {
+              unlocked = null;
+              online = true;
+              password.clear();
+            });
+          },
+        );
+      }
       return widget.child;
     }
     final activated = user != null || activation != null || releasedRequired;
