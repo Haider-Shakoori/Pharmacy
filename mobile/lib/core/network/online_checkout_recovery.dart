@@ -29,7 +29,7 @@ class OnlineCheckoutRecovery {
         saved['v'] != 1 ||
         jsonEncode(saved['identity']) != jsonEncode(_identity) ||
         saved['body'] is! String ||
-        saved['body'].length > 65536) {
+        (saved['body'] as String).length > 65536) {
       throw const FormatException(
         'Retained checkout belongs to another session or cannot be read.',
       );
