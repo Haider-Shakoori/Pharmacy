@@ -78,6 +78,7 @@ final class MobileBranchCommandService
                 $type = $event['event_type'];
                 $payload = $event['payload'];
                 $live = $connectedWindows || $onlineMobile;
+                abort_if(! $onlineMobile && array_key_exists('online_mobile_activation', $payload), 403);
                 if ($onlineMobile) {
                     abort_unless(! $connectedWindows && OnlineMobileCommandPolicy::enabled($type)
                         && ($payload['scope_revision'] ?? null) === $scope['revision'], 403);
