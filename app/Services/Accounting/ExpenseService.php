@@ -88,9 +88,9 @@ class ExpenseService
         });
     }
 
-    public function reverse(Expense $expense, string $reason, int $userId): Expense
+    public function reverse(Expense $expense, string $reason, int $userId, ?string $businessDate = null): Expense
     {
-        return DB::transaction(function () use ($expense, $reason, $userId): Expense {
+        return DB::transaction(function () use ($expense, $reason, $userId, $businessDate): Expense {
             $locked = Expense::query()->lockForUpdate()->findOrFail($expense->id);
             if ($locked->status === 'reversed') {
                 return $locked;
@@ -103,7 +103,7 @@ class ExpenseService
                 ->where('status', 'posted')
                 ->firstOrFail();
 
-            $this->ledger->reverse($entry, $reason, $userId);
+            $this->ledger->reverse($entry, $reason, $userId, $businessDate);
             $locked->update(['status' => 'reversed', 'reversed_at' => now()]);
 
             return $locked->fresh();
