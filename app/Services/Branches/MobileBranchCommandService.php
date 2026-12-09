@@ -8,6 +8,7 @@ use App\Models\DailyClosing;
 use App\Models\Expense;
 use App\Models\GoodsReceipt;
 use App\Models\LedgerAccount;
+use App\Models\PharmacySetting;
 use App\Models\Medicine;
 use App\Models\ProductBatch;
 use App\Models\PurchaseInvoice;
@@ -29,6 +30,7 @@ use App\Services\Mobile\MobileGoodsReceiptService;
 use App\Services\Mobile\MobilePaymentReversalService;
 use App\Services\Purchasing\PurchaseTotalsCalculator;
 use App\Services\Sales\SaleReturnService;
+use App\Services\Settings\PharmacySettings;
 use App\Services\Sync\SyncAccessContext;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
@@ -97,6 +99,7 @@ final class MobileBranchCommandService
                     },
                     'mobile.branch.closing.transition' => 'daily_closing.approve',
                     'mobile.branch.payment.reverse', 'connected.expense.post.v1', 'connected.expense.reverse.v1' => 'accounting.manage',
+                    'connected.settings.profile.v1' => 'settings.manage',
                     default => null,
                 };
                 abort_unless($permission !== null && in_array($permission, $scope['permissions'], true), 403);
@@ -110,12 +113,15 @@ final class MobileBranchCommandService
                         && ($payload['scope_revision'] ?? null) === $scope['revision']
                         && array_diff(['purchases.manage', 'purchases.approve', 'inventory.manage', 'accounting.manage'], $scope['permissions']) === [], 403);
                 }
-                if ($connectedWindows && in_array($type, ['mobile.branch.sale.return', 'connected.branch.transfer.request.v1', 'connected.branch.transfer.transition.v1', 'mobile.branch.closing.transition', 'connected.expense.post.v1', 'connected.expense.reverse.v1'], true)) {
+                if ($connectedWindows && in_array($type, ['mobile.branch.sale.return', 'connected.branch.transfer.request.v1', 'connected.branch.transfer.transition.v1', 'mobile.branch.closing.transition', 'connected.expense.post.v1', 'connected.expense.reverse.v1', 'connected.settings.profile.v1'], true)) {
                     abort_unless(ConnectedWindowsWritePolicy::enabled($type)
                         && ($payload['scope_revision'] ?? null) === $scope['revision'], 403);
                 }
                 if (in_array($type, ['connected.expense.post.v1', 'connected.expense.reverse.v1'], true)) {
                     abort_unless($connectedWindows, 403);
+                }
+                if ($type === 'connected.settings.profile.v1') {
+                    abort_unless($connectedWindows && $scope['mode'] === 'all', 403);
                 }
                 if ($type === 'connected.branch.transfer.request.v1') {
                     abort_unless($connectedWindows && in_array($payload['destination_location_id'] ?? null, $scope['location_ids'], true), 403);
@@ -177,6 +183,7 @@ final class MobileBranchCommandService
                     'mobile.branch.payment.reverse' => $this->reversePayment($session, $payload, $location),
                     'connected.expense.post.v1' => $this->postConnectedExpense($payload, $location, $user, $key),
                     'connected.expense.reverse.v1' => $this->reverseConnectedExpense($payload, $location, $user),
+                    'connected.settings.profile.v1' => $this->updateConnectedProfile($session, $payload, $key),
                 };
                 (clone $journal)->where('idempotency_key', $key)->update(['server_id' => $id, 'updated_at' => now()]);
 
@@ -189,6 +196,28 @@ final class MobileBranchCommandService
         } catch (HttpExceptionInterface $exception) {
             return $this->rejected($key, $exception->getStatusCode() === 409 ? 'branch_idempotency_conflict' : 'branch_operation_denied', 'Branch operation is not authorized or the original request conflicts.');
         }
+    }
+
+    private function updateConnectedProfile(SyncAccessContext $session, array $payload, string $key): string
+    {
+        $rules = ['name' => ['required', 'string', 'max:160'], 'phone' => ['present', 'nullable', 'string', 'max:40'],
+            'address' => ['present', 'nullable', 'string', 'max:500'], 'receipt_footer' => ['present', 'nullable', 'string', 'max:500']];
+        $data = Validator::make($payload, [
+            'expected' => ['required', 'array:name,phone,address,receipt_footer'],
+            'profile' => ['required', 'array:name,phone,address,receipt_footer'],
+            ...collect($rules)->mapWithKeys(fn ($rule, $field) => ['expected.'.$field => $rule, 'profile.'.$field => $rule])->all(),
+        ])->validate();
+        app(PharmacySettings::class)->record($session->tenant);
+        $record = PharmacySetting::query()->lockForUpdate()->findOrFail(1);
+        $current = ['name' => $record->display_name ?? $session->tenant->name, 'phone' => $record->phone,
+            'address' => $record->address, 'receipt_footer' => $record->receipt_footer];
+        foreach ($current as $field => $value) {
+            abort_unless(($data['expected'][$field] ?? '') === ($value ?? ''), 409);
+        }
+        $record->update(['display_name' => $data['profile']['name'], 'phone' => $data['profile']['phone'],
+            'address' => $data['profile']['address'], 'receipt_footer' => $data['profile']['receipt_footer']]);
+
+        return $key;
     }
 
     private function postConnectedExpense(array $payload, StockLocation $location, User $user, string $key): string
