@@ -6,7 +6,9 @@ use App\Models\Customer;
 use App\Models\Medicine;
 use App\Models\Sale;
 use App\Models\SaleLine;
+use App\Models\User;
 use App\Services\Mobile\MobileAccessContext;
+use App\Services\Sales\WebPrescriptionReview;
 use App\Services\Settings\PharmacySettings;
 use Illuminate\Http\Exceptions\HttpResponseException;
 
@@ -76,7 +78,9 @@ final class ConnectedWindowsPosCatalog
             ->where('stock_location_id', $location)->where('status', 'active')
             ->where('available_quantity', '>', 0)->whereNotNull('sale_price')
             ->where(fn ($query) => $query->whereNull('expires_at')->orWhereDate('expires_at', '>=', today()));
-        $items = Medicine::query()->where('is_active', true)->where('prescription_required', false)
+        $canReview = WebPrescriptionReview::canReview(User::query()->findOrFail($session->userId));
+        $items = Medicine::query()->where('is_active', true)
+            ->when(! $canReview, fn ($query) => $query->where('prescription_required', false))
             ->where(fn ($query) => $query->where('barcode', $search)
                 ->orWhere('medicine_code', 'like', '%'.$search.'%')
                 ->orWhere('brand_name', 'like', '%'.$search.'%'))
@@ -89,11 +93,13 @@ final class ConnectedWindowsPosCatalog
         return [
             'schema_version' => 1, 'tenant_id' => $scope['tenant_id'], 'user_id' => $scope['user_id'],
             'branch_id' => $branch, 'stock_location_id' => $location, 'scope_revision' => $revision,
-            'checkout_protocol' => 'connected_checkout_v1',
+            'checkout_protocol' => 'connected_checkout_v2',
+            'prescription_review_allowed' => $canReview,
             'has_more' => $items->count() > 50,
             'items' => $items->take(50)->map(fn (Medicine $medicine) => [
                 'id' => $medicine->id, 'code' => $medicine->medicine_code, 'name' => $medicine->brand_name,
                 'sale_unit' => $medicine->sale_unit, 'available' => (string) $medicine->available,
+                'prescription_required' => (bool) $medicine->prescription_required,
                 'price_min' => (string) $medicine->price_min, 'price_max' => (string) $medicine->price_max,
             ])->values()->all(),
         ];

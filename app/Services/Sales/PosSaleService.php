@@ -137,10 +137,6 @@ class PosSaleService
                 ->where('prescription_required', true)
                 ->exists();
 
-            if ($hasPrescriptionItem && ($data['_connected_checkout'] ?? false)) {
-                throw ValidationException::withMessages(['prescription_reference' => 'Prescription sales require the approved prescription review workflow.']);
-            }
-
             if ($hasPrescriptionItem && $requireWebPrescriptionReview) {
                 WebPrescriptionReview::validate($user, $data);
             }

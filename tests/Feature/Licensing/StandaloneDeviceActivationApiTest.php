@@ -697,7 +697,7 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         $catalogPath = '/api/v2/desktop/pos/catalog?branch_id='.$location->branch_id.'&stock_location_id='.$location->id.'&q=WINDOWS-SALE';
         $this->getJson($catalogPath, $scoped)->assertStatus(409)->assertJsonPath('code', 'branch_scope_changed');
         $this->getJson($catalogPath, $freshHeaders)->assertOk()
-            ->assertJsonPath('data.checkout_protocol', 'connected_checkout_v1')
+            ->assertJsonPath('data.checkout_protocol', 'connected_checkout_v2')
             ->assertJsonPath('data.items.0.code', 'WINDOWS-SALE')
             ->assertJsonCount(1, 'data.items')
             ->assertJsonMissingPath('data.items.0.purchase_cost');
@@ -1009,6 +1009,27 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         });
         config(['license_standalone_activation.connected_windows_purchase_write_enabled' => false,
             'license_standalone_activation.connected_windows_adjustment_write_enabled' => false]);
+
+        config(['license_standalone_activation.connected_windows_receive_purchase_enabled' => true]);
+        $newPurchaseKey = (string) Str::uuid();
+        $day = $correctionSource['day'];
+        $newPurchase = ['event_type' => 'connected.purchase.receive.v1', 'idempotency_key' => $newPurchaseKey, 'payload' => [
+            'idempotency_key' => $newPurchaseKey, 'actor_id' => (string) $owner->id, 'scope_revision' => $freshScope['revision'],
+            'stock_location_id' => $location->id, 'supplier_id' => $correctionSource['supplier'],
+            'business_date' => $day, 'due_date' => $day, 'expected_total' => '12',
+            'lines' => [['medicine_id' => $medicineId, 'ordered_quantity' => '3', 'unit_cost' => '4',
+                'batch_number' => 'WINDOWS-NEW-RECEIPT', 'expires_at' => today()->addYear()->toDateString(), 'sale_price' => '10']],
+        ]];
+        $stalePurchase = $newPurchase;
+        $stalePurchase['payload']['expected_total'] = '11';
+        $postSale($stalePurchase)->assertOk()->assertJsonPath('data.results.0.status', 'rejected');
+        $newInvoice = $postSale($newPurchase)->assertOk()->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $postSale($newPurchase)->assertOk()->assertJsonPath('data.results.0.server_id', $newInvoice);
+        $tenant->run(function () use ($newInvoice): void {
+            self::assertSame('12.0000', PurchaseInvoice::query()->findOrFail($newInvoice)->balance_due);
+            self::assertSame('3.0000', ProductBatch::query()->where('batch_number', 'WINDOWS-NEW-RECEIPT')->sole()->available_quantity);
+        });
+        config(['license_standalone_activation.connected_windows_receive_purchase_enabled' => false]);
 
         $tenant->run(fn () => User::query()->findOrFail($owner->id)->roles()->detach());
         $postSale($saleEvent)->assertStatus(409)->assertJsonPath('code', 'branch_scope_changed');

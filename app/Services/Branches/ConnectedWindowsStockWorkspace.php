@@ -8,6 +8,7 @@ use App\Models\PurchaseInvoice;
 use App\Models\PurchaseOrder;
 use App\Models\StockLocation;
 use App\Models\StockMovement;
+use App\Models\Supplier;
 use App\Services\DailyClosing\DailyClosingService;
 use App\Services\Mobile\MobileAccessContext;
 use App\Services\Mobile\NativePurchaseReturnService;
@@ -196,6 +197,32 @@ final class ConnectedWindowsStockWorkspace
             'medicines' => $query->take(50)->map(fn (Medicine $medicine) => [
                 'id' => $medicine->id, 'code' => $medicine->medicine_code,
                 'name' => $medicine->brand_name, 'strength' => $medicine->strength,
+            ])->values()->all()];
+    }
+
+    public function purchaseChoices(MobileAccessContext $session, string $branch, string $location, string $revision, string $kind, string $search): array
+    {
+        $scope = $this->scope($session, $branch, $location, $revision);
+        abort_unless(ConnectedWindowsWritePolicy::enabled('connected.purchase.receive.v1')
+            && array_diff(['purchases.manage', 'purchases.approve', 'inventory.manage', 'accounting.manage'], $scope['permissions']) === [], 403);
+        abort_unless(trim($search) !== '', 422);
+        if ($kind === 'supplier') {
+            $rows = Supplier::query()->where('is_active', true)
+                ->where(fn ($query) => $query->where('name', 'like', '%'.$search.'%')->orWhere('code', $search))
+                ->orderBy('name')->orderBy('id')->limit(51)->get(['id', 'name', 'code']);
+        } else {
+            $rows = Medicine::query()->where('is_active', true)
+                ->where(fn ($query) => $query->where('brand_name', 'like', '%'.$search.'%')->orWhere('medicine_code', $search)->orWhere('barcode', $search))
+                ->orderBy('brand_name')->orderBy('id')->limit(51)->get(['id', 'brand_name', 'medicine_code', 'purchase_unit', 'expiry_tracking_required']);
+        }
+
+        return [...$this->identity($scope, $branch, $location), 'kind' => $kind,
+            'has_more' => $rows->count() > 50,
+            'items' => $rows->take(50)->map(fn ($row) => [
+                'id' => $row->id, 'name' => $kind === 'supplier' ? $row->name : $row->brand_name,
+                'code' => $kind === 'supplier' ? $row->code : $row->medicine_code,
+                'unit' => $kind === 'supplier' ? null : $row->purchase_unit,
+                'expiry_required' => $kind === 'medicine' && $row->expiry_tracking_required,
             ])->values()->all()];
     }
 

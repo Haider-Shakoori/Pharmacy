@@ -322,7 +322,7 @@ class MobileSyncPushService
                     ->where('is_active', true)
                     ->firstOrFail();
 
-                $versioned = ($payload['checkout_protocol'] ?? null) === 'connected_checkout_v1';
+                $versioned = in_array($payload['checkout_protocol'] ?? null, ['connected_checkout_v1', 'connected_checkout_v2'], true);
                 if ($versioned && (! $connectedCheckout || ! $strictBranchScope || array_key_exists('walk_in_adjustment_v1', $payload))) {
                     throw ValidationException::withMessages(['checkout_protocol' => 'Connected checkout is not authorized.']);
                 }
@@ -426,6 +426,7 @@ class MobileSyncPushService
                         throw ValidationException::withMessages(['payments' => 'Exact cash and credit amounts and a customer for credit are required.']);
                     }
                     $data['_connected_checkout'] = true;
+                    $data['prescription_reviewed'] = $payload['prescription_reviewed'] ?? false;
                     $data['_expected_credit'] = (string) $credit;
                 } elseif (array_key_exists('expected_checkout_total', $payload)) {
                     $data['expected_checkout_total'] = $payload['expected_checkout_total'];
@@ -438,7 +439,7 @@ class MobileSyncPushService
                     ])->validate();
                 }
 
-                $sale = $this->sales->checkout($user, $data);
+                $sale = $this->sales->checkout($user, $data, requireWebPrescriptionReview: $connectedCheckout);
 
                 return [
                     'idempotency_key' => $idempotencyKey,

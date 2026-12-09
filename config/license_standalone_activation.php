@@ -16,6 +16,7 @@ return [
     // Independently accepted device-proven online contracts; never offline grants.
     'connected_windows_purchase_write_enabled' => false,
     'connected_windows_adjustment_write_enabled' => false,
+    'connected_windows_receive_purchase_enabled' => false,
 
     // Separate opt-in for platform-issued, per-device connected grants.
     'connected_windows_grants_enabled' => false,

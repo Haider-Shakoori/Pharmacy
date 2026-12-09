@@ -78,7 +78,7 @@ final class MobileBranchCommandService
                 $location = StockLocation::query()->where('is_active', true)
                     ->whereIn('branch_id', $scope['branch_ids'])->lockForUpdate()->findOrFail($identity['stock_location_id']);
                 $permission = match ($type) {
-                    'mobile.branch.purchase.create', 'mobile.branch.receipt.capture', 'purchase.correction.complete.v1' => 'purchases.manage',
+                    'mobile.branch.purchase.create', 'mobile.branch.receipt.capture', 'purchase.correction.complete.v1', 'connected.purchase.receive.v1' => 'purchases.manage',
                     'mobile.branch.purchase.transition' => ($payload['operation'] ?? null) === 'approve' ? 'purchases.approve' : 'purchases.manage',
                     'mobile.branch.receipt.post' => 'inventory.manage',
                     'mobile.branch.purchase.invoice' => 'purchases.manage',
@@ -93,6 +93,11 @@ final class MobileBranchCommandService
                     abort_unless(config('pharmacy.native_purchase_correction_v1') === true
                         && ($payload['scope_revision'] ?? null) === $scope['revision']
                         && array_diff(['purchases.manage', 'purchases.approve', 'inventory.manage', 'inventory.adjust', 'accounting.manage'], $scope['permissions']) === [], 403);
+                }
+                if ($type === 'connected.purchase.receive.v1') {
+                    abort_unless(ConnectedWindowsWritePolicy::enabled($type)
+                        && ($payload['scope_revision'] ?? null) === $scope['revision']
+                        && array_diff(['purchases.manage', 'purchases.approve', 'inventory.manage', 'accounting.manage'], $scope['permissions']) === [], 403);
                 }
                 $user = User::query()->where('is_active', true)->lockForUpdate()->findOrFail($session->userId);
 
@@ -112,6 +117,7 @@ final class MobileBranchCommandService
 
                 $id = match ($type) {
                     'mobile.branch.purchase.create' => $this->createPurchase($payload, $location, $user),
+                    'connected.purchase.receive.v1' => $this->receiveConnectedPurchase($payload, $location, $user, $key),
                     'purchase.correction.complete.v1' => $this->completeCorrectionDraft($payload, $location, $user, $key),
                     'mobile.branch.purchase.transition' => $this->transitionPurchase($payload, $location, $user),
                     'mobile.branch.receipt.capture' => $this->capture($payload, $location, $user, $key),
@@ -325,6 +331,52 @@ final class MobileBranchCommandService
         return $this->invoice([
             'purchase_order_id' => $order->id, 'goods_receipt_id' => $receiptId,
             'invoice_date' => $data['business_date'], 'due_date' => $data['due_date'],
+        ], $location, $user);
+    }
+
+    private function receiveConnectedPurchase(array $payload, StockLocation $location, User $user, string $key): string
+    {
+        $data = Validator::make($payload, [
+            'business_date' => ['required', 'date_format:Y-m-d'],
+            'due_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:business_date'],
+            'expected_total' => ['required', 'numeric', 'decimal:0,4', 'gt:0', 'max:999999999999'],
+            'lines' => ['required', 'array', 'min:1', 'max:50'],
+            'lines.*.medicine_id' => ['required', 'ulid', 'distinct:strict'],
+            'lines.*.batch_number' => ['nullable', 'string', 'max:120'],
+            'lines.*.manufactured_at' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:business_date'],
+            'lines.*.expires_at' => ['nullable', 'date_format:Y-m-d'],
+            'lines.*.sale_price' => ['nullable', 'numeric', 'decimal:0,4', 'min:0', 'max:999999999999'],
+        ])->validate();
+        abort_unless($data['business_date'] === $this->closing->businessDate()
+            && ! $this->closing->salesBlocked($location, $data['business_date']), 409);
+        $orderId = $this->createPurchase([...$payload, 'order_date' => $data['business_date'], 'currency' => 'AFN'], $location, $user);
+        $order = $this->order(['purchase_order_id' => $orderId], $location);
+        abort_unless(BigDecimal::of($order->grand_total)->isEqualTo($data['expected_total']), 409);
+        $byMedicine = collect($data['lines'])->keyBy('medicine_id');
+        $receiptLines = [];
+        foreach ($order->lines()->get() as $line) {
+            $details = $byMedicine->get($line->medicine_id);
+            if (! empty($details['manufactured_at']) && ! empty($details['expires_at']) && $details['expires_at'] < $details['manufactured_at']) {
+                throw ValidationException::withMessages(['lines' => 'Expiry cannot precede manufacture.']);
+            }
+            $receiptLines[] = [
+                'purchase_order_line_id' => $line->id, 'received_quantity' => $line->ordered_quantity,
+                'bonus_quantity' => '0', 'unit_cost' => $line->unit_cost, 'sale_price' => $details['sale_price'] ?? null,
+                'batch_number' => $details['batch_number'] ?? null, 'manufactured_at' => $details['manufactured_at'] ?? null,
+                'expires_at' => $details['expires_at'] ?? null,
+            ];
+        }
+        $order->update(['status' => 'approved', 'submitted_at' => now(), 'approved_at' => now(), 'approved_by' => $user->id]);
+        $receiptId = $this->capture([
+            'purchase_order_id' => $orderId, 'stock_location_id' => $location->id,
+            'received_at' => now()->toIso8601String(), 'lines' => $receiptLines,
+        ], $location, $user, $key);
+        $this->postReceipt(['goods_receipt_id' => $receiptId], $location, $user);
+
+        return $this->invoice([
+            'purchase_order_id' => $orderId, 'goods_receipt_id' => $receiptId,
+            'invoice_date' => $data['business_date'], 'due_date' => $data['due_date'],
+            'supplier_invoice_number' => $payload['supplier_invoice_number'] ?? null,
         ], $location, $user);
     }
 

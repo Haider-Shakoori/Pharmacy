@@ -115,6 +115,16 @@ final class BranchSyncGateway
 
                         continue;
                     }
+                    if ($event['event_type'] === 'connected.purchase.receive.v1') {
+                        if (! $releasedWindows || ($payload['scope_revision'] ?? null) !== $revision) {
+                            $results[] = $this->defer($key, 'branch_purchase_authority_required', 'Current connected purchase authority is required.');
+
+                            continue;
+                        }
+                        $results[] = app(MobileBranchCommandService::class)->execute($freshSession, $scope, $event);
+
+                        continue;
+                    }
                     if ($releasedWindows && $event['event_type'] === 'inventory.adjusted'
                         && (! $this->isDesktopScopedAdjustment($event) || ! in_array($payload['protocol'] ?? null, [DesktopBranchInventoryAdjustment::PROTOCOL, DesktopBranchInventoryAdjustment::ONLINE_PROTOCOL], true))) {
                         $results[] = $this->defer($key, 'branch_adjustment_identity_required', 'The exact versioned adjustment protocol is required.');
