@@ -3,6 +3,7 @@
 namespace App\Services\Subscriptions;
 
 use App\Enums\EntitlementChannel;
+use App\Enums\NativeOperatingMode;
 use App\Enums\SubscriptionEdition;
 use InvalidArgumentException;
 
@@ -13,6 +14,8 @@ use InvalidArgumentException;
 final readonly class EntitlementPolicy
 {
     public const SCHEMA_VERSION = 1;
+
+    public const MODE_SCHEMA_VERSION = 2;
 
     private const KEYS = [
         'schema_version', 'entitlement_version', 'edition', 'web', 'desktop', 'mobile',
@@ -28,11 +31,15 @@ final readonly class EntitlementPolicy
 
     public static function fromArray(array $claims): self
     {
-        if (array_diff(self::KEYS, array_keys($claims)) !== [] || array_diff(array_keys($claims), self::KEYS) !== []) {
+        $version = $claims['schema_version'] ?? null;
+        $keys = $version === self::MODE_SCHEMA_VERSION
+            ? [...self::KEYS, 'desktop_mode', 'mobile_mode']
+            : self::KEYS;
+        if (array_diff($keys, array_keys($claims)) !== [] || array_diff(array_keys($claims), $keys) !== []) {
             throw new InvalidArgumentException('Unexpected or missing entitlement fields.');
         }
 
-        if ($claims['schema_version'] !== self::SCHEMA_VERSION) {
+        if (! in_array($version, [self::SCHEMA_VERSION, self::MODE_SCHEMA_VERSION], true)) {
             throw new InvalidArgumentException('Unsupported entitlement schema version.');
         }
 
@@ -48,6 +55,9 @@ final readonly class EntitlementPolicy
         }
 
         foreach ($edition->fixedChannels() ?? [] as $key => $value) {
+            if ($version === self::MODE_SCHEMA_VERSION && $key === 'desktop_cloud_sync') {
+                continue;
+            }
             if ($claims[$key] !== $value) {
                 throw new InvalidArgumentException("Entitlement field {$key} conflicts with the selected edition.");
             }
@@ -97,8 +107,27 @@ final readonly class EntitlementPolicy
             throw new InvalidArgumentException('Feature entitlements must be unique.');
         }
 
+        if ($version === self::MODE_SCHEMA_VERSION) {
+            foreach (['desktop', 'mobile'] as $channel) {
+                $raw = $claims[$channel.'_mode'];
+                $mode = is_string($raw) ? NativeOperatingMode::tryFrom($raw) : null;
+                if ($mode === null || $claims[$channel] !== ($mode !== NativeOperatingMode::Disabled)) {
+                    throw new InvalidArgumentException('Operating mode must match channel access.');
+                }
+                if ($mode->allowsLocalTransactions() && $claims['offline_verification_seconds'] === 0) {
+                    throw new InvalidArgumentException('Local operations require a positive offline verification allowance.');
+                }
+            }
+            if ($claims['desktop_cloud_sync'] !== ($claims['desktop_mode'] === NativeOperatingMode::Hybrid->value)) {
+                throw new InvalidArgumentException('Desktop replication is allowed only in hybrid mode.');
+            }
+            if ($claims['max_lan_terminals'] > 0 && ! in_array($claims['desktop_mode'], [NativeOperatingMode::StandaloneOffline->value, NativeOperatingMode::Hybrid->value], true)) {
+                throw new InvalidArgumentException('LAN terminals require an authorized local desktop host.');
+            }
+        }
+
         $normalized = [];
-        foreach (self::KEYS as $key) {
+        foreach ($keys as $key) {
             $normalized[$key] = $claims[$key];
         }
         sort($normalized['features'], SORT_STRING);
@@ -116,6 +145,18 @@ final readonly class EntitlementPolicy
             EntitlementChannel::DesktopCloudSync => $this->claims['desktop_cloud_sync'],
             EntitlementChannel::LanTerminal => $this->claims['desktop'] && $this->claims['max_lan_terminals'] > 0,
         };
+    }
+
+    public function usesExplicitModes(): bool
+    {
+        return $this->claims['schema_version'] === self::MODE_SCHEMA_VERSION;
+    }
+
+    public function assertPublishable(): void
+    {
+        if ($this->usesExplicitModes()) {
+            throw new InvalidArgumentException('Explicit operating modes are staged only until client enforcement is released.');
+        }
     }
 
     public function toArray(): array
