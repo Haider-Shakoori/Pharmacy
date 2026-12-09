@@ -17,7 +17,8 @@ class NativeShiftApi {
     String? notes,
     bool finalize = false,
   }) async {
-    if (!user.supportsNativeShifts ||
+    if ((user.cashierShiftsEnabled == false && shiftId == null) ||
+        !user.supportsNativeShifts ||
         (finalize && !user.supportsDailyClosing) ||
         !user.permissions.contains('daily_closing.perform') ||
         user.accessExpired ||

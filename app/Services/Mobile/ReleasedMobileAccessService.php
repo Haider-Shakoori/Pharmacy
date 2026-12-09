@@ -465,6 +465,7 @@ final readonly class ReleasedMobileAccessService
                 'cloud_base_url' => 'https://darmaltoon.com'],
             'user' => $snapshot, 'inventory_policy' => $this->settings->inventory($tenant),
             'business_date' => app(BusinessDateResolver::class)->resolve($tenant),
+            'cashier_shifts_enabled' => $this->settings->cashierShiftsEnabled($tenant),
             'show_available_medicines' => (bool) $this->settings->sales($tenant)['show_available_medicines'],
             'native_walk_in_adjustment_v1' => $branchAuthority !== null && config('pharmacy.branch_management.mobile_operations') === true && config('pharmacy.native_walk_in_adjustment_v1') === true && in_array('pos.sell', $scope['permissions'], true) && in_array('pos.price_override', $scope['permissions'], true),
             'allow_walk_in_total_override' => (bool) $this->settings->sales($tenant)['allow_walk_in_total_override'],

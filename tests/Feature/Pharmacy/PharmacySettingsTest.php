@@ -3,14 +3,14 @@
 namespace Tests\Feature\Pharmacy;
 
 use App\Models\User;
+use App\Services\Access\RbacProvisioner;
 use App\Services\DailyClosing\DailyClosingService;
 use App\Services\Inventory\InventoryProvisioner;
-use Illuminate\Validation\ValidationException;
-use App\Services\Access\RbacProvisioner;
 use App\Services\Settings\PharmacySettings;
 use App\Services\Subscriptions\TrialProvisioner;
 use App\Support\Tenancy\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
 class PharmacySettingsTest extends TestCase

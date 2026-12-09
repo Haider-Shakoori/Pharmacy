@@ -24,6 +24,7 @@ class MobileRegistration {
     this.subscriptionExpiresAt,
     this.subscriptionStatus,
     this.serverBusinessDate,
+    this.cashierShiftsEnabled,
     this.supportsInvoicePayments = false,
     this.supportsCatalogRequests = false,
     this.supportsInventoryWriteOff = false,
@@ -91,6 +92,9 @@ class MobileRegistration {
       ),
       subscriptionStatus: data['subscription_status']?.toString(),
       serverBusinessDate: data['business_date']?.toString(),
+      cashierShiftsEnabled: data['cashier_shifts_enabled'] is bool
+          ? data['cashier_shifts_enabled'] as bool
+          : null,
       supportsPurchaseReturn: data['native_purchase_return_v1'] == true,
       supportsPurchaseCorrection: data['native_purchase_correction_v1'] == true,
       supportsNativeCsv: data['native_csv_import_v1'] == true,
@@ -185,6 +189,9 @@ class MobileRegistration {
       ),
       subscriptionStatus: json['subscription_status']?.toString(),
       serverBusinessDate: json['server_business_date']?.toString(),
+      cashierShiftsEnabled: json['cashier_shifts_enabled'] is bool
+          ? json['cashier_shifts_enabled'] as bool
+          : null,
       supportsPurchaseReturn: json['native_purchase_return_v1'] == true,
       supportsPurchaseCorrection: json['native_purchase_correction_v1'] == true,
       supportsNativeCsv: json['native_csv_import_v1'] == true,
@@ -350,6 +357,9 @@ class MobileRegistration {
       subscriptionStatus:
           data['subscription_status']?.toString() ?? subscriptionStatus,
       serverBusinessDate: data['business_date']?.toString(),
+      cashierShiftsEnabled: data['cashier_shifts_enabled'] is bool
+          ? data['cashier_shifts_enabled'] as bool
+          : null,
       supportsPurchaseReturn: data['native_purchase_return_v1'] == true,
       supportsPurchaseCorrection: data['native_purchase_correction_v1'] == true,
       supportsNativeCsv: data['native_csv_import_v1'] == true,
@@ -425,6 +435,7 @@ class MobileRegistration {
   final bool standalone;
   final DateTime? subscriptionExpiresAt;
   final String? subscriptionStatus, serverBusinessDate;
+  final bool? cashierShiftsEnabled;
   final bool supportsPurchaseReturn,
       supportsPurchaseCorrection,
       supportsNativeCsv;
@@ -491,6 +502,7 @@ class MobileRegistration {
           .toIso8601String(),
       'subscription_status': subscriptionStatus,
       'server_business_date': serverBusinessDate,
+      'cashier_shifts_enabled': cashierShiftsEnabled,
       'native_purchase_return_v1': supportsPurchaseReturn,
       'native_purchase_correction_v1': supportsPurchaseCorrection,
       'native_csv_import_v1': supportsNativeCsv,

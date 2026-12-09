@@ -245,12 +245,13 @@ class MobileAccessService
             'expires_at' => $leaseExpiresAt->getTimestamp(),
         ];
 
+        $shiftsEnabled = $this->settings->cashierShiftsEnabled($context->tenant);
         $capabilities = $context->tenant->run(fn () => [
             ...(Schema::hasTable('customer_settlements') && Schema::hasColumn('supplier_payments', 'stock_location_id') ? ['invoice_payment_requests_v2'] : []),
             ...(Schema::hasTable('mobile_catalog_request_receipts') ? ['catalog_create_requests_v1'] : []),
             ...(Schema::hasTable('supplier_credit_notes') ? ['mobile_supplier_credit_v1'] : []),
             ...(Schema::hasTable('mobile_stock_transfer_receipts') ? ['mobile_stock_transfer_v1'] : []),
-            ...(Schema::hasTable('mobile_shift_request_receipts') ? ['mobile_cashier_shift_v1', 'mobile_daily_closing_v1'] : []),
+            ...($shiftsEnabled && Schema::hasTable('mobile_shift_request_receipts') ? ['mobile_cashier_shift_v1', 'mobile_daily_closing_v1'] : []),
             'inventory_write_off_v1', 'mobile_credit_sale_v1', 'mobile_payment_reversal_v1',
         ]);
 
@@ -261,6 +262,7 @@ class MobileAccessService
             'subscription_status' => $subscription->status->value,
             'business_date' => app(BusinessDateResolver::class)->resolve($context->tenant),
             'mobile_capabilities' => $capabilities,
+            'cashier_shifts_enabled' => $shiftsEnabled,
             'access_token' => $this->signer->sign($accessPayload),
             'lan_access_token' => app(MobileLanAuthority::class)->issue($accessPayload, $leaseExpiresAt),
             'device_id' => $activation->device_id,

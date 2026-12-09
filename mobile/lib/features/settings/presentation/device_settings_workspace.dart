@@ -450,6 +450,15 @@ class _ShiftDetailsState extends ConsumerState<_ShiftDetails> {
               '${_t(context, 'Cached as of', 'محلی تا', 'ځايي تر')}: ${MaterialLocalizations.of(context).formatShortDate(data.asOf!)} ${TimeOfDay.fromDateTime(data.asOf!).format(context)}',
               style: Theme.of(context).textTheme.bodySmall,
             ),
+          if (widget.user.cashierShiftsEnabled == false)
+            Text(
+              _t(
+                context,
+                'Shift management is disabled in pharmacy settings.',
+                'مدیریت شیفت در تنظیمات دواخانه غیرفعال است.',
+                'د درملتون په تنظیماتو کې د شیفت مدیریت بند دی.',
+              ),
+            ),
           if (canClose &&
               widget.user.supportsNativeShifts &&
               data.complete) ...[
@@ -462,7 +471,7 @@ class _ShiftDetailsState extends ConsumerState<_ShiftDetails> {
                   "له بل نوبت کار مخکې همغږي وکړئ.",
                 ),
               ),
-            if (data.open.isEmpty)
+            if (data.open.isEmpty && widget.user.cashierShiftsEnabled != false)
               FilledButton(
                 onPressed: _posting || syncRequired
                     ? null
@@ -491,7 +500,10 @@ class _ShiftDetailsState extends ConsumerState<_ShiftDetails> {
                 ),
               ),
           ],
-          if (canClose && widget.user.supportsDailyClosing && data.complete)
+          if (canClose &&
+              widget.user.cashierShiftsEnabled != false &&
+              widget.user.supportsDailyClosing &&
+              data.complete)
             FilledButton(
               onPressed: _posting || syncRequired || data.open.isNotEmpty
                   ? null

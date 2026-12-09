@@ -49,6 +49,7 @@ final class ConnectedWindowsDashboard
             'branch_id' => $branch,
             'scope_revision' => $revision,
             'business_date' => $date,
+            'cashier_shifts_enabled' => $this->closing->shiftsEnabled(),
             'inventory' => $inventory,
             'sales' => $sales,
         ];
