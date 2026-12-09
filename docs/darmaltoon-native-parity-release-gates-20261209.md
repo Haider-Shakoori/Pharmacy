@@ -34,3 +34,11 @@ Status: native correction coding landed on parity feature branches; release inte
 5. Practical Windows, Android, iOS and LAN tests and release packaging are intentionally deferred until coding/integration acceptance. No production deployment without separate approval.
 
 Do not activate dormant policy switches, run production migrations, or publish packages based on this checkpoint.
+
+## Follow-up checkpoint — 2026-12-09
+
+- Desktop integrated parity head `058fde50c7488419fee6eed59b06478c6299c51e`: desktop-ci run `48149882696` passed. This is stronger evidence than the source-only parity checkpoint, but is not a practical installed-app/LAN acceptance result.
+- Pharmacy native parity `6c2cc2e5ce57cf14557521c396ec504e4c2360a2`: run `48148548122` failed at PHP formatting for `app/Services/Mobile/MobileSyncPushService.php`; do not mark CI green.
+- Mobile rehearsal `e4d25c3311a7e9197558baaa97b1bef184a48b0e`: CI, UAT, mobile validation, MySQL and desktop contract fixtures passed. Android and Flutter Windows gates stopped at Dart formatting. Applied exact diagnostic patch (formatter blob `2f5914cafb2fe21275869de59e75b181bd5e6940`) in `26f2d5a604c805f280021f10aecb51854d6166df`; eight new workflow runs started, results pending.
+- Separate PR #132 head `e9aabc5716d1be0b9e81e8e52f65f84d732547e7`: PHP formatting and Flutter analysis remain red. Keep these separate from the integrated mobile rehearsal result; do not mark resolved by the rehearsal patch.
+- No changes to production, release switches, migrations or package publication. Next: exact formatter remediation of native parity, PR #132 reconciliation and complete shared-source review; retain practical tests and packaging for final acceptance.
