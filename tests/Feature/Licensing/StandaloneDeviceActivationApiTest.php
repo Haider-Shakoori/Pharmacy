@@ -1310,6 +1310,31 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         });
         config(['license_standalone_activation.connected_windows_expense_enabled' => false]);
 
+        $financePath = '/api/v2/desktop/finance/workspace?branch_id='.$location->branch_id.'&stock_location_id='.$location->id;
+        $this->getJson($financePath, $scoped)->assertStatus(409);
+        $this->getJson($financePath, $freshHeaders)->assertOk()
+            ->assertJsonPath('data.expenses.0.id', $expenseId)->assertJsonPath('data.can_reverse_expense', false);
+        $reverseExpenseKey = (string) Str::uuid();
+        $reverseExpense = ['event_type' => 'connected.expense.reverse.v1', 'idempotency_key' => $reverseExpenseKey, 'payload' => [
+            'idempotency_key' => $reverseExpenseKey, 'actor_id' => (string) $owner->id,
+            'scope_revision' => $freshScope['revision'], 'stock_location_id' => $location->id,
+            'business_date' => $day, 'expense_id' => $expenseId, 'expected_amount' => '2', 'reason' => 'Fixture reversal',
+        ]];
+        $postSale($reverseExpense)->assertOk()->assertJsonPath('data.results.0.code', 'windows_expense_reversal_disabled');
+        config(['license_standalone_activation.connected_windows_expense_reversal_enabled' => true]);
+        $unsigned($reverseExpense)->assertUnauthorized();
+        $staleExpense = $reverseExpense;
+        $staleExpense['payload']['expected_amount'] = '3';
+        $postSale($staleExpense)->assertOk()->assertJsonPath('data.results.0.status', 'rejected');
+        $postSale($reverseExpense)->assertOk()->assertJsonPath('data.results.0.server_id', $expenseId);
+        $postSale($reverseExpense)->assertOk()->assertJsonPath('data.results.0.server_id', $expenseId);
+        $tenant->run(function () use ($expenseId, $location, $cashBeforeExpense): void {
+            self::assertSame('reversed', Expense::query()->findOrFail($expenseId)->status);
+            self::assertSame($cashBeforeExpense, app(DailyClosingService::class)->snapshot($location)['expected_cash']);
+        });
+        config(['license_standalone_activation.connected_windows_expense_reversal_enabled' => false]);
+
+
         $tenant->run(fn () => User::query()->findOrFail($owner->id)->roles()->detach());
         $postSale($saleEvent)->assertStatus(409)->assertJsonPath('code', 'branch_scope_changed');
         config(['license_standalone_activation.connected_windows_sale_write_enabled' => false]);
