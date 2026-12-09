@@ -1315,6 +1315,16 @@ final class StandaloneDeviceActivationApiTest extends TestCase
 
         $historyPath = '/api/v2/desktop/finance/history?branch_id='.$location->branch_id.'&stock_location_id='.$location->id.'&from='.$day.'&to='.$day;
 
+
+        $administrationPath = '/api/v2/desktop/administration/workspace?branch_id='.$location->branch_id.'&stock_location_id='.$location->id;
+        $this->getJson($administrationPath, $scoped)->assertStatus(409);
+        $this->getJson($administrationPath, $freshHeaders)->assertOk()
+            ->assertJsonPath('data.management_channel', 'web')
+            ->assertJsonPath('data.can_review_users', true)->assertJsonPath('data.can_review_roles', true)
+            ->assertJsonPath('data.can_review_settings', true)
+            ->assertJsonMissingPath('data.users.0.password')->assertJsonMissingPath('data.users.0.remember_token')
+            ->assertJsonStructure(['data' => ['users', 'roles', 'settings']]);
+
         $detailsPath = '/api/v2/desktop/reports/details?branch_id='.$location->branch_id.'&stock_location_id='.$location->id.'&from='.$day.'&to='.$day;
         $this->getJson($detailsPath.'&kind=sales', $scoped)->assertStatus(409);
         foreach (['sales', 'returns', 'purchases', 'movements'] as $kind) {
