@@ -880,7 +880,14 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
       if (mounted) {
         setState(() {
           _checkingOut = false;
-          _error = error.toString();
+          _error = error is OfflinePosException
+              ? error.message
+              : _posText(
+                  context,
+                  'Checkout could not be confirmed. Review Recent receipts before trying again.',
+                  'ثبت فروش تأیید نشد. پیش از تلاش دوباره، رسیدهای اخیر را بررسی کنید.',
+                  'پلور تایید نه شو. له بیا هڅې مخکې وروستي رسیدونه وګورئ.',
+                );
         });
       }
       return;
@@ -897,12 +904,12 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
         SnackBar(
           content: Text(
             widget.registration.standalone
-              ? _posText(
-                  context,
-                  'Sale posted locally',
-                  'فروش محلی ثبت شد',
-                  'پلور ځايي ثبت شو',
-                )
+                ? _posText(
+                    context,
+                    'Sale posted locally',
+                    'فروش محلی ثبت شد',
+                    'پلور ځايي ثبت شو',
+                  )
                 : '${strings.posSaleSaved} · ${strings.posSyncPending}',
           ),
         ),
@@ -943,12 +950,14 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
     } on Object catch (error, stack) {
       debugPrint('POS receipt action: ${error.runtimeType}\n$stack');
       if (mounted) {
-        setState(() => _error = _posText(
-          context,
-          'Sale saved. Receipt action failed; try again from Recent receipts.',
-          'فروش ثبت شد. عملیات رسید ناکام بود؛ از رسیدهای اخیر دوباره تلاش کنید.',
-          'پلور ثبت شو. د رسید کار ناکام شو؛ له وروستیو رسیدونو بیا هڅه وکړئ.',
-        ));
+        setState(
+          () => _error = _posText(
+            context,
+            'Sale saved. Receipt action failed; try again from Recent receipts.',
+            'فروش ثبت شد. عملیات رسید ناکام بود؛ از رسیدهای اخیر دوباره تلاش کنید.',
+            'پلور ثبت شو. د رسید کار ناکام شو؛ له وروستیو رسیدونو بیا هڅه وکړئ.',
+          ),
+        );
       }
     } finally {
       if (mounted) setState(() => _working = false);
@@ -1345,7 +1354,9 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
                               tooltip: strings.receiptPrint,
                               onPressed: busy
                                   ? null
-                                  : () => _receiptAction(() => _showReceipt(receipt)),
+                                  : () => _receiptAction(
+                                      () => _showReceipt(receipt),
+                                    ),
                               icon: const Icon(Icons.print_outlined),
                             ),
                             IconButton(
@@ -1357,7 +1368,9 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
                               ),
                               onPressed: busy
                                   ? null
-                                  : () => _receiptAction(() => _shareReceipt(receipt)),
+                                  : () => _receiptAction(
+                                      () => _shareReceipt(receipt),
+                                    ),
                               icon: const Icon(Icons.share_outlined),
                             ),
                           ],
