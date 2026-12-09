@@ -9,6 +9,7 @@ use App\Services\Branches\ConnectedWindowsPosCatalog;
 use App\Services\Branches\ConnectedWindowsStockWorkspace;
 use App\Services\Mobile\MobileAccessContext;
 use App\Services\Mobile\OnlineMobileCheckout;
+use App\Services\Mobile\OnlineMobileCommands;
 use App\Services\Mobile\ReleasedMobileAccessService;
 use Closure;
 use Illuminate\Auth\AuthenticationException;
@@ -148,6 +149,21 @@ final class OnlineMobileController extends Controller
 
         return $this->authorized($request, $access, fn (MobileAccessContext $context): array => $checkout->cancel(
             $context, $this->revision($request), $input['branch_id'], $input['stock_location_id'], $input['idempotency_key']));
+    }
+
+    public function command(Request $request, ReleasedMobileAccessService $access, OnlineMobileCommands $commands): JsonResponse
+    {
+        abort_unless(config('license_released_mobile.online_commands_enabled') === true, 404);
+        $input = OnlineMobileCommands::validated($request->all());
+
+        return $this->authorized($request, $access, fn (MobileAccessContext $context): array => $commands->submit($context, $this->revision($request), $input));
+    }
+
+    public function commandReceipt(Request $request, ReleasedMobileAccessService $access, OnlineMobileCommands $commands): JsonResponse
+    {
+        $input = OnlineMobileCommands::validated($request->all());
+
+        return $this->authorized($request, $access, fn (MobileAccessContext $context): array => $commands->recover($context, $this->revision($request), $input));
     }
 
     private function searchInput(Request $request): array
