@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
 import 'package:businessos_pharmacy/core/config/app_environment.dart';
 import 'package:businessos_pharmacy/core/database/database_providers.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
+import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/network/connection_profile_repository.dart';
 import 'package:businessos_pharmacy/core/network/connection_route_resolver.dart';
 import 'package:businessos_pharmacy/core/network/connectivity_monitor.dart';
@@ -70,7 +72,8 @@ class _ForegroundSyncState extends ConsumerState<ForegroundSync>
               unawaited(_attempt());
             }
           },
-          onError: (Object _) {
+          onError: (Object error) {
+            reportAppFailure(FailureArea.foregroundSync, error);
             _link = NetworkLinkState.unknown;
           },
         );
@@ -170,6 +173,7 @@ class _ForegroundSyncState extends ConsumerState<ForegroundSync>
       _lastSuccess = DateTime.now();
       _lastActivation = enrolled.activationId;
     } catch (error) {
+      reportAppFailure(FailureArea.foregroundSync, error);
       if (mounted) {
         ref
             .read(foregroundSyncFeedbackProvider.notifier)
