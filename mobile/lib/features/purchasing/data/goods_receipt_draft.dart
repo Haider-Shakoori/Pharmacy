@@ -114,10 +114,6 @@ class GoodsReceiptDraftValidator {
         }
         if (received.isPositive) {
           hasReceived = true;
-          if (line.requiresBatch &&
-              (line.batchNumber?.trim().isEmpty ?? true)) {
-            errors.add('A batch number is required for tracked medicine.');
-          }
           if (line.requiresExpiry && (line.expiresAt?.trim().isEmpty ?? true)) {
             errors.add('An expiry date is required for tracked medicine.');
           }

@@ -1161,6 +1161,7 @@ class MobileSyncApiTest extends TestCase
             ]);
             $user = User::query()->where('email', 'mobile@sync.test')->firstOrFail();
             $medicine = Medicine::query()->where('medicine_code', 'SYNC-001')->firstOrFail();
+            $medicine->update(['batch_tracking_required' => true, 'expiry_tracking_required' => true]);
             $order = PurchaseOrder::query()->create([
                 'supplier_id' => $supplier->id,
                 'number' => 'PO-GRN-001',
@@ -1191,7 +1192,7 @@ class MobileSyncApiTest extends TestCase
                     'received_quantity' => '4',
                     'bonus_quantity' => '0',
                     'unit_cost' => '10',
-                    'batch_number' => 'GRN-LOT',
+                    'batch_number' => null,
                     'expires_at' => today()->addMonths(6)->toDateString(),
                 ]],
             ];
@@ -1202,6 +1203,8 @@ class MobileSyncApiTest extends TestCase
             $this->assertSame($first->id, $again->id);
             $this->assertSame('pending_inventory', $first->status);
             $this->assertNull($first->inventory_posted_at);
+            $this->assertNull($first->lines()->sole()->batch_number);
+            $this->assertNull($first->lines()->sole()->manufactured_at);
             $this->assertSame(1, GoodsReceipt::query()->where('idempotency_key', 'grn:integration-001')->count());
             $this->assertEquals($before, ProductBatch::query()->where('medicine_id', $medicine->id)->sum('available_quantity'));
 

@@ -83,9 +83,6 @@ class MobileGoodsReceiptService
                     throw ValidationException::withMessages(['lines' => 'Receipt exceeds remaining ordered quantity.']);
                 }
 
-                if ($orderLine->medicine->batch_tracking_required && blank($line['batch_number'] ?? null)) {
-                    throw ValidationException::withMessages(['lines' => 'Batch number is required.']);
-                }
                 if ($orderLine->medicine->expiry_tracking_required && blank($line['expires_at'] ?? null)) {
                     throw ValidationException::withMessages(['lines' => 'Expiry date is required.']);
                 }
