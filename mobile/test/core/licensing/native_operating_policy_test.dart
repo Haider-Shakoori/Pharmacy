@@ -19,8 +19,14 @@ void main() {
         final parsed = NativeOperatingPolicy.fromVerifiedClaims(
           policy(desktop, mobile),
         );
-        expect(parsed.desktop.allowsLocalTransactions, desktop != 'online_only');
-        expect(parsed.mobile.allowsCloudOperations, mobile != 'standalone_offline');
+        expect(
+          parsed.desktop.allowsLocalTransactions,
+          desktop != 'online_only',
+        );
+        expect(
+          parsed.mobile.allowsCloudOperations,
+          mobile != 'standalone_offline',
+        );
         expect(parsed.mobile.allowsSynchronization, mobile == 'hybrid');
       }
     }
