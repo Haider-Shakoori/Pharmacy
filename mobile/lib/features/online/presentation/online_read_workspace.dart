@@ -113,7 +113,7 @@ class _OnlineReadWorkspaceState extends State<OnlineReadWorkspace> {
     final rows = _data?[field];
     if (rows is! List) return [];
     return [
-      for (final row in rows.whereType<Map>())
+      for (final row in rows.whereType<Map<String, dynamic>>())
         ListTile(
           title: Text(row[keys.first]?.toString() ?? '—'),
           subtitle: Text(
@@ -228,13 +228,13 @@ class _OnlineReadWorkspaceState extends State<OnlineReadWorkspace> {
               ] else if (_kind == 'finance') ...[
                 Text(t('Expenses', 'مصارف', 'لګښتونه')),
                 ..._rows('expenses', ['expense_number', 'amount', 'status']),
-                if (data['closing'] is Map)
+                if (data['closing'] is Map<String, dynamic>)
                   Text(
-                    '${t('Closing', 'بستن روز', 'تړل')}: ${data['closing']['status']}',
+                    '${t('Closing', 'بستن روز', 'تړل')}: ${(data['closing'] as Map<String, dynamic>)['status']}',
                   ),
-                if (data['shift'] is Map)
+                if (data['shift'] is Map<String, dynamic>)
                   Text(
-                    '${t('Shift', 'شیفت', 'نوبت')}: ${data['shift']['status']}',
+                    '${t('Shift', 'شیفت', 'نوبت')}: ${(data['shift'] as Map<String, dynamic>)['status']}',
                   ),
               ] else if (_kind == 'transfers')
                 ..._rows('items', [
@@ -244,7 +244,7 @@ class _OnlineReadWorkspaceState extends State<OnlineReadWorkspace> {
                 ])
               else if (data['rows'] is List) ...[
                 Text((data['columns'] as List? ?? []).join(' · ')),
-                for (final row in (data['rows'] as List).whereType<Map>())
+                for (final row in (data['rows'] as List).whereType<Map<String, dynamic>>())
                   ListTile(
                     title: Text((row['values'] as List? ?? []).join(' · ')),
                   ),
@@ -258,8 +258,8 @@ class _OnlineReadWorkspaceState extends State<OnlineReadWorkspace> {
                           ),
                     child: Text(t('Next page', 'صفحه بعد', 'بله پاڼه')),
                   ),
-              ] else if (data['metrics'] is Map)
-                for (final entry in (data['metrics'] as Map).entries)
+              ] else if (data['metrics'] is Map<String, dynamic>)
+                for (final entry in (data['metrics'] as Map<String, dynamic>).entries)
                   ListTile(
                     title: Text(entry.key.toString()),
                     trailing: Text(entry.value.toString()),
