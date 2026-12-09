@@ -52,6 +52,11 @@ final class OnlineMobileCheckoutContractTest extends TestCase
     {
         config(['license_released_mobile.online_only_enabled' => false]);
         $this->getJson('/api/v2/mobile/online/access/branch-scope')->assertNotFound();
+        $query = '?branch_id=01ARZ3NDEKTSV4RRFFQ69G5FAV&stock_location_id=01ARZ3NDEKTSV4RRFFQ69G5FAW';
+        foreach (['stock', 'finance', 'transfers'] as $kind) {
+            $this->getJson('/api/v2/mobile/online/workspace/'.$kind.$query)->assertNotFound();
+        }
+        $this->postJson('/api/v2/mobile/online/pos/cancel', array_intersect_key($this->intent(), array_flip(['branch_id', 'stock_location_id', 'idempotency_key'])))->assertNotFound();
         config(['license_released_mobile.online_checkout_enabled' => false]);
         $this->postJson('/api/v2/mobile/online/pos/checkout', $this->intent())->assertNotFound();
     }
