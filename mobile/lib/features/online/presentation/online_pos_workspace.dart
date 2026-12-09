@@ -8,6 +8,7 @@ import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart
 import 'package:businessos_pharmacy/core/network/online_checkout_recovery.dart';
 import 'package:businessos_pharmacy/core/network/online_mobile_client.dart';
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
+import 'package:businessos_pharmacy/features/online/presentation/online_read_workspace.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
@@ -379,6 +380,20 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
                           _prescriptionAllowed = false;
                         }),
                 ),
+              OutlinedButton(
+                onPressed: locked || _location == null
+                    ? null
+                    : () => Navigator.of(context).push<void>(
+                        MaterialPageRoute(builder: (_) => OnlineReadWorkspace(
+                          connect: _client,
+                          branch: _location!['branch_id'] as String,
+                          location: _location!['id'] as String,
+                          revision: _revision,
+                          permissions: (_scope!['permissions'] as List).cast<String>().toSet(),
+                        )),
+                      ),
+                child: Text(t('Inventory, purchases and reports', 'موجودی، خرید و گزارش‌ها', 'زېرمه، پېرود او راپورونه')),
+              ),
               TextField(
                 controller: _search,
                 enabled: !locked && _location != null,
