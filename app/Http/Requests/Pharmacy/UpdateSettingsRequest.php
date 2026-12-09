@@ -18,6 +18,8 @@ class UpdateSettingsRequest extends FormRequest
             'block_expired_sales' => $this->boolean('block_expired_sales'),
             'fefo_enabled' => $this->boolean('fefo_enabled'),
             'allow_credit_sales' => $this->boolean('allow_credit_sales'),
+            'show_available_medicines' => $this->boolean('show_available_medicines'),
+            'allow_walk_in_total_override' => $this->boolean('allow_walk_in_total_override'),
         ]);
     }
 
@@ -50,6 +52,8 @@ class UpdateSettingsRequest extends FormRequest
             'block_expired_sales' => ['required', 'boolean'],
             'fefo_enabled' => ['required', 'boolean'],
             'allow_credit_sales' => ['required', 'boolean'],
+            'show_available_medicines' => ['required', 'boolean'],
+            'allow_walk_in_total_override' => ['required', 'boolean'],
         ];
     }
 }
