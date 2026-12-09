@@ -24,9 +24,6 @@ enum NativeOperatingMode {
 class NativeOperatingPolicy {
   const NativeOperatingPolicy._(this.desktop, this.mobile);
 
-  final NativeOperatingMode desktop;
-  final NativeOperatingMode mobile;
-
   factory NativeOperatingPolicy.fromVerifiedClaims(
     Map<String, Object?> claims,
   ) {
@@ -52,4 +49,7 @@ class NativeOperatingPolicy {
     }
     return NativeOperatingPolicy._(desktop, mobile);
   }
+
+  final NativeOperatingMode desktop;
+  final NativeOperatingMode mobile;
 }
