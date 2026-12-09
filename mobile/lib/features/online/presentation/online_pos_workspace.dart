@@ -110,8 +110,10 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
     );
   }
 
-  OnlineCheckoutRecovery _journal() =>
-      OnlineCheckoutRecovery(ref.read(secureStoreProvider), widget.registration);
+  OnlineCheckoutRecovery _journal() => OnlineCheckoutRecovery(
+    ref.read(secureStoreProvider),
+    widget.registration,
+  );
 
   String get _revision => _scope!['revision'] as String;
 
@@ -126,13 +128,15 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
     } on Object catch (error) {
       reportAppFailure(FailureArea.checkout, error);
       if (mounted) {
-        setState(() => _error = _pending == null
-            ? failureMessage(context, classifyFailure(error))
-            : t(
-                'Checkout is unconfirmed. Recover or retry the original request only.',
-                'فروش تأیید نشده است. فقط درخواست اصلی را بازیابی یا تکرار کنید.',
-                'پلور تایید نه شو. یوازې اصلي غوښتنه بېرته ترلاسه یا تکرار کړئ.',
-              ));
+        setState(
+          () => _error = _pending == null
+              ? failureMessage(context, classifyFailure(error))
+              : t(
+                  'Checkout is unconfirmed. Recover or retry the original request only.',
+                  'فروش تأیید نشده است. فقط درخواست اصلی را بازیابی یا تکرار کنید.',
+                  'پلور تایید نه شو. یوازې اصلي غوښتنه بېرته ترلاسه یا تکرار کړئ.',
+                ),
+        );
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -194,7 +198,8 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
   void _add(Map<String, dynamic> item) {
     final id = item['id'] as String;
     final prior = _cart[id];
-    final quantity = FixedDecimal.parse(prior?['quantity'] as String? ?? '0') +
+    final quantity =
+        FixedDecimal.parse(prior?['quantity'] as String? ?? '0') +
         FixedDecimal.parse('1');
     setState(() {
       _cart[id] = {...item, 'quantity': quantity.compact};
@@ -223,7 +228,8 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
             !_reviewed ||
             _prescription.text.trim().isEmpty ||
             _prescriber.text.trim().isEmpty ||
-            !RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(_prescriptionDate.text.trim()))) {
+            !RegExp(r'^\d{4}-\d{2}-\d{2}$')
+                .hasMatch(_prescriptionDate.text.trim()))) {
       throw const FormatException('Prescription review required.');
     }
     final client = await _client();
@@ -246,7 +252,8 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
       ],
       'payments': [
         if (cash.isPositive) {'method': 'cash', 'amount': cash.toString()},
-        if (credit.isPositive) {'method': 'credit', 'amount': credit.toString()},
+        if (credit.isPositive)
+          {'method': 'credit', 'amount': credit.toString()},
       ],
     });
     setState(() => _pending = intent);
@@ -309,7 +316,9 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
     final locked = _busy || !_ready || _pending != null;
     return Scaffold(
       appBar: AppBar(
-        title: Text(t('POS · Online Only', 'فروش · فقط آنلاین', 'پلور · یوازې انلاین')),
+        title: Text(
+          t('POS · Online Only', 'فروش · فقط آنلاین', 'پلور · یوازې انلاین'),
+        ),
         actions: [
           IconButton(
             tooltip: t('Diagnostics', 'عیب‌یابی', 'ستونزې موندنه'),
@@ -337,11 +346,19 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
                 child: Text(t('Reconnect', 'اتصال دوباره', 'بیا نښلول')),
               )
             else if (_pending != null) ...[
-              Text(t('Retained checkout', 'فروش در انتظار تأیید', 'د تایید په تمه پلور')),
+              Text(
+                t(
+                  'Retained checkout',
+                  'فروش در انتظار تأیید',
+                  'د تایید په تمه پلور',
+                ),
+              ),
               Text(_pending!.key),
               TextButton(
                 onPressed: _busy ? null : _initialize,
-                child: Text(t('Refresh access', 'تازه‌سازی دسترسی', 'لاسرسی تازه کړئ')),
+                child: Text(
+                  t('Refresh access', 'تازه‌سازی دسترسی', 'لاسرسی تازه کړئ'),
+                ),
               ),
               if (_receipt != null) ...[
                 Text(t('Sale confirmed', 'فروش تأیید شد', 'پلور تایید شو')),
@@ -350,20 +367,36 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
                   Text('${line['description']} × ${line['quantity']}'),
                 FilledButton(
                   onPressed: _busy ? null : _acknowledge,
-                  child: Text(t('Acknowledge receipt', 'تأیید رسید', 'رسید تایید کړئ')),
+                  child: Text(
+                    t('Acknowledge receipt', 'تأیید رسید', 'رسید تایید کړئ'),
+                  ),
                 ),
               ] else ...[
                 FilledButton(
                   onPressed: _busy ? null : () => _recover(),
-                  child: Text(t('Recover receipt', 'بازیابی رسید', 'رسید ترلاسه کړئ')),
+                  child: Text(
+                    t('Recover receipt', 'بازیابی رسید', 'رسید ترلاسه کړئ'),
+                  ),
                 ),
                 OutlinedButton(
                   onPressed: _busy ? null : () => _recover(retry: true),
-                  child: Text(t('Retry exact checkout', 'تکرار فروش اصلی', 'اصلي پلور تکرار کړئ')),
+                  child: Text(
+                    t(
+                      'Retry exact checkout',
+                      'تکرار فروش اصلی',
+                      'اصلي پلور تکرار کړئ',
+                    ),
+                  ),
                 ),
               ],
             ] else ...[
-              Text(t('Select stock location', 'انتخاب محل موجودی', 'د زېرمې ځای وټاکئ')),
+              Text(
+                t(
+                  'Select stock location',
+                  'انتخاب محل موجودی',
+                  'د زېرمې ځای وټاکئ',
+                ),
+              ),
               for (final location in locations)
                 ChoiceChip(
                   label: Text(location['name'].toString()),
@@ -384,15 +417,25 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
                 onPressed: locked || _location == null
                     ? null
                     : () => Navigator.of(context).push<void>(
-                        MaterialPageRoute(builder: (_) => OnlineReadWorkspace(
-                          connect: _client,
-                          branch: _location!['branch_id'] as String,
-                          location: _location!['id'] as String,
-                          revision: _revision,
-                          permissions: (_scope!['permissions'] as List).cast<String>().toSet(),
-                        )),
+                        MaterialPageRoute(
+                          builder: (_) => OnlineReadWorkspace(
+                            connect: _client,
+                            branch: _location!['branch_id'] as String,
+                            location: _location!['id'] as String,
+                            revision: _revision,
+                            permissions: (_scope!['permissions'] as List)
+                                .cast<String>()
+                                .toSet(),
+                          ),
+                        ),
                       ),
-                child: Text(t('Inventory, purchases and reports', 'موجودی، خرید و گزارش‌ها', 'زېرمه، پېرود او راپورونه')),
+                child: Text(
+                  t(
+                    'Inventory, purchases and reports',
+                    'موجودی، خرید و گزارش‌ها',
+                    'زېرمه، پېرود او راپورونه',
+                  ),
+                ),
               ),
               TextField(
                 controller: _search,
@@ -411,9 +454,14 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
               for (final item in _items)
                 ListTile(
                   title: Text(item['name'].toString()),
-                  subtitle: Text('${item['price_min']}–${item['price_max']} AFN'),
+                  subtitle: Text(
+                    '${item['price_min']}–${item['price_max']} AFN',
+                  ),
                   trailing: IconButton(
-                    onPressed: locked || (item['prescription_required'] == true && !_prescriptionAllowed)
+                    onPressed:
+                        locked ||
+                            (item['prescription_required'] == true &&
+                                !_prescriptionAllowed)
                         ? null
                         : () => _add(item),
                     icon: const Icon(Icons.add),
@@ -438,44 +486,96 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
               TextField(
                 controller: _customerSearch,
                 enabled: !locked && _location != null,
-                decoration: InputDecoration(labelText: t('Search customer', 'جستجوی مشتری', 'پېرودونکی ولټوئ')),
+                decoration: InputDecoration(
+                  labelText: t(
+                    'Search customer',
+                    'جستجوی مشتری',
+                    'پېرودونکی ولټوئ',
+                  ),
+                ),
               ),
               OutlinedButton(
                 onPressed: locked || _location == null ? null : _findCustomers,
-                child: Text(t('Find customer', 'یافتن مشتری', 'پېرودونکی پیدا کړئ')),
+                child: Text(
+                  t('Find customer', 'یافتن مشتری', 'پېرودونکی پیدا کړئ'),
+                ),
               ),
               for (final customer in _customers)
                 ChoiceChip(
                   label: Text(customer['name'].toString()),
                   selected: _customer?['id'] == customer['id'],
-                  onSelected: locked ? null : (selected) => setState(() {
-                    _customer = selected ? customer : null;
-                    _credit.clear();
-                  }),
+                  onSelected: locked
+                      ? null
+                      : (selected) => setState(() {
+                          _customer = selected ? customer : null;
+                          _credit.clear();
+                        }),
                 ),
               if (_creditEnabled && _customer != null)
                 TextField(
                   controller: _credit,
                   enabled: !locked,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: InputDecoration(labelText: t('Credit amount (AFN)', 'مبلغ قرض (افغانی)', 'د پور اندازه (افغانۍ)')),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  decoration: InputDecoration(
+                    labelText: t(
+                      'Credit amount (AFN)',
+                      'مبلغ قرض (افغانی)',
+                      'د پور اندازه (افغانۍ)',
+                    ),
+                  ),
                 ),
               if (_hasPrescription) ...[
-                TextField(controller: _prescription, enabled: !locked, decoration: InputDecoration(labelText: t('Prescription reference', 'شماره نسخه', 'د نسخې شمېره'))),
-                TextField(controller: _prescriber, enabled: !locked, decoration: InputDecoration(labelText: t('Prescriber', 'نام پزشک', 'د ډاکټر نوم'))),
-                TextField(controller: _prescriptionDate, enabled: !locked, decoration: const InputDecoration(labelText: 'YYYY-MM-DD')),
+                TextField(
+                  controller: _prescription,
+                  enabled: !locked,
+                  decoration: InputDecoration(
+                    labelText: t(
+                      'Prescription reference',
+                      'شماره نسخه',
+                      'د نسخې شمېره',
+                    ),
+                  ),
+                ),
+                TextField(
+                  controller: _prescriber,
+                  enabled: !locked,
+                  decoration: InputDecoration(
+                    labelText: t('Prescriber', 'نام پزشک', 'د ډاکټر نوم'),
+                  ),
+                ),
+                TextField(
+                  controller: _prescriptionDate,
+                  enabled: !locked,
+                  decoration: const InputDecoration(labelText: 'YYYY-MM-DD'),
+                ),
                 CheckboxListTile(
                   value: _reviewed,
-                  onChanged: locked || !_prescriptionAllowed ? null : (value) => setState(() => _reviewed = value == true),
-                  title: Text(t('I reviewed the prescription', 'نسخه را بررسی کردم', 'نسخه مې وکتله')),
+                  onChanged: locked || !_prescriptionAllowed
+                      ? null
+                      : (value) => setState(() => _reviewed = value == true),
+                  title: Text(
+                    t(
+                      'I reviewed the prescription',
+                      'نسخه را بررسی کردم',
+                      'نسخه مې وکتله',
+                    ),
+                  ),
                 ),
               ],
               TextField(
                 controller: _total,
                 enabled: !locked && _cart.isNotEmpty,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
                 decoration: InputDecoration(
-                  labelText: t('Confirmed total (AFN)', 'مبلغ کل تأییدشده (افغانی)', 'تایید شوی ټول مبلغ (افغانۍ)'),
+                  labelText: t(
+                    'Confirmed total (AFN)',
+                    'مبلغ کل تأییدشده (افغانی)',
+                    'تایید شوی ټول مبلغ (افغانۍ)',
+                  ),
                 ),
               ),
               FilledButton(
