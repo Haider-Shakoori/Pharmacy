@@ -100,6 +100,19 @@ final class ConnectedWindowsSyncController extends Controller
                 $input['stock_location_id'], $this->revision($request), $input['sale_id'], $input['lines'])));
     }
 
+    public function detailedReport(Request $request, StandaloneDeviceActivationService $access, ConnectedWindowsStockWorkspace $workspace): JsonResponse
+    {
+        $input = $request->validate([
+            'branch_id' => ['required', 'ulid'], 'stock_location_id' => ['required', 'ulid'],
+            'from' => ['required', 'date_format:Y-m-d'], 'to' => ['required', 'date_format:Y-m-d', 'after_or_equal:from'],
+            'kind' => ['required', 'in:sales,returns,purchases,movements'], 'after' => ['nullable', 'ulid'],
+        ]);
+
+        return $this->response($this->authorized($request, $access,
+            fn (MobileAccessContext $context): array => $workspace->detailedReport($context, $input['branch_id'],
+                $input['stock_location_id'], $this->revision($request), $input['from'], $input['to'], $input['kind'], $input['after'] ?? null)));
+    }
+
     public function historicalFinance(Request $request, StandaloneDeviceActivationService $access, ConnectedWindowsStockWorkspace $workspace): JsonResponse
     {
         $input = $request->validate([
