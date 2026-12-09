@@ -83,9 +83,9 @@ class LedgerPostingService
         });
     }
 
-    public function reverse(JournalEntry $entry, string $reason, ?int $actorId = null): JournalEntry
+    public function reverse(JournalEntry $entry, string $reason, ?int $actorId = null, ?string $businessDate = null): JournalEntry
     {
-        return DB::transaction(function () use ($entry, $reason, $actorId): JournalEntry {
+        return DB::transaction(function () use ($entry, $reason, $actorId, $businessDate): JournalEntry {
             $original = JournalEntry::query()
                 ->with('lines.account')
                 ->lockForUpdate()
@@ -96,7 +96,7 @@ class LedgerPostingService
             }
 
             $reversal = $this->post([
-                'business_date' => now()->toDateString(),
+                'business_date' => $businessDate ?? now()->toDateString(),
                 'occurred_at' => now(),
                 'currency' => $original->currency,
                 'source_type' => $original->source_type,
