@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Platform;
 
+use App\Enums\NativeOperatingMode;
 use App\Enums\SubscriptionEdition;
 use App\Support\EntitlementAdminAccess;
 use Illuminate\Foundation\Http\FormRequest;
@@ -36,6 +37,13 @@ final class SaveEntitlementConfigurationRequest extends FormRequest
             'confirmed' => ['required', 'accepted'],
             'features' => ['nullable', 'string', 'max:2048'],
         ];
+        if (config('entitlement_admin.mode_configuration_enabled') === true) {
+            $rules['desktop_mode'] = ['nullable', 'required_with:mobile_mode', Rule::enum(NativeOperatingMode::class)];
+            $rules['mobile_mode'] = ['nullable', 'required_with:desktop_mode', Rule::enum(NativeOperatingMode::class)];
+        } else {
+            $rules['desktop_mode'] = ['prohibited'];
+            $rules['mobile_mode'] = ['prohibited'];
+        }
         foreach (self::CHANNELS as $channel) {
             $rules[$channel] = ['required', 'boolean'];
         }
@@ -57,6 +65,10 @@ final class SaveEntitlementConfigurationRequest extends FormRequest
         }
         foreach (self::LIMITS as $limit) {
             $contract[$limit] = (int) $data[$limit];
+        }
+        if (isset($data['desktop_mode'], $data['mobile_mode'])) {
+            $contract['desktop_mode'] = $data['desktop_mode'];
+            $contract['mobile_mode'] = $data['mobile_mode'];
         }
         $contract['features'] = preg_split('/[\s,]+/', $data['features'] ?? '', -1, PREG_SPLIT_NO_EMPTY);
 
