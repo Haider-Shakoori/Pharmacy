@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
+import 'package:businessos_pharmacy/core/network/online_checkout_recovery.dart';
 import 'package:businessos_pharmacy/core/network/online_mobile_client.dart';
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
 import 'package:cryptography/cryptography.dart';
@@ -217,8 +218,7 @@ void main() {
                   'scope_revision': revision,
                   'sale_id': 'server-sale-1',
                   'currency': 'AFN',
-                  'idempotency_key':
-                      'online_mobile_checkout_v1:${intent.key}',
+                  'idempotency_key': 'online_mobile_checkout_v1:${intent.key}',
                 },
               },
             }),
@@ -226,8 +226,90 @@ void main() {
           );
         }),
       );
-      expect((await client.checkout(intent, revision))['sale_id'], 'server-sale-1');
+      expect(
+        (await client.checkout(intent, revision))['sale_id'],
+        'server-sale-1',
+      );
       expect(attempts, 1);
+      expect(await protocol.isOnlineOnlyCredential(online), isTrue);
+      expect(await protocol.isOnlineOnlyCredential(valid), isFalse);
+
+      var lostAttempts = 0;
+      final lost = OnlineMobileClient(
+        registration: online,
+        protocol: protocol,
+        client: MockClient((request) async {
+          lostAttempts++;
+          expect(request.body, intent.body);
+          // The request must already be durable before it reaches the server.
+          expect(
+            await store.read(OnlineCheckoutRecovery.storageKey),
+            isNotNull,
+          );
+          throw http.ClientException('simulated lost response');
+        }),
+      );
+      final recovery = OnlineCheckoutRecovery(store, online);
+      await expectLater(
+        recovery.submit(lost, intent, revision),
+        throwsA(isA<http.ClientException>()),
+      );
+      expect(lostAttempts, 1);
+      final restarted = OnlineCheckoutRecovery(store, online);
+      expect((await restarted.load())!.body, intent.body);
+      await expectLater(
+        restarted.submit(
+          client,
+          OnlineCheckoutIntent({
+            ...input,
+            'idempotency_key': '22222222-2222-4222-8222-222222222222',
+          }),
+          revision,
+        ),
+        throwsFormatException,
+      );
+      expect(attempts, 1);
+      expect(
+        (await restarted.submit(client, intent, revision))['sale_id'],
+        'server-sale-1',
+      );
+      expect(attempts, 2);
+      expect((await restarted.load())!.key, intent.key);
+      final status = OnlineMobileClient(
+        registration: online,
+        protocol: protocol,
+        client: MockClient((request) async {
+          expect(request.method, 'GET');
+          expect(request.url.path, '/api/v2/mobile/online/pos/recover');
+          return http.Response(
+            jsonEncode({
+              'data': {
+                'status': 'accepted',
+                'idempotency_key': intent.key,
+                'receipt': {
+                  'tenant_id': online.tenantId,
+                  'user_id': online.userId,
+                  'branch_id': intent.branchId,
+                  'stock_location_id': intent.locationId,
+                  'scope_revision': revision,
+                  'sale_id': 'server-sale-1',
+                  'currency': 'AFN',
+                  'idempotency_key': 'online_mobile_checkout_v1:${intent.key}',
+                },
+              },
+            }),
+            200,
+          );
+        }),
+      );
+      await expectLater(
+        restarted.acknowledge(status, revision, 'wrong-sale'),
+        throwsFormatException,
+      );
+      expect(await restarted.load(), isNotNull);
+      await restarted.acknowledge(status, revision, 'server-sale-1');
+      expect(await restarted.load(), isNull);
+
       for (final invalid in [
         await registration(mode: 'online_only'),
         await registration(mode: 'standalone_offline'),
