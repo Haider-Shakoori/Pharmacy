@@ -227,7 +227,9 @@ class _SyncStatusCardState extends ConsumerState<SyncStatusCard> {
     } catch (error) {
       reportAppFailure(FailureArea.foregroundSync, error);
       if (mounted) {
-        setState(() => _error = failureMessage(context, classifyFailure(error)));
+        setState(
+          () => _error = failureMessage(context, classifyFailure(error)),
+        );
       }
     }
   }
@@ -311,7 +313,9 @@ class _SyncStatusCardState extends ConsumerState<SyncStatusCard> {
     } catch (error) {
       reportAppFailure(FailureArea.foregroundSync, error);
       if (mounted) {
-        setState(() => _error = failureMessage(context, classifyFailure(error)));
+        setState(
+          () => _error = failureMessage(context, classifyFailure(error)),
+        );
       }
     }
   }
