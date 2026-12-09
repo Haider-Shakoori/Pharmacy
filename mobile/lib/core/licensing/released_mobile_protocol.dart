@@ -90,7 +90,11 @@ class ReleasedMobileProtocol {
     ])).bytes,
   );
 
-  Future<Map<String, dynamic>> _signed(String token, String purpose) async {
+  Future<Map<String, dynamic>> _signed(
+    String token,
+    String purpose, {
+    bool allowOnlinePurpose = false,
+  }) async {
     final parts = token.split('.');
     final pinned = base64Decode(publicKey);
     if (pinned.length != 32 ||
@@ -116,7 +120,9 @@ class ReleasedMobileProtocol {
     final raw = jsonDecode(utf8.decode(bytes));
     if (raw is! Map<String, dynamic> ||
         raw['v'] != 1 ||
-        raw['purpose'] != purpose ||
+        (raw['purpose'] != purpose &&
+            !(allowOnlinePurpose &&
+                raw['purpose'] == 'released_mobile_online_access')) ||
         raw['issued_at'] is! int ||
         raw['expires_at'] is! int ||
         (raw['issued_at'] as int) <= 0 ||
@@ -283,7 +289,7 @@ class ReleasedMobileProtocol {
         'signature': proof,
       }, timeout: timeout),
     );
-    await verifyRegistration(result, requireOffline: false, liveAccess: true);
+    await _verifyFreshConnected(result);
     await store.delete(_denialKey(result));
     return result;
   }
@@ -446,7 +452,11 @@ class ReleasedMobileProtocol {
           timeout: timeout,
         ),
       );
-      await verifyRegistration(result, requireOffline: false, liveAccess: true);
+      if (await isOnlineOnlyCredential(current) !=
+          await isOnlineOnlyCredential(result)) {
+        throw const FormatException('Operating mode transition requires review.');
+      }
+      await _verifyFreshConnected(result);
       await store.delete(_denialKey(result));
       return result;
     } on ReleasedMobileFailure catch (error) {
@@ -507,9 +517,32 @@ class ReleasedMobileProtocol {
 
   /// Online-only authority is never a local lease or a synchronization grant.
   /// The existing hybrid verifier deliberately rejects this token purpose.
+  Future<bool> isOnlineOnlyCredential(MobileRegistration value) async {
+    if (!value.releasedProtocol || value.standalone) return false;
+    final claims = await _signed(
+      value.accessToken,
+      'released_mobile_access',
+      allowOnlinePurpose: true,
+    );
+    return claims['purpose'] == 'released_mobile_online_access';
+  }
+
+  Future<void> _verifyFreshConnected(MobileRegistration value) async {
+    if (await isOnlineOnlyCredential(value)) {
+      await _verifyOnlineRegistration(value, freshProof: true);
+    } else {
+      await verifyRegistration(value, requireOffline: false, liveAccess: true);
+    }
+  }
+
   Future<Map<String, dynamic>> verifyOnlineRegistration(
     MobileRegistration value,
-  ) async {
+  ) => _verifyOnlineRegistration(value);
+
+  Future<Map<String, dynamic>> _verifyOnlineRegistration(
+    MobileRegistration value, {
+    bool freshProof = false,
+  }) async {
     if (!value.releasedProtocol ||
         value.standalone ||
         value.deviceId == null ||
@@ -517,7 +550,7 @@ class ReleasedMobileProtocol {
         value.offlineSessionToken != null ||
         value.branchAuthority != null ||
         value.lanAccessToken != null ||
-        await store.read(_denialKey(value)) != null) {
+        (!freshProof && await store.read(_denialKey(value)) != null)) {
       throw const FormatException('Invalid online-only registration.');
     }
     final access = await _signed(
