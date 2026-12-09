@@ -103,7 +103,8 @@ class OnlineCheckoutRecovery {
       throw const FormatException('No retained checkout.');
     }
     final result = await client.recover(intent, revision);
-    if (result['status'] != 'cancelled' || result['idempotency_key'] != intent.key) {
+    if (result['status'] != 'cancelled' ||
+        result['idempotency_key'] != intent.key) {
       throw const FormatException('Cancellation remains unconfirmed.');
     }
     await store.delete(storageKey);
