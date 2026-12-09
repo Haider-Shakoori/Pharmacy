@@ -34,6 +34,9 @@ class MobileRegistration {
     this.supportsDailyClosing = false,
     this.supportsSupplierCredit = false,
     this.supportsStockTransfers = false,
+    this.supportsPurchaseReturn = false,
+    this.supportsPurchaseCorrection = false,
+    this.supportsNativeCsv = false,
   });
 
   factory MobileRegistration.fromApi(Map<String, dynamic> data) {
@@ -85,6 +88,9 @@ class MobileRegistration {
       ),
       subscriptionStatus: data['subscription_status']?.toString(),
       serverBusinessDate: data['business_date']?.toString(),
+      supportsPurchaseReturn: data['native_purchase_return_v1'] == true,
+      supportsPurchaseCorrection: data['native_purchase_correction_v1'] == true,
+      supportsNativeCsv: data['native_csv_import_v1'] == true,
       supportsCreditSales:
           data['mobile_capabilities'] is List &&
           (data['mobile_capabilities'] as List).contains(
@@ -173,6 +179,9 @@ class MobileRegistration {
       ),
       subscriptionStatus: json['subscription_status']?.toString(),
       serverBusinessDate: json['server_business_date']?.toString(),
+      supportsPurchaseReturn: json['native_purchase_return_v1'] == true,
+      supportsPurchaseCorrection: json['native_purchase_correction_v1'] == true,
+      supportsNativeCsv: json['native_csv_import_v1'] == true,
       supportsInvoicePayments: json['supports_invoice_payments'] == true,
       supportsCatalogRequests: json['supports_catalog_requests'] == true,
       supportsInventoryWriteOff: json['supports_inventory_write_off'] == true,
@@ -332,6 +341,9 @@ class MobileRegistration {
       subscriptionStatus:
           data['subscription_status']?.toString() ?? subscriptionStatus,
       serverBusinessDate: data['business_date']?.toString(),
+      supportsPurchaseReturn: data['native_purchase_return_v1'] == true,
+      supportsPurchaseCorrection: data['native_purchase_correction_v1'] == true,
+      supportsNativeCsv: data['native_csv_import_v1'] == true,
       supportsCreditSales:
           data['mobile_capabilities'] is List &&
           (data['mobile_capabilities'] as List).contains(
@@ -401,6 +413,7 @@ class MobileRegistration {
   final bool standalone;
   final DateTime? subscriptionExpiresAt;
   final String? subscriptionStatus, serverBusinessDate;
+  final bool supportsPurchaseReturn, supportsPurchaseCorrection, supportsNativeCsv;
   final bool supportsInvoicePayments,
       supportsCatalogRequests,
       supportsInventoryWriteOff;
@@ -446,6 +459,9 @@ class MobileRegistration {
           .toIso8601String(),
       'subscription_status': subscriptionStatus,
       'server_business_date': serverBusinessDate,
+      'native_purchase_return_v1': supportsPurchaseReturn,
+      'native_purchase_correction_v1': supportsPurchaseCorrection,
+      'native_csv_import_v1': supportsNativeCsv,
       'supports_invoice_payments': supportsInvoicePayments,
       'supports_catalog_requests': supportsCatalogRequests,
       'supports_inventory_write_off': supportsInventoryWriteOff,
