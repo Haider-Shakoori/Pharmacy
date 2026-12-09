@@ -1,3 +1,8 @@
+import 'dart:async';
+
+import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_view.dart';
+import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/localization/scanner_strings.dart';
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
@@ -48,14 +53,29 @@ class _MedicineBarcodeScannerState extends State<MedicineBarcodeScanner> {
     Navigator.of(context).pop(code);
   }
 
+  Future<void> _toggleTorch() async {
+    try {
+      await _controller.toggleTorch();
+    } on Object catch (error) {
+      reportAppFailure(FailureArea.provider, error);
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text(failureMessage(context, FailureKind.device))),
+        );
+      }
+    }
+  }
+
   @override
   void dispose() {
-    _controller.dispose();
+    unawaited(_controller.dispose().catchError((Object error) {
+      reportAppFailure(FailureArea.provider, error);
+    }));
     super.dispose();
   }
 
   void _onDetect(BarcodeCapture capture) {
-    if (_handled || capture.barcodes.isEmpty) return;
+    if (!mounted || _handled || capture.barcodes.isEmpty) return;
     String? value;
     for (final Barcode barcode in capture.barcodes) {
       final String? candidate = barcode.rawValue;
@@ -78,7 +98,7 @@ class _MedicineBarcodeScannerState extends State<MedicineBarcodeScanner> {
         actions: <Widget>[
           IconButton(
             tooltip: sc.toggleFlash,
-            onPressed: () => _controller.toggleTorch(),
+            onPressed: _toggleTorch,
             icon: const Icon(Icons.flashlight_on_outlined),
           ),
           IconButton(
