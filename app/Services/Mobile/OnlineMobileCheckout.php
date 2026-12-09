@@ -113,7 +113,8 @@ final readonly class OnlineMobileCheckout
             throw new HttpResponseException(response()->json(['code' => 'checkout_cancelled'], 409));
         }
         $existing = Sale::query()->where('idempotency_key', $key)->lockForUpdate()->first();
-        if ($existing !== null && ! hash_equals($audit, (string) $existing->notes)) {
+        if (($intent->state === 'accepted' && $existing === null)
+            || ($existing !== null && ! hash_equals($audit, (string) $existing->notes))) {
             $this->conflict();
         }
         $sale = $this->sales->checkout($user, [
