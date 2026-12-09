@@ -4,8 +4,10 @@ namespace App\Services\Branches;
 
 use App\Models\Customer;
 use App\Models\Medicine;
-use App\Services\Settings\PharmacySettings;
+use App\Models\Sale;
+use App\Models\SaleLine;
 use App\Services\Mobile\MobileAccessContext;
+use App\Services\Settings\PharmacySettings;
 use Illuminate\Http\Exceptions\HttpResponseException;
 
 final class ConnectedWindowsPosCatalog
@@ -21,6 +23,7 @@ final class ConnectedWindowsPosCatalog
         abort_unless(in_array('pos.sell', $scope['permissions'], true), 403);
         abort_unless(in_array($branch, $scope['branch_ids'], true)
             && collect($scope['locations'])->contains(fn ($item) => $item['id'] === $location && $item['branch_id'] === $branch), 403);
+
         return $scope;
     }
 
@@ -39,6 +42,29 @@ final class ConnectedWindowsPosCatalog
             'has_more' => $customers->count() > 50,
             'customers' => $customers->take(50)->map(fn (Customer $customer) => [
                 'id' => $customer->id, 'name' => $customer->name, 'phone' => $customer->phone,
+            ])->values()->all(),
+        ];
+    }
+
+    public function receipt(MobileAccessContext $session, string $branch, string $location, string $revision, string $saleId, string $key): array
+    {
+        $scope = $this->scope($session, $branch, $location, $revision);
+        $sale = Sale::query()->whereKey($saleId)->where('stock_location_id', $location)
+            ->where('created_by', $session->userId)->where('status', 'completed')->where('currency', 'AFN')
+            ->where('idempotency_key', $key)->with('customer:id,name')->firstOrFail();
+        $lines = $sale->lines()->orderBy('id')->limit(51)->get();
+        abort_unless($lines->count() > 0 && $lines->count() <= 50, 409);
+
+        return [
+            'schema_version' => 1, 'tenant_id' => $scope['tenant_id'], 'user_id' => $scope['user_id'],
+            'branch_id' => $branch, 'stock_location_id' => $location, 'scope_revision' => $revision,
+            'sale_id' => $sale->id, 'idempotency_key' => $sale->idempotency_key,
+            'sale_number' => $sale->sale_number, 'business_date' => $sale->business_date->toDateString(),
+            'customer_name' => $sale->customer?->name, 'currency' => $sale->currency,
+            'total' => $sale->grand_total, 'paid' => $sale->paid_total, 'due' => $sale->due_total,
+            'lines' => $lines->map(fn (SaleLine $line) => [
+                'description' => $line->description, 'quantity' => $line->quantity,
+                'unit_price' => $line->unit_price, 'line_total' => $line->line_total,
             ])->values()->all(),
         ];
     }

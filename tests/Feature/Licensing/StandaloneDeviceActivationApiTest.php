@@ -996,6 +996,13 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         $postSale($short)->assertOk()->assertJsonPath('data.results.0.status', 'rejected');
         $creditId = $postSale($creditSale)->assertOk()->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
         $postSale($creditSale)->assertOk()->assertJsonPath('data.results.0.server_id', $creditId);
+        $receiptPath = '/api/v2/desktop/pos/receipt?branch_id='.$location->branch_id.'&stock_location_id='.$location->id.'&sale_id='.$creditId;
+        $this->getJson($receiptPath.'&idempotency_key='.urlencode($creditSale['idempotency_key']), $freshHeaders)->assertOk()
+            ->assertJsonPath('data.sale_id', $creditId)->assertJsonPath('data.total', '20.0000')
+            ->assertJsonPath('data.paid', '5.0000')->assertJsonPath('data.due', '15.0000')
+            ->assertJsonMissingPath('data.lines.0.cost_total');
+        $this->getJson($receiptPath.'&idempotency_key=wrong', $freshHeaders)->assertNotFound();
+        $this->getJson($receiptPath.'&idempotency_key='.urlencode($creditSale['idempotency_key']), $scoped)->assertStatus(409);
         $tenant->run(function () use ($creditId, $batchId): void {
             self::assertSame('15.0000', Sale::query()->findOrFail($creditId)->due_total);
             self::assertSame('4.0000', ProductBatch::query()->findOrFail($batchId)->available_quantity);
