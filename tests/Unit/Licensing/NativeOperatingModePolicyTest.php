@@ -2,6 +2,7 @@
 
 namespace Tests\Unit\Licensing;
 
+use App\Services\Licensing\NativeModeSessionClaims;
 use App\Services\Subscriptions\EntitlementPolicy;
 use InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
@@ -54,6 +55,34 @@ final class NativeOperatingModePolicyTest extends TestCase
         self::assertSame($legacy, $policy->toArray());
         self::assertFalse($policy->usesExplicitModes());
         $policy->assertPublishable();
+    }
+
+    public function test_session_claims_match_device_channel_revision_and_operation(): void
+    {
+        $policy = EntitlementPolicy::fromArray($this->policy('standalone_offline', 'online_only'));
+        $desktop = NativeModeSessionClaims::forPolicy($policy, 'windows');
+        $mobile = NativeModeSessionClaims::forPolicy($policy, 'ios');
+        self::assertSame('standalone_offline', $desktop['native_mode']);
+        self::assertSame('online_only', $mobile['native_mode']);
+        NativeModeSessionClaims::requireOperation($policy, $desktop, 'windows', 'local_transaction');
+        NativeModeSessionClaims::requireOperation($policy, $mobile, 'ios', 'cloud_operation');
+        NativeModeSessionClaims::requireOperation($policy, $desktop, 'windows', 'license_verification');
+        foreach ([
+            [$desktop, 'windows', 'cloud_operation'],
+            [$desktop, 'windows', 'synchronization'],
+            [$mobile, 'ios', 'local_transaction'],
+            [$mobile, 'ios', 'synchronization'],
+            [$desktop, 'ios', 'local_transaction'],
+            [array_replace($mobile, ['entitlement_version' => 2]), 'ios', 'cloud_operation'],
+            [array_replace($mobile, ['native_mode' => 'hybrid']), 'ios', 'local_transaction'],
+        ] as [$session, $platform, $operation]) {
+            try {
+                NativeModeSessionClaims::requireOperation($policy, $session, $platform, $operation);
+                self::fail('Unauthorized native operation was accepted.');
+            } catch (InvalidArgumentException) {
+                self::assertTrue(true);
+            }
+        }
     }
 
     public function test_invalid_mode_combinations_are_rejected(): void
