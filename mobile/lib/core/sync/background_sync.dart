@@ -10,6 +10,7 @@ import 'package:businessos_pharmacy/core/branches/mobile_branch_pos_workspace.da
 import 'package:businessos_pharmacy/core/config/app_environment.dart';
 import 'package:businessos_pharmacy/core/database/local_database_scope.dart';
 import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
+import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
 import 'package:businessos_pharmacy/core/network/connection_profile_repository.dart';
 import 'package:businessos_pharmacy/core/network/connection_route_resolver.dart';
@@ -31,20 +32,20 @@ void backgroundSyncDispatcher() {
     WidgetsFlutterBinding.ensureInitialized();
     DartPluginRegistrant.ensureInitialized();
     if (task != BackgroundSync.task) return true;
-    await NativeSyncLock.initialize();
-    final store = EncryptedSecureStore();
-    final registrations = MobileRegistrationRepository(store);
-    // Resubmit iOS processing before doing IO: OS expiration may destroy this
-    // engine without running finally. Eligibility is checked again on launch.
-    if (Platform.isIOS) {
-      await Workmanager().registerProcessingTask(
-        BackgroundSync.task,
-        BackgroundSync.task,
-        initialDelay: const Duration(hours: 1),
-        constraints: Constraints(networkType: NetworkType.connected),
-      );
-    }
     try {
+      await NativeSyncLock.initialize();
+      final store = EncryptedSecureStore();
+      final registrations = MobileRegistrationRepository(store);
+      // Resubmit iOS processing before doing IO: OS expiration may destroy this
+      // engine without running finally. Eligibility is checked again on launch.
+      if (Platform.isIOS) {
+        await Workmanager().registerProcessingTask(
+          BackgroundSync.task,
+          BackgroundSync.task,
+          initialDelay: const Duration(hours: 1),
+          constraints: Constraints(networkType: NetworkType.connected),
+        );
+      }
       return await NativeSyncLock.run(() async {
         final current = await registrations.load();
         if (current == null || current.standalone) {
@@ -135,7 +136,8 @@ void backgroundSyncDispatcher() {
     } on SyncLockBusy {
       // A foreground owner already has responsibility for this work.
       return true;
-    } on Object {
+    } on Object catch (error) {
+      AppFailures.instance.record(FailureArea.backgroundSync, error);
       // Never delete, re-key or acknowledge uncertain transactions. Android
       // retries with exponential backoff; iOS gets a fresh processing request.
       return false;
@@ -206,7 +208,8 @@ class BackgroundSync {
     if (!_initialized) return;
     try {
       await reconcile();
-    } on Object {
+    } on Object catch (error) {
+      AppFailures.instance.record(FailureArea.backgroundSync, error);
       // A later app launch/resume retries registration with the OS scheduler.
     }
   }
