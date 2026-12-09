@@ -76,6 +76,25 @@
                 </label>
             @endforeach
         </div>
+        @if (config('entitlement_admin.mode_configuration_enabled') === true)
+            <fieldset class="space-y-3 rounded-xl border border-slate-200 p-4">
+                <legend class="px-2 font-bold">{{ __('entitlement_admin.native_modes') }}</legend>
+                <p class="text-sm text-slate-700">{{ __('entitlement_admin.native_mode_hint') }}</p>
+                <div class="grid gap-4 md:grid-cols-2">
+                    @foreach (['desktop_mode', 'mobile_mode'] as $field)
+                        <label class="block">
+                            <span class="font-semibold">{{ __('entitlement_admin.'.$field) }}</span>
+                            <select name="{{ $field }}" class="mt-1 block w-full rounded-lg border border-slate-300 p-2">
+                                <option value="" @selected(old($field, $proposal[$field] ?? '') === '')>{{ __('entitlement_admin.mode_legacy') }}</option>
+                                @foreach (\App\Enums\NativeOperatingMode::cases() as $mode)
+                                    <option value="{{ $mode->value }}" @selected(old($field, $proposal[$field] ?? '') === $mode->value)>{{ __('entitlement_admin.mode_'.$mode->value) }}</option>
+                                @endforeach
+                            </select>
+                        </label>
+                    @endforeach
+                </div>
+            </fieldset>
+        @endif
         <label class="block">
             <span class="font-semibold">{{ __('entitlement_admin.features') }}</span>
             <input class="mt-1 block w-full rounded-lg border border-slate-300 p-2" maxlength="2048" name="features" value="{{ old('features', implode(', ', $proposal['features'] ?? [])) }}">
