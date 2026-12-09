@@ -1,5 +1,6 @@
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_view.dart';
 import 'package:businessos_pharmacy/core/localization/app_locale.dart';
 import 'package:businessos_pharmacy/core/localization/app_strings.dart';
 import 'package:businessos_pharmacy/core/localization/module_strings.dart';
@@ -90,6 +91,13 @@ class _AppShellState extends ConsumerState<AppShell> {
                 ? _openAlerts
                 : null,
             icon: const Icon(Icons.notifications_none_rounded),
+          ),
+          IconButton(
+            tooltip: failureText(context, 'Diagnostics', 'عیب‌یابی', 'ستونزې موندنه'),
+            onPressed: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(builder: (_) => const AppDiagnosticsView()),
+            ),
+            icon: const Icon(Icons.bug_report_outlined),
           ),
           PopupMenuButton<AppLocale>(
             tooltip: strings.language,
