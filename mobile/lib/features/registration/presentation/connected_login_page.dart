@@ -1,11 +1,11 @@
-import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
-import 'package:businessos_pharmacy/core/errors/app_error_view.dart';
-import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/auth/connected_activation.dart';
 import 'package:businessos_pharmacy/core/auth/connected_credentials.dart';
 import 'package:businessos_pharmacy/core/auth/connected_reauthentication.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_view.dart';
+import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
 import 'package:businessos_pharmacy/core/localization/app_locale.dart';
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
@@ -89,8 +89,8 @@ class _ConnectedLoginGateState extends ConsumerState<ConnectedLoginGate> {
           error = null;
         });
       }
-    } catch (error) {
-      reportAppFailure(FailureArea.authentication, error);
+    } catch (failure) {
+      reportAppFailure(FailureArea.authentication, failure);
       if (mounted && attempt == generation) {
         setState(() {
           online = true;
@@ -232,7 +232,12 @@ class _ConnectedLoginGateState extends ConsumerState<ConnectedLoginGate> {
         title: const Text('Darmaltoon'),
         actions: [
           IconButton(
-            tooltip: failureText(context, 'Diagnostics', 'عیب‌یابی', 'ستونزې موندنه'),
+            tooltip: failureText(
+              context,
+              'Diagnostics',
+              'عیب‌یابی',
+              'ستونزې موندنه',
+            ),
             onPressed: () => Navigator.of(context).push<void>(
               MaterialPageRoute(builder: (_) => const AppDiagnosticsView()),
             ),
