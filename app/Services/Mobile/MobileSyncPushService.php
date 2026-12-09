@@ -668,6 +668,7 @@ class MobileSyncPushService
     {
         try {
             $payment = app(MobileInvoicePaymentService::class)->record($context, $supplier, $key, $payload);
+
             return ['idempotency_key' => $key, 'status' => 'accepted', 'server_id' => (string) $payment->id];
         } catch (ValidationException $exception) {
             return $this->rejected($key, 'validation_failed', (string) collect($exception->errors())->flatten()->first());
