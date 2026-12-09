@@ -30,8 +30,9 @@ class NativeSyncLock {
     try {
       if (Platform.isAndroid || Platform.isIOS) {
         final path = _path;
-        if (path == null)
+        if (path == null) {
           throw StateError('Native sync lock is not initialized.');
+        }
         lock = sqlite3.open('$path.$domain');
         try {
           lock.execute('BEGIN IMMEDIATE');

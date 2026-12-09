@@ -10,7 +10,7 @@ final class BranchRefundAllocatorTest extends TestCase
 {
     public function test_credit_is_reduced_before_original_payment_refund(): void
     {
-        $result = (new BranchRefundAllocator())->allocate('150', '100', [
+        $result = (new BranchRefundAllocator)->allocate('150', '100', [
             'cash' => '30',
             'bank' => '50',
             'mobile' => '20',
@@ -28,7 +28,7 @@ final class BranchRefundAllocatorTest extends TestCase
     {
         $this->expectException(ValidationException::class);
 
-        (new BranchRefundAllocator())->allocate('100', '0', [
+        (new BranchRefundAllocator)->allocate('100', '0', [
             'cash' => '25',
             'bank' => '25',
             'mobile' => '0',

@@ -1,10 +1,8 @@
-import 'package:businessos_pharmacy/core/branches/mobile_branch_command_journal.dart';
-import 'package:businessos_pharmacy/features/branches/presentation/branch_transactions_screen.dart';
-
 import 'dart:async';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
+import 'package:businessos_pharmacy/core/branches/mobile_branch_command_journal.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_branch_grant_store.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_branch_pos_workspace.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_branch_read_workspace.dart';
@@ -15,6 +13,7 @@ import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
 import 'package:businessos_pharmacy/core/sync/mobile_sync_transport.dart';
 import 'package:businessos_pharmacy/core/sync/sync_models.dart';
+import 'package:businessos_pharmacy/features/branches/presentation/branch_transactions_screen.dart';
 import 'package:businessos_pharmacy/features/medicines/presentation/medicine_ui_strings.dart';
 import 'package:businessos_pharmacy/features/pos/domain/offline_pos_models.dart';
 import 'package:flutter/material.dart';
@@ -143,8 +142,9 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
     _transfers = MobileBranchTransferJournal(_grants, repo, store, _transport);
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
       final grant = _grant;
-      if (grant != null && !DateTime.now().toUtc().isBefore(grant.expiresAt))
+      if (grant != null && !DateTime.now().toUtc().isBefore(grant.expiresAt)) {
         _lock();
+      }
     });
     unawaited(_load());
   }
@@ -195,7 +195,7 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
 
   void _lock() {
     _generation++;
-    if (mounted)
+    if (mounted) {
       setState(() {
         _grant = null;
         _branch = null;
@@ -204,6 +204,7 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
         _busy = false;
         _pendingCommand = false;
       });
+    }
   }
 
   Future<void> _load() async {
@@ -227,7 +228,7 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
         _busy = false;
       });
     } catch (_) {
-      if (mounted && g == _generation)
+      if (mounted && g == _generation) {
         setState(() {
           _grant = null;
           _busy = false;
@@ -237,6 +238,7 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
             'د څانګې اجازه نشته. انلاین تایید کړئ.',
           );
         });
+      }
     }
   }
 
@@ -253,8 +255,9 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
       final grant = await _grants.authorize();
       if (_grant == null ||
           grant.scope.revision != _grant!.scope.revision ||
-          grant.issuedAt != _grant!.issuedAt)
+          grant.issuedAt != _grant!.issuedAt) {
         throw const MobileSyncException('Branch authority changed.');
+      }
       await action(grant);
       await _grants.authorize();
     } catch (_) {
@@ -273,7 +276,7 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
         }
         return;
       }
-      if (mounted && generation == _generation)
+      if (mounted && generation == _generation) {
         setState(() {
           _message = t(
             'Operation not confirmed. Original saved transactions are retained. Refresh or retry.',
@@ -281,12 +284,14 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
             'عملیات تایید نه شول. اصلي ثبت شوې راکړې ورکړې ساتل شوې دي.',
           );
         });
+      }
     } finally {
       if (mounted && generation == _generation) {
         try {
           final pending = await _transfers.hasPending();
-          if (mounted && generation == _generation)
+          if (mounted && generation == _generation) {
             setState(() => _pendingCommand = pending);
+          }
         } catch (_) {}
         if (mounted && generation == _generation) setState(() => _busy = false);
       }
@@ -299,14 +304,16 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
     setState(() => _busy = true);
     try {
       final current = await repo.load();
-      if (current == null || !current.releasedProtocol)
+      if (current == null || !current.releasedProtocol) {
         throw const FormatException('Released registration required.');
+      }
       final next = await _transport.refreshSession(
         endpoint: ReleasedMobileProtocol.endpoint,
         registration: current,
       );
-      if (!await repo.replaceIfCurrent(current, next))
+      if (!await repo.replaceIfCurrent(current, next)) {
         throw const FormatException('Registration changed.');
+      }
       if (mounted) {
         _lock();
         ref.invalidate(mobileRegistrationProvider);
@@ -330,11 +337,12 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
     final generation = _generation, branch = _branch, location = _location;
     if (branch == null || location == null) return;
     final rows = await _pos.catalog(branch, location, _query.text);
-    if (mounted && generation == _generation)
+    if (mounted && generation == _generation) {
       setState(() {
         _catalog = rows;
         _medicine = null;
       });
+    }
   }
 
   void _chooseBranch(String? branch) {
@@ -354,16 +362,17 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
     final g = _generation, branch = _branch!;
     final status = await _pos.syncSales(branch);
     if (status.pending != 0 || status.rejected != 0) {
-      if (mounted && g == _generation)
+      if (mounted && g == _generation) {
         setState(
           () => _message =
               'Pending: ${status.pending} · Rejected: ${status.rejected}',
         );
+      }
       return;
     }
     await _pos.prepare(branch);
     await _search();
-    if (mounted && g == _generation)
+    if (mounted && g == _generation) {
       setState(
         () => _message = t(
           'Branch stock synchronized.',
@@ -371,11 +380,12 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
           'د څانګې ذخیره همغږې شوه.',
         ),
       );
+    }
   });
   Future<void> _reconcile() => _run((grant) async {
     final g = _generation;
     final count = await _pos.reconcileRetainedSales(_branch!);
-    if (mounted && g == _generation)
+    if (mounted && g == _generation) {
       setState(() {
         _catalog = [];
         _medicine = null;
@@ -385,6 +395,7 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
           'اصلي پلور همغږي شو: $count. ذخیره تازه کړئ.',
         );
       });
+    }
   });
   FixedDecimal get _total => _cart.values.fold(
     FixedDecimal.zero,
@@ -398,8 +409,9 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
       final item = _catalog.singleWhere((row) => row.medicineId == _medicine);
       final quantity = FixedDecimal.parse(_qty.text);
       if (!quantity.isPositive ||
-          quantity.compareTo(item.availableQuantity) > 0)
+          quantity.compareTo(item.availableQuantity) > 0) {
         throw const FormatException('Invalid quantity.');
+      }
       setState(
         () => _cart[item.medicineId] = OfflinePosLineInput(
           medicineId: item.medicineId,
@@ -461,24 +473,27 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
       while (more && pages++ < 200) {
         more = await _reads.refreshPage(branch, stream);
       }
-      if (more)
+      if (more) {
         throw const MobileSyncException('Transfer snapshot incomplete.');
+      }
     }
     final stock = inventoryAllowed
             ? await _reads.rows(branch, 'inventory')
             : <Map<String, dynamic>>[],
         rows = await _reads.rows(branch, 'branch_transfers');
-    if (mounted && g == _generation)
+    if (mounted && g == _generation) {
       setState(() {
         _stockRows = stock;
         _transferRows = rows;
         _batch = null;
       });
+    }
   });
   Future<void> _finance() => _run((grant) async {
     final current = await ref.read(mobileRegistrationRepositoryProvider).load();
-    if (current == null)
+    if (current == null) {
       throw const MobileSyncException('Registration unavailable.');
+    }
     final g = _generation;
     final now = DateTime.now();
     String date(DateTime d) => d.toIso8601String().substring(0, 10);
@@ -503,7 +518,7 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
       action: action,
       payload: payload,
     );
-    if (mounted && g == _generation)
+    if (mounted && g == _generation) {
       setState(() {
         _catalog = [];
         _medicine = null;
@@ -516,6 +531,7 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
           'لېږد تایید شو. ذخیره او لېږدونه تازه کړئ.',
         );
       });
+    }
   });
   @override
   Widget build(BuildContext context) {
@@ -791,12 +807,13 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
                       onPressed: enabled
                           ? () => _run((_) async {
                               await _transfers.retry();
-                              if (mounted)
+                              if (mounted) {
                                 setState(() {
                                   _transferRows = [];
                                   _stockRows = [];
                                   _batch = null;
                                 });
+                              }
                             })
                           : null,
                       child: Text(

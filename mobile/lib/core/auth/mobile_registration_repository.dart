@@ -1,10 +1,9 @@
-import 'package:businessos_pharmacy/core/sync/native_sync_lock.dart';
-
 import 'dart:async';
 import 'dart:convert';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
+import 'package:businessos_pharmacy/core/sync/native_sync_lock.dart';
 
 class MobileRegistrationRepository {
   const MobileRegistrationRepository(this._store);

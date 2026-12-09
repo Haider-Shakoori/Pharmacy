@@ -16,10 +16,11 @@ class StandaloneBackupCodec {
     required Map<String, dynamic> database,
     required String password,
   }) async {
-    if (password.length < 10)
+    if (password.length < 10) {
       throw const FormatException(
         'Backup password must be at least 10 characters.',
       );
+    }
     final random = Random.secure();
     final salt = List<int>.generate(32, (_) => random.nextInt(256));
     final nonce = List<int>.generate(12, (_) => random.nextInt(256));
@@ -56,11 +57,13 @@ class StandaloneBackupCodec {
     Map<String, dynamic> expectedIdentity,
   ) async {
     final envelope = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
-    if (envelope['format'] != format || envelope['version'] != version)
+    if (envelope['format'] != format || envelope['version'] != version) {
       throw const FormatException('Unsupported backup format.');
+    }
     final identity = Map<String, dynamic>.from(envelope['identity'] as Map);
-    if (jsonEncode(identity) != jsonEncode(expectedIdentity))
+    if (jsonEncode(identity) != jsonEncode(expectedIdentity)) {
       throw StateError('This backup belongs to another pharmacy or device.');
+    }
     final header = {'format': format, 'version': version, 'identity': identity};
     final key =
         await Pbkdf2(

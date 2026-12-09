@@ -8,10 +8,11 @@ use App\Models\Subscription;
 use App\Models\Tenant;
 use App\Services\Licensing\HostedReleasedLicenseAuthority;
 use App\Services\Licensing\StandaloneInstallationAllocation;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Http\Request;
 
 final class StandaloneAllocationController extends Controller
 {
@@ -41,7 +42,7 @@ final class StandaloneAllocationController extends Controller
                     (int) $input['max_branches'], (int) $input['max_lan_terminals'], $admin,
                 ),
             ));
-        } catch (\Illuminate\Auth\AuthenticationException|\LogicException|\InvalidArgumentException|\App\Services\Licensing\CentralDeviceQuotaUnavailable) {
+        } catch (AuthenticationException|\LogicException|\InvalidArgumentException|\App\Services\Licensing\CentralDeviceQuotaUnavailable) {
             abort(409, 'The installation allocation is not available. No reservation was changed.');
         }
 
@@ -82,7 +83,7 @@ final class StandaloneAllocationController extends Controller
                     $central, $active, $input['allocation_id'], strtolower($input['device_id']), $actor, $input['reason'],
                 ),
             ));
-        } catch (\Illuminate\Auth\AuthenticationException|\LogicException|\InvalidArgumentException|\App\Services\Licensing\CentralDeviceQuotaUnavailable) {
+        } catch (AuthenticationException|\LogicException|\InvalidArgumentException|\App\Services\Licensing\CentralDeviceQuotaUnavailable) {
             abort(409, 'Replacement is unavailable. The original device must be revoked for at least seven days. No reservation was transferred.');
         }
 
@@ -95,6 +96,7 @@ final class StandaloneAllocationController extends Controller
         $admin = $request->user('platform');
         abort_unless($admin instanceof PlatformAdmin && $admin->is_active
             && in_array((string) $admin->id, (array) config('license_security.write_admin_ids', []), true), 403);
+
         return $admin;
     }
 
@@ -103,6 +105,7 @@ final class StandaloneAllocationController extends Controller
         if ($request->expectsJson()) {
             return response()->json(['data' => $data])->header('Cache-Control', 'private, no-store');
         }
+
         // Never flash plaintext activation keys into the session or persist
         // them in the database. Display directly once in a non-cacheable page.
         return response()->view('platform.licenses.standalone-key', [

@@ -1,9 +1,9 @@
 import 'dart:convert';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
+import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
 import 'package:businessos_pharmacy/features/standalone/data/standalone_license.dart';
 import 'package:cryptography/cryptography.dart';
-import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
 
 enum OfflineLeaseFailure { missing, invalid, expired, clockRollback }
 

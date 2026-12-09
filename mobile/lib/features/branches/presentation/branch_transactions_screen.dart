@@ -189,10 +189,11 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
     _checkingAuthority = true;
     try {
       final grant = await widget.grants.authorize();
-      if (!grant.scope.locationsFor(widget.branch).contains(widget.location))
+      if (!grant.scope.locationsFor(widget.branch).contains(widget.location)) {
         throw StateError('revoked');
+      }
     } on Object {
-      if (mounted)
+      if (mounted) {
         setState(() {
           _records.clear();
           _selected.clear();
@@ -200,6 +201,7 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
           _lines.clear();
           _action = null;
         });
+      }
     } finally {
       _checkingAuthority = false;
     }
@@ -238,8 +240,9 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
       await widget.grants.authorize();
       await work();
       final grant = await widget.grants.authorize();
-      if (!grant.scope.branches.containsKey(widget.branch))
+      if (!grant.scope.branches.containsKey(widget.branch)) {
         throw StateError('revoked');
+      }
     } on Object {
       // Never render cached data after authority failure. Requests remain in
       // secure storage, including those whose server response was interrupted.
@@ -251,12 +254,13 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
         _permissions = {};
         _lines.clear();
       }
-      if (mounted)
+      if (mounted) {
         _message = t(
           'Could not finish. Check access and connection, refresh records, then retry the original request.',
           'عملیات کامل نشد. دسترسی و اتصال را بررسی، اطلاعات را تازه و درخواست اصلی را دوباره ارسال کنید.',
           'کار بشپړ نه شو. لاسرسی او اړیکه وګورئ، معلومات تازه او اصلي غوښتنه بیا هڅه کړئ.',
         );
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -279,8 +283,9 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
       'customer_settlements',
       'supplier_payments',
     ]) {
-      if (!BranchStreamPolicy.allowed(stream, grant.scope.permissions))
+      if (!BranchStreamPolicy.allowed(stream, grant.scope.permissions)) {
         continue;
+      }
       if (online) await widget.reads.refreshAll(widget.branch, stream);
       loaded[stream] = await widget.reads.rows(widget.branch, stream);
     }
@@ -363,8 +368,9 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
   String decimal(String name, {bool positive = false}) {
     final text = value(name);
     if (!RegExp(r'^-?\d{1,12}(?:\.\d{1,4})?$').hasMatch(text) ||
-        positive && !FixedDecimal.parse(text).isPositive)
+        positive && !FixedDecimal.parse(text).isPositive) {
       throw const FormatException('Invalid amount');
+    }
     return text;
   }
 
@@ -401,8 +407,9 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
           : action == 'capture'
           ? 'purchase_order_line_id'
           : 'sale_line_id';
-      if (_lines.any((row) => row[idKey] == line[idKey]))
+      if (_lines.any((row) => row[idKey] == line[idKey])) {
         throw const FormatException('Duplicate line');
+      }
       setState(() => _lines.add(line));
     } on Object {
       setState(
@@ -448,8 +455,9 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
               .multiply(FixedDecimal.parse(line['unit_price'] as String));
         }
         final paid = FixedDecimal.parse(decimal('amount'));
-        if (paid.isNegative || paid.compareTo(total) > 0)
+        if (paid.isNegative || paid.compareTo(total) > 0) {
           throw const FormatException('Invalid payment');
+        }
         final credit = total - paid;
         payload.addAll({
           'lines': List.of(_lines),

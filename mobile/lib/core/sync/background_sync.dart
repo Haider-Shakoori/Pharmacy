@@ -1,12 +1,10 @@
-import 'package:businessos_pharmacy/core/branches/mobile_branch_command_journal.dart';
-import 'package:businessos_pharmacy/core/sync/background_retry.dart';
-
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration_repository.dart';
+import 'package:businessos_pharmacy/core/branches/mobile_branch_command_journal.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_branch_grant_store.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_branch_pos_workspace.dart';
 import 'package:businessos_pharmacy/core/config/app_environment.dart';
@@ -18,6 +16,7 @@ import 'package:businessos_pharmacy/core/network/connection_route_resolver.dart'
 import 'package:businessos_pharmacy/core/network/connectivity_monitor.dart';
 import 'package:businessos_pharmacy/core/network/server_reachability.dart';
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
+import 'package:businessos_pharmacy/core/sync/background_retry.dart';
 import 'package:businessos_pharmacy/core/sync/mobile_sync_engine.dart';
 import 'package:businessos_pharmacy/core/sync/mobile_sync_repository.dart';
 import 'package:businessos_pharmacy/core/sync/mobile_sync_transport.dart';
@@ -75,8 +74,9 @@ void backgroundSyncDispatcher() {
                       null)) {
             final fresh = await ReleasedMobileProtocol(store: store)
                 .refresh(client, current, const Duration(seconds: 20));
-            if (!await registrations.replaceIfCurrent(current, fresh))
+            if (!await registrations.replaceIfCurrent(current, fresh)) {
               return true;
+            }
             final grants = MobileBranchGrantStore(
               store: store,
               registrations: registrations,

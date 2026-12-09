@@ -126,8 +126,8 @@ class MobileSyncPullService
                     'updated_at',
                 ]),
                 'stock_movements' => StockMovement::query()->select([
-                    'id','product_batch_id','medicine_id','stock_location_id','movement_type','quantity_delta',
-                    'balance_after','source_type','source_id','occurred_at','created_at','updated_at',
+                    'id', 'product_batch_id', 'medicine_id', 'stock_location_id', 'movement_type', 'quantity_delta',
+                    'balance_after', 'source_type', 'source_id', 'occurred_at', 'created_at', 'updated_at',
                 ]),
                 'inventory_adjustments' => InventoryAdjustment::query()
                     ->with('lines')
@@ -190,8 +190,8 @@ class MobileSyncPullService
                         'held_at', 'completed_at', 'created_at', 'updated_at',
                     ]),
                 'customer_settlements' => CustomerSettlement::query()
-                    ->with(['sale:id,customer_id,stock_location_id','paymentJournal:id,source_id,source_type,source_event,status'])
-                    ->select(['id','sale_id','method','amount','currency','business_date','paid_at','created_at','updated_at']),
+                    ->with(['sale:id,customer_id,stock_location_id', 'paymentJournal:id,source_id,source_type,source_event,status'])
+                    ->select(['id', 'sale_id', 'method', 'amount', 'currency', 'business_date', 'paid_at', 'created_at', 'updated_at']),
                 'supplier_payments' => SupplierPayment::query()
                     ->with('paymentJournal:id,source_id,source_type,source_event,status')
                     ->select([

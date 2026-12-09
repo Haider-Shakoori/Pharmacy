@@ -5,17 +5,17 @@ import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_repository.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_branch_grant_store.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_branch_pos_workspace.dart';
-import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
-import 'package:businessos_pharmacy/core/database/local_database_scope.dart';
-import 'package:businessos_pharmacy/core/sync/sync_models.dart';
-import 'package:businessos_pharmacy/core/sync/mobile_sync_repository.dart';
-import 'package:businessos_pharmacy/features/pos/domain/offline_pos_models.dart';
-import 'package:drift/native.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_branch_scope.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_offline_branch_grant.dart';
+import 'package:businessos_pharmacy/core/database/local_database_scope.dart';
+import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
 import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
+import 'package:businessos_pharmacy/core/sync/mobile_sync_repository.dart';
+import 'package:businessos_pharmacy/core/sync/sync_models.dart';
+import 'package:businessos_pharmacy/features/pos/domain/offline_pos_models.dart';
 import 'package:cryptography/cryptography.dart';
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _Store implements SecureStore {
@@ -70,7 +70,7 @@ void main() {
       Future<String> sign(Map<String, Object?> claims) async {
         final bytes = utf8.encode(jsonEncode(claims));
         final sig = await algorithm.sign(bytes, keyPair: server);
-        return 'v1.' + _url(bytes) + '.' + _url(sig.bytes);
+        return 'v1.${_url(bytes)}.${_url(sig.bytes)}';
       }
 
       const now = 1796500000;

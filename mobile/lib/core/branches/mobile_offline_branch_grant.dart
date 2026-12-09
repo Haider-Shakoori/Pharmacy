@@ -66,8 +66,9 @@ class MobileOfflineBranchGrantVerifier {
           deviceId == null ||
           deviceId.isEmpty ||
           token.length > 8192 ||
-          registration.accessToken.isEmpty)
+          registration.accessToken.isEmpty) {
         invalid();
+      }
       final Map<String, dynamic> claims;
       if (registration.releasedProtocol) {
         claims = await _released.verifyBranchGrant(registration, token);
@@ -77,8 +78,9 @@ class MobileOfflineBranchGrantVerifier {
             parts[0] != 'v1' ||
             parts
                 .skip(1)
-                .any((part) => !RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(part)))
+                .any((part) => !RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(part))) {
           invalid();
+        }
         final payload = base64Url.decode(base64Url.normalize(parts[1]));
         final signature = base64Url.decode(base64Url.normalize(parts[2]));
         final key = base64Decode(keyText!);
@@ -90,8 +92,9 @@ class MobileOfflineBranchGrantVerifier {
                 signature,
                 publicKey: SimplePublicKey(key, type: KeyPairType.ed25519),
               ),
-            ))
+            )) {
           invalid();
+        }
         final decoded = jsonDecode(utf8.decode(payload));
         if (decoded is! Map<String, dynamic>) invalid();
         claims = decoded;
@@ -123,19 +126,22 @@ class MobileOfflineBranchGrantVerifier {
           !exactIds(claims['permissions'], scope.permissions) ||
           claims['session_sha256'] != await hash(registration.accessToken) ||
           claims['activation_lease_sha256'] !=
-              await hash(registration.leaseToken))
+              await hash(registration.leaseToken)) {
         invalid();
+      }
       final locations = claims['locations'];
-      if (locations is! List || locations.length != scope.locations.length)
+      if (locations is! List || locations.length != scope.locations.length) {
         invalid();
+      }
       final seen = <String>{};
       for (final row in locations) {
         if (row is! Map ||
             row['id'] is! String ||
             !seen.add(row['id'] as String) ||
             scope.locations[row['id']] == null ||
-            scope.locations[row['id']]!.branchId != row['branch_id'])
+            scope.locations[row['id']]!.branchId != row['branch_id']) {
           invalid();
+        }
       }
       final issued = claims['issued_at'], expires = claims['expires_at'];
       if (issued is! int ||
@@ -143,8 +149,9 @@ class MobileOfflineBranchGrantVerifier {
           issued <= 0 ||
           expires <= issued ||
           expires - issued > maxLifetime.inSeconds ||
-          expires > 253402300799)
+          expires > 253402300799) {
         invalid();
+      }
       final issuedAt = DateTime.fromMillisecondsSinceEpoch(
         issued * 1000,
         isUtc: true,
@@ -156,8 +163,9 @@ class MobileOfflineBranchGrantVerifier {
       if (!registration.releasedProtocol) {
         final lease = await OfflineLeaseVerifier().verify(registration);
         if (issuedAt.isBefore(lease.issuedAt) ||
-            expiresAt.isAfter(lease.expiresAt))
+            expiresAt.isAfter(lease.expiresAt)) {
           invalid();
+        }
       }
       if (expiresAt.isAfter(registration.leaseExpiresAt) ||
           expiresAt.isAfter(registration.accessExpiresAt) ||
@@ -165,8 +173,9 @@ class MobileOfflineBranchGrantVerifier {
               expiresAt.isAfter(registration.subscriptionExpiresAt!)) ||
           now.isBefore(issuedAt) ||
           now.isBefore(lastSeen) ||
-          !now.isBefore(expiresAt))
+          !now.isBefore(expiresAt)) {
         invalid();
+      }
       return VerifiedMobileBranchGrant._(scope, issuedAt, expiresAt, deviceId);
     } catch (_) {
       invalid();

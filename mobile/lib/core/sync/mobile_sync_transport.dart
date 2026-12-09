@@ -1,12 +1,11 @@
-import 'package:businessos_pharmacy/core/branches/branch_command_policy.dart';
-import 'package:businessos_pharmacy/core/branches/branch_stream_policy.dart';
-
 import 'dart:async';
 import 'dart:convert';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
-import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
+import 'package:businessos_pharmacy/core/branches/branch_command_policy.dart';
+import 'package:businessos_pharmacy/core/branches/branch_stream_policy.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_branch_scope.dart';
+import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
 import 'package:businessos_pharmacy/core/network/lan_access_verifier.dart';
 import 'package:businessos_pharmacy/core/network/registered_server_policy.dart';
 import 'package:businessos_pharmacy/core/network/server_endpoint.dart';

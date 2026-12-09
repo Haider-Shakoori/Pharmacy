@@ -1,5 +1,5 @@
-import 'package:businessos_pharmacy/core/sync/background_sync.dart';
 import 'package:businessos_pharmacy/app/app.dart';
+import 'package:businessos_pharmacy/core/sync/background_sync.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 

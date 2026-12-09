@@ -9,7 +9,9 @@ use App\Models\Branch;
 use App\Models\StockLocation;
 use App\Services\Branches\BranchProvisioningService;
 use App\Services\Inventory\HostedBranchProvisioner;
+use App\Services\Subscriptions\ReleasedPolicyExecutionScope;
 use App\Services\Subscriptions\TenantQuotaCapacityExceeded;
+use App\Support\Tenancy\TenantContext;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -43,8 +45,8 @@ class InventoryLocationController extends Controller
     public function branchStatus(Request $request, Branch $branch, HostedBranchProvisioner $provisioner): RedirectResponse
     {
         abort_unless(config('tenant_quotas.enabled') === true ||
-            app(\App\Services\Subscriptions\ReleasedPolicyExecutionScope::class)
-                ->hasTenant(DB::connection('tenant'), app(\App\Support\Tenancy\TenantContext::class)->id()), 404);
+            app(ReleasedPolicyExecutionScope::class)
+                ->hasTenant(DB::connection('tenant'), app(TenantContext::class)->id()), 404);
         $input = $request->validate(['is_active' => ['required', 'boolean'], 'confirm' => ['required', 'accepted']]);
         try {
             $provisioner->setActive($branch, (bool) $input['is_active']);

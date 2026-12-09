@@ -1,5 +1,3 @@
-import 'package:businessos_pharmacy/core/sync/background_sync.dart';
-
 import 'dart:async';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
@@ -11,6 +9,7 @@ import 'package:businessos_pharmacy/core/network/connectivity_monitor.dart';
 import 'package:businessos_pharmacy/core/network/deployment_mode.dart';
 import 'package:businessos_pharmacy/core/network/server_reachability.dart';
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
+import 'package:businessos_pharmacy/core/sync/background_sync.dart';
 import 'package:businessos_pharmacy/core/sync/mobile_sync_engine.dart';
 import 'package:businessos_pharmacy/core/sync/mobile_sync_repository.dart';
 import 'package:businessos_pharmacy/core/sync/mobile_sync_transport.dart';

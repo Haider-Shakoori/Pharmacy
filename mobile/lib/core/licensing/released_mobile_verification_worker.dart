@@ -1,11 +1,10 @@
-import 'package:businessos_pharmacy/core/sync/native_sync_lock.dart';
-
 import 'dart:async';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration_repository.dart';
 import 'package:businessos_pharmacy/core/licensing/released_mobile_clock.dart';
 import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
+import 'package:businessos_pharmacy/core/sync/native_sync_lock.dart';
 import 'package:http/http.dart' as http;
 
 /// Licensing-only verification: never sends the pharmacy outbox, medicines,
@@ -83,13 +82,7 @@ class ReleasedMobileVerificationWorker {
         return;
       }
       final identity =
-          registration.tenantId +
-          '/' +
-          registration.activationId +
-          '/' +
-          registration.userId +
-          '/' +
-          (registration.deviceId ?? '');
+          '${registration.tenantId}/${registration.activationId}/${registration.userId}/${registration.deviceId ?? ''}';
       final stamp = _elapsed.elapsed.inSeconds;
       final due =
           forceOnline ||

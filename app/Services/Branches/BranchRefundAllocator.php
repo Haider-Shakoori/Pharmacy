@@ -4,9 +4,9 @@ namespace App\Services\Branches;
 
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
-use Illuminate\Validation\ValidationException;
 use Illuminate\Translation\ArrayLoader;
 use Illuminate\Translation\Translator;
+use Illuminate\Validation\ValidationException;
 use Illuminate\Validation\Validator;
 
 /** Deterministic debt-first allocation; all inputs come from locked server rows. */
@@ -14,7 +14,7 @@ final class BranchRefundAllocator
 {
     private function invalid(string $message): never
     {
-        $validator = new Validator(new Translator(new ArrayLoader(), 'en'), [], []);
+        $validator = new Validator(new Translator(new ArrayLoader, 'en'), [], []);
         $exception = new ValidationException($validator);
         $exception->errorBag = 'default';
         throw $exception;
