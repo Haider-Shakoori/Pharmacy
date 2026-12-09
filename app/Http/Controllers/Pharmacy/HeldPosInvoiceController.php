@@ -67,6 +67,7 @@ class HeldPosInvoiceController extends Controller
         return DB::transaction(function () use ($request, $id, $version, $data) {
             $row = $this->owned($request)->where('id', $id)->lockForUpdate()->first();
             if ($row) {
+                abort_unless($data['stock_location_id'] === $row->stock_location_id, 422, 'Held stock location changed.');
                 abort_if($row->completed_sale_id !== null, 409, 'Invoice already completed.');
                 // An exact retry after a lost response must not create another draft.
                 if ((int) $row->version === $version + 1 && json_decode($row->payload, true) == $data) {
@@ -146,11 +147,11 @@ class HeldPosInvoiceController extends Controller
             abort_if(! $row, 404);
             $data = $request->validated();
             abort_unless($data['idempotency_key'] === 'held:'.$invoice, 422, 'Invalid held checkout key.');
+            abort_unless($data['stock_location_id'] === $row->stock_location_id, 422, 'Held stock location changed.');
             if ($row->completed_sale_id) {
-                $sale = Sale::query()->whereKey($row->completed_sale_id)->where('created_by', $request->user()->id)->firstOrFail();
+                $sale = Sale::query()->whereKey($row->completed_sale_id)->where('created_by', $request->user()->id)->where('stock_location_id', $row->stock_location_id)->where('status', 'completed')->firstOrFail();
             } else {
                 abort_unless((int) $row->version === (int) $version, 409, 'Held invoice changed; resume the latest draft.');
-                abort_unless($data['stock_location_id'] === $row->stock_location_id, 422, 'Held stock location changed.');
                 $data['_strict_branch_scope'] = true;
                 $data['_branch_no_credit'] = $request->user()->branch_access_mode === 'assigned';
                 $sale = $sales->checkout($request->user(), $data, requireWebPrescriptionReview: true);

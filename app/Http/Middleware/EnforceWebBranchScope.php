@@ -31,6 +31,7 @@ final class EnforceWebBranchScope
                 'pharmacy.transfers.index', 'pharmacy.transfers.store', 'pharmacy.transfers.transition',
                 'pharmacy.branches.reports.index', 'pharmacy.branches.reports.export',
                 'pharmacy.pos.index', 'pharmacy.pos.search', 'pharmacy.pos.invoices', 'pharmacy.pos.store', 'pharmacy.pos.receipt',
+                'pharmacy.pos.held.index', 'pharmacy.pos.held.store', 'pharmacy.pos.held.resume', 'pharmacy.pos.held.checkout',
                 'pharmacy.inventory.index', 'pharmacy.inventory.show',
             ), 403, 'This module is not available to branch-restricted users until its branch policy is verified.');
 

@@ -12,6 +12,7 @@ use App\Services\Inventory\InventoryProvisioner;
 use App\Services\Subscriptions\TrialProvisioner;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class WebBranchWorkspaceTest extends TestCase
@@ -73,10 +74,31 @@ class WebBranchWorkspaceTest extends TestCase
         $payload['stock_location_id'] = $main->id;
         $sale = $this->postJson('/pos/sales', $payload)->assertCreated()->json('sale_id');
         $this->get('/pos/sales/'.$sale.'/receipt')->assertOk();
+        $held = (string) Str::uuid();
+        $draft = ['id' => $held, 'version' => 0, 'stock_location_id' => $main->id, 'lines' => $payload['lines'], 'estimated_total' => 5];
+        $this->postJson('/pos/held', [...$draft, 'stock_location_id' => $second->id])->assertForbidden();
+        $this->postJson('/pos/held', $draft)->assertOk()->assertJsonPath('version', 1);
+        $this->postJson('/pos/held', $draft)->assertOk()->assertJsonPath('version', 1);
+        $this->getJson('/pos/held')->assertOk()->assertJsonCount(1, 'data');
+        $this->getJson('/pos/held/'.$held)->assertOk()->assertJsonPath('cart.0.batches.0.purchase_cost', null);
+        $checkout = [...$payload, 'idempotency_key' => 'held:'.$held, 'held_version' => 1];
+        $this->postJson('/pos/held/'.$held.'/checkout', [...$checkout, 'stock_location_id' => $second->id])->assertForbidden();
+        $heldSale = $this->postJson('/pos/held/'.$held.'/checkout', $checkout)->assertCreated()->json('sale_id');
+        $this->postJson('/pos/held/'.$held.'/checkout', $checkout)->assertCreated()->assertJsonPath('sale_id', $heldSale);
+        $pending = (string) Str::uuid();
+        $this->postJson('/pos/held', [...$draft, 'id' => $pending])->assertOk();
         $tenant->run(function () use ($cashier, $second): void {
             $cashier->branches()->sync([$second->branch_id]);
         });
         $this->getJson('/pos/sales/'.$sale.'/receipt')->assertForbidden();
+        $this->getJson('/pos/held')->assertOk()->assertJsonCount(0, 'data');
+        $this->getJson('/pos/held/'.$pending)->assertNotFound();
+        $this->postJson('/pos/held/'.$held.'/checkout', [...$checkout, 'stock_location_id' => $second->id])->assertNotFound();
+        $tenant->run(function () use ($firstBatch, $secondBatch): void {
+            $this->assertSame(2, Sale::query()->count());
+            $this->assertSame('8.0000', $firstBatch->fresh()->available_quantity);
+            $this->assertSame('10.0000', $secondBatch->fresh()->available_quantity);
+        });
         $this->get('/inventory')->assertOk()->assertSee('LOT-B')->assertDontSee('LOT-A');
         $this->getJson('/pos/search?q=Sample&location='.$main->id)->assertForbidden();
     }
