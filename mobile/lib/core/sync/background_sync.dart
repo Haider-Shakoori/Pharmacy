@@ -48,7 +48,10 @@ void backgroundSyncDispatcher() {
       }
       return await NativeSyncLock.run(() async {
         final current = await registrations.load();
-        if (current == null || current.standalone) {
+        if (current == null ||
+            current.standalone ||
+            await ReleasedMobileProtocol(store: store)
+                .isOnlineOnlyCredential(current)) {
           await Workmanager().cancelByUniqueName(BackgroundSync.task);
           return true;
         }
@@ -169,7 +172,9 @@ class BackgroundSync {
     if (!Platform.isAndroid && !Platform.isIOS) return;
     final current = await MobileRegistrationRepository(EncryptedSecureStore())
         .load();
-    if (current == null || current.standalone) {
+    if (current == null ||
+        current.standalone ||
+        await ReleasedMobileProtocol().isOnlineOnlyCredential(current)) {
       await Workmanager().cancelByUniqueName(task);
       return;
     }
