@@ -115,7 +115,7 @@ final class BranchSyncGateway
 
                         continue;
                     }
-                    if ($releasedWindows && in_array($event['event_type'], ['mobile.branch.sale.return', 'connected.branch.transfer.request.v1', 'connected.branch.transfer.transition.v1'], true)) {
+                    if ($releasedWindows && in_array($event['event_type'], ['mobile.branch.sale.return', 'connected.branch.transfer.request.v1', 'connected.branch.transfer.transition.v1', 'mobile.branch.closing.transition'], true)) {
                         if (($payload['scope_revision'] ?? null) !== $revision) {
                             $results[] = $this->defer($key, 'branch_operation_denied', 'Refresh the current branch scope.');
 
@@ -153,7 +153,7 @@ final class BranchSyncGateway
 
                         continue;
                     }
-                    if ($releasedWindows && in_array($event['event_type'], ['mobile.customer.payment', 'mobile.supplier.payment', 'mobile.inventory.write_off'], true)) {
+                    if ($releasedWindows && in_array($event['event_type'], ['mobile.customer.payment', 'mobile.supplier.payment', 'mobile.inventory.write_off', 'mobile.cashier.shift'], true)) {
                         if (($payload['scope_revision'] ?? null) !== $revision) {
                             $results[] = $this->defer($key, 'branch_operation_denied', 'Refresh the current branch scope.');
 
