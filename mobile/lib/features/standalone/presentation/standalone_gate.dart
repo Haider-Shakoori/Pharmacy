@@ -1,3 +1,6 @@
+import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_view.dart';
+import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
 import 'package:businessos_pharmacy/core/database/database_providers.dart';
@@ -104,7 +107,10 @@ class _StandaloneGateState extends ConsumerState<StandaloneGate>
       }
       if (mounted) setState(() => unlocked = user.leaseToken);
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      reportAppFailure(FailureArea.authentication, e);
+      if (mounted) {
+        setState(() => error = failureMessage(context, classifyFailure(e)));
+      }
     } finally {
       if (mounted) {
         setState(() {
@@ -124,9 +130,9 @@ class _StandaloneGateState extends ConsumerState<StandaloneGate>
     if (state.hasError && !state.hasValue) {
       return Scaffold(
         body: Center(
-          child: FilledButton(
-            onPressed: () => ref.invalidate(mobileRegistrationProvider),
-            child: Text(t('Retry sign in', 'ورود دوباره', 'بیا ننوتل')),
+          child: AppErrorView(
+            failure: classifyFailure(state.error ?? StateError('Registration unavailable')),
+            onRetry: () => ref.invalidate(mobileRegistrationProvider),
           ),
         ),
       );
