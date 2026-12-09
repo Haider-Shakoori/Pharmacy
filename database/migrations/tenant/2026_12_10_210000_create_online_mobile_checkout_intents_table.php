@@ -2,10 +2,10 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
-return new class extends Migration
-{
+return new class extends Migration {
     public function up(): void
     {
         Schema::create('online_mobile_checkout_intents', function (Blueprint $table): void {
@@ -24,8 +24,8 @@ return new class extends Migration
     {
         // Cancellation tombstones are financial idempotency evidence.
         // A rollback must never reauthorize a delayed checkout.
-        if (\Illuminate\Support\Facades\DB::table('online_mobile_checkout_intents')->exists()) {
-            throw new \RuntimeException('Reconcile and archive online checkout intents before removing the ledger.');
+        if (DB::table('online_mobile_checkout_intents')->exists()) {
+            throw new RuntimeException('Reconcile and archive online checkout intents before removing the ledger.');
         }
 
         Schema::dropIfExists('online_mobile_checkout_intents');
