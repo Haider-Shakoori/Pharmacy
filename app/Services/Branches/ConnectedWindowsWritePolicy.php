@@ -21,6 +21,7 @@ final class ConnectedWindowsWritePolicy
         'mobile.cashier.shift' => 'connected_windows_cashier_shift_enabled',
         'mobile.branch.closing.transition' => 'connected_windows_closing_transition_enabled',
         'connected.expense.post.v1' => 'connected_windows_expense_enabled',
+        'connected.expense.reverse.v1' => 'connected_windows_expense_reversal_enabled',
     ];
 
     public static function enabled(string $type): bool
@@ -56,6 +57,7 @@ final class ConnectedWindowsWritePolicy
             'mobile.cashier.shift' => 'windows_cashier_shift_disabled',
             'mobile.branch.closing.transition' => 'windows_closing_transition_disabled',
             'connected.expense.post.v1' => 'windows_expense_disabled',
+            'connected.expense.reverse.v1' => 'windows_expense_reversal_disabled',
             default => 'branch_event_not_supported',
         };
     }
