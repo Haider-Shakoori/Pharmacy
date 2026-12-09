@@ -2,6 +2,7 @@
 
 namespace App\Services\Branches;
 
+use App\Models\BranchStockTransfer;
 use App\Models\CustomerSettlement;
 use App\Models\DailyClosing;
 use App\Models\GoodsReceipt;
@@ -85,6 +86,12 @@ final class MobileBranchCommandService
                     'mobile.branch.inventory.adjust' => 'inventory.adjust',
                     'mobile.branch.sale.return' => 'returns.manage',
                     'connected.branch.transfer.request.v1' => 'transfers.request',
+                    'connected.branch.transfer.transition.v1' => match ($payload['operation'] ?? null) {
+                        'approve', 'cancel' => 'transfers.approve',
+                        'dispatch' => 'transfers.dispatch',
+                        'receive' => 'transfers.receive',
+                        default => null,
+                    },
                     'mobile.branch.closing.transition' => 'daily_closing.approve',
                     'mobile.branch.payment.reverse' => 'accounting.manage',
                     default => null,
@@ -100,12 +107,30 @@ final class MobileBranchCommandService
                         && ($payload['scope_revision'] ?? null) === $scope['revision']
                         && array_diff(['purchases.manage', 'purchases.approve', 'inventory.manage', 'accounting.manage'], $scope['permissions']) === [], 403);
                 }
-                if ($connectedWindows && in_array($type, ['mobile.branch.sale.return', 'connected.branch.transfer.request.v1'], true)) {
+                if ($connectedWindows && in_array($type, ['mobile.branch.sale.return', 'connected.branch.transfer.request.v1', 'connected.branch.transfer.transition.v1'], true)) {
                     abort_unless(ConnectedWindowsWritePolicy::enabled($type)
                         && ($payload['scope_revision'] ?? null) === $scope['revision'], 403);
                 }
                 if ($type === 'connected.branch.transfer.request.v1') {
                     abort_unless($connectedWindows && in_array($payload['destination_location_id'] ?? null, $scope['location_ids'], true), 403);
+                }
+                if ($type === 'connected.branch.transfer.transition.v1') {
+                    abort_unless($connectedWindows, 403);
+                    $transferInput = Validator::make($payload, [
+                        'transfer_id' => ['required', 'ulid'],
+                        'operation' => ['required', Rule::in(['approve', 'dispatch', 'receive', 'cancel'])],
+                        'lines' => ['required_if:operation,receive', 'array', 'max:100'],
+                    ])->validate();
+                    $transfer = BranchStockTransfer::query()->lockForUpdate()->findOrFail($transferInput['transfer_id']);
+                    $operation = $transferInput['operation'];
+                    $endpoint = $operation === 'receive' ? $transfer->destination_location_id : $transfer->source_location_id;
+                    abort_unless($endpoint === $location->id, 403);
+                    if (in_array($operation, ['approve', 'cancel'], true)) {
+                        abort_unless(in_array($transfer->destination_location_id, $scope['location_ids'], true), 403);
+                    }
+                    if ($operation !== 'receive') {
+                        abort_unless(($transferInput['lines'] ?? []) === [], 403);
+                    }
                 }
                 $user = User::query()->where('is_active', true)->lockForUpdate()->findOrFail($session->userId);
 
@@ -139,6 +164,9 @@ final class MobileBranchCommandService
                         'notes' => $payload['notes'] ?? null,
                         'lines' => $payload['lines'] ?? [],
                     ], $key)->id,
+                    'connected.branch.transfer.transition.v1' => app(BranchTransferService::class)->transition(
+                        $user->id, $transferInput['transfer_id'], $transferInput['operation'], $key, $transferInput['lines'] ?? [],
+                    )->id,
                     'mobile.branch.closing.transition' => $this->closingTransition($payload, $location, $user),
                     'mobile.branch.payment.reverse' => $this->reversePayment($session, $payload, $location),
                 };
