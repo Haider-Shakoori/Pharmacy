@@ -3,6 +3,10 @@
 namespace App\Services\Branches;
 
 use App\Models\BranchStockTransfer;
+use App\Models\CashierShift;
+use App\Models\DailyClosing;
+use App\Models\Expense;
+use App\Models\LedgerAccount;
 use App\Models\Medicine;
 use App\Models\ProductBatch;
 use App\Models\PurchaseInvoice;
@@ -90,6 +94,56 @@ final class ConnectedWindowsStockWorkspace
                 'status' => $invoice->status, 'currency' => $invoice->currency, 'total' => $invoice->grand_total,
                 'paid' => $invoice->paid_total, 'due' => $invoice->balance_due,
             ])->values()->all(),
+        ];
+    }
+
+    public function financeWorkspace(MobileAccessContext $session, string $branch, string $location, string $revision): array
+    {
+        $scope = $this->scope($session, $branch, $location, $revision);
+        $permissions = $scope['permissions'];
+        $accounting = in_array('accounting.manage', $permissions, true);
+        $perform = in_array('daily_closing.perform', $permissions, true);
+        $approve = in_array('daily_closing.approve', $permissions, true);
+        $reports = in_array('reports.view', $permissions, true);
+        abort_unless($accounting || $perform || $approve || $reports, 403);
+        $stock = StockLocation::query()->where('branch_id', $branch)->where('is_active', true)->findOrFail($location);
+        $day = $this->closing->businessDate();
+        $enabled = $this->closing->shiftsEnabled();
+        $closing = ($perform || $approve) ? DailyClosing::query()->where('stock_location_id', $location)
+            ->whereDate('business_date', $day)->first() : null;
+        $shift = $perform ? CashierShift::query()->where('stock_location_id', $location)
+            ->where('user_id', $session->userId)->whereDate('business_date', $day)->where('status', 'open')->first() : null;
+        $expenses = $accounting ? Expense::query()->where('stock_location_id', $location)->where('currency', 'AFN')
+            ->whereDate('business_date', $day)->orderByDesc('id')->limit(51)->get() : collect();
+        $expenseAccounts = $accounting ? LedgerAccount::query()->where('is_active', true)->where('currency', 'AFN')
+            ->where('type', 'expense')->orderBy('code')->limit(100)->get(['id', 'code', 'name']) : collect();
+        $paymentAccounts = $accounting ? LedgerAccount::query()->where('is_active', true)->where('currency', 'AFN')
+            ->where('type', 'asset')->whereIn('system_key', ['cash_on_hand', 'bank', 'mobile_money', 'hawala_clearing', 'other_clearing'])
+            ->orderBy('code')->get(['id', 'code', 'name']) : collect();
+        $blocked = $this->closing->salesBlocked($stock, $day);
+        $shiftWrite = $perform && ConnectedWindowsWritePolicy::enabled('mobile.cashier.shift');
+        $closingWrite = $approve && ConnectedWindowsWritePolicy::enabled('mobile.branch.closing.transition');
+
+        return [
+            ...$this->identity($scope, $branch, $location),
+            'cashier_shifts_enabled' => $enabled,
+            'can_post_expense' => $accounting && ! $blocked && ConnectedWindowsWritePolicy::enabled('connected.expense.post.v1'),
+            'can_reverse_expense' => $accounting && ! $blocked && ConnectedWindowsWritePolicy::enabled('connected.expense.reverse.v1'),
+            'can_open_shift' => $shiftWrite && $enabled && ! $blocked && $shift === null,
+            'can_close_shift' => $shiftWrite && $shift !== null,
+            'can_finalize' => $shiftWrite && $enabled && ! $blocked && $shift === null
+                && ! CashierShift::query()->where('stock_location_id', $location)->whereDate('business_date', $day)->where('status', 'open')->exists(),
+            'can_approve' => $closingWrite && $closing?->status === 'finalized',
+            'can_reopen' => $closingWrite && in_array($closing?->status, ['finalized', 'approved'], true),
+            'shift' => $shift?->only(['id', 'status', 'opening_cash']),
+            'closing' => $closing?->only(['id', 'status', 'expected_cash', 'counted_cash', 'variance']),
+            'summary' => ($perform || $approve || $reports || $accounting) ? $this->closing->snapshot($stock, $day) : null,
+            'expense_accounts' => $expenseAccounts->values()->all(),
+            'payment_accounts' => $paymentAccounts->values()->all(),
+            'expenses_has_more' => $expenses->count() > 50,
+            'expenses' => $expenses->take(50)->map(fn (Expense $expense) => $expense->only([
+                'id', 'expense_number', 'amount', 'status', 'payee', 'expense_account_id', 'payment_account_id',
+            ]))->values()->all(),
         ];
     }
 
