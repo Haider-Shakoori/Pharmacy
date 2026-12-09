@@ -120,6 +120,7 @@ final class ConnectedWindowsStockWorkspace
         return [
             ...$this->identity($scope, $branch, $location),
             'management_channel' => 'web',
+            'can_edit_profile' => $settings && ConnectedWindowsWritePolicy::enabled('connected.settings.profile.v1'),
             'can_review_users' => $users, 'can_review_roles' => $roles, 'can_review_settings' => $settings,
             'users_has_more' => $directory->count() > 100, 'roles_has_more' => $roleRows->count() > 100,
             'users' => $directory->take(100)->map(fn (User $user) => [
