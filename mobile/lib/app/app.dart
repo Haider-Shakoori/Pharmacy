@@ -1,8 +1,8 @@
 import 'package:businessos_pharmacy/app/router.dart';
+import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
 import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
 import 'package:businessos_pharmacy/core/errors/app_error_view.dart';
 import 'package:businessos_pharmacy/core/errors/app_failures.dart';
-import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
 import 'package:businessos_pharmacy/core/licensing/released_mobile_verification_worker.dart';
 import 'package:businessos_pharmacy/core/localization/app_locale.dart';
 import 'package:businessos_pharmacy/core/localization/app_localization_delegates.dart';
