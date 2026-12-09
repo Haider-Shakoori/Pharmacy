@@ -36,6 +36,7 @@ final readonly class ReleaseManifest
         public int $byteSize,
         public string $sha256,
         public string $downloadUrl,
+        public ?string $edition = null,
     ) {}
 
     public static function fromCanonicalJson(string $manifest): self
@@ -52,13 +53,19 @@ final readonly class ReleaseManifest
 
         // Reject duplicate keys, alternate encodings, ordering and extra
         // data by comparing the exact bytes to the canonical re-encoding.
-        if (! is_array($data) || array_keys($data) !== self::FIELDS
+        $editionAware = is_array($data) && ($data['schema_version'] ?? null) === 2;
+        $fields = $editionAware ? ['schema_version', 'product', 'platform', 'edition', ...array_slice(self::FIELDS, 3)] : self::FIELDS;
+        if (! is_array($data) || array_keys($data) !== $fields
             || json_encode($data, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) !== $manifest
-            || $data['schema_version'] !== 1 || $data['product'] !== 'darmaltoon') {
+            || ! in_array($data['schema_version'], [1, 2], true) || $data['product'] !== 'darmaltoon') {
             throw new InvalidArgumentException('Unsupported or non-canonical release manifest.');
         }
 
         $platform = $data['platform'];
+        $edition = $editionAware ? $data['edition'] : null;
+        if ($editionAware && ($platform !== 'windows' || ! in_array($edition, ['legacy_offline', 'connected_online'], true))) {
+            throw new InvalidArgumentException('Invalid Windows release edition.');
+        }
         $channel = $data['channel'];
         $version = $data['version'];
         $file = $data['file_name'];
@@ -81,11 +88,11 @@ final readonly class ReleaseManifest
 
         // Compare the entire URL to the sole canonical destination. This
         // excludes any alternate scheme, port, credentials or parameters.
-        $expectedUrl = self::DOWNLOAD_ORIGIN.'/releases/'.$platform.'/'.$channel.'/'.$file;
+        $expectedUrl = self::DOWNLOAD_ORIGIN.'/releases/'.$platform.'/'.($editionAware ? $edition.'/' : '').$channel.'/'.$file;
         if ($data['download_url'] !== $expectedUrl) {
             throw new InvalidArgumentException('Untrusted release artifact URL.');
         }
 
-        return new self($platform, $channel, $version, $file, $data['byte_size'], $data['sha256'], $expectedUrl);
+        return new self($platform, $channel, $version, $file, $data['byte_size'], $data['sha256'], $expectedUrl, $edition);
     }
 }
