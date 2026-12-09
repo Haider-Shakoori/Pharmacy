@@ -7,8 +7,8 @@ use App\Models\Medicine;
 use App\Models\Plan;
 use App\Models\PlatformAdmin;
 use App\Models\ProductBatch;
-use App\Models\Sale;
 use App\Models\Role;
+use App\Models\Sale;
 use App\Models\Subscription;
 use App\Models\Tenant;
 use App\Models\User;
@@ -591,7 +591,16 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         self::assertLessThanOrEqual(900, $access['expires_at'] - $access['issued_at']);
         self::assertLessThanOrEqual($claims['expires_at'], $access['expires_at']);
         $this->postJson($sessionLoginPath, $sessionProof)->assertUnauthorized();
-        $this->getJson('/api/v1/desktop/sync/status', ['Authorization' => 'Bearer '.$session['access_token']])->assertUnauthorized();
+        // A released enrollment session must not become a legacy bearer session.
+        $headers = ['Authorization' => 'Bearer '.$session['access_token']];
+        $this->getJson('/api/v1/desktop/sync/status', $headers)->assertUnauthorized();
+        $this->getJson('/api/v1/desktop/access/branch-scope', $headers)->assertUnauthorized();
+        $this->getJson('/api/v1/desktop/sync/pull/medicines', $headers)->assertUnauthorized();
+        $this->postJson('/api/v1/desktop/sync/push', ['events' => [[
+            'idempotency_key' => 'released-windows-denied', 'event_type' => 'sale.walk_in_adjusted.v1',
+            'payload' => ['idempotency_key' => 'released-windows-denied', 'walk_in_adjustment_v1' => ['original_total' => '20', 'target_total' => '25']],
+        ]]], $headers)->assertUnauthorized();
+        $tenant->run(fn () => self::assertSame(0, Sale::query()->count()));
 
         $failedCredentials = $signForLogin($sessionChallenge());
         $this->postJson($sessionLoginPath, array_replace($failedCredentials, ['password' => 'wrong']))->assertUnauthorized();

@@ -82,7 +82,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Haider-Shakoori/PharmaDesktop
-          ref: eb4fa73398dca1440087c69c167b84cca6058257
+          ref: ca2ad97934620d820f587248fe788b8f694e8056
           path: desktop
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
@@ -110,5 +110,5 @@ jobs:
           DARMALTOON_USE_STANDALONE_ADMIN_VECTOR: '1'
         shell: pwsh
         run: |
-          dotnet test desktop/tests/BusinessOS.Pharmacy.IntegrationTests/BusinessOS.Pharmacy.IntegrationTests.csproj -c Release --filter "FullyQualifiedName~StandaloneAdministratorBootstrapTests|FullyQualifiedName~Adjustment_blocked_at_commit_rolls_back_records_stock_outbox_and_sequence|FullyQualifiedName~Purchase_stock_commit_refusal" --logger "console;verbosity=normal"
+          dotnet test desktop/tests/BusinessOS.Pharmacy.IntegrationTests/BusinessOS.Pharmacy.IntegrationTests.csproj -c Release --filter "FullyQualifiedName~StandaloneAdministratorBootstrapTests|FullyQualifiedName~Adjustment_blocked_at_commit_rolls_back_records_stock_outbox_and_sequence|FullyQualifiedName~Purchase_stock_commit_refusal|FullyQualifiedName~PosSalesTests" --logger "console;verbosity=normal"
           if ($LASTEXITCODE -ne 0) { throw 'Integrated authority and rollback contract failed.' }
