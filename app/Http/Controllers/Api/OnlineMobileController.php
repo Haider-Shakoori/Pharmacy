@@ -138,6 +138,18 @@ final class OnlineMobileController extends Controller
             $context, $input['branch_id'], $input['stock_location_id'], $this->revision($request), $input['from'], $input['to']));
     }
 
+    public function cancel(Request $request, ReleasedMobileAccessService $access, OnlineMobileCheckout $checkout): JsonResponse
+    {
+        $input = $request->validate([
+            'branch_id' => ['required', 'ulid'],
+            'stock_location_id' => ['required', 'ulid'],
+            'idempotency_key' => ['required', 'uuid'],
+        ]);
+
+        return $this->authorized($request, $access, fn (MobileAccessContext $context): array => $checkout->cancel(
+            $context, $this->revision($request), $input['branch_id'], $input['stock_location_id'], $input['idempotency_key']));
+    }
+
     private function searchInput(Request $request): array
     {
         return $request->validate([
