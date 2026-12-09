@@ -454,7 +454,9 @@ class ReleasedMobileProtocol {
       );
       if (await isOnlineOnlyCredential(current) !=
           await isOnlineOnlyCredential(result)) {
-        throw const FormatException('Operating mode transition requires review.');
+        throw const FormatException(
+          'Operating mode transition requires review.',
+        );
       }
       await _verifyFreshConnected(result);
       await store.delete(_denialKey(result));
