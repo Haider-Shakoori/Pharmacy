@@ -76,3 +76,14 @@ For each ID: record build SHA/version, synthetic fixture identifier, OS/device, 
 GO for practical testing only after required exact-source automated gates are green and test environment inputs are approved. GO for packaging/publication only after practical acceptance evidence and signing approval. GO for production only after explicit deployment authorization and a reviewed rollback plan.
 
 Current decision: NO-GO for production. Practical tests are deferred by the user's instruction until coding and automated verification finish. No production changes made.
+
+## 7. Verified CI checkpoint — 2026-12-10
+
+- Confirmed exact release branch heads unchanged: Pharmacy ebfaecaa1673da09be6a46d7700127956483d943; Desktop 846f9f9ced4c69f75dcc6a6af419d30bc6ff420d.
+- GitHub comparison confirms 70b83bc4f418ea6a1fd0d1af41a00980aae8a9d4 to ebfaecaa changes only docs/darmaltoon-native-parity-release-gates-20261209.md (six added lines); integrated code/test inputs unchanged.
+- Laravel CI 48389441892 passed: 613 + 4 tests, 4504 + 11 assertions, 2 environment-dependent skips; Pint passed all 749 files.
+- Dedicated MySQL fixture 48389441782 passed both jobs: one quota test (24 assertions) and one desktop-recovery test (15 assertions). These address the two MySQL-only skipped cases in application CI.
+- Desktop CI 48389414141 passed: Linux build-test 370 unit and 226 integration passed, 3 + 2 Windows-only skips. Windows job passed 373 unit and 229 integration with zero skipped or failed. Do not sum duplicated platform executions as distinct tests.
+- Desktop contract fixture 48389441774, integrated contracts 48389430456, Flutter mobile CI 48389430401, Flutter validation 48389430433 all passed.
+- Release Candidate UAT 48389441827 and Flutter Windows offline build 48389430238 remain in progress at check. The superseded UAT run 48389430431 was cancelled; not credited as a pass.
+- Seven of nine workflow categories verified; no new failure confirmed. Practical testing, release signing, packaging and deployment remain unapproved/unexecuted. Source candidates unchanged.
