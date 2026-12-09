@@ -115,6 +115,16 @@ final class BranchSyncGateway
 
                         continue;
                     }
+                    if ($releasedWindows && in_array($event['event_type'], ['mobile.branch.sale.return', 'connected.branch.transfer.request.v1'], true)) {
+                        if (($payload['scope_revision'] ?? null) !== $revision) {
+                            $results[] = $this->defer($key, 'branch_operation_denied', 'Refresh the current branch scope.');
+
+                            continue;
+                        }
+                        $results[] = app(MobileBranchCommandService::class)->execute($freshSession, $scope, $event, connectedWindows: true);
+
+                        continue;
+                    }
                     if ($event['event_type'] === 'connected.purchase.receive.v1') {
                         if (! $releasedWindows || ($payload['scope_revision'] ?? null) !== $revision) {
                             $results[] = $this->defer($key, 'branch_purchase_authority_required', 'Current connected purchase authority is required.');
