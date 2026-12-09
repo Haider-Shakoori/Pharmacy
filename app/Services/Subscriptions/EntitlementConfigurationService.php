@@ -125,7 +125,7 @@ final readonly class EntitlementConfigurationService
             $fields = array_keys(array_filter(
                 $new,
                 static fn (mixed $value, string $key): bool => ! in_array($key, ['schema_version', 'entitlement_version'], true)
-                    && ($old === null || $old[$key] !== $value),
+                    && ($old === null || ! array_key_exists($key, $old) || $old[$key] !== $value),
                 ARRAY_FILTER_USE_BOTH,
             ));
 
@@ -160,6 +160,10 @@ final readonly class EntitlementConfigurationService
      */
     private function preventSnapshotDowngrade(array $old, array $new): void
     {
+        if (isset($old['desktop_mode']) && (! isset($new['desktop_mode']) || $old['desktop_mode'] !== $new['desktop_mode'] || $old['mobile_mode'] !== $new['mobile_mode'])) {
+            throw new InvalidArgumentException('Changing staged operating modes requires a separate transition review.');
+        }
+
         $channels = ['web', 'desktop', 'mobile', 'desktop_cloud_sync'];
         $resources = [
             'max_active_users', 'max_branches', 'max_windows_devices', 'max_lan_terminals',
@@ -187,8 +191,13 @@ final readonly class EntitlementConfigurationService
             throw new InvalidArgumentException('Entitlement versions are assigned by the server.');
         }
 
+        $explicit = array_key_exists('desktop_mode', $contract) || array_key_exists('mobile_mode', $contract);
+        if ($explicit && config('entitlement_admin.mode_configuration_enabled') !== true) {
+            throw new InvalidArgumentException('Operating mode configuration is disabled.');
+        }
+
         return EntitlementPolicy::fromArray([
-            'schema_version' => EntitlementPolicy::SCHEMA_VERSION,
+            'schema_version' => $explicit ? EntitlementPolicy::MODE_SCHEMA_VERSION : EntitlementPolicy::SCHEMA_VERSION,
             'entitlement_version' => $revision,
             ...$contract,
         ]);
