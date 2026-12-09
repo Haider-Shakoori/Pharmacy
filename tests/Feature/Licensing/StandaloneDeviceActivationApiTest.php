@@ -2,6 +2,8 @@
 
 namespace Tests\Feature\Licensing;
 
+use App\Models\Branch;
+use App\Models\BranchStockTransfer;
 use App\Models\Customer;
 use App\Models\LicenseActivation;
 use App\Models\Medicine;
@@ -13,6 +15,7 @@ use App\Models\PurchaseOrder;
 use App\Models\Role;
 use App\Models\Sale;
 use App\Models\SaleReturn;
+use App\Models\StockLocation;
 use App\Models\StockMovement;
 use App\Models\Subscription;
 use App\Models\Supplier;
@@ -519,7 +522,7 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         $location = app(InventoryProvisioner::class)->ensureDefaults($tenant);
         $plan = Plan::query()->create([
             'name' => 'Legacy plan', 'code' => 'CONNECTED-FIXTURE', 'price' => 1000, 'billing_period' => 'monthly',
-            'max_android_devices' => 1, 'max_windows_devices' => 1, 'max_branches' => 1,
+            'max_android_devices' => 1, 'max_windows_devices' => 1, 'max_branches' => 2,
             'offline_grace_days' => 7, 'features' => [], 'is_active' => true, 'sort_order' => 1,
         ]);
         $subscription = Subscription::query()->create([
@@ -530,7 +533,7 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         $this->release($tenant, $subscription, EntitlementPolicy::fromArray([
             'schema_version' => 1, 'entitlement_version' => 1, 'edition' => 'all_in_one',
             'web' => true, 'desktop' => true, 'mobile' => true, 'desktop_cloud_sync' => true,
-            'max_active_users' => 2, 'max_branches' => 1, 'max_windows_devices' => 1,
+            'max_active_users' => 2, 'max_branches' => 2, 'max_windows_devices' => 1,
             'max_lan_terminals' => 0, 'max_android_devices' => 1, 'max_ios_devices' => 1,
             'offline_verification_seconds' => 3600, 'features' => [],
         ]));
@@ -1180,6 +1183,77 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         $postSale($transferRequest)->assertOk()->assertJsonPath('data.results.0.code', 'branch_operation_denied');
         $tenant->run(fn () => self::assertSame('5.0000', ProductBatch::query()->findOrFail($batchId)->available_quantity));
         config(['license_standalone_activation.connected_windows_transfer_request_enabled' => false]);
+
+        RateLimiter::clear(md5('desktop-api'.'desktop-api|'.$desktopIdentity));
+        RateLimiter::clear(md5('license-activation'.'license-activation|'.request()->ip().'|'));
+        $destination = $tenant->run(function () {
+            $branch = Branch::query()->create(['code' => 'WINDOWS-BRANCH-2', 'name' => 'Transfer destination', 'is_active' => true, 'is_default' => false]);
+
+            return StockLocation::query()->create([
+                'branch_id' => $branch->id, 'code' => 'WINDOWS-LOC-2', 'name' => 'Transfer destination',
+                'kind' => 'store', 'is_default' => false, 'is_active' => true,
+            ]);
+        });
+        $transferScope = $this->getJson($scopePath, $headers)->assertOk()->json('data');
+        self::assertContains($destination->id, $transferScope['location_ids']);
+        $transferHeaders = [...$headers, 'X-Darmaltoon-Branch-Scope' => $transferScope['revision']];
+        $postTransfer = function (array $event) use ($transferHeaders, $device) {
+            $body = json_encode(['events' => [$event]], JSON_THROW_ON_ERROR);
+            $challenge = $this->postJson('/api/v2/desktop/sync/push/challenge', [
+                'body_sha256' => hash('sha256', $body),
+            ], $transferHeaders)->assertOk()->json('data');
+
+            return $this->postJson('/api/v2/desktop/sync/push', ['events' => [$event]], [
+                ...$transferHeaders, 'X-Darmaltoon-Operation-Challenge' => $challenge['challenge_token'],
+                'X-Darmaltoon-Operation-Signature' => base64_encode(sodium_crypto_sign_detached($challenge['signing_payload'], sodium_crypto_sign_secretkey($device))),
+            ]);
+        };
+        config(['license_standalone_activation.connected_windows_transfer_request_enabled' => true]);
+        $transferRequest['payload']['destination_location_id'] = $destination->id;
+        $transferRequest['payload']['scope_revision'] = $transferScope['revision'];
+        $transferId = $postTransfer($transferRequest)->assertOk()->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $postTransfer($transferRequest)->assertOk()->assertJsonPath('data.results.0.server_id', $transferId);
+        $transferLine = $tenant->run(fn () => BranchStockTransfer::query()->findOrFail($transferId)->lines()->sole()->id);
+        $transition = function (string $operation, string $endpoint, array $lines = []) use ($transferId, $transferScope, $owner): array {
+            $key = (string) Str::uuid();
+
+            return ['event_type' => 'connected.branch.transfer.transition.v1', 'idempotency_key' => $key, 'payload' => [
+                'idempotency_key' => $key, 'actor_id' => (string) $owner->id, 'scope_revision' => $transferScope['revision'],
+                'stock_location_id' => $endpoint, 'transfer_id' => $transferId, 'operation' => $operation, 'lines' => $lines,
+            ]];
+        };
+        $approve = $transition('approve', $location->id);
+        $postTransfer($approve)->assertOk()->assertJsonPath('data.results.0.code', 'windows_transfer_transition_disabled');
+        config(['license_standalone_activation.connected_windows_transfer_transition_enabled' => true]);
+        $this->postJson('/api/v2/desktop/sync/push', ['events' => [$approve]], $transferHeaders)->assertUnauthorized();
+        $dispatch = $transition('dispatch', $location->id);
+        $postTransfer($dispatch)->assertOk()->assertJsonPath('data.results.0.status', 'rejected');
+        $postTransfer($transition('approve', $destination->id))->assertOk()->assertJsonPath('data.results.0.code', 'branch_operation_denied');
+        $postTransfer($approve)->assertOk()->assertJsonPath('data.results.0.server_id', $transferId);
+        $tenant->run(fn () => self::assertSame('5.0000', ProductBatch::query()->findOrFail($batchId)->available_quantity));
+        $postTransfer($dispatch)->assertOk()->assertJsonPath('data.results.0.server_id', $transferId);
+        $postTransfer($dispatch)->assertOk()->assertJsonPath('data.results.0.server_id', $transferId);
+        $tenant->run(fn () => self::assertSame('4.0000', ProductBatch::query()->findOrFail($batchId)->available_quantity));
+        $postTransfer($transition('receive', $location->id, [['line_id' => $transferLine, 'quantity' => '1']]))
+            ->assertOk()->assertJsonPath('data.results.0.code', 'branch_operation_denied');
+        $postTransfer($transition('receive', $destination->id, [['line_id' => $transferLine, 'quantity' => '2']]))
+            ->assertOk()->assertJsonPath('data.results.0.status', 'rejected');
+        $receive = $transition('receive', $destination->id, [['line_id' => $transferLine, 'quantity' => '1']]);
+        $postTransfer($receive)->assertOk()->assertJsonPath('data.results.0.server_id', $transferId);
+        $postTransfer($receive)->assertOk()->assertJsonPath('data.results.0.server_id', $transferId);
+        $tenant->run(function () use ($transferId, $destination, $batchId): void {
+            $transfer = BranchStockTransfer::query()->findOrFail($transferId);
+            self::assertSame('received', $transfer->status);
+            self::assertSame(4, $transfer->events()->count());
+            $target = ProductBatch::query()->findOrFail($transfer->lines()->sole()->destination_batch_id);
+            self::assertSame($destination->id, $target->stock_location_id);
+            self::assertSame('1.0000', $target->available_quantity);
+            self::assertSame('4.0000', ProductBatch::query()->findOrFail($batchId)->available_quantity);
+        });
+        config(['license_standalone_activation.connected_windows_transfer_request_enabled' => false,
+            'license_standalone_activation.connected_windows_transfer_transition_enabled' => false]);
+        $tenant->run(fn () => Branch::query()->findOrFail($destination->branch_id)->update(['is_active' => false]));
+        $this->getJson($scopePath, $headers)->assertOk()->assertJsonPath('data.revision', $freshScope['revision']);
 
         $tenant->run(fn () => User::query()->findOrFail($owner->id)->roles()->detach());
         $postSale($saleEvent)->assertStatus(409)->assertJsonPath('code', 'branch_scope_changed');
