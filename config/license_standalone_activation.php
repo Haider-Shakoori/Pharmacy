@@ -6,6 +6,7 @@ return [
 
     // Separate release gate until connected desktop login and sync are wired and accepted.
     'connected_windows_enabled' => false,
+    'explicit_online_mode_enabled' => false,
 
     // Dedicated operational routes require their own acceptance and rollout.
     'connected_windows_sync_enabled' => false,
