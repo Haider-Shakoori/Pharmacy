@@ -74,7 +74,9 @@ class _OnlineReadWorkspaceState extends State<OnlineReadWorkspace> {
     } on Object catch (error) {
       reportAppFailure(FailureArea.reports, error);
       if (mounted) {
-        setState(() => _error = failureMessage(context, classifyFailure(error)));
+        setState(
+          () => _error = failureMessage(context, classifyFailure(error)),
+        );
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -114,7 +116,9 @@ class _OnlineReadWorkspaceState extends State<OnlineReadWorkspace> {
       for (final row in rows.whereType<Map>())
         ListTile(
           title: Text(row[keys.first]?.toString() ?? '—'),
-          subtitle: Text(keys.skip(1).map((key) => row[key]?.toString() ?? '—').join(' · ')),
+          subtitle: Text(
+            keys.skip(1).map((key) => row[key]?.toString() ?? '—').join(' · '),
+          ),
         ),
     ];
   }
@@ -123,32 +127,65 @@ class _OnlineReadWorkspaceState extends State<OnlineReadWorkspace> {
   Widget build(BuildContext context) {
     final data = _data;
     return Scaffold(
-      appBar: AppBar(title: Text(t('Online operations', 'عملیات آنلاین', 'انلاین چارې'))),
+      appBar: AppBar(
+        title: Text(t('Online operations', 'عملیات آنلاین', 'انلاین چارې')),
+      ),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            Text(t('Read only · Live server data', 'فقط مشاهده · اطلاعات سرور', 'یوازې لوستل · د سرور معلومات')),
+            Text(
+              t(
+                'Read only · Live server data',
+                'فقط مشاهده · اطلاعات سرور',
+                'یوازې لوستل · د سرور معلومات',
+              ),
+            ),
             if (has('inventory.adjust') ||
                 (has('purchases.manage') && has('accounting.manage'))) ...[
               TextField(
                 controller: _search,
                 enabled: !_busy,
-                decoration: InputDecoration(labelText: t('Search stock or invoice', 'جستجوی موجودی یا فاکتور', 'زېرمه یا بل ولټوئ')),
+                decoration: InputDecoration(
+                  labelText: t(
+                    'Search stock or invoice',
+                    'جستجوی موجودی یا فاکتور',
+                    'زېرمه یا بل ولټوئ',
+                  ),
+                ),
               ),
-              _button('stock', t('Inventory and purchases', 'موجودی و خرید', 'زېرمه او پېرود')),
+              _button(
+                'stock',
+                t('Inventory and purchases', 'موجودی و خرید', 'زېرمه او پېرود'),
+              ),
             ],
-            if (has('accounting.manage') || has('reports.view') ||
-                has('daily_closing.perform') || has('daily_closing.approve'))
-              _button('finance', t('Finance and closing', 'مالی و بستن روز', 'مالي او تړل')),
-            if (widget.permissions.any((permission) => permission.startsWith('transfers.')))
-              _button('transfers', t('Stock transfers', 'انتقال موجودی', 'د زېرمې لېږد')),
+            if (has('accounting.manage') ||
+                has('reports.view') ||
+                has('daily_closing.perform') ||
+                has('daily_closing.approve'))
+              _button(
+                'finance',
+                t('Finance and closing', 'مالی و بستن روز', 'مالي او تړل'),
+              ),
+            if (widget.permissions.any(
+              (permission) => permission.startsWith('transfers.'),
+            ))
+              _button(
+                'transfers',
+                t('Stock transfers', 'انتقال موجودی', 'د زېرمې لېږد'),
+              ),
             if (has('reports.view')) ...[
               Wrap(
                 spacing: 8,
                 children: [
-                  OutlinedButton(onPressed: _busy ? null : () => _pick(true), child: Text('${t('From', 'از', 'له')} ${_date(_from)}')),
-                  OutlinedButton(onPressed: _busy ? null : () => _pick(false), child: Text('${t('To', 'تا', 'تر')} ${_date(_to)}')),
+                  OutlinedButton(
+                    onPressed: _busy ? null : () => _pick(true),
+                    child: Text('${t('From', 'از', 'له')} ${_date(_from)}'),
+                  ),
+                  OutlinedButton(
+                    onPressed: _busy ? null : () => _pick(false),
+                    child: Text('${t('To', 'تا', 'تر')} ${_date(_to)}'),
+                  ),
                 ],
               ),
               Wrap(
@@ -157,8 +194,14 @@ class _OnlineReadWorkspaceState extends State<OnlineReadWorkspace> {
                   _button('sales', t('Sales', 'فروش', 'پلور')),
                   _button('returns', t('Returns', 'برگشتی', 'بېرته ستنول')),
                   _button('purchases', t('Purchases', 'خرید', 'پېرود')),
-                  _button('movements', t('Movements', 'گردش موجودی', 'د زېرمې حرکت')),
-                  _button('financial_report', t('Financial report', 'گزارش مالی', 'مالي راپور')),
+                  _button(
+                    'movements',
+                    t('Movements', 'گردش موجودی', 'د زېرمې حرکت'),
+                  ),
+                  _button(
+                    'financial_report',
+                    t('Financial report', 'گزارش مالی', 'مالي راپور'),
+                  ),
                 ],
               ),
             ],
@@ -168,32 +211,70 @@ class _OnlineReadWorkspaceState extends State<OnlineReadWorkspace> {
               const Divider(),
               if (_kind == 'stock') ...[
                 Text(t('Stock batches', 'بچ‌های موجودی', 'د زېرمې بستې')),
-                ..._rows('batches', ['medicine', 'batch_number', 'available', 'expires_at']),
+                ..._rows('batches', [
+                  'medicine',
+                  'batch_number',
+                  'available',
+                  'expires_at',
+                ]),
                 Text(t('Purchase invoices', 'فاکتورهای خرید', 'د پېرود بلونه')),
-                ..._rows('invoices', ['number', 'total', 'paid', 'due', 'status']),
+                ..._rows('invoices', [
+                  'number',
+                  'total',
+                  'paid',
+                  'due',
+                  'status',
+                ]),
               ] else if (_kind == 'finance') ...[
                 Text(t('Expenses', 'مصارف', 'لګښتونه')),
                 ..._rows('expenses', ['expense_number', 'amount', 'status']),
                 if (data['closing'] is Map)
-                  Text('${t('Closing', 'بستن روز', 'تړل')}: ${data['closing']['status']}'),
+                  Text(
+                    '${t('Closing', 'بستن روز', 'تړل')}: ${data['closing']['status']}',
+                  ),
                 if (data['shift'] is Map)
-                  Text('${t('Shift', 'شیفت', 'نوبت')}: ${data['shift']['status']}'),
+                  Text(
+                    '${t('Shift', 'شیفت', 'نوبت')}: ${data['shift']['status']}',
+                  ),
               ] else if (_kind == 'transfers')
-                ..._rows('items', ['status', 'source_location_id', 'destination_location_id'])
+                ..._rows('items', [
+                  'status',
+                  'source_location_id',
+                  'destination_location_id',
+                ])
               else if (data['rows'] is List) ...[
                 Text((data['columns'] as List? ?? []).join(' · ')),
                 for (final row in (data['rows'] as List).whereType<Map>())
-                  ListTile(title: Text((row['values'] as List? ?? []).join(' · '))),
+                  ListTile(
+                    title: Text((row['values'] as List? ?? []).join(' · ')),
+                  ),
                 if (data['next_cursor'] is String)
                   OutlinedButton(
-                    onPressed: _busy ? null : () => _load(_kind!, after: data['next_cursor'] as String),
+                    onPressed: _busy
+                        ? null
+                        : () => _load(
+                            _kind!,
+                            after: data['next_cursor'] as String,
+                          ),
                     child: Text(t('Next page', 'صفحه بعد', 'بله پاڼه')),
                   ),
               ] else if (data['metrics'] is Map)
                 for (final entry in (data['metrics'] as Map).entries)
-                  ListTile(title: Text(entry.key.toString()), trailing: Text(entry.value.toString())),
-              if (data['has_more'] == true || data['batches_has_more'] == true || data['invoices_has_more'] == true || data['expenses_has_more'] == true)
-                Text(t('More records exist. Refine your search or date range.', 'سوابق بیشتری وجود دارد. جستجو یا تاریخ را محدود کنید.', 'نور ریکارډونه شته. لټون یا نېټه محدوده کړئ.')),
+                  ListTile(
+                    title: Text(entry.key.toString()),
+                    trailing: Text(entry.value.toString()),
+                  ),
+              if (data['has_more'] == true ||
+                  data['batches_has_more'] == true ||
+                  data['invoices_has_more'] == true ||
+                  data['expenses_has_more'] == true)
+                Text(
+                  t(
+                    'More records exist. Refine your search or date range.',
+                    'سوابق بیشتری وجود دارد. جستجو یا تاریخ را محدود کنید.',
+                    'نور ریکارډونه شته. لټون یا نېټه محدوده کړئ.',
+                  ),
+                ),
             ],
           ],
         ),
