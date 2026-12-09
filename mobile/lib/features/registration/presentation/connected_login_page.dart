@@ -78,7 +78,8 @@ class _ConnectedLoginGateState extends ConsumerState<ConnectedLoginGate> {
           user?.releasedProtocol == true ||
           await ReleasedMobileProtocol(store: ref.read(secureStoreProvider))
               .requiredForInstallation();
-      final onlineOnly = user != null &&
+      final onlineOnly =
+          user != null &&
           await ReleasedMobileProtocol(store: ref.read(secureStoreProvider))
               .isOnlineOnlyCredential(user);
       final mustOnline =
