@@ -505,6 +505,67 @@ class ReleasedMobileProtocol {
     return grant;
   }
 
+  /// Online-only authority is never a local lease or a synchronization grant.
+  /// The existing hybrid verifier deliberately rejects this token purpose.
+  Future<Map<String, dynamic>> verifyOnlineRegistration(
+    MobileRegistration value,
+  ) async {
+    if (!value.releasedProtocol ||
+        value.standalone ||
+        value.deviceId == null ||
+        value.leaseToken.isNotEmpty ||
+        value.offlineSessionToken != null ||
+        value.branchAuthority != null ||
+        value.lanAccessToken != null ||
+        await store.read(_denialKey(value)) != null) {
+      throw const FormatException('Invalid online-only registration.');
+    }
+    final access = await _signed(
+      value.accessToken,
+      'released_mobile_online_access',
+    );
+    final fingerprint = await _fingerprint(
+      await _key(value.deviceId!, create: false),
+    );
+    final policy = access['native_policy'];
+    final permissions = access['permissions'];
+    if (policy is! Map<String, dynamic> ||
+        access['native_mode'] != 'online_only' ||
+        access['tenant_id'] != value.tenantId ||
+        access['activation_id'] != value.activationId ||
+        access['device_id'] != value.deviceId ||
+        access['platform'] != platform ||
+        access['device_key_fingerprint'] != fingerprint ||
+        access['user_id'].toString() != value.userId ||
+        access['license_version'] is! int ||
+        (access['license_version'] as int) < 1 ||
+        access['session_version'] is! int ||
+        (access['session_version'] as int) < 1 ||
+        access['license_id'] is! String ||
+        (access['license_id'] as String).isEmpty ||
+        access['subscription_id'] is! String ||
+        (access['subscription_id'] as String).isEmpty ||
+        permissions is! List ||
+        permissions.any((item) => item is! String) ||
+        permissions.toSet().length != permissions.length ||
+        permissions.length != value.permissions.length ||
+        !permissions.toSet().containsAll(value.permissions) ||
+        (access['issued_at'] as int) > _now ||
+        (access['expires_at'] as int) <= _now ||
+        (access['expires_at'] as int) - (access['issued_at'] as int) > 900 ||
+        value.accessExpiresAt.millisecondsSinceEpoch ~/ 1000 !=
+            access['expires_at']) {
+      throw const FormatException('Invalid signed online-only session.');
+    }
+    requireNativeOperation(
+      verifiedPolicy: policy,
+      verifiedSession: access,
+      platform: platform,
+      operation: NativeOperation.cloudOperation,
+    );
+    return access;
+  }
+
   Future<Map<String, dynamic>> verifyRegistration(
     MobileRegistration value, {
     required bool requireOffline,
