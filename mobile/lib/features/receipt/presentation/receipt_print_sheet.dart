@@ -41,7 +41,7 @@ class _ReceiptPrintSheetState extends State<ReceiptPrintSheet> {
       };
 
   void _report(Object error, StackTrace stack) {
-    reportAppFailure(FailureArea.receipt, error);
+    reportAppFailure(FailureArea.receipt, error, stack: stack);
     if (!mounted) return;
     setState(() {
       _error = _message(
