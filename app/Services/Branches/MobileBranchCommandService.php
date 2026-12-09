@@ -554,12 +554,44 @@ final class MobileBranchCommandService
             || ! BigDecimal::of($sale->due_total)->isEqualTo($data['expected_due'])) {
             throw ValidationException::withMessages(['sale_id' => 'Sale balance or business date changed. Refresh before returning.']);
         }
+        abort_if(SaleReturn::query()->where('idempotency_key', $key)->exists(), 409);
+        $quote = $this->quoteSaleReturn($sale, $location, $data['lines']);
+        $returnTotal = BigDecimal::of($quote['total']);
+        $allocation = ['refunds' => $quote['refunds'], 'credit' => $quote['credit']];
+        if ($connectedWindows) {
+            $confirmed = collect($data['refunds'])->map(fn (array $refund) => [
+                'method' => $refund['method'], 'amount' => (string) BigDecimal::of($refund['amount'])->toScale(4),
+            ])->sortBy('method')->values()->all();
+            $actual = collect($allocation['refunds'])->sortBy('method')->values()->all();
+            if (! $returnTotal->isEqualTo($data['expected_return_total']) || $confirmed !== $actual) {
+                throw ValidationException::withMessages(['refunds' => 'Return value or settlement changed. Review the current refund before posting.']);
+            }
+        }
+        $returned = $this->returns->process($sale, $user, [...$data, 'refunds' => $allocation['refunds'], 'idempotency_key' => $key]);
+        $due = BigDecimal::of($sale->due_total)->minus($allocation['credit']);
+        $sale->update(['due_total' => (string) $due, 'payment_status' => $due->isZero() ? 'paid' : 'partial']);
+
+        return $returned->id;
+    }
+
+    /** Caller holds the current sale and location locks; never posts a mutation. */
+    public function quoteSaleReturn(Sale $sale, StockLocation $location, array $requestedLines): array
+    {
+        abort_unless($sale->stock_location_id === $location->id && $sale->status === 'completed' && $sale->currency === 'AFN', 403);
+        if ($this->closing->salesBlocked($location)) {
+            throw ValidationException::withMessages(['sale' => 'Business day is finalized.']);
+        }
+        $data = ['lines' => $requestedLines];
         $lineIds = collect($data['lines'])->pluck('sale_line_id');
         $lines = $sale->lines()->whereIn('id', $lineIds)->lockForUpdate()->get();
         abort_unless($lines->count() === $lineIds->count(), 403);
         $returnTotal = BigDecimal::zero();
         foreach ($lines as $line) {
             $input = collect($data['lines'])->firstWhere('sale_line_id', $line->id);
+            $alreadyReturned = (string) $line->returnLines()->whereHas('saleReturn', fn ($q) => $q->where('status', 'completed'))->sum('quantity');
+            if (BigDecimal::of($input['quantity'])->isGreaterThan(BigDecimal::of($line->quantity)->minus($alreadyReturned))) {
+                throw ValidationException::withMessages(['lines' => 'Return quantity exceeds remaining sold quantity.']);
+            }
             $returnTotal = $returnTotal->plus(BigDecimal::of($line->line_total)
                 ->dividedBy($line->quantity, 8, RoundingMode::HalfUp)
                 ->multipliedBy($input['quantity'])->toScale(4, RoundingMode::HalfUp));
@@ -572,7 +604,6 @@ final class MobileBranchCommandService
         if (BigDecimal::of($refunded)->plus($returnTotal)->isGreaterThan($sale->grand_total)) {
             throw ValidationException::withMessages(['refunds' => 'Refund exceeds original sale amount.']);
         }
-        abort_if(SaleReturn::query()->where('idempotency_key', $key)->exists(), 409);
 
         $available = ['cash' => BigDecimal::zero()->minus($sale->change_total), 'bank' => BigDecimal::zero(), 'mobile' => BigDecimal::zero()];
         foreach ($sale->payments()->lockForUpdate()->get() as $payment) {
@@ -596,20 +627,7 @@ final class MobileBranchCommandService
             }
         }
         $allocation = app(BranchRefundAllocator::class)->allocate((string) $returnTotal, (string) $sale->due_total, $available);
-        if ($connectedWindows) {
-            $confirmed = collect($data['refunds'])->map(fn (array $refund) => [
-                'method' => $refund['method'], 'amount' => (string) BigDecimal::of($refund['amount'])->toScale(4),
-            ])->sortBy('method')->values()->all();
-            $actual = collect($allocation['refunds'])->sortBy('method')->values()->all();
-            if (! $returnTotal->isEqualTo($data['expected_return_total']) || $confirmed !== $actual) {
-                throw ValidationException::withMessages(['refunds' => 'Return value or settlement changed. Review the current refund before posting.']);
-            }
-        }
-        $returned = $this->returns->process($sale, $user, [...$data, 'refunds' => $allocation['refunds'], 'idempotency_key' => $key]);
-        $due = BigDecimal::of($sale->due_total)->minus($allocation['credit']);
-        $sale->update(['due_total' => (string) $due, 'payment_status' => $due->isZero() ? 'paid' : 'partial']);
-
-        return $returned->id;
+        return ['total' => (string) $returnTotal->toScale(4), 'refunds' => $allocation['refunds'], 'credit' => $allocation['credit']];
     }
 
     private function accepted(string $key, string $id): array
