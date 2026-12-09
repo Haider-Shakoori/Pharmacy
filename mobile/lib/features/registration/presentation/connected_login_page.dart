@@ -1,3 +1,6 @@
+import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_view.dart';
+import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/auth/connected_activation.dart';
 import 'package:businessos_pharmacy/core/auth/connected_credentials.dart';
 import 'package:businessos_pharmacy/core/auth/connected_reauthentication.dart';
@@ -86,7 +89,8 @@ class _ConnectedLoginGateState extends ConsumerState<ConnectedLoginGate> {
           error = null;
         });
       }
-    } catch (_) {
+    } catch (error) {
+      reportAppFailure(FailureArea.authentication, error);
       if (mounted && attempt == generation) {
         setState(() {
           online = true;
@@ -131,8 +135,9 @@ class _ConnectedLoginGateState extends ConsumerState<ConnectedLoginGate> {
         });
       }
     } catch (e) {
+      reportAppFailure(FailureArea.authentication, e);
       if (mounted) {
-        setState(() => error = e is FormatException ? e.message : e.toString());
+        setState(() => error = failureMessage(context, classifyFailure(e)));
       }
     } finally {
       if (mounted) setState(() => busy = false);
@@ -201,8 +206,9 @@ class _ConnectedLoginGateState extends ConsumerState<ConnectedLoginGate> {
         }
       }
     } catch (e) {
+      reportAppFailure(FailureArea.authentication, e);
       if (mounted) {
-        setState(() => error = e is FormatException ? e.message : e.toString());
+        setState(() => error = failureMessage(context, classifyFailure(e)));
       }
     } finally {
       if (mounted) {
