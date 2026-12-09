@@ -1315,7 +1315,6 @@ final class StandaloneDeviceActivationApiTest extends TestCase
 
         $historyPath = '/api/v2/desktop/finance/history?branch_id='.$location->branch_id.'&stock_location_id='.$location->id.'&from='.$day.'&to='.$day;
 
-
         $administrationPath = '/api/v2/desktop/administration/workspace?branch_id='.$location->branch_id.'&stock_location_id='.$location->id;
         $this->getJson($administrationPath, $scoped)->assertStatus(409);
         $this->getJson($administrationPath, $freshHeaders)->assertOk()
@@ -1366,7 +1365,6 @@ final class StandaloneDeviceActivationApiTest extends TestCase
             self::assertSame($cashBeforeExpense, app(DailyClosingService::class)->snapshot($location)['expected_cash']);
         });
         config(['license_standalone_activation.connected_windows_expense_reversal_enabled' => false]);
-
 
         $tenant->run(fn () => User::query()->findOrFail($owner->id)->roles()->detach());
         $postSale($saleEvent)->assertStatus(409)->assertJsonPath('code', 'branch_scope_changed');
