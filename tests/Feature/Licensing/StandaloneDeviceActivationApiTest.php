@@ -1366,6 +1366,79 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         });
         config(['license_standalone_activation.connected_windows_expense_reversal_enabled' => false]);
 
+        RateLimiter::clear(md5('desktop-api'.'desktop-api|'.$desktopIdentity));
+        RateLimiter::clear(md5('license-activation'.'license-activation|'.request()->ip().'|'));
+        $shiftEvent = function (string $operation, ?string $shiftId, string $cash) use ($owner, $freshScope, $location, $day): array {
+            $key = (string) Str::uuid();
+
+            return ['event_type' => 'mobile.cashier.shift', 'idempotency_key' => $key, 'payload' => [
+                'idempotency_key' => $key, 'actor_id' => (string) $owner->id, 'scope_revision' => $freshScope['revision'],
+                'stock_location_id' => $location->id, 'business_date' => $day,
+                'operation' => $operation, 'shift_id' => $shiftId, 'cash' => $cash, 'notes' => 'Fixture shift',
+            ]];
+        };
+        $openShift = $shiftEvent('open', null, '10');
+        $postSale($openShift)->assertOk()->assertJsonPath('data.results.0.code', 'windows_cashier_shift_disabled');
+        config(['license_standalone_activation.connected_windows_cashier_shift_enabled' => true]);
+        $unsigned($openShift)->assertUnauthorized();
+        $shiftId = $postSale($openShift)->assertOk()->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $postSale($openShift)->assertOk()->assertJsonPath('data.results.0.server_id', $shiftId);
+        $this->getJson($financePath, $freshHeaders)->assertOk()
+            ->assertJsonPath('data.shift.id', $shiftId)->assertJsonPath('data.can_close_shift', true)
+            ->assertJsonPath('data.can_finalize', false);
+        $postSale($shiftEvent('finalize', null, '10'))->assertOk()->assertJsonPath('data.results.0.status', 'rejected');
+        $closeShift = $shiftEvent('close', $shiftId, '10');
+        $postSale($closeShift)->assertOk()->assertJsonPath('data.results.0.server_id', $shiftId);
+        $postSale($closeShift)->assertOk()->assertJsonPath('data.results.0.server_id', $shiftId);
+        $expectedCash = $tenant->run(fn () => app(DailyClosingService::class)->snapshot($location)['expected_cash']);
+        $finalizeShift = $shiftEvent('finalize', null, $expectedCash);
+        $closingId = $postSale($finalizeShift)->assertOk()->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $postSale($finalizeShift)->assertOk()->assertJsonPath('data.results.0.server_id', $closingId);
+        $this->getJson($financePath, $freshHeaders)->assertOk()->assertJsonPath('data.closing.status', 'finalized');
+        $closingCommand = function (string $operation, string $status) use ($owner, $freshScope, $location, $day, $closingId): array {
+            $key = (string) Str::uuid();
+
+            return ['event_type' => 'mobile.branch.closing.transition', 'idempotency_key' => $key, 'payload' => [
+                'idempotency_key' => $key, 'actor_id' => (string) $owner->id, 'scope_revision' => $freshScope['revision'],
+                'stock_location_id' => $location->id, 'business_date' => $day, 'closing_id' => $closingId,
+                'operation' => $operation, 'expected_status' => $status, 'reason' => 'Fixture closing review',
+            ]];
+        };
+        $approval = $closingCommand('approve', 'finalized');
+        $postSale($approval)->assertOk()->assertJsonPath('data.results.0.code', 'windows_closing_transition_disabled');
+        config(['license_standalone_activation.connected_windows_closing_transition_enabled' => true]);
+        $unsigned($approval)->assertUnauthorized();
+        $postSale($approval)->assertOk()->assertJsonPath('data.results.0.server_id', $closingId);
+        $postSale($approval)->assertOk()->assertJsonPath('data.results.0.server_id', $closingId);
+        $postSale($closingCommand('reopen', 'finalized'))->assertOk()->assertJsonPath('data.results.0.status', 'rejected');
+        $reopen = $closingCommand('reopen', 'approved');
+        $postSale($reopen)->assertOk()->assertJsonPath('data.results.0.server_id', $closingId);
+        $this->getJson($financePath, $freshHeaders)->assertOk()->assertJsonPath('data.closing.status', 'reopened');
+        config(['license_standalone_activation.connected_windows_cashier_shift_enabled' => false,
+            'license_standalone_activation.connected_windows_closing_transition_enabled' => false]);
+
+        RateLimiter::clear(md5('desktop-api'.'desktop-api|'.$desktopIdentity));
+        RateLimiter::clear(md5('license-activation'.'license-activation|'.request()->ip().'|'));
+        $adminReview = $this->getJson($administrationPath, $freshHeaders)->assertOk()->assertJsonPath('data.can_edit_profile', false)->json('data.settings.profile');
+        $expectedProfile = array_intersect_key($adminReview, array_flip(['name', 'phone', 'address', 'receipt_footer']));
+        $profileKey = (string) Str::uuid();
+        $profileEvent = ['event_type' => 'connected.settings.profile.v1', 'idempotency_key' => $profileKey, 'payload' => [
+            'idempotency_key' => $profileKey, 'actor_id' => (string) $owner->id, 'scope_revision' => $freshScope['revision'],
+            'stock_location_id' => $location->id, 'expected' => $expectedProfile,
+            'profile' => array_replace($expectedProfile, ['receipt_footer' => 'Fixture desktop receipt']),
+        ]];
+        $postSale($profileEvent)->assertOk()->assertJsonPath('data.results.0.code', 'windows_profile_settings_disabled');
+        config(['license_standalone_activation.connected_windows_profile_settings_enabled' => true]);
+        $unsigned($profileEvent)->assertUnauthorized();
+        $staleProfile = $profileEvent;
+        $staleProfile['payload']['expected']['name'] = 'Incorrect original name';
+        $postSale($staleProfile)->assertOk()->assertJsonPath('data.results.0.status', 'rejected');
+        $postSale($profileEvent)->assertOk()->assertJsonPath('data.results.0.server_id', $profileKey);
+        $postSale($profileEvent)->assertOk()->assertJsonPath('data.results.0.server_id', $profileKey);
+        $this->getJson($administrationPath, $freshHeaders)->assertOk()
+            ->assertJsonPath('data.settings.profile.receipt_footer', 'Fixture desktop receipt');
+        config(['license_standalone_activation.connected_windows_profile_settings_enabled' => false]);
+
         $tenant->run(fn () => User::query()->findOrFail($owner->id)->roles()->detach());
         $postSale($saleEvent)->assertStatus(409)->assertJsonPath('code', 'branch_scope_changed');
         config(['license_standalone_activation.connected_windows_sale_write_enabled' => false]);
