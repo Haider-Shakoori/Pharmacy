@@ -6,6 +6,7 @@ import 'package:businessos_pharmacy/core/sync/sync_models.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import 'package:sqlite3/sqlite3.dart';
 
 enum FailureKind {
   connection,
@@ -31,6 +32,13 @@ enum FailureArea {
   backgroundSync,
   checkout,
   receipt,
+  inventory,
+  medicines,
+  purchasing,
+  finance,
+  reports,
+  settings,
+  branches,
 }
 
 FailureKind classifyFailure(Object error) {
@@ -57,7 +65,9 @@ FailureKind classifyFailure(Object error) {
   if (error is PlatformException || error is MissingPluginException) {
     return FailureKind.device;
   }
-  if (error is FileSystemException) return FailureKind.storage;
+  if (error is FileSystemException || error is SqliteException) {
+    return FailureKind.storage;
+  }
   return FailureKind.unexpected;
 }
 
