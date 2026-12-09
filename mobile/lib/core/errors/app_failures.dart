@@ -73,15 +73,17 @@ FailureKind classifyFailure(Object error) {
 
 @immutable
 class FailureRecord {
-  const FailureRecord(this.code, this.area, this.kind, this.at);
+  const FailureRecord(this.code, this.area, this.kind, this.at, this.source);
   final String code;
   final FailureArea area;
   final FailureKind kind;
   final DateTime at;
+  final String? source;
 }
 
 /// Bounded session-only diagnostic history. Never retain exception text, stack
-/// values, URLs, tokens, patient records, or database contents. No upload.
+/// values, URLs, tokens, patient records, or database contents. Only a validated
+/// application package source path and line number may be retained. No upload.
 class AppFailures {
   AppFailures({this.capacity = 40}) : assert(capacity > 0);
 
@@ -91,10 +93,22 @@ class AppFailures {
   final ValueNotifier<FailureRecord?> notice = ValueNotifier(null);
   int _sequence = 0;
 
+  static String? sourceOf(StackTrace? stack) {
+    if (stack == null) return null;
+    final pattern = RegExp(r'package:businessos_pharmacy/([a-zA-Z0-9_/-]+\.dart):([0-9]{1,7})');
+    for (final match in pattern.allMatches(stack.toString())) {
+      final path = match.group(1)!;
+      if (path.startsWith('core/errors/')) continue;
+      return '$path:${match.group(2)}';
+    }
+    return null;
+  }
+
   FailureRecord record(
     FailureArea area,
     Object error, {
     FailureKind? kind,
+    StackTrace? stack,
     bool notify = false,
   }) {
     final record = FailureRecord(
@@ -102,6 +116,7 @@ class AppFailures {
       area,
       kind ?? classifyFailure(error),
       DateTime.now().toUtc(),
+      sourceOf(stack),
     );
     final entries = [...history.value, record];
     history.value = List.unmodifiable(
