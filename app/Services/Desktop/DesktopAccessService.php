@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Services\Licensing\HostedChannelAccess;
 use App\Services\Licensing\OfflineLeaseSigner;
 use App\Services\Licensing\SignedTokenVerifier;
+use App\Services\Settings\PharmacySettings;
 use App\Services\Subscriptions\SubscriptionHealthService;
 use App\Services\Sync\SyncAccessContext;
 use Carbon\CarbonImmutable;
@@ -337,6 +338,10 @@ class DesktopAccessService
             'session_version' => max(1, (int) $activation->session_version),
             'roles' => $user['roles'],
             'permissions' => $user['permissions'],
+            'native_walk_in_adjustment_v1' => config('pharmacy.native_walk_in_adjustment_v1') === true
+                && in_array('pos.sell', $user['permissions'], true)
+                && in_array('pos.price_override', $user['permissions'], true)
+                && app(PharmacySettings::class)->sales($tenant)['allow_walk_in_total_override'],
             'issued_at' => $now->getTimestamp(),
             'expires_at' => $expiresAt->getTimestamp(),
         ];

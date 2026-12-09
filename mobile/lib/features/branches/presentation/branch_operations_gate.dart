@@ -94,6 +94,7 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
   final _query = TextEditingController();
   final _qty = TextEditingController(text: '1');
   final _prescription = TextEditingController();
+  final _adjustedCash = TextEditingController();
   final _receiptQty = TextEditingController(text: '1');
   VerifiedMobileBranchGrant? _grant;
   String? _branch, _location, _medicine, _message, _destination, _batch;
@@ -177,6 +178,7 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
     _query.dispose();
     _qty.dispose();
     _prescription.dispose();
+    _adjustedCash.dispose();
     _receiptQty.dispose();
     super.dispose();
   }
@@ -191,6 +193,7 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
     _destination = null;
     _batch = null;
     _prescription.clear();
+    _adjustedCash.clear();
   }
 
   void _lock() {
@@ -412,13 +415,14 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
           quantity.compareTo(item.availableQuantity) > 0) {
         throw const FormatException('Invalid quantity.');
       }
-      setState(
-        () => _cart[item.medicineId] = OfflinePosLineInput(
+      setState(() {
+        _adjustedCash.clear();
+        _cart[item.medicineId] = OfflinePosLineInput(
           medicineId: item.medicineId,
           quantity: quantity.toString(),
           unitPrice: item.salePrice.toString(),
-        ),
-      );
+        );
+      });
     } catch (_) {
       setState(
         () => _message = t(
@@ -432,6 +436,31 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
 
   Future<void> _sell() => _run((grant) async {
     final g = _generation;
+    final text = _adjustedCash.text.trim();
+    FixedDecimal? target;
+    if (text.isNotEmpty) {
+      try {
+        if (!widget.registration.canStageBranchWalkInAdjustment ||
+            !grant.scope.permissions.contains('pos.price_override')) {
+          throw const FormatException('Adjustment unavailable.');
+        }
+        target = FixedDecimal.parse(text);
+        if (!target.isPositive || target.compareTo(_total) < 0) {
+          throw const FormatException('Invalid adjusted total.');
+        }
+      } on FormatException {
+        if (mounted) {
+          setState(() {
+            _message = t(
+              'Check the adjusted cash total and permissions.',
+              'مجموع نقد تعدیل شده و دسترسی را بررسی کنید.',
+              'سم شوی نغدي مجموع او اجازه وګورئ.',
+            );
+          });
+        }
+        return;
+      }
+    }
     final result = await _pos.checkout(
       _branch!,
       OfflinePosCheckoutRequest(
@@ -440,15 +469,20 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
         permissions: grant.scope.permissions,
         lines: _cart.values.toList(),
         payments: [
-          OfflinePosPaymentInput(method: 'cash', amount: _total.toString()),
+          OfflinePosPaymentInput(
+            method: 'cash',
+            amount: (target ?? _total).toString(),
+          ),
         ],
         prescriptionReference: _prescription.text,
+        walkInTotal: target?.toString(),
       ),
     );
     if (!mounted || g != _generation) return;
     setState(() {
       _cart.clear();
       _prescription.clear();
+      _adjustedCash.clear();
       _message =
           '${t("Sale saved", "فروش ثبت شد", "پلور ثبت شو")}: ${result.saleLocalId}';
     });
@@ -540,6 +574,8 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
         branch = _branch,
         location = _location;
     final pos = scope?.permissions.contains('pos.sell') ?? false;
+    final canAdjust = widget.registration.canStageBranchWalkInAdjustment &&
+        (scope?.permissions.contains('pos.price_override') ?? false);
     final canTransfer =
         scope?.permissions.any((p) => p.startsWith('transfers.')) ?? false;
     final enabled = !_busy && scope != null && branch != null;
@@ -716,8 +752,10 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
                       trailing: IconButton(
                         onPressed: _busy
                             ? null
-                            : () =>
-                                  setState(() => _cart.remove(line.medicineId)),
+                            : () => setState(() {
+                                _adjustedCash.clear();
+                                _cart.remove(line.medicineId);
+                              }),
                         icon: const Icon(Icons.remove_circle_outline),
                       ),
                     ),
@@ -731,6 +769,26 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
                       ),
                     ),
                   ),
+                  if (canAdjust && _cart.isNotEmpty)
+                    TextField(
+                      controller: _adjustedCash,
+                      enabled: enabled,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      decoration: InputDecoration(
+                        labelText: t(
+                          'Adjusted cash total (optional)',
+                          'مجموع نقد تعدیل شده (اختیاری)',
+                          'سم شوی نغدي مجموع (اختیاري)',
+                        ),
+                        helperText: t(
+                          'At least the original total; distributed across items.',
+                          'حداقل مجموع اصلی؛ بین اقلام تقسیم می‌شود.',
+                          'لږ تر لږه اصلي مجموع؛ پر توکو وېشل کېږي.',
+                        ),
+                      ),
+                    ),
                   FilledButton(
                     onPressed: enabled && _cart.isNotEmpty && location != null
                         ? _sell

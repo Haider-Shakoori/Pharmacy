@@ -15,6 +15,7 @@ use App\Services\Branches\BranchAssignmentService;
 use App\Services\Inventory\InventoryProvisioner;
 use App\Services\Licensing\LicenseKeyService;
 use App\Services\Licensing\SignedTokenVerifier;
+use App\Services\Settings\PharmacySettings;
 use App\Support\Tenancy\TenantContext;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -109,6 +110,7 @@ class DesktopSessionApiTest extends TestCase
         $this->assertContains('owner', $payload['roles']);
         $this->assertContains('daily_closing.reopen', $payload['permissions']);
         $this->assertSame(1, $payload['session_version']);
+        $this->assertFalse($payload['native_walk_in_adjustment_v1']);
 
         $this->assertDatabaseHas('license_activations', [
             'device_id' => $deviceId,
@@ -116,6 +118,27 @@ class DesktopSessionApiTest extends TestCase
             'current_user_name' => 'Owner',
             'session_version' => 1,
         ]);
+    }
+
+    public function test_signed_desktop_adjustment_capability_requires_rollout_and_tenant_policy(): void
+    {
+        app(RbacProvisioner::class)->provisionOwner($this->tenant, 'Owner', 'owner@example.test', 'secret-password');
+        $deviceId = '11111111-1111-4111-8111-111111111111';
+        $lease = $this->activateWindows($deviceId);
+        $login = function () use ($lease, $deviceId): array {
+            $token = $this->withToken($lease)->postJson('/api/v1/desktop/session/login', [
+                'device_id' => $deviceId, 'email' => 'owner@example.test', 'password' => 'secret-password',
+            ])->assertOk()->json('data.access_token');
+
+            return app(SignedTokenVerifier::class)->verify($token, purpose: 'desktop_access');
+        };
+        $this->assertFalse($login()['native_walk_in_adjustment_v1']);
+        config(['pharmacy.native_walk_in_adjustment_v1' => true]);
+        $this->assertFalse($login()['native_walk_in_adjustment_v1']);
+        $this->tenant->run(fn () => app(PharmacySettings::class)->record($this->tenant)->update(['sales_policy' => ['allow_walk_in_total_override' => true]]));
+        $this->assertTrue($login()['native_walk_in_adjustment_v1']);
+        config(['pharmacy.native_walk_in_adjustment_v1' => false]);
+        $this->assertFalse($login()['native_walk_in_adjustment_v1']);
     }
 
     public function test_invalid_password_is_rejected_without_changing_activation(): void
