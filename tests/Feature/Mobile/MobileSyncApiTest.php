@@ -1151,6 +1151,16 @@ class MobileSyncApiTest extends TestCase
             ->assertJsonPath('data.results.0.retryable', false);
     }
 
+    public function test_native_csv_and_purchase_preview_routes_are_disabled_by_default(): void
+    {
+        foreach (['desktop', 'mobile'] as $channel) {
+            $prefix = '/api/v1/'.$channel;
+            $this->getJson($prefix.'/csv/template?kind=medicines')->assertConflict();
+            $this->postJson($prefix.'/csv/import', [])->assertConflict();
+            $this->postJson($prefix.'/purchases/return-preview', [])->assertConflict();
+        }
+    }
+
     public function test_goods_receipt_capture_is_idempotent_and_does_not_post_inventory(): void
     {
         $this->tenant->run(function (): void {

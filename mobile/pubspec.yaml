@@ -29,6 +29,7 @@ dependencies:
   go_router: ^18.0.1
   http: ^1.6.0
   image_picker: ^1.2.1
+  file_picker: 13.5.0
   offline_medicine_ocr:
     path: plugins/offline_medicine_ocr
   intl: ^0.20.3
