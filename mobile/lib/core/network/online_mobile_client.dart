@@ -142,7 +142,13 @@ class OnlineMobileClient {
     required String to,
     String? after,
   }) async {
-    if (!['sales', 'returns', 'purchases', 'movements', 'finance'].contains(kind)) {
+    if (![
+      'sales',
+      'returns',
+      'purchases',
+      'movements',
+      'finance',
+    ].contains(kind)) {
       throw const FormatException('Unsupported online report.');
     }
     final result = await _request(
