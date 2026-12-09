@@ -28,6 +28,7 @@ use App\Services\Inventory\InventoryAdjustmentService;
 use App\Services\Inventory\PostGoodsReceiptToInventory;
 use App\Services\Mobile\MobileGoodsReceiptService;
 use App\Services\Mobile\MobilePaymentReversalService;
+use App\Services\Mobile\OnlineMobileCommandPolicy;
 use App\Services\Purchasing\PurchaseTotalsCalculator;
 use App\Services\Sales\SaleReturnService;
 use App\Services\Settings\PharmacySettings;
@@ -67,15 +68,20 @@ final class MobileBranchCommandService
         private readonly DailyClosingService $closing,
     ) {}
 
-    public function execute(SyncAccessContext $session, array $scope, array $event, bool $connectedWindows = false): array
+    public function execute(SyncAccessContext $session, array $scope, array $event, bool $connectedWindows = false, bool $onlineMobile = false): array
     {
         $key = $event['idempotency_key'];
         try {
             // This savepoint rolls back reservation, stock, journals and result
             // together even if a caller handles a rejected acknowledgement.
-            return DB::connection('tenant')->transaction(function () use ($session, $scope, $event, $key, $connectedWindows): array {
+            return DB::connection('tenant')->transaction(function () use ($session, $scope, $event, $key, $connectedWindows, $onlineMobile): array {
                 $type = $event['event_type'];
                 $payload = $event['payload'];
+                $live = $connectedWindows || $onlineMobile;
+                if ($onlineMobile) {
+                    abort_unless(! $connectedWindows && OnlineMobileCommandPolicy::enabled($type)
+                        && ($payload['scope_revision'] ?? null) === $scope['revision'], 403);
+                }
                 $identity = Validator::make($payload, [
                     'idempotency_key' => ['required', 'uuid', Rule::in([$key])],
                     'actor_id' => ['required', 'string', Rule::in([(string) $session->userId])],
@@ -109,25 +115,25 @@ final class MobileBranchCommandService
                         && array_diff(['purchases.manage', 'purchases.approve', 'inventory.manage', 'inventory.adjust', 'accounting.manage'], $scope['permissions']) === [], 403);
                 }
                 if ($type === 'connected.purchase.receive.v1') {
-                    abort_unless(ConnectedWindowsWritePolicy::enabled($type)
+                    abort_unless(($onlineMobile ? OnlineMobileCommandPolicy::enabled($type) : ConnectedWindowsWritePolicy::enabled($type))
                         && ($payload['scope_revision'] ?? null) === $scope['revision']
                         && array_diff(['purchases.manage', 'purchases.approve', 'inventory.manage', 'accounting.manage'], $scope['permissions']) === [], 403);
                 }
-                if ($connectedWindows && in_array($type, ['mobile.branch.sale.return', 'connected.branch.transfer.request.v1', 'connected.branch.transfer.transition.v1', 'mobile.branch.closing.transition', 'connected.expense.post.v1', 'connected.expense.reverse.v1', 'connected.settings.profile.v1'], true)) {
-                    abort_unless(ConnectedWindowsWritePolicy::enabled($type)
+                if ($live && in_array($type, ['mobile.branch.sale.return', 'connected.branch.transfer.request.v1', 'connected.branch.transfer.transition.v1', 'mobile.branch.closing.transition', 'connected.expense.post.v1', 'connected.expense.reverse.v1', 'connected.settings.profile.v1'], true)) {
+                    abort_unless(($onlineMobile ? OnlineMobileCommandPolicy::enabled($type) : ConnectedWindowsWritePolicy::enabled($type))
                         && ($payload['scope_revision'] ?? null) === $scope['revision'], 403);
                 }
                 if (in_array($type, ['connected.expense.post.v1', 'connected.expense.reverse.v1'], true)) {
-                    abort_unless($connectedWindows, 403);
+                    abort_unless($live, 403);
                 }
                 if ($type === 'connected.settings.profile.v1') {
                     abort_unless($connectedWindows && $scope['mode'] === 'all', 403);
                 }
                 if ($type === 'connected.branch.transfer.request.v1') {
-                    abort_unless($connectedWindows && in_array($payload['destination_location_id'] ?? null, $scope['location_ids'], true), 403);
+                    abort_unless($live && in_array($payload['destination_location_id'] ?? null, $scope['location_ids'], true), 403);
                 }
                 if ($type === 'connected.branch.transfer.transition.v1') {
-                    abort_unless($connectedWindows, 403);
+                    abort_unless($live, 403);
                     $transferInput = Validator::make($payload, [
                         'transfer_id' => ['required', 'ulid'],
                         'operation' => ['required', Rule::in(['approve', 'dispatch', 'receive', 'cancel'])],
@@ -169,7 +175,7 @@ final class MobileBranchCommandService
                     'mobile.branch.receipt.post' => $this->postReceipt($payload, $location, $user),
                     'mobile.branch.purchase.invoice' => $this->invoice($payload, $location, $user),
                     'mobile.branch.inventory.adjust' => $this->adjust($payload, $location, $user, $key),
-                    'mobile.branch.sale.return' => $this->returnSale($payload, $location, $user, $key, $connectedWindows),
+                    'mobile.branch.sale.return' => $this->returnSale($payload, $location, $user, $key, $live),
                     'connected.branch.transfer.request.v1' => app(BranchTransferService::class)->request($user->id, [
                         'source_location_id' => $location->id,
                         'destination_location_id' => $payload['destination_location_id'],
@@ -179,7 +185,7 @@ final class MobileBranchCommandService
                     'connected.branch.transfer.transition.v1' => app(BranchTransferService::class)->transition(
                         $user->id, $transferInput['transfer_id'], $transferInput['operation'], $key, $transferInput['lines'] ?? [],
                     )->id,
-                    'mobile.branch.closing.transition' => $this->closingTransition($payload, $location, $user, $connectedWindows),
+                    'mobile.branch.closing.transition' => $this->closingTransition($payload, $location, $user, $live),
                     'mobile.branch.payment.reverse' => $this->reversePayment($session, $payload, $location),
                     'connected.expense.post.v1' => $this->postConnectedExpense($payload, $location, $user, $key),
                     'connected.expense.reverse.v1' => $this->reverseConnectedExpense($payload, $location, $user),
