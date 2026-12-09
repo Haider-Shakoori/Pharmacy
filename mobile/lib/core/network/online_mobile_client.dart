@@ -1,0 +1,195 @@
+import 'dart:convert';
+
+import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
+import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
+import 'package:businessos_pharmacy/core/sync/sync_models.dart';
+import 'package:http/http.dart' as http;
+
+/// Retain the exact intent across an ambiguous response. No automatic retry,
+/// offline commit, queue or local transaction creation occurs in this client.
+class OnlineCheckoutIntent {
+  OnlineCheckoutIntent(Map<String, Object?> input)
+    : body = jsonEncode(input),
+      key = input['idempotency_key'] as String,
+      branchId = input['branch_id'] as String,
+      locationId = input['stock_location_id'] as String {
+    if (!RegExp(
+      r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+    ).hasMatch(key)) {
+      throw const FormatException('A stable checkout UUID is required.');
+    }
+  }
+
+  final String body;
+  final String key;
+  final String branchId;
+  final String locationId;
+}
+
+class OnlineMobileClient {
+  OnlineMobileClient({
+    required this.registration,
+    required this.protocol,
+    required http.Client client,
+    this.timeout = const Duration(seconds: 20),
+  }) : _client = client;
+
+  final MobileRegistration registration;
+  final ReleasedMobileProtocol protocol;
+  final http.Client _client;
+  final Duration timeout;
+  bool _submitting = false;
+
+  Future<Map<String, dynamic>> _request(
+    String method,
+    String path, {
+    Map<String, String>? query,
+    String? revision,
+    String? body,
+  }) async {
+    await protocol.verifyOnlineRegistration(registration);
+    if (revision != null && !RegExp(r'^[0-9a-f]{64}$').hasMatch(revision)) {
+      throw const FormatException('Current branch scope is required.');
+    }
+    final uri = ReleasedMobileProtocol.endpoint.uri
+        .resolve('/api/v2/mobile/online/$path')
+        .replace(queryParameters: query);
+    final response = await ReleasedMobileProtocol.send(
+      _client,
+      method,
+      uri,
+      {
+        'Accept': 'application/json',
+        'Authorization': 'Bearer ${registration.accessToken}',
+        if (revision != null) 'X-Darmaltoon-Branch-Scope': revision,
+        if (body != null) 'Content-Type': 'application/json',
+      },
+      body,
+      timeout,
+    );
+    if (response.statusCode == 401 || response.statusCode == 403) {
+      await protocol.markDenied(registration);
+    }
+    if (response.statusCode != 200) {
+      throw MobileSyncException(
+        'Online operation was not confirmed.',
+        statusCode: response.statusCode,
+      );
+    }
+    final raw = jsonDecode(response.body);
+    if (raw is! Map<String, dynamic> || raw['data'] is! Map<String, dynamic>) {
+      throw const FormatException('Invalid online operation response.');
+    }
+    return raw['data'] as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> scope() async {
+    final result = await _request('GET', 'access/branch-scope');
+    _identity(result);
+    return result;
+  }
+
+  Future<Map<String, dynamic>> catalog({
+    required String branch,
+    required String location,
+    required String revision,
+    required String search,
+    bool customers = false,
+  }) async {
+    final result = await _request(
+      'GET',
+      customers ? 'pos/customers' : 'pos/catalog',
+      query: {
+        'branch_id': branch,
+        'stock_location_id': location,
+        'q': search,
+      },
+      revision: revision,
+    );
+    _scope(result, branch, location, revision);
+    return result;
+  }
+
+  Future<Map<String, dynamic>> checkout(
+    OnlineCheckoutIntent intent,
+    String revision,
+  ) async {
+    if (_submitting) {
+      throw const FormatException('Checkout is already in progress.');
+    }
+    _submitting = true;
+    try {
+      final result = await _request(
+        'POST',
+        'pos/checkout',
+        revision: revision,
+        body: intent.body,
+      );
+      return _accepted(result, intent, revision);
+    } finally {
+      _submitting = false;
+    }
+  }
+
+  Future<Map<String, dynamic>> recover(
+    OnlineCheckoutIntent intent,
+    String revision,
+  ) async {
+    final result = await _request(
+      'GET',
+      'pos/recover',
+      revision: revision,
+      query: {
+        'branch_id': intent.branchId,
+        'stock_location_id': intent.locationId,
+        'idempotency_key': intent.key,
+      },
+    );
+    if (result['status'] == 'unconfirmed' &&
+        result['idempotency_key'] == intent.key) {
+      return result;
+    }
+    return _accepted(result, intent, revision);
+  }
+
+  Map<String, dynamic> _accepted(
+    Map<String, dynamic> result,
+    OnlineCheckoutIntent intent,
+    String revision,
+  ) {
+    final receipt = result['receipt'];
+    if (result['status'] != 'accepted' ||
+        result['idempotency_key'] != intent.key ||
+        receipt is! Map<String, dynamic> ||
+        receipt['idempotency_key'] !=
+            'online_mobile_checkout_v1:${intent.key.toLowerCase()}' ||
+        receipt['sale_id'] is! String ||
+        (receipt['sale_id'] as String).isEmpty ||
+        receipt['currency'] != 'AFN') {
+      throw const FormatException('Checkout remains unconfirmed.');
+    }
+    _scope(receipt, intent.branchId, intent.locationId, revision);
+    return receipt;
+  }
+
+  void _identity(Map<String, dynamic> value) {
+    if (value['tenant_id'] != registration.tenantId ||
+        value['user_id'].toString() != registration.userId) {
+      throw const FormatException('Online response identity mismatch.');
+    }
+  }
+
+  void _scope(
+    Map<String, dynamic> value,
+    String branch,
+    String location,
+    String revision,
+  ) {
+    _identity(value);
+    if (value['branch_id'] != branch ||
+        value['stock_location_id'] != location ||
+        value['scope_revision'] != revision) {
+      throw const FormatException('Online response branch mismatch.');
+    }
+  }
+}
