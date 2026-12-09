@@ -1130,7 +1130,14 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
               if (_hasMore && !_searching && _results.isNotEmpty)
                 TextButton(
                   onPressed: busy ? null : () => _search(more: true),
-                  child: Text(_posText(context, 'Load more medicines', 'دواهای بیشتر', 'نور درمل')),
+                  child: Text(
+                    _posText(
+                      context,
+                      'Load more medicines',
+                      'دواهای بیشتر',
+                      'نور درمل',
+                    ),
+                  ),
                 ),
               if (!_searching && _results.isEmpty)
                 Padding(

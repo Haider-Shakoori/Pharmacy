@@ -54,8 +54,9 @@ class StandaloneOperations {
     required String number,
     required List<StandalonePurchaseLine> lines,
   }) async {
-    if (lines.isEmpty)
+    if (lines.isEmpty) {
       throw const FormatException('At least one purchase line is required.');
+    }
     return db.transaction(() async {
       final result = <String>[], groupId = id();
       if (await db
@@ -404,8 +405,9 @@ class StandaloneOperations {
                       variables: [Variable<String>(key)],
                     )
                     .getSingleOrNull() !=
-                null)
+                null) {
               continue;
+            }
             final batch = id();
             final value = qty.multiply(cost);
             await db.customStatement(

@@ -465,6 +465,7 @@ final readonly class ReleasedMobileAccessService
                 'cloud_base_url' => 'https://darmaltoon.com'],
             'user' => $snapshot, 'inventory_policy' => $this->settings->inventory($tenant),
             'business_date' => app(BusinessDateResolver::class)->resolve($tenant),
+            'show_available_medicines' => (bool) $this->settings->sales($tenant)['show_available_medicines'],
             'native_purchase_return_v1' => $branchAuthority !== null && config('pharmacy.branch_management.mobile_operations') === true && config('pharmacy.branch_management.mobile_extended_transactions') === true && config('pharmacy.native_purchase_return_v1') === true,
             'native_purchase_correction_v1' => $branchAuthority !== null && config('pharmacy.branch_management.mobile_operations') === true && config('pharmacy.branch_management.mobile_extended_transactions') === true && config('pharmacy.native_purchase_correction_v1') === true,
             'native_csv_import_v1' => $branchAuthority !== null && config('pharmacy.branch_management.mobile_operations') === true && config('pharmacy.native_csv_import_v1') === true];

@@ -277,12 +277,16 @@ class MobileSyncPushService
             );
         }
 
-        if ($eventType !== 'sale.completed') {
+        if (! in_array($eventType, ['sale.completed', 'sale.walk_in_adjusted.v1'], true)) {
             return $this->rejected(
                 $idempotencyKey,
                 'unsupported_event',
                 'This synchronization event type is not supported.',
             );
+        }
+
+        if (($eventType === 'sale.walk_in_adjusted.v1') !== array_key_exists('walk_in_adjustment_v1', $payload)) {
+            return $this->rejected($idempotencyKey, 'adjustment_contract_mismatch', 'The adjusted sale requires its versioned event type.');
         }
 
         if (($payload['idempotency_key'] ?? null) !== $idempotencyKey) {
@@ -347,6 +351,32 @@ class MobileSyncPushService
                     'payments.*.amount' => ['required', 'numeric', 'gt:0'],
                     'payments.*.reference' => ['nullable', 'string', 'max:160'],
                 ])->validate();
+
+                // Never silently discard a versioned adjustment and accept it as a
+                // normal sale with cash change. Both native clients share this route.
+                if (array_key_exists('walk_in_adjustment_v1', $payload)) {
+                    if (config('pharmacy.native_walk_in_adjustment_v1') !== true) {
+                        throw ValidationException::withMessages(['walk_in_adjustment_v1' => 'The native adjustment rollout is disabled.']);
+                    }
+                    if ($data['customer_id'] !== null
+                        || ! in_array('pos.sell', $context->permissions, true)
+                        || ! in_array('pos.price_override', $context->permissions, true)) {
+                        throw ValidationException::withMessages(['walk_in_adjustment_v1' => 'Walk-in adjustment permission is required.']);
+                    }
+                    $data['walk_in_adjustment_v1'] = $payload['walk_in_adjustment_v1'];
+                    Validator::make($data, [
+                        'walk_in_adjustment_v1' => ['required', 'array:original_total,target_total'],
+                        'walk_in_adjustment_v1.original_total' => ['required', 'numeric', 'decimal:0,4', 'gt:0', 'max:999999999999'],
+                        'walk_in_adjustment_v1.target_total' => ['required', 'numeric', 'decimal:0,4', 'gt:0', 'max:999999999999'],
+                        'lines.*.quantity' => ['required', 'numeric', 'decimal:0,4', 'gt:0', 'max:99999999'],
+                        'lines.*.original_line_total' => ['required', 'numeric', 'decimal:0,4', 'min:0', 'max:999999999999'],
+                        'lines.*.adjusted_line_total' => ['required', 'numeric', 'decimal:0,4', 'min:0', 'max:999999999999'],
+                        'lines.*.discount_amount' => ['nullable', 'numeric', 'decimal:0,4', 'min:0', 'max:999999999999'],
+                        'lines.*.override_price' => ['prohibited'],
+                        'payments.*.method' => ['required', Rule::in(['cash'])],
+                        'payments.*.amount' => ['required', 'numeric', 'decimal:0,4', 'gt:0', 'max:999999999999'],
+                    ])->validate();
+                }
 
                 $sale = $this->sales->checkout($user, $data);
 

@@ -15,8 +15,8 @@ import 'package:businessos_pharmacy/features/medicines/presentation/medicine_ui_
 import 'package:businessos_pharmacy/features/pos/presentation/offline_pos_panel.dart';
 import 'package:businessos_pharmacy/features/reports/data/offline_sales_summary.dart';
 import 'package:businessos_pharmacy/features/reports/presentation/reports_workspace.dart';
-import 'package:businessos_pharmacy/features/standalone/data/standalone_ledger.dart';
 import 'package:businessos_pharmacy/features/standalone/data/standalone_csv_files.dart';
+import 'package:businessos_pharmacy/features/standalone/data/standalone_ledger.dart';
 import 'package:businessos_pharmacy/features/standalone/data/standalone_operations.dart';
 import 'package:businessos_pharmacy/features/standalone/presentation/standalone_activation_page.dart';
 import 'package:drift/drift.dart' hide Column;
@@ -519,8 +519,9 @@ class _OperationsPanelState extends ConsumerState<_OperationsPanel> {
               ),
               FilledButton(
                 onPressed: () {
-                  if (form.currentState!.validate())
+                  if (form.currentState!.validate()) {
                     Navigator.pop(dialog, true);
+                  }
                 },
                 child: Text(t('Post locally', 'ثبت محلی', 'ځايي ثبت')),
               ),
