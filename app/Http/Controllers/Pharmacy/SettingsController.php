@@ -45,6 +45,7 @@ class SettingsController extends Controller
             [
                 'business_day_rollover_time' => $validated['business_day_rollover_time'],
                 'opening_cash_mode' => $validated['opening_cash_mode'],
+                ...array_intersect_key($validated, ['cashier_shifts_enabled' => true]),
                 'require_counted_cash' => $validated['require_counted_cash'],
                 'variance_note_threshold' => (float) $validated['variance_note_threshold'],
                 'allow_reopen' => $validated['allow_reopen'],

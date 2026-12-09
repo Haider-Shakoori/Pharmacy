@@ -2,9 +2,12 @@
 
 namespace App\Services\Settings;
 
+use App\Models\CashierShift;
 use App\Models\PharmacySetting;
 use App\Models\Tenant;
 use Closure;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class PharmacySettings
 {
@@ -12,6 +15,8 @@ class PharmacySettings
     private array $records = [];
 
     public const DAILY_CLOSING_DEFAULTS = [
+        // Preserve existing pharmacies' closing workflow until explicitly changed.
+        'cashier_shifts_enabled' => true,
         'business_day_rollover_time' => '00:00',
         'opening_cash_mode' => 'carry_forward',
         'require_counted_cash' => true,
@@ -80,8 +85,21 @@ class PharmacySettings
             $this->record($tenant)->daily_closing ?? [],
         );
         $settings['variance_note_threshold'] = (float) $settings['variance_note_threshold'];
+        $settings['cashier_shifts_enabled'] = (bool) $settings['cashier_shifts_enabled'];
 
         return $settings;
+    }
+
+    /** Read the persisted switch, including changes made since this service was resolved. */
+    public function cashierShiftsEnabled(Tenant $tenant, bool $lock = false): bool
+    {
+        return $this->inside($tenant, function () use ($tenant, $lock): bool {
+            $this->record($tenant);
+            $query = PharmacySetting::query()->whereKey(1);
+            $record = ($lock ? $query->lockForUpdate() : $query)->firstOrFail();
+
+            return (bool) ($record->daily_closing['cashier_shifts_enabled'] ?? self::DAILY_CLOSING_DEFAULTS['cashier_shifts_enabled']);
+        });
     }
 
     public function inventory(Tenant $tenant): array
@@ -133,24 +151,32 @@ class PharmacySettings
         ?array $sales = null,
     ): void {
         $this->inside($tenant, function () use ($tenant, $profile, $dailyClosing, $inventory, $sales): void {
-            $record = $this->record($tenant);
-            $record->fill([
-                'display_name' => $profile['name'],
-                'phone' => $profile['phone'],
-                'address' => $profile['address'],
-                'receipt_footer' => $profile['receipt_footer'],
-                'timezone' => $profile['timezone'],
-                'locale' => $profile['locale'],
-                'daily_closing' => array_replace(self::DAILY_CLOSING_DEFAULTS, $dailyClosing),
-                'inventory_policy' => array_replace(
-                    self::INVENTORY_DEFAULTS,
-                    $inventory ?? $record->inventory_policy ?? [],
-                ),
-                'sales_policy' => array_replace(
-                    self::SALES_DEFAULTS,
-                    $sales ?? $record->sales_policy ?? [],
-                ),
-            ])->save();
+            $this->record($tenant);
+            DB::connection('tenant')->transaction(function () use ($tenant, $profile, $dailyClosing, $inventory, $sales): void {
+                $record = PharmacySetting::query()->whereKey(1)->lockForUpdate()->firstOrFail();
+                $closing = array_replace(self::DAILY_CLOSING_DEFAULTS, $record->daily_closing ?? [], $dailyClosing);
+                if (! $closing['cashier_shifts_enabled'] && CashierShift::query()->where('status', 'open')->exists()) {
+                    throw ValidationException::withMessages(['cashier_shifts_enabled' => __('settings.close_open_shifts_first')]);
+                }
+                $record->fill([
+                    'display_name' => $profile['name'],
+                    'phone' => $profile['phone'],
+                    'address' => $profile['address'],
+                    'receipt_footer' => $profile['receipt_footer'],
+                    'timezone' => $profile['timezone'],
+                    'locale' => $profile['locale'],
+                    'daily_closing' => $closing,
+                    'inventory_policy' => array_replace(
+                        self::INVENTORY_DEFAULTS,
+                        $inventory ?? $record->inventory_policy ?? [],
+                    ),
+                    'sales_policy' => array_replace(
+                        self::SALES_DEFAULTS,
+                        $sales ?? $record->sales_policy ?? [],
+                    ),
+                ])->save();
+                $this->records[(string) $tenant->getTenantKey()] = $record;
+            });
         });
     }
 

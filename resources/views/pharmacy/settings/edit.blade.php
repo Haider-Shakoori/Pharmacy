@@ -99,6 +99,7 @@
 
             @php
                 $toggles = [
+                    'cashier_shifts_enabled' => __('settings.cashier_shifts_enabled'),
                     'require_counted_cash' => __('settings.require_counted_cash'),
                     'allow_reopen' => __('settings.allow_reopen'),
                     'require_close_before_next_day' => __('settings.require_close_before_next_day'),

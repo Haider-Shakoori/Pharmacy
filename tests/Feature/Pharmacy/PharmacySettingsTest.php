@@ -3,6 +3,9 @@
 namespace Tests\Feature\Pharmacy;
 
 use App\Models\User;
+use App\Services\DailyClosing\DailyClosingService;
+use App\Services\Inventory\InventoryProvisioner;
+use Illuminate\Validation\ValidationException;
 use App\Services\Access\RbacProvisioner;
 use App\Services\Settings\PharmacySettings;
 use App\Services\Subscriptions\TrialProvisioner;
@@ -65,6 +68,49 @@ class PharmacySettingsTest extends TestCase
         $this->assertSame(60, $inventory['near_expiry_days']);
         $this->assertTrue($inventory['block_expired_sales']);
         $this->assertTrue($inventory['fefo_enabled']);
+    }
+
+    public function test_shift_switch_preserves_existing_behavior_and_rejects_open_shift_disable(): void
+    {
+        $tenant = $this->createTenant(['slug' => 'shift-policy']);
+        app(TrialProvisioner::class)->provision($tenant);
+        $owner = app(RbacProvisioner::class)->provisionOwner($tenant, 'Owner', 'shift-owner@example.test', 'password123');
+        $location = app(InventoryProvisioner::class)->ensureDefaults($tenant);
+
+        $tenant->run(function () use ($tenant, $owner, $location): void {
+            $settings = app(PharmacySettings::class);
+            $closing = app(DailyClosingService::class);
+            $profile = $settings->profile($tenant);
+            self::assertTrue($closing->shiftsEnabled());
+            $shift = $closing->openShift($owner, $location, '0');
+            try {
+                $settings->persist($tenant, $profile, ['cashier_shifts_enabled' => false]);
+                self::fail('Open shifts must prevent disabling shift management.');
+            } catch (ValidationException $exception) {
+                self::assertArrayHasKey('cashier_shifts_enabled', $exception->errors());
+            }
+            self::assertTrue($closing->shiftsEnabled());
+            $closing->closeShift($shift, $owner, '0');
+            $settings->persist($tenant, $profile, ['cashier_shifts_enabled' => false]);
+            self::assertFalse($closing->shiftsEnabled());
+            $settings->persist($tenant, $profile, ['variance_note_threshold' => 20]);
+            self::assertFalse($closing->shiftsEnabled());
+            self::assertFalse($closing->salesBlocked($location));
+
+            foreach ([
+                fn () => $closing->openShift($owner, $location, '0'),
+                fn () => $closing->finalize($location, $owner, '0', null),
+            ] as $operation) {
+                try {
+                    $operation();
+                    self::fail('Disabled shift management must reject new closing operations.');
+                } catch (ValidationException $exception) {
+                    self::assertArrayHasKey('shift', $exception->errors());
+                }
+            }
+            $settings->persist($tenant, $profile, ['cashier_shifts_enabled' => true]);
+            self::assertTrue($closing->shiftsEnabled());
+        });
     }
 
     public function test_cashier_cannot_open_settings(): void

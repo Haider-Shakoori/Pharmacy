@@ -23,6 +23,7 @@ class DailyClosingController extends Controller
             'locations' => $locations,
             'location' => $location,
             'businessDate' => $date,
+            'shiftsEnabled' => $service->shiftsEnabled(),
             'snapshot' => $location ? $service->snapshot($location, $date) : null,
             'closing' => $location ? DailyClosing::query()->with(['events' => fn ($query) => $query->latest('occurred_at')])->where('stock_location_id', $location->id)->where('business_date', $date)->first() : null,
             'openShift' => $location ? CashierShift::query()->where('stock_location_id', $location->id)->where('user_id', $request->user()->id)->where('status', 'open')->first() : null,

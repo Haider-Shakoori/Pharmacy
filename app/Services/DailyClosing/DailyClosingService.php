@@ -36,6 +36,18 @@ class DailyClosingService
         return $this->businessDates->resolve($this->tenantContext->tenant());
     }
 
+    public function shiftsEnabled(): bool
+    {
+        return $this->settings->cashierShiftsEnabled($this->tenantContext->tenant());
+    }
+
+    private function demandShiftManagement(): void
+    {
+        if (! $this->settings->cashierShiftsEnabled($this->tenantContext->tenant(), lock: true)) {
+            throw ValidationException::withMessages(['shift' => __('settings.cashier_shifts_disabled')]);
+        }
+    }
+
     public function snapshot(StockLocation $location, ?string $businessDate = null): array
     {
         $date = $businessDate ?? $this->businessDate();
@@ -133,6 +145,7 @@ class DailyClosingService
     public function openShift(User $user, StockLocation $location, string $openingCash): CashierShift
     {
         return DB::transaction(function () use ($user, $location, $openingCash): CashierShift {
+            $this->demandShiftManagement();
             User::query()->lockForUpdate()->findOrFail($user->id);
             StockLocation::query()->lockForUpdate()->findOrFail($location->id);
             $date = $this->businessDate();
@@ -228,6 +241,7 @@ class DailyClosingService
     public function finalize(StockLocation $location, User $user, ?string $countedCash, ?string $notes): DailyClosing
     {
         return DB::transaction(function () use ($location, $user, $countedCash, $notes): DailyClosing {
+            $this->demandShiftManagement();
             StockLocation::query()->lockForUpdate()->findOrFail($location->id);
             $date = $this->businessDate();
             $existing = DailyClosing::query()

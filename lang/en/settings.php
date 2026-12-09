@@ -3,6 +3,7 @@
 return [
     'close_open_shifts_first' => 'Close all open cashier shifts before disabling shift management.',
     'cashier_shifts_enabled' => 'Enable cashier shifts',
+    'cashier_shifts_disabled' => 'Cashier shift management is disabled. Existing closings remain protected; authorized historical reconciliation is still available.',
     'cashier_shifts_help' => 'Optional. Enable for pharmacies that open and close cashier shifts and finalize each business day. Leave off for 24-hour continuous sales; the Daily Closing page remains a read-only daily report. Close any active shifts before turning this off.',
 
     'title' => 'Pharmacy Settings',

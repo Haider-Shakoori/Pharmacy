@@ -37,13 +37,16 @@
             @endforeach
         </div>
 
+        @if (! $shiftsEnabled)
+            <p class="rounded-xl border border-slate-200 bg-white p-4 text-sm">{{ __('settings.cashier_shifts_disabled') }}</p>
+        @endif
         <div class="grid gap-5 lg:grid-cols-2">
             <section class="rounded-2xl border border-slate-200 bg-white p-5">
                 <h2 class="font-bold">My cashier shift</h2>
                 @if ($openShift)
                     <div class="mt-3 rounded-xl bg-blue-50 p-3 text-sm">Opened {{ $openShift->opened_at->format('H:i') }} · Opening cash {{ number_format((float) $openShift->opening_cash, 2) }} AFN</div>
                     <form method="POST" action="{{ route('pharmacy.daily-closing.shifts.close', $openShift) }}" class="mt-4 space-y-3">@csrf<input type="number" step="0.01" min="0" name="counted_cash" required value="{{ old('counted_cash') }}" aria-label="Counted cash" placeholder="Counted cash" class="w-full rounded-xl border border-slate-300 px-3 py-2.5"><textarea name="notes" rows="2" placeholder="Closing notes" class="w-full rounded-xl border border-slate-300 px-3 py-2.5"></textarea><button class="rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white">Close my shift</button></form>
-                @else
+                @elseif ($shiftsEnabled)
                     <form method="POST" action="{{ route('pharmacy.daily-closing.shifts.open') }}" class="mt-4 space-y-3">@csrf<input type="hidden" name="stock_location_id" value="{{ $location->id }}"><input type="number" step="0.01" min="0" name="opening_cash" required value="{{ old('opening_cash', 0) }}" aria-label="Opening cash" class="w-full rounded-xl border border-slate-300 px-3 py-2.5"><button class="rounded-xl bg-blue-700 px-4 py-2.5 text-sm font-bold text-white">Open cashier shift</button></form>
                 @endif
                 <div class="mt-5 divide-y divide-slate-100">@foreach ($shifts as $shift)<div class="flex justify-between gap-3 py-2 text-sm"><span>{{ $shift->user->name }} · {{ strtoupper($shift->status) }}</span><span>{{ $shift->variance !== null ? number_format((float) $shift->variance, 2).' AFN variance' : 'Open' }}</span></div>@endforeach</div>
@@ -52,7 +55,7 @@
             <section class="rounded-2xl border border-slate-200 bg-white p-5">
                 <h2 class="font-bold">Finalize business day</h2>
                 <div class="mt-3 space-y-2 text-sm"><div class="flex justify-between"><span>Opening cash</span><strong>{{ number_format((float) $snapshot['opening_cash'], 2) }} AFN</strong></div><div class="flex justify-between"><span>Cash collected</span><strong>{{ number_format((float) $snapshot['cash_collected'], 2) }} AFN</strong></div><div class="flex justify-between border-t pt-2"><span>Expected cash</span><strong>{{ number_format((float) $snapshot['expected_cash'], 2) }} AFN</strong></div>@if ($closing?->counted_cash !== null)<div class="flex justify-between"><span>Counted</span><strong>{{ number_format((float) $closing->counted_cash, 2) }} AFN</strong></div><div class="flex justify-between"><span>Variance</span><strong>{{ number_format((float) $closing->variance, 2) }} AFN</strong></div>@endif</div>
-                @if (! in_array($closing?->status, ['finalized','approved'], true))
+                @if ($shiftsEnabled && ! in_array($closing?->status, ['finalized','approved'], true))
                     <form method="POST" action="{{ route('pharmacy.daily-closing.finalize') }}" class="mt-5 space-y-3">@csrf<input type="hidden" name="stock_location_id" value="{{ $location->id }}"><input type="number" step="0.01" min="0" name="counted_cash" placeholder="Counted cash" class="w-full rounded-xl border border-slate-300 px-3 py-2.5"><textarea name="notes" rows="3" placeholder="Variance / closing notes" class="w-full rounded-xl border border-slate-300 px-3 py-2.5"></textarea><button class="rounded-xl bg-blue-700 px-4 py-2.5 text-sm font-bold text-white">Finalize Daily Closing</button></form>
                 @endif
             </section>

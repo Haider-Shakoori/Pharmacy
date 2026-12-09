@@ -9,6 +9,9 @@ class UpdateSettingsRequest extends FormRequest
 {
     protected function prepareForValidation(): void
     {
+        if ($this->has('cashier_shifts_enabled')) {
+            $this->merge(['cashier_shifts_enabled' => $this->boolean('cashier_shifts_enabled')]);
+        }
         $this->merge([
             'require_counted_cash' => $this->boolean('require_counted_cash'),
             'allow_reopen' => $this->boolean('allow_reopen'),
@@ -40,6 +43,7 @@ class UpdateSettingsRequest extends FormRequest
 
             'business_day_rollover_time' => ['required', 'date_format:H:i'],
             'opening_cash_mode' => ['required', Rule::in(['carry_forward', 'manual'])],
+            'cashier_shifts_enabled' => ['sometimes', 'boolean'],
             'require_counted_cash' => ['required', 'boolean'],
             'variance_note_threshold' => ['required', 'numeric', 'min:0', 'max:999999999999.99'],
             'allow_reopen' => ['required', 'boolean'],
