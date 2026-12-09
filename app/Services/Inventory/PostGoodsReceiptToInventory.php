@@ -23,6 +23,10 @@ class PostGoodsReceiptToInventory
                 ->lockForUpdate()
                 ->findOrFail($receipt->id);
 
+            if ($lockedReceipt->purchaseOrder->stock_location_id !== null &&
+                ($lockedReceipt->purchaseOrder->stock_location_id !== $location->id || $lockedReceipt->stock_location_id !== $location->id)) {
+                throw ValidationException::withMessages(['stock_location_id' => 'Branch purchase receipt must post at its original location.']);
+            }
             if ($lockedReceipt->inventory_posted_at !== null) {
                 return $lockedReceipt;
             }
@@ -49,6 +53,12 @@ class PostGoodsReceiptToInventory
                     $receiptLine->expires_at?->toDateString(),
                     $receiptLine->id,
                 );
+
+                // Branch orders retain receipt-specific acquisition provenance.
+                // Never merge their quantities or costs into another receipt's lot.
+                if ($lockedReceipt->purchaseOrder->stock_location_id !== null) {
+                    $batchKey = hash('sha256', 'branch-receipt:'.$lockedReceipt->id.':'.$receiptLine->id);
+                }
 
                 $batch = ProductBatch::query()
                     ->where('medicine_id', $receiptLine->medicine_id)

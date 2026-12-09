@@ -1,0 +1,7 @@
+# Central hosted publication queue
+
+This additive migration and repository reserve the first **requested** publication only. They use the central database, lock the existing pharmacy business and subscription in that order, re-read the exact staged contract and reject a stale review. A repeat is idempotent only if the same unique ID, tenant, subscription, revision, policy, digest and approval reference still match. No tenant changes, promotion, active state writing, lease signing, endpoint or automatic rollout are included. An already stored different candidate blocks this initial-only stage until a future terminal-state protocol handles it.
+
+Callers must not be wired until approval lifetime/scope/revocation checks, exact subject locking, retry/reconciliation, durable audit permissions and a MySQL concurrency test are available. The opaque approval record reference is a lookup key, not a credential or an authorization check. No current effective state is written. Do not connect quota guards, device grants or token issuance to this table. Runtime integrity needs DB roles, constrained writers and audit controls; Laravel guarded attributes alone are not a datastore security boundary. Populated history has no automatic rollback/drop path. Preserve the table if rolling back application code after use.
+
+Only policy JSON and opaque identifiers are stored. Do not add raw personal data, hardware details, signing keys or credentials.

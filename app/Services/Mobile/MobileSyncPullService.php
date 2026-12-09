@@ -3,10 +3,13 @@
 namespace App\Services\Mobile;
 
 use App\Models\Branch;
+use App\Models\BranchStockTransfer;
 use App\Models\CashierShift;
 use App\Models\Customer;
+use App\Models\CustomerSettlement;
 use App\Models\DailyClosing;
 use App\Models\Expense;
+use App\Models\GoodsReceipt;
 use App\Models\InventoryAdjustment;
 use App\Models\Medicine;
 use App\Models\Permission;
@@ -16,9 +19,12 @@ use App\Models\PurchaseOrder;
 use App\Models\Role;
 use App\Models\Sale;
 use App\Models\StockLocation;
+use App\Models\StockMovement;
 use App\Models\Supplier;
 use App\Models\SupplierPayment;
 use App\Models\User;
+use App\Services\Branches\BranchSyncGateway;
+use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
@@ -34,8 +40,35 @@ class MobileSyncPullService
         string $stream,
         ?string $cursor,
         int $limit,
+        ?array $branchScope = null,
+        ?string $cursorBinding = null,
+        bool $replayBoundary = false,
     ): array {
-        $decoded = $this->cursors->decode($cursor);
+        if ($stream === 'branch_transfers') {
+            if ($branchScope === null || $cursorBinding === null) {
+                throw ValidationException::withMessages(['stream' => 'Branch scope is required for transfers.']);
+            }
+            $sequence = $this->cursors->decodeTransferSequence($cursor, $cursorBinding);
+
+            return $context->tenant->run(function () use ($branchScope, $cursorBinding, $sequence, $limit, $cursor): array {
+                $pageSize = max(1, min($limit, (int) config('pharmacy.performance.sync_max_page_size', 250)));
+                $query = BranchStockTransfer::query()->with('lines')->where('change_sequence', '>', $sequence);
+                BranchSyncGateway::filter($query, 'branch_transfers', $branchScope);
+                $rows = $query->orderBy('change_sequence')->limit($pageSize + 1)->get();
+                $page = $rows->take($pageSize)->values();
+
+                return [
+                    'stream' => 'branch_transfers', 'data' => $this->map('branch_transfers', $page),
+                    'next_cursor' => $page->isEmpty() ? $cursor : $this->cursors->encodeTransferSequence((int) $page->last()->change_sequence, $cursorBinding),
+                    'has_more' => $rows->count() > $pageSize,
+                ];
+            });
+        }
+        $decoded = $this->cursors->decode($cursor, $cursorBinding);
+        if ($replayBoundary && $cursor !== null) {
+            $decoded['updated_at'] = $decoded['updated_at']->subSeconds(2);
+            $decoded['id'] = '';
+        }
         $maxPageSize = (int) config('pharmacy.performance.sync_max_page_size', 250);
         $limit = max(1, min($limit, $maxPageSize));
 
@@ -44,6 +77,8 @@ class MobileSyncPullService
             $cursor,
             $decoded,
             $limit,
+            $branchScope,
+            $cursorBinding,
         ): array {
             $query = match ($stream) {
                 'branches' => Branch::query()->select([
@@ -89,6 +124,10 @@ class MobileSyncPullService
                     'notes',
                     'created_at',
                     'updated_at',
+                ]),
+                'stock_movements' => StockMovement::query()->select([
+                    'id', 'product_batch_id', 'medicine_id', 'stock_location_id', 'movement_type', 'quantity_delta',
+                    'balance_after', 'source_type', 'source_id', 'occurred_at', 'created_at', 'updated_at',
                 ]),
                 'inventory_adjustments' => InventoryAdjustment::query()
                     ->with('lines')
@@ -150,13 +189,18 @@ class MobileSyncPullService
                         'payment_status', 'idempotency_key', 'notes', 'created_by',
                         'held_at', 'completed_at', 'created_at', 'updated_at',
                     ]),
+                'customer_settlements' => CustomerSettlement::query()
+                    ->with(['sale:id,customer_id,stock_location_id', 'paymentJournal:id,source_id,source_type,source_event,status'])
+                    ->select(['id', 'sale_id', 'method', 'amount', 'currency', 'business_date', 'paid_at', 'created_at', 'updated_at']),
                 'supplier_payments' => SupplierPayment::query()
+                    ->with('paymentJournal:id,source_id,source_type,source_event,status')
                     ->select([
                         'id', 'purchase_invoice_id', 'supplier_id', 'payment_number', 'amount',
                         'currency', 'stock_location_id', 'method', 'reference', 'paid_at',
                         'idempotency_key', 'created_by', 'notes', 'created_at', 'updated_at',
                     ]),
                 'purchase_invoices' => PurchaseInvoice::query()
+                    ->with('goodsReceipt:id,stock_location_id')
                     ->select([
                         'id', 'supplier_id', 'purchase_order_id', 'goods_receipt_id',
                         'invoice_number', 'supplier_invoice_number', 'invoice_date', 'due_date',
@@ -164,10 +208,14 @@ class MobileSyncPullService
                         'grand_total', 'paid_total', 'balance_due', 'created_by', 'notes',
                         'created_at', 'updated_at',
                     ]),
+                'goods_receipts' => GoodsReceipt::query()->with('lines')->select([
+                    'id', 'purchase_order_id', 'supplier_id', 'stock_location_id', 'receipt_number',
+                    'status', 'received_at', 'inventory_posted_at', 'created_at', 'updated_at',
+                ]),
                 'purchase_orders' => PurchaseOrder::query()
                     ->with(['lines' => fn ($query) => $query->with('medicine:id,batch_tracking_required,expiry_tracking_required')])
                     ->select([
-                        'id', 'supplier_id', 'number', 'status', 'order_date',
+                        'id', 'supplier_id', 'stock_location_id', 'number', 'status', 'order_date',
                         'expected_date', 'currency', 'subtotal', 'discount_total',
                         'landed_cost_total', 'grand_total', 'notes', 'created_at',
                         'updated_at',
@@ -238,6 +286,10 @@ class MobileSyncPullService
                 ]),
             };
 
+            if ($branchScope !== null) {
+                BranchSyncGateway::filter($query, $stream, $branchScope);
+            }
+
             $this->afterCursor(
                 $query,
                 $decoded['updated_at'],
@@ -259,7 +311,7 @@ class MobileSyncPullService
                 'data' => $this->map($stream, $page),
                 'next_cursor' => $last === null
                     ? $cursor
-                    : $this->cursors->encode($last),
+                    : $this->cursors->encode($last, $cursorBinding),
                 'has_more' => $hasMore,
             ];
         });
@@ -291,6 +343,17 @@ class MobileSyncPullService
     {
         return $rows
             ->map(fn ($row): array => match ($stream) {
+                'branch_transfers' => [
+                    'id' => $row->id, 'source_location_id' => $row->source_location_id, 'destination_location_id' => $row->destination_location_id,
+                    'status' => $row->status, 'notes' => $row->notes, 'created_by' => (string) $row->created_by,
+                    'lines' => $row->lines->map(fn ($line) => [
+                        'id' => $line->id, 'source_batch_id' => $line->source_batch_id, 'destination_batch_id' => $line->destination_batch_id,
+                        'quantity' => (string) $line->quantity, 'received_quantity' => (string) $line->received_quantity,
+                        'in_transit_quantity' => in_array($row->status, ['in_transit', 'partially_received'], true) ? (string) BigDecimal::of($line->quantity)->minus($line->received_quantity) : '0.0000',
+                        'batch_snapshot' => $line->batch_snapshot,
+                    ])->all(),
+                    'is_deleted' => false, 'server_created_at' => $row->created_at->toISOString(), 'server_updated_at' => $row->updated_at->toISOString(),
+                ],
                 'branches' => [
                     'id' => $row->id,
                     'code' => $row->code,
@@ -338,6 +401,19 @@ class MobileSyncPullService
                     'server_created_at' => $row->created_at->toISOString(),
                     'server_updated_at' => $row->updated_at->toISOString(),
                 ],
+                'stock_movements' => [
+                    'id' => (string) $row->id,
+                    'batch_id' => (string) $row->product_batch_id,
+                    'medicine_id' => (string) $row->medicine_id,
+                    'stock_location_id' => (string) $row->stock_location_id,
+                    'movement_type' => $row->movement_type,
+                    'quantity_delta' => (string) $row->quantity_delta,
+                    'balance_after' => (string) $row->balance_after,
+                    'source_id' => (string) $row->source_id,
+                    'occurred_at' => $row->occurred_at->toISOString(),
+                    'is_deleted' => false,
+                    'server_updated_at' => $row->updated_at->toISOString(),
+                ],
                 'inventory_adjustments' => [
                     'id' => $row->id,
                     'number' => $row->number,
@@ -378,7 +454,7 @@ class MobileSyncPullService
                 ],
                 'cashier_shifts' => [
                     'id' => $row->id, 'stock_location_id' => $row->stock_location_id,
-                    'user_id' => $row->user_id, 'business_date' => $row->business_date?->toDateString(),
+                    'user_id' => (string) $row->user_id, 'business_date' => $row->business_date?->toDateString(),
                     'status' => $row->status, 'opening_cash' => (string) $row->opening_cash,
                     'expected_cash' => $row->expected_cash === null ? null : (string) $row->expected_cash,
                     'counted_cash' => $row->counted_cash === null ? null : (string) $row->counted_cash,
@@ -502,6 +578,19 @@ class MobileSyncPullService
                     'server_created_at' => $row->created_at->toISOString(),
                     'server_updated_at' => $row->updated_at->toISOString(),
                 ],
+                'customer_settlements' => [
+                    'stock_location_id' => $row->sale->stock_location_id,
+                    'id' => (string) $row->id,
+                    'sale_id' => (string) $row->sale_id,
+                    'customer_id' => (string) $row->sale->customer_id,
+                    'amount' => (string) $row->amount,
+                    'currency' => $row->currency,
+                    'method' => $row->method,
+                    'paid_at' => $row->paid_at->toISOString(),
+                    'is_deleted' => false,
+                    'is_reversed' => $row->paymentJournal?->status === 'reversed',
+                    'server_updated_at' => $row->updated_at->toISOString(),
+                ],
                 'supplier_payments' => [
                     'id' => $row->id,
                     'purchase_invoice_id' => $row->purchase_invoice_id,
@@ -517,10 +606,12 @@ class MobileSyncPullService
                     'created_by' => $row->created_by,
                     'notes' => $row->notes,
                     'is_deleted' => false,
+                    'is_reversed' => $row->paymentJournal?->status === 'reversed',
                     'server_created_at' => $row->created_at->toISOString(),
                     'server_updated_at' => $row->updated_at->toISOString(),
                 ],
                 'purchase_invoices' => [
+                    'stock_location_id' => $row->goodsReceipt?->stock_location_id,
                     'id' => $row->id,
                     'supplier_id' => $row->supplier_id,
                     'purchase_order_id' => $row->purchase_order_id,
@@ -543,7 +634,24 @@ class MobileSyncPullService
                     'server_created_at' => $row->created_at->toISOString(),
                     'server_updated_at' => $row->updated_at->toISOString(),
                 ],
+                'goods_receipts' => [
+                    'id' => $row->id, 'purchase_order_id' => $row->purchase_order_id,
+                    'supplier_id' => $row->supplier_id, 'stock_location_id' => $row->stock_location_id,
+                    'receipt_number' => $row->receipt_number, 'status' => $row->status,
+                    'received_at' => $row->received_at?->toISOString(),
+                    'inventory_posted_at' => $row->inventory_posted_at?->toISOString(),
+                    'lines' => $row->lines->map(fn ($line): array => [
+                        'id' => $line->id, 'purchase_order_line_id' => $line->purchase_order_line_id,
+                        'medicine_id' => $line->medicine_id, 'received_quantity' => (string) $line->received_quantity,
+                        'bonus_quantity' => (string) $line->bonus_quantity, 'batch_number' => $line->batch_number,
+                        'expires_at' => $line->expires_at?->toDateString(), 'unit_cost' => (string) $line->unit_cost,
+                        'sale_price' => (string) $line->sale_price,
+                    ])->all(),
+                    'is_deleted' => false, 'server_created_at' => $row->created_at->toISOString(),
+                    'server_updated_at' => $row->updated_at->toISOString(),
+                ],
                 'purchase_orders' => [
+                    'stock_location_id' => $row->stock_location_id,
                     'id' => $row->id,
                     'supplier_id' => $row->supplier_id,
                     'number' => $row->number,

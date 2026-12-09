@@ -1,7 +1,10 @@
 <?php
 
+use App\Http\Controllers\Api\BranchScopeController;
 use App\Http\Controllers\Api\DarmaltoonLaunchOfferController;
 use App\Http\Controllers\Api\DesktopAccessManagementController;
+use App\Http\Controllers\Api\DesktopBranchReadController;
+use App\Http\Controllers\Api\DesktopBranchTransferCommandController;
 use App\Http\Controllers\Api\DesktopLicenseRefreshController;
 use App\Http\Controllers\Api\DesktopSessionLoginController;
 use App\Http\Controllers\Api\DesktopSessionRefreshController;
@@ -10,15 +13,22 @@ use App\Http\Controllers\Api\DesktopSyncPushController;
 use App\Http\Controllers\Api\DesktopSyncStatusController;
 use App\Http\Controllers\Api\DesktopUpdateManifestController;
 use App\Http\Controllers\Api\LicenseActivationController;
+use App\Http\Controllers\Api\MobileBranchOperationsController;
 use App\Http\Controllers\Api\MobileDeviceRegistrationController;
 use App\Http\Controllers\Api\MobileMedicineCreateController;
 use App\Http\Controllers\Api\MobileMedicineDuplicateCheckController;
+use App\Http\Controllers\Api\MobileSessionLoginController;
 use App\Http\Controllers\Api\MobileSessionRefreshController;
 use App\Http\Controllers\Api\MobileSyncPullController;
 use App\Http\Controllers\Api\MobileSyncPushController;
+use App\Http\Controllers\Api\ReleasedMobileActivationController;
+use App\Http\Controllers\Api\StandaloneDeviceActivationController;
 use App\Http\Controllers\Api\TrialDeviceRegistrationController;
 use App\Http\Controllers\Api\WebsiteLeadImportController;
+use App\Support\Licensing\DesktopRecoveryStaging;
 use Illuminate\Support\Facades\Route;
+
+DesktopRecoveryStaging::registerDenial();
 
 Route::get('/v1/marketing/launch-offer', DarmaltoonLaunchOfferController::class)
     ->middleware('throttle:30,1');
@@ -26,6 +36,32 @@ Route::get('/v1/marketing/launch-offer', DarmaltoonLaunchOfferController::class)
 Route::middleware('api.payload')->group(function (): void {
     Route::post('/v1/marketing/leads/import', WebsiteLeadImportController::class)
         ->middleware('throttle:15,1');
+    Route::post('/v2/desktop/activation/challenge', [StandaloneDeviceActivationController::class, 'challenge'])
+        ->middleware('throttle:license-activation');
+    Route::post('/v2/desktop/activation/complete', [StandaloneDeviceActivationController::class, 'activate'])
+        ->middleware('throttle:license-activation');
+
+    Route::post('/v2/desktop/activation/refresh/challenge', [StandaloneDeviceActivationController::class, 'refreshChallenge'])
+        ->middleware('throttle:license-activation');
+    Route::post('/v2/desktop/activation/refresh/complete', [StandaloneDeviceActivationController::class, 'refresh'])
+        ->middleware('throttle:license-activation');
+    Route::post('/v2/desktop/activation/setup/confirm', [StandaloneDeviceActivationController::class, 'confirmSetup'])
+        ->middleware('throttle:license-activation');
+
+    Route::post('/v2/desktop/session/challenge', [StandaloneDeviceActivationController::class, 'sessionChallenge'])
+        ->middleware('throttle:license-activation');
+    Route::post('/v2/desktop/session/login', [StandaloneDeviceActivationController::class, 'signIn'])
+        ->middleware('throttle:license-activation');
+
+    Route::post('/v2/mobile/activation/challenge', [ReleasedMobileActivationController::class, 'challenge'])
+        ->middleware('throttle:mobile-register');
+    Route::post('/v2/mobile/activation/complete', [ReleasedMobileActivationController::class, 'complete'])
+        ->middleware('throttle:mobile-register');
+    Route::post('/v2/mobile/activation/refresh/challenge', [ReleasedMobileActivationController::class, 'refreshChallenge'])
+        ->middleware('throttle:license-activation');
+    Route::post('/v2/mobile/activation/refresh/complete', [ReleasedMobileActivationController::class, 'refreshComplete'])
+        ->middleware('throttle:license-activation');
+
     Route::post('/v1/license/activate', LicenseActivationController::class)
         ->middleware('throttle:license-activation');
 
@@ -38,6 +74,8 @@ Route::middleware('api.payload')->group(function (): void {
     Route::post('/v1/desktop/session/refresh', DesktopSessionRefreshController::class)
         ->middleware('throttle:license-activation');
 
+    Route::post('/v1/mobile/session/login', MobileSessionLoginController::class)
+        ->middleware('throttle:mobile-register');
     Route::post('/v1/mobile/register', MobileDeviceRegistrationController::class)
         ->middleware('throttle:mobile-register');
     Route::post('/v1/mobile/trial/register', TrialDeviceRegistrationController::class)
@@ -49,6 +87,12 @@ Route::prefix('/v1/desktop')
     ->group(function (): void {
         Route::get('/update/manifest', DesktopUpdateManifestController::class);
         Route::get('/sync/status', DesktopSyncStatusController::class);
+        Route::get('/access/branch-scope', [BranchScopeController::class, 'desktop']);
+        Route::get('/branches/{branch}/financial-report', [DesktopBranchReadController::class, 'finances'])->whereUlid('branch');
+        Route::get('/branches/{branch}/transfers', [DesktopBranchReadController::class, 'transfers'])->whereUlid('branch');
+        Route::post('/branches/{branch}/transfers', [DesktopBranchTransferCommandController::class, 'store'])->whereUlid('branch');
+        Route::post('/branches/{branch}/transfers/{transfer}/{action}', [DesktopBranchTransferCommandController::class, 'transition'])
+            ->whereUlid(['branch', 'transfer'])->whereIn('action', ['approve', 'cancel', 'dispatch', 'receive']);
         Route::post('/sync/push', DesktopSyncPushController::class);
         Route::get('/sync/pull/{stream}', DesktopSyncPullController::class);
         Route::get('/access', [DesktopAccessManagementController::class, 'index']);
@@ -62,6 +106,11 @@ Route::prefix('/v1/mobile')
     ->middleware(['api.payload', 'throttle:mobile-api'])
     ->group(function (): void {
         Route::post('/session/refresh', MobileSessionRefreshController::class);
+        Route::get('/access/branch-scope', [BranchScopeController::class, 'mobile']);
+        Route::get('/branches/{branch}/financial-report', [MobileBranchOperationsController::class, 'finances'])->whereUlid('branch');
+        Route::post('/branches/{branch}/transfers', [MobileBranchOperationsController::class, 'store'])->whereUlid('branch');
+        Route::post('/branches/{branch}/transfers/{transfer}/{action}', [MobileBranchOperationsController::class, 'transition'])
+            ->whereUlid(['branch', 'transfer'])->whereIn('action', ['approve', 'cancel', 'dispatch', 'receive']);
         Route::post('/medicines/duplicate-check', MobileMedicineDuplicateCheckController::class);
         Route::post('/medicines', MobileMedicineCreateController::class);
         Route::post('/sync/push', MobileSyncPushController::class);

@@ -1,0 +1,193 @@
+import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
+import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
+import 'package:businessos_pharmacy/core/decimal/fixed_decimal.dart';
+import 'package:businessos_pharmacy/features/pos/data/offline_pos_checkout_service.dart';
+import 'package:businessos_pharmacy/features/pos/domain/offline_pos_models.dart';
+import 'package:businessos_pharmacy/features/reports/data/offline_sales_summary.dart';
+import 'package:businessos_pharmacy/features/standalone/data/standalone_ledger.dart';
+import 'package:businessos_pharmacy/features/standalone/data/standalone_operations.dart';
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  test('standalone owner posts an entire pharmacy day without sync', () async {
+    final db = PharmacyDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final now = DateTime(2026, 12, 4, 10);
+    final user = MobileRegistration(
+      tenantId: 'tenant',
+      tenantName: 'Pharmacy',
+      activationId: 'activation',
+      accessToken: '',
+      accessExpiresAt: now.add(const Duration(days: 7)),
+      leaseToken: 'test-only',
+      leaseExpiresAt: now.add(const Duration(days: 7)),
+      userId: '1',
+      userName: 'Owner',
+      userEmail: 'owner@example.test',
+      deviceId: 'device',
+      standalone: true,
+      permissions: [
+        'pos.sell',
+        'inventory.manage',
+        'inventory.adjust',
+        'purchases.manage',
+        'purchases.pay',
+        'accounting.manage',
+        'customers.manage',
+        'daily_closing.perform',
+      ],
+    );
+    final ops = StandaloneOperations(
+      db,
+      user,
+      authorize: () async {},
+      clock: () => now,
+    );
+    await ops.initialize();
+    await ops.initialize();
+    final location =
+        (await db
+                .customSelect('SELECT id FROM local_stock_locations')
+                .getSingle())
+            .read<String>('id');
+    final medicine = await ops.addMedicine(
+      code: 'M1',
+      brand: 'Test medicine',
+      unit: 'tablet',
+    );
+    final supplier = await ops.addSupplier('S1', 'Supplier', '');
+    final customer = await ops.addCustomer('Customer', '', '20');
+    final shift = await ops.openShift(location, '100');
+    final invoice = await ops.receive(
+      medicine: medicine,
+      supplier: supplier,
+      location: location,
+      number: 'INV1',
+      lot: 'LOT1',
+      quantity: '20',
+      cost: '4',
+      price: '10',
+      expiry: '2027-12-04',
+    );
+    final batch =
+        (await db
+                .customSelect('SELECT id FROM local_inventory_batches')
+                .getSingle())
+            .read<String>('id');
+    final pos = OfflinePosCheckoutService(
+      db,
+      authorizeTransaction: () async {},
+      standaloneAuthority: StandaloneLedger.identity(user),
+      clock: () => now,
+    );
+    OfflinePosCheckoutRequest sale(String qty, String method, String payment) =>
+        OfflinePosCheckoutRequest(
+          stockLocationId: location,
+          cashierUserId: user.userId,
+          permissions: user.permissions.toSet(),
+          customerId: customer,
+          allowCredit: true,
+          lines: [
+            OfflinePosLineInput(
+              medicineId: medicine,
+              quantity: qty,
+              unitPrice: '10',
+            ),
+          ],
+          payments: [OfflinePosPaymentInput(method: method, amount: payment)],
+        );
+    await pos.checkout(sale('2', 'cash', '25'));
+    await pos.checkout(sale('1', 'credit', '10'));
+    final creditSale =
+        (await db
+                .customSelect(
+                  "SELECT id FROM local_finance_sales WHERE due='10.0000'",
+                )
+                .getSingle())
+            .read<String>('id');
+    final payment = await ops.pay(
+      supplier: false,
+      invoice: creditSale,
+      location: location,
+      method: 'cash',
+      value: '5',
+    );
+    await ops.reverse(payment, 'Correction');
+    await expectLater(ops.reverse(payment, 'Duplicate'), throwsStateError);
+    await ops.supplierReturn(batch, invoice, '2', 'Supplier accepted');
+    final paid = await ops.pay(
+      supplier: true,
+      invoice: invoice,
+      location: location,
+      method: 'bank',
+      value: '10',
+    );
+    expect(
+      (await db
+              .customSelect('SELECT due FROM local_finance_invoices')
+              .getSingle())
+          .read<String>('due'),
+      '62.0000',
+    );
+    await ops.reverse(paid, 'Correction');
+    expect(
+      (await db
+              .customSelect('SELECT due FROM local_finance_invoices')
+              .getSingle())
+          .read<String>('due'),
+      '72.0000',
+    );
+    final other = await ops.addLocation('OTHER', 'Other');
+    await ops.transfer(batch, other, '3', 'Restock');
+    final rows = await db
+        .customSelect('SELECT available_quantity FROM local_inventory_batches')
+        .get();
+    expect(
+      rows
+          .fold(
+            FixedDecimal.zero,
+            (total, row) =>
+                total +
+                FixedDecimal.parse(row.read<String>('available_quantity')),
+          )
+          .compact,
+      '15',
+    );
+    expect((await ops.closeShift(shift, '120', '')).isZero, isTrue);
+    expect(
+      (await ops.finalizeDay(location, '2026-12-04', '120', '')).isZero,
+      isTrue,
+    );
+    await expectLater(pos.checkout(sale('1', 'cash', '10')), throwsStateError);
+    final summary = await OfflineSalesSummaryRepository(
+      db,
+      includeServer: true,
+    ).forBusinessDate('2026-12-04');
+    expect(summary.salesCount, 2);
+    expect(summary.total.compact, '30');
+    expect(summary.pendingSync, 0);
+    expect(
+      (await db
+              .customSelect('SELECT COUNT(*) AS n FROM sync_outbox_entries')
+              .getSingle())
+          .read<int>('n'),
+      0,
+    );
+    final entries = await db
+        .customSelect(
+          'SELECT entry_id,debit,credit FROM local_standalone_journal',
+        )
+        .get();
+    final sums = <String, FixedDecimal>{};
+    for (final row in entries) {
+      final key = row.read<String>('entry_id');
+      sums[key] =
+          (sums[key] ?? FixedDecimal.zero) +
+          FixedDecimal.parse(row.read<String>('debit')) -
+          FixedDecimal.parse(row.read<String>('credit'));
+    }
+    expect(sums.length, greaterThan(5));
+    expect(sums.values.every((amount) => amount.isZero), isTrue);
+  });
+}

@@ -117,6 +117,9 @@
         </div>
     </section>
 
+    @if (\App\Support\EntitlementAdminAccess::allows(auth('platform')->user(), 'customers') && $subscription)
+        <p class="mb-4"><a class="font-semibold text-teal-700 underline" href="{{ route('platform.entitlements.customers.edit', $tenant) }}">{{ __('entitlement_admin.customer_title') }}</a></p>
+    @endif
     <form method="POST" action="{{ route('platform.subscriptions.update', $tenant) }}" class="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
         @csrf
         @method('PUT')

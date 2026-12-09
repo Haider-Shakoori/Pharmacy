@@ -1,6 +1,16 @@
 <?php
 
 return [
+    'branch_management' => [
+        // Do not enable until the supported desktop independently enforces signed scope.
+        'desktop_offline_grants' => false,
+        'mobile_offline_grants' => false,
+        'mobile_operations' => false,
+        'mobile_extended_transactions' => false,
+        'desktop_read_models' => false,
+        'desktop_transfer_commands' => false,
+    ],
+
     'marketing_leads' => [
         'import_token' => env('DARMALTOON_LEAD_IMPORT_TOKEN', ''),
     ],
@@ -59,6 +69,8 @@ return [
     ],
 
     'mobile' => [
+        'lan_origins' => json_decode((string) env('PHARMACY_MOBILE_LAN_ORIGINS_JSON', '{}'), true) ?: [],
+        'lan_service_origin' => env('PHARMACY_MOBILE_LAN_SERVICE_ORIGIN'),
         'android_download_url' => env('PHARMACY_ANDROID_APK_URL', '/downloads/businessos-pharmacy.apk'),
     ],
 

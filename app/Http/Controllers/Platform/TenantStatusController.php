@@ -15,7 +15,10 @@ class TenantStatusController extends Controller
 
         abort_if($tenantStatus === null, 404);
 
-        $tenant->update(['status' => $tenantStatus]);
+        $tenant->getConnection()->transaction(function () use ($tenant, $tenantStatus): void {
+            $tenant->business()->lockForUpdate()->firstOrFail();
+            Tenant::query()->lockForUpdate()->findOrFail($tenant->id)->update(['status' => $tenantStatus]);
+        });
 
         return back()->with('success', "Pharmacy status changed to {$tenantStatus->value}.");
     }

@@ -1,0 +1,7 @@
+# Batch 10 channel policy groundwork
+
+The dormant guard maps a verified active entitlement to named operation scopes for Web UI, Windows activation/verification, Android and iOS licensing/API, distinct Android and iOS operational APIs, and Desktop operational sync. Mobile Only can use its device APIs and cloud synchronization for authorized mobile operational flows without receiving any Desktop replication or Web UI access. Desktop Only can refresh its license but receives no Desktop operational sync. Local/offline behavior is not changed or evaluated by this server component.
+
+Do not construct verified evidence from a template, staged snapshot, unverified lease, request parameter or locally editable preference. A trusted adapter must verify activation, the claim signature and version where applicable, tenant and device binding, and derive the platform from the authorized scope, not a client-declared value. A pending or malformed projected policy is denied; confirmed legacy delegates to the existing controls and is not permission. No guard result replaces existing authentication, authorization, license health, role checks, resource quotas, feature authorization or signup flows.
+
+Actual request middleware, key issuance and activation handlers, mobile Android and iOS runtime verification, Desktop no-egress checks, and regression tests through real tenant endpoints remain integration work. No routes or middleware register this component by default.

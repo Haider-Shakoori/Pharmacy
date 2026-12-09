@@ -4,6 +4,9 @@ namespace App\Providers;
 
 use App\Contracts\Tenancy\TenantDatabaseProvisioner;
 use App\Contracts\Tenancy\TenantDomainProvisioner;
+use App\Models\PlatformAdmin;
+use App\Services\Subscriptions\HostedEntitlementSuccessorPublisher;
+use App\Services\Subscriptions\ReleasedPolicyExecutionScope;
 use App\Services\Tenancy\CpanelTenantDatabaseProvisioner;
 use App\Services\Tenancy\CpanelWildcardDomainProvisioner;
 use App\Services\Tenancy\LocalTenantDatabaseProvisioner;
@@ -11,6 +14,7 @@ use App\Services\Tenancy\LocalTenantDomainProvisioner;
 use App\Support\Tenancy\TenantContext;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
@@ -20,6 +24,7 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->singleton(TenantContext::class);
+        $this->app->scoped(ReleasedPolicyExecutionScope::class);
 
         $driver = (string) config('pharmacy.provisioning.driver', 'local');
 
@@ -36,6 +41,11 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        Gate::define(
+            HostedEntitlementSuccessorPublisher::ABILITY,
+            static fn (PlatformAdmin $actor): bool => config('entitlement_successors.enabled') === true
+                && in_array((string) $actor->getKey(), (array) config('entitlement_successors.admin_ids', []), true),
+        );
         RateLimiter::for('platform-login', function (Request $request): Limit {
             $email = Str::lower((string) $request->input('email'));
 

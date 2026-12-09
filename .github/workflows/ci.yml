@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, 'feat/**']
+    branches: [main, 'feat/**', feature/multi-branch-management-v2, feature/batch8-mobile-licensing-integration]
   pull_request:
     branches: [main]
 
@@ -13,6 +13,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
@@ -28,6 +30,34 @@ jobs:
         run: |
           cp .env.example .env
           php artisan key:generate
+
+      - name: Verify desktop recovery startup isolation
+        run: |
+          set -euo pipefail
+          fixture="$PWD/storage/app/private/desktop-recovery-staging.sqlite"
+          mkdir -p "$(dirname "$fixture")"
+          test ! -e "$fixture"
+          test ! -L "$fixture"
+          touch "$fixture"
+          trap 'rm -f "$fixture"; php artisan route:clear >/dev/null' EXIT
+          export APP_DEBUG=false
+          export PHARMACY_PLATFORM_DOMAIN=desktop-licensing-staging.darmaltoon.test
+          export CENTRAL_DB_CONNECTION=sqlite
+          export CENTRAL_DB_DATABASE="$fixture"
+          export CENTRAL_DB_URL=
+          export DESKTOP_RECOVERY_STAGING_ADMIN_ID=01J00000000000000000000006
+          export DESKTOP_RECOVERY_STAGING_TENANT_ID=01J00000000000000000000001
+          export DESKTOP_RECOVERY_STAGING_ACTIVATION_ID=01J00000000000000000000004
+          export DESKTOP_RECOVERY_STAGING_REVIEW_DIGEST=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          present='any(.[]; .name == "staging.desktop-recovery")'
+          exact='any(.[]; .name == "staging.desktop-recovery" and .domain == "desktop-licensing-staging.darmaltoon.test" and .method == "POST")'
+          APP_ENV=production DESKTOP_RECOVERY_STAGING_ENABLED=true php artisan route:list --json | jq -e "($present) | not"
+          APP_ENV=staging DESKTOP_RECOVERY_STAGING_ENABLED=false php artisan route:list --json | jq -e "($present) | not"
+          APP_ENV=staging DESKTOP_RECOVERY_STAGING_ENABLED=true CENTRAL_DB_CONNECTION=mysql php artisan route:list --json | jq -e "($present) | not"
+          export APP_ENV=staging DESKTOP_RECOVERY_STAGING_ENABLED=true
+          php artisan route:list --json | jq -e "$exact"
+          php artisan route:cache
+          php artisan route:list --json | jq -e "$exact"
 
       - name: Run Laravel tests
         run: php artisan test

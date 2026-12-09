@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Http\Controllers\Api\BranchScopeController;
 use App\Http\Controllers\Pharmacy\AccountingAdjustmentController;
 use App\Http\Controllers\Pharmacy\AccountingController;
 use App\Http\Controllers\Pharmacy\AccountStatementController;
@@ -9,6 +10,9 @@ use App\Http\Controllers\Pharmacy\AlertController;
 use App\Http\Controllers\Pharmacy\AlertHistoryController;
 use App\Http\Controllers\Pharmacy\Auth\LoginController as PharmacyLoginController;
 use App\Http\Controllers\Pharmacy\BatchStatusController;
+use App\Http\Controllers\Pharmacy\BranchReportController;
+use App\Http\Controllers\Pharmacy\BranchTransferController;
+use App\Http\Controllers\Pharmacy\BranchWorkspaceController;
 use App\Http\Controllers\Pharmacy\CustomerController;
 use App\Http\Controllers\Pharmacy\DailyClosingController;
 use App\Http\Controllers\Pharmacy\DashboardController as PharmacyDashboardController;
@@ -32,6 +36,8 @@ use App\Http\Controllers\Pharmacy\SupplierController;
 use App\Http\Controllers\Pharmacy\SupplierPaymentController;
 use App\Http\Controllers\Pharmacy\UserController as PharmacyUserController;
 use App\Http\Controllers\Platform\PharmacyAccessSetupController;
+use App\Http\Middleware\EnforceWebBranchScope;
+use App\Http\Middleware\RequirePharmacyWebChannel;
 use App\Http\Middleware\SetTenantRouteDefaults;
 use Illuminate\Support\Facades\Route;
 use Stancl\Tenancy\Middleware\InitializeTenancyByDomain;
@@ -47,9 +53,9 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
         ->middleware(['signed', 'throttle:10,1'])->name('access.setup');
     Route::post('/set-password', [PharmacyAccessSetupController::class, 'update'])
         ->middleware(['signed', 'throttle:5,1'])->name('access.update');
-    Route::get('/login', [PharmacyLoginController::class, 'create'])->name('login');
+    Route::get('/login', [PharmacyLoginController::class, 'create'])->middleware(RequirePharmacyWebChannel::class)->name('login');
     Route::post('/login', [PharmacyLoginController::class, 'store'])
-        ->middleware('throttle:pharmacy-login')
+        ->middleware(['throttle:pharmacy-login', RequirePharmacyWebChannel::class])
         ->name('login.store');
 
     Route::get('/locale/{locale}', function (string $locale) {
@@ -62,7 +68,16 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
     Route::middleware(['tenant.preferences', 'auth:web'])->group(function (): void {
         Route::post('/logout', [PharmacyLoginController::class, 'destroy'])->name('logout');
 
-        Route::middleware('subscription.operational')->group(function (): void {
+        Route::middleware([RequirePharmacyWebChannel::class, 'subscription.operational', EnforceWebBranchScope::class])->group(function (): void {
+            Route::get('/branches/transfers', [BranchTransferController::class, 'index'])->name('transfers.index');
+            Route::post('/branches/transfers', [BranchTransferController::class, 'store'])->name('transfers.store');
+            Route::post('/branches/transfers/{transfer}/{action}', [BranchTransferController::class, 'transition'])->whereIn('action', ['approve', 'cancel', 'dispatch', 'receive'])->name('transfers.transition');
+            Route::get('/branches/reports', [BranchReportController::class, 'index'])->middleware('permission:reports.view')->name('branches.reports.index');
+            Route::get('/branches/reports/export', [BranchReportController::class, 'export'])->middleware('permission:reports.view')->name('branches.reports.export');
+            Route::get('/branches/workspace', [BranchWorkspaceController::class, 'index'])->name('branches.workspace');
+            Route::post('/branches/select', [BranchWorkspaceController::class, 'select'])->name('branches.select');
+            Route::post('/users/{user}/branch-draft', [BranchWorkspaceController::class, 'draft'])->middleware('permission:users.manage')->name('branches.draft');
+            Route::get('/access/branch-scope', [BranchScopeController::class, 'web'])->name('access.branch-scope');
             Route::get('/', PharmacyDashboardController::class)
                 ->middleware('permission:dashboard.view')
                 ->name('dashboard');
@@ -140,6 +155,7 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
                 Route::get('/inventory', [InventoryController::class, 'index'])->name('inventory.index');
                 Route::get('/inventory/locations', [InventoryLocationController::class, 'index'])->name('inventory.locations');
                 Route::post('/inventory/branches', [InventoryLocationController::class, 'storeBranch'])->name('inventory.branches.store');
+                Route::patch('/inventory/branches/{branch}/status', [InventoryLocationController::class, 'branchStatus'])->name('inventory.branches.status');
                 Route::post('/inventory/locations', [InventoryLocationController::class, 'storeLocation'])->name('inventory.locations.store');
                 Route::get('/inventory/batches/{productBatch}', [InventoryController::class, 'show'])->name('inventory.show');
                 Route::post('/goods-receipts/{goodsReceipt}/post-inventory', GoodsReceiptInventoryController::class)->name('inventory.receipts.post');

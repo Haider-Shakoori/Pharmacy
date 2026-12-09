@@ -23,6 +23,19 @@ class _OfflineOcr implements NativeMedicineOcr {
   ];
 }
 
+class _MultiOcr implements NativeMedicineOcr {
+  int calls = 0;
+  @override
+  Future<bool> get isAvailable async => true;
+  @override
+  Future<List<String>> recognizeLocalImage(String imagePath) async {
+    calls++;
+    if (calls == 1) return ['Paracetamol'];
+    if (calls == 2) return ['500mg tablets'];
+    throw StateError('Unreadable image');
+  }
+}
+
 void main() {
   testWidgets('scan requires review and can be discarded without saving', (
     WidgetTester tester,
@@ -91,4 +104,50 @@ void main() {
     expect(find.text('Review scanned medicine details'), findsNothing);
     expect(find.text('Use reviewed details'), findsNothing);
   });
+  testWidgets(
+    'multiple local scans combine text, failed scan keeps draft, and edits require fresh approval',
+    (tester) async {
+      final confirmed = <ReviewedMedicineScan>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: MedicineScanFlow(
+                images: MedicineImageAcquisition(_LocalImages()),
+                scanner: MedicineScanCoordinator(ocr: _MultiOcr()),
+                onConfirmed: confirmed.add,
+              ),
+            ),
+          ),
+        ),
+      );
+      for (var i = 0; i < 3; i++) {
+        await tester.ensureVisible(find.text('Gallery'));
+        await tester.tap(find.text('Gallery'));
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('2/5'), findsOneWidget);
+      expect(
+        find.text('Unable to scan offline. Enter medicine details manually.'),
+        findsOneWidget,
+      );
+      final fields = find.byType(TextField);
+      expect(tester.widget<TextField>(fields.at(2)).controller!.text, '500mg');
+      await tester.ensureVisible(find.byType(CheckboxListTile));
+      await tester.tap(find.byType(CheckboxListTile));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(fields.at(2));
+      await tester.enterText(fields.at(2), '250mg');
+      await tester.pumpAndSettle();
+      final use = find.widgetWithText(FilledButton, 'Use reviewed details');
+      expect(tester.widget<FilledButton>(use).onPressed, isNull);
+      await tester.ensureVisible(find.byType(CheckboxListTile));
+      await tester.tap(find.byType(CheckboxListTile));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(use);
+      await tester.tap(use);
+      await tester.pumpAndSettle();
+      expect(confirmed.single.strength, '250mg');
+    },
+  );
 }

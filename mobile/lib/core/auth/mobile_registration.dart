@@ -16,15 +16,33 @@ class MobileRegistration {
     this.deviceId,
     this.leasePublicKey,
     this.cloudBaseUrl,
+    this.releasedProtocol = false,
+    this.offlineSessionToken,
+    this.branchAuthority,
+    this.lanAccessToken,
+    this.standalone = false,
+    this.subscriptionExpiresAt,
+    this.subscriptionStatus,
+    this.serverBusinessDate,
+    this.supportsInvoicePayments = false,
+    this.supportsCatalogRequests = false,
+    this.supportsInventoryWriteOff = false,
+    this.supportsCreditSales = false,
+    this.allowCreditSales = false,
+    this.supportsPaymentReversal = false,
+    this.supportsNativeShifts = false,
+    this.supportsDailyClosing = false,
+    this.supportsSupplierCredit = false,
+    this.supportsStockTransfers = false,
   });
 
   factory MobileRegistration.fromApi(Map<String, dynamic> data) {
     final Map<String, dynamic> tenant = _requiredMap(data['tenant'], 'tenant');
     final Map<String, dynamic> user = _requiredMap(data['user'], 'user');
-    final Map<String, dynamic> lease = _requiredMap(
-      data['offline_lease'],
-      'offline_lease',
-    );
+    final bool released = data['license_protocol'] == 2;
+    final Map<String, dynamic> lease = released && data['offline_lease'] == null
+        ? <String, dynamic>{}
+        : _requiredMap(data['offline_lease'], 'offline_lease');
     final Map<String, dynamic> inventoryPolicy = data['inventory_policy'] is Map
         ? Map<String, dynamic>.from(data['inventory_policy'] as Map)
         : <String, dynamic>{};
@@ -36,8 +54,17 @@ class MobileRegistration {
       deviceId: data['device_id']?.toString(),
       accessToken: _requiredString(data['access_token'], 'access_token'),
       accessExpiresAt: DateTime.parse(data['access_expires_at'].toString()),
-      leaseToken: _requiredString(lease['token'], 'offline_lease.token'),
-      leaseExpiresAt: DateTime.parse(lease['expires_at'].toString()),
+      leaseToken: released && lease.isEmpty
+          ? ''
+          : _requiredString(lease['token'], 'offline_lease.token'),
+      leaseExpiresAt: released && lease.isEmpty
+          ? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true)
+          : DateTime.parse(lease['expires_at'].toString()),
+      releasedProtocol: released,
+      offlineSessionToken: lease['session_token']?.toString(),
+      branchAuthority: released
+          ? _branchAuthority(data['branch_authority'])
+          : null,
       leasePublicKey: lease['public_key']?.toString(),
       userId: _requiredString(user['id'], 'user.id'),
       userName: _requiredString(user['name'], 'user.name'),
@@ -52,6 +79,58 @@ class MobileRegistration {
           int.tryParse(inventoryPolicy['near_expiry_days']?.toString() ?? '') ??
           90,
       cloudBaseUrl: tenant['cloud_base_url']?.toString(),
+      lanAccessToken: data['lan_access_token']?.toString(),
+      subscriptionExpiresAt: DateTime.tryParse(
+        data['subscription_expires_at']?.toString() ?? '',
+      ),
+      subscriptionStatus: data['subscription_status']?.toString(),
+      serverBusinessDate: data['business_date']?.toString(),
+      supportsCreditSales:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'mobile_credit_sale_v1',
+          ),
+      allowCreditSales: data['allow_credit_sales'] == true,
+      supportsSupplierCredit:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'mobile_supplier_credit_v1',
+          ),
+      supportsDailyClosing:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'mobile_daily_closing_v1',
+          ),
+      supportsStockTransfers:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'mobile_stock_transfer_v1',
+          ),
+      supportsNativeShifts:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'mobile_cashier_shift_v1',
+          ),
+      supportsPaymentReversal:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'mobile_payment_reversal_v1',
+          ),
+      supportsInventoryWriteOff:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'inventory_write_off_v1',
+          ),
+      supportsCatalogRequests:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'catalog_create_requests_v1',
+          ),
+      supportsInvoicePayments:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'invoice_payment_requests_v2',
+          ),
     );
   }
 
@@ -61,9 +140,18 @@ class MobileRegistration {
       tenantName: _requiredString(json['tenant_name'], 'tenant_name'),
       activationId: _requiredString(json['activation_id'], 'activation_id'),
       deviceId: json['device_id']?.toString(),
-      accessToken: _requiredString(json['access_token'], 'access_token'),
+      accessToken: json['standalone'] == true && json['access_token'] == ''
+          ? ''
+          : _requiredString(json['access_token'], 'access_token'),
       accessExpiresAt: DateTime.parse(json['access_expires_at'].toString()),
-      leaseToken: _requiredString(json['lease_token'], 'lease_token'),
+      leaseToken: json['released_protocol'] == true && json['lease_token'] == ''
+          ? ''
+          : _requiredString(json['lease_token'], 'lease_token'),
+      releasedProtocol: json['released_protocol'] == true,
+      offlineSessionToken: json['offline_session_token']?.toString(),
+      branchAuthority: json['released_protocol'] == true
+          ? _branchAuthority(json['branch_authority'])
+          : null,
       leaseExpiresAt: DateTime.parse(json['lease_expires_at'].toString()),
       leasePublicKey: json['lease_public_key']?.toString(),
       userId: _requiredString(json['user_id'], 'user_id'),
@@ -75,7 +163,37 @@ class MobileRegistration {
       nearExpiryDays:
           int.tryParse(json['near_expiry_days']?.toString() ?? '') ?? 90,
       cloudBaseUrl: json['cloud_base_url']?.toString(),
+      lanAccessToken: json['lan_access_token']?.toString(),
+      standalone: json['standalone'] == true,
+      subscriptionExpiresAt: DateTime.tryParse(
+        json['subscription_expires_at']?.toString() ?? '',
+      ),
+      subscriptionStatus: json['subscription_status']?.toString(),
+      serverBusinessDate: json['server_business_date']?.toString(),
+      supportsInvoicePayments: json['supports_invoice_payments'] == true,
+      supportsCatalogRequests: json['supports_catalog_requests'] == true,
+      supportsInventoryWriteOff: json['supports_inventory_write_off'] == true,
+      supportsCreditSales: json['supports_credit_sales'] == true,
+      allowCreditSales: json['allow_credit_sales'] == true,
+      supportsPaymentReversal: json['supports_payment_reversal'] == true,
+      supportsNativeShifts: json['supports_native_shifts'] == true,
+      supportsDailyClosing: json['supports_daily_closing'] == true,
+      supportsSupplierCredit: json['supports_supplier_credit'] == true,
+      supportsStockTransfers: json['supports_stock_transfers'] == true,
     );
+  }
+
+  static Map<String, dynamic>? _branchAuthority(Object? value) {
+    if (value == null) return null;
+    final bundle = _requiredMap(value, 'branch_authority');
+    final token = bundle['token'];
+    if (token is! String || token.isEmpty || token.length > 8192) {
+      throw const FormatException('Invalid branch authority response.');
+    }
+    return Map.unmodifiable({
+      'token': token,
+      'scope': _requiredMap(bundle['scope'], 'branch_authority.scope'),
+    });
   }
 
   static Map<String, dynamic> _requiredMap(Object? value, String field) {
@@ -109,6 +227,24 @@ class MobileRegistration {
   }
 
   MobileRegistration withRefreshedSession(Map<String, dynamic> data) {
+    if (releasedProtocol) {
+      final next = MobileRegistration.fromApi(data);
+      if (!next.releasedProtocol ||
+          next.tenantId != tenantId ||
+          next.activationId != activationId ||
+          next.userId != userId ||
+          next.deviceId != deviceId) {
+        throw const FormatException(
+          'Released mobile session identity changed.',
+        );
+      }
+      return next;
+    }
+    if (data['license_protocol'] == 2) {
+      throw const FormatException(
+        'Explicit released mobile enrollment is required.',
+      );
+    }
     final Map<String, dynamic> lease = _requiredMap(
       data['offline_lease'],
       'offline_lease',
@@ -186,6 +322,59 @@ class MobileRegistration {
           int.tryParse(inventoryPolicy['near_expiry_days']?.toString() ?? '') ??
           nearExpiryDays,
       cloudBaseUrl: cloudBaseUrl,
+      lanAccessToken: data['lan_access_token']?.toString(),
+      subscriptionExpiresAt: data.containsKey('subscription_expires_at')
+          ? DateTime.tryParse(data['subscription_expires_at']?.toString() ?? '')
+          : subscriptionExpiresAt,
+      subscriptionStatus:
+          data['subscription_status']?.toString() ?? subscriptionStatus,
+      serverBusinessDate: data['business_date']?.toString(),
+      supportsCreditSales:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'mobile_credit_sale_v1',
+          ),
+      allowCreditSales: data['allow_credit_sales'] == true,
+      supportsSupplierCredit:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'mobile_supplier_credit_v1',
+          ),
+      supportsDailyClosing:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'mobile_daily_closing_v1',
+          ),
+      supportsStockTransfers:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'mobile_stock_transfer_v1',
+          ),
+      supportsNativeShifts:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'mobile_cashier_shift_v1',
+          ),
+      supportsPaymentReversal:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'mobile_payment_reversal_v1',
+          ),
+      supportsInventoryWriteOff:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'inventory_write_off_v1',
+          ),
+      supportsCatalogRequests:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'catalog_create_requests_v1',
+          ),
+      supportsInvoicePayments:
+          data['mobile_capabilities'] is List &&
+          (data['mobile_capabilities'] as List).contains(
+            'invoice_payment_requests_v2',
+          ),
     );
   }
 
@@ -204,7 +393,21 @@ class MobileRegistration {
   final List<String> permissions;
   final int lowStockThreshold;
   final int nearExpiryDays;
-  final String? cloudBaseUrl;
+  final String? cloudBaseUrl, lanAccessToken;
+  final bool standalone;
+  final DateTime? subscriptionExpiresAt;
+  final String? subscriptionStatus, serverBusinessDate;
+  final bool supportsInvoicePayments,
+      supportsCatalogRequests,
+      supportsInventoryWriteOff;
+  final bool supportsCreditSales, allowCreditSales, supportsPaymentReversal;
+  final bool supportsNativeShifts,
+      supportsStockTransfers,
+      supportsDailyClosing,
+      supportsSupplierCredit;
+  final bool releasedProtocol;
+  final String? offlineSessionToken;
+  final Map<String, dynamic>? branchAuthority;
 
   bool get accessExpired => !DateTime.now().isBefore(accessExpiresAt);
 
@@ -228,6 +431,27 @@ class MobileRegistration {
       'low_stock_threshold': lowStockThreshold,
       'near_expiry_days': nearExpiryDays,
       'cloud_base_url': cloudBaseUrl,
+      'released_protocol': releasedProtocol,
+      'offline_session_token': offlineSessionToken,
+      if (releasedProtocol && branchAuthority != null)
+        'branch_authority': branchAuthority,
+      'lan_access_token': lanAccessToken,
+      'standalone': standalone,
+      'subscription_expires_at': subscriptionExpiresAt
+          ?.toUtc()
+          .toIso8601String(),
+      'subscription_status': subscriptionStatus,
+      'server_business_date': serverBusinessDate,
+      'supports_invoice_payments': supportsInvoicePayments,
+      'supports_catalog_requests': supportsCatalogRequests,
+      'supports_inventory_write_off': supportsInventoryWriteOff,
+      'supports_credit_sales': supportsCreditSales,
+      'allow_credit_sales': allowCreditSales,
+      'supports_payment_reversal': supportsPaymentReversal,
+      'supports_native_shifts': supportsNativeShifts,
+      'supports_daily_closing': supportsDailyClosing,
+      'supports_supplier_credit': supportsSupplierCredit,
+      'supports_stock_transfers': supportsStockTransfers,
     };
   }
 }

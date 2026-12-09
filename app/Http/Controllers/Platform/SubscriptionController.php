@@ -14,6 +14,7 @@ use App\Services\Subscriptions\SubscriptionHealthService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class SubscriptionController extends Controller
@@ -71,10 +72,16 @@ class SubscriptionController extends Controller
         $validated = $request->validated();
         $generatedKey = null;
 
-        DB::transaction(function () use ($tenant, $validated, $keys, &$generatedKey): void {
-            $subscription = Subscription::query()->firstOrNew([
-                'business_id' => $tenant->business()->firstOrFail()->id,
+        DB::connection('central')->transaction(function () use ($tenant, $validated, $keys, &$generatedKey): void {
+            $business = $tenant->business()->lockForUpdate()->firstOrFail();
+            $subscription = Subscription::query()->lockForUpdate()->firstOrNew([
+                'business_id' => $business->id,
             ]);
+
+            // New trials must go through the durable one-time trial provisioner.
+            if ($validated['status'] === 'trial' && (! $subscription->exists || $subscription->status->value !== 'trial')) {
+                throw ValidationException::withMessages(['status' => 'Start trials through the dedicated trial action.']);
+            }
 
             $subscription->fill($validated);
 
@@ -83,7 +90,7 @@ class SubscriptionController extends Controller
                 $subscription->trial_ends_at = null;
             }
 
-            $subscription->business_id = $tenant->business()->firstOrFail()->id;
+            $subscription->business_id = $business->id;
             $subscription->save();
 
             $generatedKey = $keys->ensureForSubscription($subscription);

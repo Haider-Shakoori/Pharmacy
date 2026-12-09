@@ -1,0 +1,177 @@
+name: Darmaltoon Mobile 2.0.5 Release Candidate
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/mobile-ui-redesign-v2]
+    paths:
+      - '.github/workflows/darmaltoon-mobile-v2-release.yml'
+      - 'mobile/**'
+      - 'app/**'
+      - 'database/**'
+      - 'routes/**'
+      - 'config/**'
+      - 'tests/**'
+      - 'composer.lock'
+      - 'composer.json'
+
+permissions:
+  contents: read
+concurrency:
+  group: mobile-v2-release-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  OFFLINE_PUBLIC_KEY: ${{ vars.DARMALTOON_OFFLINE_PUBLIC_KEY_B64 }}
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.5'
+          channel: stable
+          cache: true
+      - name: Flutter verification
+        working-directory: mobile
+        run: |
+          flutter pub get --enforce-lockfile
+          dart run build_runner build --delete-conflicting-outputs
+          flutter analyze
+          flutter test --reporter expanded
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo_sqlite, sodium
+          coverage: none
+      - name: Server API regression tests (isolated test database)
+        run: |
+          composer install --no-interaction --prefer-dist --no-progress
+          cp .env.example .env
+          php artisan key:generate
+          vendor/bin/phpunit
+          PHARMACY_DEPLOYMENT_HOST=pharmacy.darmaltoon.com PHARMACY_PLATFORM_DOMAIN=darmaltoon.com PHARMACY_PLATFORM_PATH_PREFIX=platform php artisan test --filter=SubdomainRoutingTest
+
+  android-runtime:
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.5'
+          channel: stable
+          cache: true
+      - name: Resolve locked dependencies and generated code
+        working-directory: mobile
+        run: |
+          flutter pub get --enforce-lockfile
+          bash tool/bootstrap_android.sh
+          dart run build_runner build --delete-conflicting-outputs
+      - name: Enable KVM for emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Android native runtime acceptance
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          script: cd mobile && flutter test integration_test/release_runtime_test.dart -d emulator-5554 --reporter expanded
+
+  ios-runtime:
+    needs: validate
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.5'
+          channel: stable
+          cache: true
+      - name: Resolve locked dependencies and generated code
+        working-directory: mobile
+        run: |
+          flutter pub get --enforce-lockfile
+          dart run build_runner build --delete-conflicting-outputs
+      - name: iOS native runtime acceptance
+        working-directory: mobile
+        run: |
+          set -euo pipefail
+          device="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k in sorted(d,reverse=True) for x in d[k] if x.get("isAvailable") and x["name"].startswith("iPhone")))')"
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          flutter test integration_test/release_runtime_test.dart -d "$device" --reporter expanded
+
+  android:
+    needs: [validate, android-runtime, ios-runtime]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.5'
+          channel: stable
+          cache: true
+      - name: Prepare existing Android host
+        run: |
+          flutter pub get --enforce-lockfile
+          bash tool/bootstrap_android.sh
+          dart run build_runner build --delete-conflicting-outputs
+      - name: Build one unsigned release APK
+        run: |
+          bash tool/release_candidate.sh android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: darmaltoon-mobile-v2-android-unsigned
+          path: mobile/build/release-candidate/android/
+          if-no-files-found: error
+          retention-days: 30
+
+  ios:
+    needs: [validate, android-runtime, ios-runtime]
+    runs-on: macos-26
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.5'
+          channel: stable
+          cache: true
+      - name: Prepare existing iOS host
+        run: |
+          flutter pub get --enforce-lockfile
+          dart run build_runner build --delete-conflicting-outputs
+      - name: Build one unsigned release IPA
+        run: |
+          bash tool/release_candidate.sh ios
+      - uses: actions/upload-artifact@v4
+        with:
+          name: darmaltoon-mobile-v2-ios-unsigned
+          path: mobile/build/release-candidate/ios/
+          if-no-files-found: error
+          retention-days: 30

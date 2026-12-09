@@ -1,0 +1,96 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\StockLocation;
+use App\Models\User;
+use App\Services\Branches\BranchFinancialReport;
+use App\Services\Branches\BranchScopeService;
+use App\Services\Branches\BranchTransferService;
+use App\Services\Desktop\DesktopAccessService;
+use App\Services\Sync\SyncAccessContext;
+use Carbon\CarbonImmutable;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+
+final class DesktopBranchReadController extends Controller
+{
+    public function finances(Request $request, string $branch, DesktopAccessService $access, BranchScopeService $scopes, BranchFinancialReport $reports): JsonResponse
+    {
+        $session = $this->session($request, $access);
+        $input = $request->validate(['from' => ['required', 'date_format:Y-m-d'], 'to' => ['required', 'date_format:Y-m-d', 'after_or_equal:from']]);
+        abort_if(CarbonImmutable::parse($input['from'])->diffInDays(CarbonImmutable::parse($input['to'])) > 366, 422);
+
+        $result = $session->tenant->run(fn (): array => DB::connection('tenant')->transaction(
+            function () use ($request, $branch, $session, $scopes, $reports, $input): array {
+                $scope = $this->current($request, $session, $branch, $scopes);
+                abort_unless(in_array('reports.view', $scope['permissions'], true), 403);
+                $report = $reports->report($session->userId, $input['from'], $input['to'], $branch, $scope['location_ids']);
+
+                return [
+                    'branch_id' => $branch, 'scope_revision' => $scope['revision'], 'from' => $input['from'], 'to' => $input['to'],
+                    'rows' => $report['rows'], 'total' => $report['total'],
+                ];
+            },
+        ));
+
+        return $this->response($result);
+    }
+
+    public function transfers(Request $request, string $branch, DesktopAccessService $access, BranchScopeService $scopes,
+        BranchTransferService $transfers): JsonResponse
+    {
+        $session = $this->session($request, $access);
+        $result = $session->tenant->run(fn (): array => DB::connection('tenant')->transaction(
+            function () use ($request, $branch, $session, $scopes, $transfers): array {
+                $scope = $this->current($request, $session, $branch, $scopes);
+                abort_if(array_intersect(BranchTransferService::PERMISSIONS, $scope['permissions']) === [], 403);
+                $user = User::query()->where('is_active', true)->findOrFail($session->userId);
+                $locations = StockLocation::query()->where('branch_id', $branch)->where('is_active', true)
+                    ->whereIn('id', $scope['location_ids'])->pluck('id');
+                $rows = $transfers->visible($user)
+                    ->where(fn ($query) => $query->whereIn('source_location_id', $locations)->orWhereIn('destination_location_id', $locations))
+                    ->latest('created_at')->orderByDesc('id')->limit(100)
+                    ->get(['id', 'source_location_id', 'destination_location_id', 'status', 'created_at']);
+
+                return [
+                    'branch_id' => $branch, 'scope_revision' => $scope['revision'],
+                    'rows' => $rows->map(static fn ($transfer): array => [
+                        'id' => $transfer->id,
+                        'side' => $locations->containsStrict($transfer->source_location_id) ? 'outbound' : 'inbound',
+                        'status' => $transfer->status,
+                        'created_at' => $transfer->created_at?->toIso8601String(),
+                    ])->all(),
+                ];
+            },
+        ));
+
+        return $this->response($result);
+    }
+
+    private function session(Request $request, DesktopAccessService $access): SyncAccessContext
+    {
+        abort_unless(config('pharmacy.branch_management.desktop_read_models') === true, 404);
+        $session = $access->authenticate($request);
+        abort_unless((bool) ($session->tenant->business?->desktop_cloud_sync_enabled ?? true), 403);
+
+        return $session;
+    }
+
+    private function current(Request $request, SyncAccessContext $session, string $branch, BranchScopeService $scopes): array
+    {
+        $scope = $scopes->forUser($session->userId);
+        $revision = $request->header('X-Darmaltoon-Branch-Scope');
+        abort_unless(is_string($revision) && hash_equals($scope['revision'], $revision)
+            && in_array($branch, $scope['branch_ids'], true), 403);
+
+        return $scope;
+    }
+
+    private function response(array $data): JsonResponse
+    {
+        return response()->json(['data' => $data])->header('Cache-Control', 'private, no-store');
+    }
+}

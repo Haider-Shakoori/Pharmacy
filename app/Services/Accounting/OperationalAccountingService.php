@@ -143,10 +143,11 @@ class OperationalAccountingService
     public function postPurchaseInvoice(PurchaseInvoice $invoice): JournalEntry
     {
         $amount = BigDecimal::of($invoice->grand_total);
+        $location = $invoice->goodsReceipt?->stock_location_id;
         $lines = [];
 
-        $this->appendDebit($lines, 'inventory', $amount, null, 'Inventory acquisition', Supplier::class, $invoice->supplier_id);
-        $this->appendCredit($lines, 'accounts_payable', $amount, null, 'Supplier payable', Supplier::class, $invoice->supplier_id);
+        $this->appendDebit($lines, 'inventory', $amount, $location, 'Inventory acquisition', Supplier::class, $invoice->supplier_id);
+        $this->appendCredit($lines, 'accounts_payable', $amount, $location, 'Supplier payable', Supplier::class, $invoice->supplier_id);
 
         return $this->ledger->post([
             'business_date' => $invoice->invoice_date->toDateString(),
@@ -168,7 +169,7 @@ class OperationalAccountingService
         $lines = [];
         $key = $this->paymentAccountKey($payment->method);
 
-        $this->appendDebit($lines, 'accounts_payable', $amount, null, 'Supplier liability settled', Supplier::class, $payment->supplier_id);
+        $this->appendDebit($lines, 'accounts_payable', $amount, $payment->invoice?->goodsReceipt?->stock_location_id, 'Supplier liability settled', Supplier::class, $payment->supplier_id);
         $this->appendCredit($lines, $key, $amount, $payment->stock_location_id, 'Supplier payment', Supplier::class, $payment->supplier_id);
 
         return $this->ledger->post([

@@ -1,0 +1,10 @@
+<a href="{{ route('pharmacy.branches.workspace') }}" class="block rounded-lg bg-blue-50 px-3 py-2.5 text-sm font-bold text-blue-800">{{ __('branches.workspace') }}</a>
+@if(auth()->user()->hasPermission('pos.sell'))
+    <a href="{{ route('pharmacy.pos.index') }}" class="block rounded-lg px-3 py-2.5 text-sm font-semibold">{{ __('pharmacy.nav.pos') }}</a>
+    <a href="{{ route('pharmacy.pos.invoices') }}" class="block rounded-lg px-3 py-2.5 text-sm font-semibold">{{ __('branches.invoices') }}</a>
+@endif
+@if(auth()->user()->hasPermission('inventory.manage'))
+    <a href="{{ route('pharmacy.inventory.index') }}" class="block rounded-lg px-3 py-2.5 text-sm font-semibold">{{ __('pharmacy.nav.inventory') }}</a>
+@endif
+
+@if(auth()->user()->hasPermission('reports.view'))<a class="rounded-xl border px-4 py-2" href="{{ route('pharmacy.branches.reports.index') }}">{{ __('branches.financial_reports') }}</a>@endif

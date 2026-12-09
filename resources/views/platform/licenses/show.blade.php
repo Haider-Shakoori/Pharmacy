@@ -31,6 +31,14 @@
             No license exists for this subscription yet.
         </div>
     @else
+        @if (config('entitlement_admin.enabled') === true && config('license_security.write_enabled') === true
+            && auth('platform')->user()?->is_active
+            && in_array((string) auth('platform')->id(), (array) config('license_security.write_admin_ids', []), true))
+            <a class="inline-flex rounded-xl bg-teal-700 px-4 py-3 font-semibold text-white"
+               href="{{ route('platform.license-security.standalone-allocations', $subscription) }}">
+                Independent offline installations
+            </a>
+        @endif
         <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
             <div class="rounded-2xl border border-slate-200 bg-white p-5">
                 <p class="text-xs font-bold uppercase tracking-wide text-slate-500">License</p>

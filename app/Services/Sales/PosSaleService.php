@@ -38,9 +38,18 @@ class PosSaleService
         $allowInactiveReferences = (bool) ($data['_allow_inactive_references'] ?? false);
 
         return DB::transaction(function () use ($user, $data, $allowInactiveReferences): Sale {
+            User::query()->lockForUpdate()->findOrFail($user->id);
             $existing = Sale::query()->where('idempotency_key', $data['idempotency_key'])->first();
 
             if ($existing) {
+                if (($data['_strict_branch_scope'] ?? false) && (
+                    (string) $existing->stock_location_id !== (string) $data['stock_location_id']
+                    || (int) $existing->created_by !== (int) $user->id
+                    || $existing->status !== 'completed'
+                )) {
+                    throw ValidationException::withMessages(['idempotency_key' => 'The transaction key belongs to a different location or cashier.']);
+                }
+
                 return $existing->load(['lines.allocations.batch', 'payments', 'customer', 'location']);
             }
 
@@ -50,7 +59,10 @@ class PosSaleService
             if (! $allowInactiveReferences) {
                 $locationQuery->where('is_active', true);
             }
-            $location = $locationQuery->findOrFail($data['stock_location_id']);
+            if ($data['_strict_branch_scope'] ?? false) {
+                $locationQuery->whereHas('branch', fn ($query) => $query->where('is_active', true));
+            }
+            $location = $locationQuery->lockForUpdate()->findOrFail($data['stock_location_id']);
             if ($this->dailyClosing->salesBlocked($location, $businessDate)) {
                 throw ValidationException::withMessages([
                     'closing' => 'Sales are blocked because this business day is finalized. Reopen Daily Closing before posting another sale.',
@@ -63,7 +75,7 @@ class PosSaleService
                 if (! $allowInactiveReferences) {
                     $customerQuery->where('is_active', true);
                 }
-                $customer = $customerQuery->findOrFail($data['customer_id']);
+                $customer = $customerQuery->lockForUpdate()->findOrFail($data['customer_id']);
             }
 
             $hasPrescriptionItem = Medicine::query()
@@ -208,7 +220,7 @@ class PosSaleService
                 $customer,
                 $data['payments'],
                 $grandTotal,
-                $this->settings->sales($tenant)['allow_credit_sales'],
+                ! ($data['_branch_no_credit'] ?? false) && $this->settings->sales($tenant)['allow_credit_sales'],
             );
 
             $sale->update([
@@ -297,8 +309,11 @@ class PosSaleService
                 throw ValidationException::withMessages(['payments' => 'Credit sales are disabled in Pharmacy Settings.']);
             }
 
-            if ($credit->isGreaterThan(BigDecimal::of($customer->credit_limit))) {
-                throw ValidationException::withMessages(['payments' => 'Credit amount exceeds this customer credit limit.']);
+            $outstanding = Sale::query()->where('customer_id', $customer->id)
+                ->where('currency', 'AFN')->where('status', 'completed')
+                ->lockForUpdate()->pluck('due_total')->reduce(fn (BigDecimal $sum, $due) => $sum->plus(BigDecimal::of($due)), BigDecimal::zero());
+            if ($credit->plus($outstanding)->isGreaterThan(BigDecimal::of($customer->credit_limit))) {
+                throw ValidationException::withMessages(['payments' => 'Outstanding debt plus this sale exceeds the customer credit limit.']);
             }
 
             if ($settled->isGreaterThan($grandTotal)) {

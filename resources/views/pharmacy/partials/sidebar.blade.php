@@ -10,6 +10,10 @@
     </div>
 
     <nav aria-label="Pharmacy modules" class="flex-1 space-y-1 px-4 py-5">
+    @if(auth()->user()->branch_access_mode !== 'all')
+        @include('pharmacy.partials._branch-nav')
+    @else
+
         <p class="dt-nav-label">Workspace</p>
         @if (auth()->user()->hasPermission('dashboard.view'))
             <a href="{{ route('pharmacy.dashboard') }}" aria-current="{{ request()->routeIs('pharmacy.dashboard') ? 'page' : 'false' }}" class="block rounded-lg px-3 py-2.5 text-sm font-semibold {{ request()->routeIs('pharmacy.dashboard') ? 'bg-blue-50 text-blue-800' : 'text-slate-600 hover:bg-slate-50' }}">{{ __('pharmacy.nav.dashboard') }}</a>
@@ -65,7 +69,8 @@
             <span>Download Android App</span>
             <span class="rounded bg-emerald-700 px-1.5 py-0.5 text-[10px] text-white">APK</span>
         </a>
-    </nav>
+        @endif
+</nav>
 
     <div class="dt-sidebar-footer border-t border-slate-100 p-4">
         <div class="rounded-xl bg-slate-900 p-4 text-white">

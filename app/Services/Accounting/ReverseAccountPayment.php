@@ -45,6 +45,8 @@ class ReverseAccountPayment
             $due = BigDecimal::of($invoice->$column)->plus($amount);
             $reversal = $this->ledger->reverse($entry, $reason, $actor);
             $reversal->update(['business_date' => $date]);
+            // The mobile incremental payment stream must observe this reversal.
+            $payment->touch();
             $invoice->update(['paid_total' => (string) $paid, $column => (string) $due,
                 ($customer ? 'payment_status' : 'status') => $customer ? ($paid->isZero() ? 'credit' : 'partial') : ($paid->isZero() ? 'open' : 'partially_paid')]);
         });

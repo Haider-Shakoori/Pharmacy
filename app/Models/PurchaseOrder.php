@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 #[Fillable([
-    'supplier_id', 'number', 'status', 'order_date', 'expected_date', 'currency',
+    'supplier_id', 'stock_location_id', 'number', 'status', 'order_date', 'expected_date', 'currency',
     'subtotal', 'discount_total', 'landed_cost_total', 'grand_total', 'notes',
     'created_by', 'approved_by', 'submitted_at', 'approved_at', 'cancelled_at',
 ])]

@@ -11,6 +11,9 @@
         </div>
         <span class="rounded-full bg-slate-200 px-3 py-1 text-xs font-bold">{{ $plan->subscriptions()->count() }} subscriptions</span>
     </div>
+    @if (\App\Support\EntitlementAdminAccess::allows(auth('platform')->user(), 'plans'))
+        <p class="mb-4"><a class="font-semibold text-teal-700 underline" href="{{ route('platform.entitlements.plans.edit', $plan) }}">{{ __('entitlement_admin.plan_title') }}</a></p>
+    @endif
     <div class="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
         @include('platform.plans._form')
     </div>

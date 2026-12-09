@@ -1,0 +1,5 @@
+# Batch 14: MySQL InnoDB quota concurrency fixture
+
+The dedicated CI job uses a fresh, disposable MySQL 8.4 service. The test targets only 127.0.0.1:33306 and the exact empty `darmaltoon_quota_test` database using the workflow's synthetic unprivileged user. It does not load Laravel application settings, tenant credentials or production configuration. It refuses a nonempty database without changing records; stop and provision a fresh test service rather than clearing the existing one. No external credentials or service are used.
+
+Normal suites skip this test by design. The dedicated job enables `DARMALTOON_MYSQL_QUOTA_TEST=1`, requires PDO MySQL and pcntl, and runs this PHPUnit file alone without application configuration. The schema starts at one of two active user slots. The first independent session holds the last slot; the second reaches a bounded InnoDB lock timeout before the first commits, then starts a fresh transaction, sees the committed occupancy and is denied. The final count and both surviving synthetic labels are asserted. This does not validate production schema, device reassignments, Desktop SQLite, or service deployment.

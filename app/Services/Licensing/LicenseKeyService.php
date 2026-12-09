@@ -6,10 +6,14 @@ use App\Enums\LicenseStatus;
 use App\Models\License;
 use App\Models\LicenseActivation;
 use App\Models\Subscription;
+use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class LicenseKeyService
 {
+    public function __construct(private readonly LicenseMutationLock $locks = new LicenseMutationLock, private readonly HostedLegacyActivationGuard $legacy = new HostedLegacyActivationGuard) {}
+
     public function ensureForSubscription(Subscription $subscription): ?string
     {
         if ($subscription->license()->exists()) {
@@ -21,12 +25,16 @@ class LicenseKeyService
 
     public function rotate(Subscription $subscription): string
     {
-        return DB::transaction(function () use ($subscription): string {
+        $central = DB::connection('central');
+
+        return $central->transaction(function () use ($subscription, $central): string {
+            $subscription = $this->locks->subscription($central, (string) $subscription->id);
+            $this->requireLegacyRotation($central, $subscription);
             $plainText = $this->generatePlainTextKey();
             $hash = hash('sha256', $plainText);
             $hint = substr($plainText, 0, 8).'…'.substr($plainText, -6);
 
-            $license = License::query()->firstOrNew([
+            $license = License::query()->lockForUpdate()->firstOrNew([
                 'subscription_id' => $subscription->id,
             ]);
 
@@ -63,7 +71,11 @@ class LicenseKeyService
 
     public function reissueWindowsActivationKey(Subscription $subscription): string
     {
-        return DB::transaction(function () use ($subscription): string {
+        $central = DB::connection('central');
+
+        return $central->transaction(function () use ($subscription, $central): string {
+            $subscription = $this->locks->subscription($central, (string) $subscription->id);
+            $this->requireLegacyRotation($central, $subscription);
             $license = $subscription->license()->lockForUpdate()->first();
 
             if ($license === null) {
@@ -109,7 +121,9 @@ class LicenseKeyService
 
     public function revoke(Subscription $subscription): void
     {
-        DB::transaction(function () use ($subscription): void {
+        $central = DB::connection('central');
+        $central->transaction(function () use ($subscription, $central): void {
+            $subscription = $this->locks->subscription($central, (string) $subscription->id);
             $license = $subscription->license()->lockForUpdate()->first();
 
             if ($license === null) {
@@ -153,6 +167,13 @@ class LicenseKeyService
                     });
             })
             ->first();
+    }
+
+    private function requireLegacyRotation(Connection $central, Subscription $subscription): void
+    {
+        if (! $this->legacy->allowsLocked($central, (string) $subscription->id)) {
+            throw ValidationException::withMessages(['license' => 'Released licenses require a scoped recovery action; global key rotation is disabled.']);
+        }
     }
 
     private function generatePlainTextKey(): string

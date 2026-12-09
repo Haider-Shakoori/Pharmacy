@@ -1,6 +1,8 @@
 name: Release Candidate UAT
 
 on:
+  push:
+    branches: [feature/batch8-mobile-licensing-integration]
   workflow_dispatch:
     inputs:
       run_android:
@@ -22,6 +24,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
@@ -71,6 +75,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Setup Java
         uses: actions/setup-java@v5

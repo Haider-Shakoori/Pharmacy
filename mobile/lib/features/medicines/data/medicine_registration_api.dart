@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/config/app_environment.dart';
+import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
+import 'package:businessos_pharmacy/core/network/registered_server_policy.dart';
 import 'package:businessos_pharmacy/features/medicines/data/medicine_duplicate_preflight.dart';
 import 'package:businessos_pharmacy/features/medicines/domain/medicine_registration_form_state.dart';
 import 'package:http/http.dart' as http;
@@ -21,8 +23,10 @@ class MedicineRegistrationApi {
     required MobileRegistration registration,
     required MedicineRegistrationFormState form,
   }) async {
-    final base = environment.apiBaseUri;
-    if (base == null || registration.accessExpired) {
+    final base = registration.releasedProtocol
+        ? ReleasedMobileProtocol.endpoint.uri
+        : const RegisteredServerPolicy().requireCloud(registration);
+    if (registration.accessExpired) {
       throw StateError('An active online session is required');
     }
     if (!registration.permissions.contains('medicines.manage')) {
@@ -38,17 +42,28 @@ class MedicineRegistrationApi {
     }
     final http.Response response;
     try {
-      response = await client
-          .post(
-            base.resolve('api/v1/mobile/medicines'),
-            headers: <String, String>{
-              'Authorization': 'Bearer ${registration.accessToken}',
-              'Accept': 'application/json',
-              'Content-Type': 'application/json',
-            },
-            body: jsonEncode(payload),
-          )
-          .timeout(const Duration(seconds: 25));
+      final request = http.Request(
+        'POST',
+        base.resolve('/api/v1/mobile/medicines'),
+      )..followRedirects = false;
+      request.headers.addAll({
+        'Authorization': 'Bearer ${registration.accessToken}',
+        'Accept': 'application/json',
+        'Content-Type': 'application/json',
+      });
+      request.body = jsonEncode(payload);
+      response = registration.releasedProtocol
+          ? await ReleasedMobileProtocol.send(
+              client,
+              request.method,
+              request.url,
+              request.headers,
+              request.body,
+              const Duration(seconds: 25),
+            )
+          : await (() async => http.Response.fromStream(
+              await client.send(request),
+            ))().timeout(const Duration(seconds: 25));
     } on TimeoutException {
       throw StateError(
         'The server did not confirm registration. Check the catalog before retrying to avoid duplicates.',
