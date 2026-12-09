@@ -310,6 +310,60 @@ void main() {
       await restarted.acknowledge(status, revision, 'server-sale-1');
       expect(await restarted.load(), isNull);
 
+      await expectLater(
+        restarted.submit(lost, intent, revision),
+        throwsA(isA<http.ClientException>()),
+      );
+      var cancelledOnServer = false;
+      final cancellationClient = OnlineMobileClient(
+        registration: online,
+        protocol: protocol,
+        client: MockClient((request) async {
+          if (request.method == 'POST') {
+            expect(request.url.path, '/api/v2/mobile/online/pos/cancel');
+            expect(jsonDecode(request.body)['idempotency_key'], intent.key);
+            cancelledOnServer = true;
+            // Server committed cancellation, but the response was lost.
+            throw http.ClientException('simulated lost cancellation response');
+          }
+          expect(request.url.path, '/api/v2/mobile/online/pos/recover');
+          return http.Response(
+            jsonEncode({
+              'data': {
+                'status': cancelledOnServer ? 'cancelled' : 'unconfirmed',
+                'idempotency_key': intent.key,
+                'tenant_id': online.tenantId,
+                'user_id': online.userId,
+                'activation_id': online.activationId,
+                'branch_id': intent.branchId,
+                'stock_location_id': intent.locationId,
+                'scope_revision': revision,
+              },
+            }),
+            200,
+          );
+        }),
+      );
+      await expectLater(
+        restarted.acknowledgeCancellation(cancellationClient, revision),
+        throwsFormatException,
+      );
+      await expectLater(
+        restarted.cancel(cancellationClient, revision),
+        throwsA(isA<http.ClientException>()),
+      );
+      expect(await restarted.load(), isNotNull);
+      final afterRestart = OnlineCheckoutRecovery(store, online);
+      expect(
+        (await afterRestart.recover(cancellationClient, revision))['status'],
+        'cancelled',
+      );
+      await afterRestart.acknowledgeCancellation(
+        cancellationClient,
+        revision,
+      );
+      expect(await afterRestart.load(), isNull);
+
       for (final invalid in [
         await registration(mode: 'online_only'),
         await registration(mode: 'standalone_offline'),
