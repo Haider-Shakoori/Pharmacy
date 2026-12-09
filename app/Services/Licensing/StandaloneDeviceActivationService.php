@@ -31,6 +31,8 @@ final readonly class StandaloneDeviceActivationService
 
     private const SESSION_CHALLENGE_PURPOSE = 'connected_windows_session_challenge';
 
+    private const OPERATION_CHALLENGE_PURPOSE = 'connected_windows_operation_challenge';
+
     public const SESSION_PURPOSE = 'connected_windows_session';
 
     private const REFRESH_PURPOSE = 'standalone_device_refresh_challenge';
@@ -457,7 +459,7 @@ final readonly class StandaloneDeviceActivationService
                     }
                     $user->load('roles.permissions');
 
-                    $result = $operation($tenant, $activation, $user, $active);
+                    $result = $operation($tenant, $activation, $user, $active, $central, $key);
                     if (CarbonImmutable::now()->getTimestamp() >= min($claims['expires_at'], $active->subscriptionExpiresAt)) {
                         throw $this->denied();
                     }
@@ -470,6 +472,58 @@ final readonly class StandaloneDeviceActivationService
         } finally {
             $this->restoreTenant($previousTenant);
         }
+    }
+
+    public function connectedPushChallenge(string $token, string $revision, string $bodyDigest): array
+    {
+        return $this->withConnectedOperationalSession($token, function (Tenant $tenant, LicenseActivation $activation, User $user, PublishedLicenseEntitlement $active, Connection $central, DevicePublicKey $key) use ($token, $revision, $bodyDigest): array {
+            $now = CarbonImmutable::now()->getTimestamp();
+            $context = $this->connectedPushContext($token, $activation, $active, $revision, $bodyDigest);
+            $challenge = DeviceKeyChallenge::issue($context, $key, $now);
+            (new DatabaseDeviceChallengeStore($central, 'central'))->recordIssued($challenge, $now);
+
+            return [
+                'challenge_token' => $this->signer->sign([
+                    'v' => 1,
+                    'purpose' => self::OPERATION_CHALLENGE_PURPOSE,
+                    'challenge' => json_decode($challenge->signingPayload(), true, flags: JSON_THROW_ON_ERROR),
+                    'issued_at' => $challenge->issuedAt,
+                    'expires_at' => $challenge->expiresAt,
+                ]),
+                'signing_payload' => $challenge->signingPayload(),
+                'expires_at' => $challenge->expiresAt,
+            ];
+        });
+    }
+
+    public function withProvenConnectedPush(string $token, string $revision, string $bodyDigest, string $challengeToken, string $signature, Closure $operation): mixed
+    {
+        $envelope = $this->tokens->verify($challengeToken, purpose: self::OPERATION_CHALLENGE_PURPOSE);
+
+        return $this->withConnectedOperationalSession($token, function (Tenant $tenant, LicenseActivation $activation, User $user, PublishedLicenseEntitlement $active, Connection $central, DevicePublicKey $key) use ($token, $revision, $bodyDigest, $envelope, $signature, $operation): mixed {
+            $context = $this->connectedPushContext($token, $activation, $active, $revision, $bodyDigest);
+            $stored = $envelope['challenge'];
+            $challenge = DeviceKeyChallenge::fromStorage(
+                $context, $stored['v'], $stored['challenge_id'], $stored['nonce'],
+                $stored['key_algorithm'], $stored['key_fingerprint'], $stored['issued_at'], $stored['expires_at'],
+            );
+            if (! (new DeviceKeyProofVerifier(new DatabaseDeviceChallengeStore($central, 'central')))
+                ->verifyAndConsume($challenge, $context, $key, $signature, CarbonImmutable::now()->getTimestamp())) {
+                throw $this->denied();
+            }
+
+            return $operation($tenant, $activation, $user);
+        });
+    }
+
+    private function connectedPushContext(string $token, LicenseActivation $activation, PublishedLicenseEntitlement $active, string $revision, string $bodyDigest): DeviceProofContext
+    {
+        if (preg_match('/\\A[0-9a-f]{64}\\z/', $revision) !== 1 || preg_match('/\\A[0-9a-f]{64}\\z/', $bodyDigest) !== 1) {
+            throw $this->denied();
+        }
+        $digest = hash('sha256', "darmaltoon.connected-push.v1\0".hash('sha256', $token)."\0".$revision."\0".$bodyDigest);
+
+        return new DeviceProofContext('desktop_operation_push', $active->tenantId, $activation->id, $activation->device_id, 'windows', $digest);
     }
 
     private function sessionProofContext(string $token, PublishedLicenseEntitlement $active, object $activation, string $deviceId, string $email): DeviceProofContext

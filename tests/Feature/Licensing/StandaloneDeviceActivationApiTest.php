@@ -685,13 +685,33 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         $postSale = fn (array $event) => $this->postJson('/api/v2/desktop/sync/push', ['events' => [$event]], $freshHeaders);
         $postSale($saleEvent)->assertOk()->assertJsonPath('data.results.0.code', 'windows_sale_write_disabled');
         config(['license_standalone_activation.connected_windows_sale_write_enabled' => true]);
+        $postSale($saleEvent)->assertUnauthorized();
+        $proofHeaders = function (array $event) use ($freshHeaders, $device): array {
+            $body = json_encode(['events' => [$event]], JSON_THROW_ON_ERROR);
+            $challenge = $this->postJson('/api/v2/desktop/sync/push/challenge', [
+                'body_sha256' => hash('sha256', $body),
+            ], $freshHeaders)->assertOk()->json('data');
+
+            return [
+                ...$freshHeaders,
+                'X-Darmaltoon-Operation-Challenge' => $challenge['challenge_token'],
+                'X-Darmaltoon-Operation-Signature' => base64_encode(sodium_crypto_sign_detached($challenge['signing_payload'], sodium_crypto_sign_secretkey($device))),
+            ];
+        };
+        $postSale = fn (array $event) => $this->postJson('/api/v2/desktop/sync/push', ['events' => [$event]], $proofHeaders($event));
+        $originalProof = $proofHeaders($saleEvent);
+        $changed = $saleEvent;
+        $changed['payload']['lines'][0]['quantity'] = '3';
+        $this->postJson('/api/v2/desktop/sync/push', ['events' => [$changed]], $originalProof)->assertUnauthorized();
         $wrongLocation = $saleEvent;
         $wrongLocation['payload']['stock_location_id'] = (string) Str::ulid();
         $postSale($wrongLocation)->assertOk()->assertJsonPath('data.results.0.code', 'branch_location_denied');
         $wrongCashier = $saleEvent;
         $wrongCashier['payload']['cashier_user_id'] = $owner->id + 100;
         $postSale($wrongCashier)->assertOk()->assertJsonPath('data.results.0.code', 'branch_identity_mismatch');
-        $saleId = $postSale($saleEvent)->assertOk()->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $saleId = $this->postJson('/api/v2/desktop/sync/push', ['events' => [$saleEvent]], $originalProof)
+            ->assertOk()->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $this->postJson('/api/v2/desktop/sync/push', ['events' => [$saleEvent]], $originalProof)->assertUnauthorized();
         $postSale($saleEvent)->assertOk()->assertJsonPath('data.results.0.server_id', $saleId);
         $tenant->run(function () use ($saleId, $eventKey): void {
             self::assertSame('20.0000', Sale::query()->findOrFail($saleId)->grand_total);

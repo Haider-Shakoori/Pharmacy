@@ -48,6 +48,16 @@ final class ConnectedWindowsSyncController extends Controller
         )));
     }
 
+    public function pushChallenge(Request $request, StandaloneDeviceActivationService $access): JsonResponse
+    {
+        abort_unless(config('license_standalone_activation.connected_windows_sync_enabled') === true
+            && config('license_standalone_activation.connected_windows_sale_write_enabled') === true, 404);
+        $input = $request->validate(['body_sha256' => ['required', 'string', 'regex:/\\A[0-9a-f]{64}\\z/']]);
+        $token = $this->token($request);
+
+        return $this->response($access->connectedPushChallenge($token, $this->revision($request), $input['body_sha256']));
+    }
+
     public function push(Request $request, StandaloneDeviceActivationService $access, BranchSyncGateway $sync): JsonResponse
     {
         $input = $request->validate([
@@ -57,6 +67,11 @@ final class ConnectedWindowsSyncController extends Controller
             'events.*.payload' => ['required', 'array'],
         ]);
         $results = [];
+        $provenSale = config('license_standalone_activation.connected_windows_sale_write_enabled') === true
+            && collect($input['events'])->contains(fn (array $event): bool => $event['event_type'] === 'sale.completed');
+        if ($provenSale && count($input['events']) !== 1) {
+            abort(422, 'A device-proven Windows push requires exactly one event.');
+        }
         foreach ($input['events'] as $event) {
             try {
                 $results[] = $this->authorized($request, $access, function (MobileAccessContext $context) use ($request, $sync, $event): array {
@@ -77,7 +92,7 @@ final class ConnectedWindowsSyncController extends Controller
                     }
 
                     return $result;
-                });
+                }, $provenSale);
             } catch (RejectedReleasedSyncEvent $exception) {
                 $results[] = $exception->result;
             }
@@ -86,15 +101,11 @@ final class ConnectedWindowsSyncController extends Controller
         return $this->response(['results' => $results]);
     }
 
-    private function authorized(Request $request, StandaloneDeviceActivationService $access, Closure $operation): mixed
+    private function authorized(Request $request, StandaloneDeviceActivationService $access, Closure $operation, bool $provePush = false): mixed
     {
         abort_unless(config('license_standalone_activation.connected_windows_sync_enabled') === true, 404);
-        $token = $request->bearerToken();
-        if (! is_string($token) || $token === '') {
-            throw new AuthenticationException('A connected Windows session is required.');
-        }
-
-        return $access->withConnectedOperationalSession($token, function (Tenant $tenant, LicenseActivation $activation, User $user) use ($operation): mixed {
+        $token = $this->token($request);
+        $callback = function (Tenant $tenant, LicenseActivation $activation, User $user) use ($operation): mixed {
             $permissions = $user->roles->flatMap(fn ($role) => $role->permissions->pluck('code'))->unique()->sort()->values()->all();
             $snapshot = [
                 'id' => $user->id, 'name' => $user->name, 'email' => $user->email,
@@ -103,7 +114,32 @@ final class ConnectedWindowsSyncController extends Controller
             ];
 
             return $operation(new MobileAccessContext($tenant, $activation, (int) $user->id, $snapshot, $permissions));
-        });
+        };
+        if (! $provePush) {
+            return $access->withConnectedOperationalSession($token, $callback);
+        }
+        $challenge = $request->header('X-Darmaltoon-Operation-Challenge');
+        $encoded = $request->header('X-Darmaltoon-Operation-Signature');
+        if (! is_string($challenge) || $challenge === '' || strlen($challenge) > 8192
+            || ! is_string($encoded) || strlen($encoded) > 100) {
+            throw new AuthenticationException('A device proof is required for connected Windows writes.');
+        }
+        $signature = base64_decode($encoded, true);
+        if ($signature === false || base64_encode($signature) !== $encoded || strlen($signature) > 72) {
+            throw new AuthenticationException('Invalid device proof.');
+        }
+
+        return $access->withProvenConnectedPush($token, $this->revision($request), hash('sha256', $request->getContent()), $challenge, $signature, $callback);
+    }
+
+    private function token(Request $request): string
+    {
+        $token = $request->bearerToken();
+        if (! is_string($token) || $token === '') {
+            throw new AuthenticationException('A connected Windows session is required.');
+        }
+
+        return $token;
     }
 
     private function revision(Request $request): string
