@@ -739,6 +739,12 @@ final class StandaloneDeviceActivationApiTest extends TestCase
             ->assertOk()->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
         $this->postJson('/api/v2/desktop/sync/push', ['events' => [$saleEvent]], $originalProof)->assertUnauthorized();
         $postSale($saleEvent)->assertOk()->assertJsonPath('data.results.0.server_id', $saleId);
+        $wrongTotal = $saleEvent;
+        $wrongTotal['idempotency_key'] = 'windows:fixture:wrong-total';
+        $wrongTotal['payload']['idempotency_key'] = $wrongTotal['idempotency_key'];
+        $wrongTotal['payload']['expected_checkout_total'] = '1';
+        $wrongTotal['payload']['payments'] = [['method' => 'cash', 'amount' => '1']];
+        $postSale($wrongTotal)->assertOk()->assertJsonPath('data.results.0.status', 'rejected');
         $this->getJson($dashboardPath, $freshHeaders)->assertOk()->assertJsonPath('data.sales.completed_today', 1);
         $tenant->run(function () use ($saleId, $eventKey): void {
             self::assertSame('20.0000', Sale::query()->findOrFail($saleId)->grand_total);

@@ -381,6 +381,17 @@ class MobileSyncPushService
                     ])->validate();
                 }
 
+                if (array_key_exists('expected_checkout_total', $payload)) {
+                    $data['expected_checkout_total'] = $payload['expected_checkout_total'];
+                    Validator::make($data, [
+                        'expected_checkout_total' => ['required', 'numeric', 'decimal:0,4', 'gt:0', 'max:999999999999'],
+                        'payments' => ['required', 'array', 'size:1'],
+                        'payments.0.method' => ['required', Rule::in(['cash'])],
+                        'payments.0.amount' => ['required', 'numeric', 'decimal:0,4', 'same:expected_checkout_total'],
+                        'walk_in_adjustment_v1' => ['prohibited'],
+                    ])->validate();
+                }
+
                 $sale = $this->sales->checkout($user, $data);
 
                 return [

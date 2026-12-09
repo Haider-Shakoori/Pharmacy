@@ -74,6 +74,11 @@ class PosSaleService
                     throw ValidationException::withMessages(['idempotency_key' => 'The transaction key belongs to a different location or cashier.']);
                 }
 
+                if (isset($data['expected_checkout_total'])
+                    && ! BigDecimal::of($existing->grand_total)->isEqualTo(BigDecimal::of((string) $data['expected_checkout_total']))) {
+                    throw ValidationException::withMessages(['expected_checkout_total' => 'The accepted sale does not match the original confirmed total.']);
+                }
+
                 return $existing->load(['lines.allocations.batch', 'payments', 'customer', 'location']);
             }
 
@@ -335,6 +340,11 @@ class PosSaleService
                 );
                 $subtotal = $grandTotal->plus($discountTotal);
             }
+            if (isset($data['expected_checkout_total'])
+                && ! $grandTotal->isEqualTo(BigDecimal::of((string) $data['expected_checkout_total']))) {
+                throw ValidationException::withMessages(['expected_checkout_total' => 'The current sale total differs from the confirmed total. Review prices before submitting a new sale.']);
+            }
+
             [$paidTotal, $dueTotal, $changeTotal] = $this->postSettlements(
                 $sale,
                 $user,
