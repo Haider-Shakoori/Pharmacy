@@ -548,7 +548,8 @@ class ReleasedMobileProtocol {
             access['expires_at']) {
       throw const FormatException('Invalid signed mobile session.');
     }
-    final explicit = access.containsKey('native_policy') ||
+    final explicit =
+        access.containsKey('native_policy') ||
         access.containsKey('native_mode') ||
         access.containsKey('policy_schema_version');
     if (explicit) {
