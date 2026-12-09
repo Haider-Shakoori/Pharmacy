@@ -1,10 +1,10 @@
-import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
-import 'package:businessos_pharmacy/core/errors/app_error_view.dart';
-import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
 import 'package:businessos_pharmacy/core/database/database_providers.dart';
 import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_view.dart';
+import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/localization/app_strings.dart';
 import 'package:businessos_pharmacy/features/alerts/data/operational_alert_repository.dart';
 import 'package:businessos_pharmacy/features/alerts/domain/operational_alert.dart';
@@ -110,7 +110,10 @@ class _OperationalAlertsCardState extends ConsumerState<OperationalAlertsCard> {
       if (mounted) setState(() => _notificationsEnabled = true);
     } on Object catch (error) {
       reportAppFailure(FailureArea.provider, error);
-      if (mounted) setState(() => _error = failureMessage(context, classifyFailure(error)));
+      if (mounted)
+        setState(
+          () => _error = failureMessage(context, classifyFailure(error)),
+        );
     }
   }
 
