@@ -111,12 +111,21 @@ class AppFailures {
     StackTrace? stack,
     bool notify = false,
   }) {
+    final category = kind ?? classifyFailure(error);
+    final source = sourceOf(stack);
+    final now = DateTime.now().toUtc();
+    // Avoid repeated failing renders causing a notification/rebuild loop.
+    final prior = history.value.lastOrNull;
+    if (prior != null && prior.area == area && prior.kind == category &&
+        prior.source == source && now.difference(prior.at) < const Duration(seconds: 2)) {
+      return prior;
+    }
     final record = FailureRecord(
       'DM-${area.name.toUpperCase()}-${++_sequence}',
       area,
-      kind ?? classifyFailure(error),
-      DateTime.now().toUtc(),
-      sourceOf(stack),
+      category,
+      now,
+      source,
     );
     final entries = [...history.value, record];
     history.value = List.unmodifiable(
