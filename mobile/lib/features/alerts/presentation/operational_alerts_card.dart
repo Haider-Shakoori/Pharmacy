@@ -1,3 +1,6 @@
+import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_view.dart';
+import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
 import 'package:businessos_pharmacy/core/database/database_providers.dart';
@@ -76,12 +79,13 @@ class _OperationalAlertsCardState extends ConsumerState<OperationalAlertsCard> {
         _error = null;
       });
     } on Object catch (error) {
+      reportAppFailure(FailureArea.provider, error);
       if (!mounted) {
         return;
       }
       setState(() {
         _loading = false;
-        _error = error.toString();
+        _error = failureMessage(context, classifyFailure(error));
       });
     }
   }
@@ -105,7 +109,8 @@ class _OperationalAlertsCardState extends ConsumerState<OperationalAlertsCard> {
       await notifications.notifyIfChanged(snapshot, repository);
       if (mounted) setState(() => _notificationsEnabled = true);
     } on Object catch (error) {
-      if (mounted) setState(() => _error = error.toString());
+      reportAppFailure(FailureArea.provider, error);
+      if (mounted) setState(() => _error = failureMessage(context, classifyFailure(error)));
     }
   }
 
