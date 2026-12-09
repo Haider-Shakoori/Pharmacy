@@ -13,12 +13,17 @@ GoRouter createAppRouter(ValueNotifier<AppLocale> localeNotifier) {
   return GoRouter(
     initialLocation: '/',
     errorBuilder: (context, state) {
-      reportAppFailure(FailureArea.navigation, state.error ?? StateError('Route unavailable'));
+      reportAppFailure(
+        FailureArea.navigation,
+        state.error ?? StateError('Route unavailable'),
+      );
       return Scaffold(
-        body: SafeArea(child: AppErrorView(
-          failure: FailureKind.unexpected,
-          onRetry: () => context.go('/'),
-        )),
+        body: SafeArea(
+          child: AppErrorView(
+            failure: FailureKind.unexpected,
+            onRetry: () => context.go('/'),
+          ),
+        ),
       );
     },
     routes: <RouteBase>[
