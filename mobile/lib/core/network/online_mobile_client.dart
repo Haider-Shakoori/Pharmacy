@@ -106,6 +106,62 @@ class OnlineMobileClient {
     return result;
   }
 
+  Future<Map<String, dynamic>> workspace({
+    required String kind,
+    required String branch,
+    required String location,
+    required String revision,
+    String search = '',
+  }) async {
+    if (!['stock', 'finance', 'transfers'].contains(kind)) {
+      throw const FormatException('Unsupported online workspace.');
+    }
+    final result = await _request(
+      'GET',
+      'workspace/$kind',
+      query: {
+        'branch_id': branch,
+        'stock_location_id': location,
+        if (kind == 'stock') 'q': search,
+      },
+      revision: revision,
+    );
+    _scope(result, branch, location, revision);
+    if (result['read_only'] != true) {
+      throw const FormatException('Expected read-only workspace.');
+    }
+    return result;
+  }
+
+  Future<Map<String, dynamic>> report({
+    required String kind,
+    required String branch,
+    required String location,
+    required String revision,
+    required String from,
+    required String to,
+    String? after,
+  }) async {
+    if (!['sales', 'returns', 'purchases', 'movements', 'finance'].contains(kind)) {
+      throw const FormatException('Unsupported online report.');
+    }
+    final result = await _request(
+      'GET',
+      kind == 'finance' ? 'reports/finance' : 'reports/detail',
+      query: {
+        'branch_id': branch,
+        'stock_location_id': location,
+        'from': from,
+        'to': to,
+        if (kind != 'finance') 'kind': kind,
+        if (kind != 'finance' && after != null) 'after': after,
+      },
+      revision: revision,
+    );
+    _scope(result, branch, location, revision);
+    return result;
+  }
+
   Future<Map<String, dynamic>> checkout(
     OnlineCheckoutIntent intent,
     String revision,
