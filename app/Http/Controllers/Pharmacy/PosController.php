@@ -144,7 +144,7 @@ class PosController extends Controller
         if ($request->user()->branch_access_mode === 'assigned') {
             $data['_branch_no_credit'] = true;
         }
-        $sale = $sales->checkout($request->user(), $data);
+        $sale = $sales->checkout($request->user(), $data, requireWebPrescriptionReview: true);
 
         return response()->json([
             'sale_id' => $sale->id,

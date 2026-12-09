@@ -3,6 +3,7 @@
 namespace App\Services\Sales;
 
 use App\Models\Customer;
+use App\Models\DailyClosing;
 use App\Models\Medicine;
 use App\Models\Sale;
 use App\Models\SaleBatchAllocation;
@@ -11,6 +12,7 @@ use App\Models\SalePayment;
 use App\Models\StockLocation;
 use App\Models\User;
 use App\Services\Accounting\OperationalAccountingService;
+use App\Services\Branches\BranchAccessPolicy;
 use App\Services\DailyClosing\BusinessDateResolver;
 use App\Services\DailyClosing\DailyClosingService;
 use App\Services\Inventory\FefoAllocator;
@@ -33,15 +35,24 @@ class PosSaleService
         private readonly PharmacySettings $settings,
     ) {}
 
-    public function checkout(User $user, array $data): Sale
+    public function checkout(User $user, array $data, bool $requireWebPrescriptionReview = false): Sale
     {
         $allowInactiveReferences = (bool) ($data['_allow_inactive_references'] ?? false);
 
-        return DB::transaction(function () use ($user, $data, $allowInactiveReferences): Sale {
+        return DB::transaction(function () use ($user, $data, $allowInactiveReferences, $requireWebPrescriptionReview): Sale {
             User::query()->lockForUpdate()->findOrFail($user->id);
+            if ($requireWebPrescriptionReview) {
+                app(BranchAccessPolicy::class)->assertLocation($user, $data['stock_location_id']);
+            }
             $existing = Sale::query()->where('idempotency_key', $data['idempotency_key'])->first();
 
             if ($existing) {
+                if ($requireWebPrescriptionReview) {
+                    app(BranchAccessPolicy::class)->assertLocation($user, $existing->stock_location_id);
+                    if ((string) $existing->created_by !== (string) $user->id || (string) $existing->stock_location_id !== (string) $data['stock_location_id'] || $existing->status !== 'completed') {
+                        throw ValidationException::withMessages(['idempotency_key' => __('pos_rx.checkout_conflict')]);
+                    }
+                }
                 if (isset($data['walk_in_adjustment_v1'])) {
                     $hash = SyncedWalkInAdjustment::fingerprint($data);
                     if ((string) $existing->stock_location_id !== (string) $data['stock_location_id']
@@ -66,7 +77,12 @@ class PosSaleService
             }
 
             $tenant = $this->tenantContext->tenant();
-            $businessDate = $this->businessDates->resolve($tenant);
+            $currentBusinessDate = $this->businessDates->resolve($tenant);
+            $offlineBusinessDate = $allowInactiveReferences ? ($data['business_date'] ?? null) : null;
+            if ($offlineBusinessDate !== null && $offlineBusinessDate > $currentBusinessDate) {
+                throw ValidationException::withMessages(['business_date' => 'Offline sale business date cannot be in the future.']);
+            }
+            $businessDate = $offlineBusinessDate ?? $currentBusinessDate;
             $locationQuery = StockLocation::query();
             if (! $allowInactiveReferences) {
                 $locationQuery->where('is_active', true);
@@ -75,6 +91,11 @@ class PosSaleService
                 $locationQuery->whereHas('branch', fn ($query) => $query->where('is_active', true));
             }
             $location = $locationQuery->lockForUpdate()->findOrFail($data['stock_location_id']);
+            if ($offlineBusinessDate !== null && DailyClosing::query()
+                ->where('stock_location_id', $location->id)->whereDate('business_date', $businessDate)
+                ->whereIn('status', ['finalized', 'approved'])->exists()) {
+                throw ValidationException::withMessages(['closing' => 'This offline sale belongs to a finalized business day. Reopen and reconcile that day before retrying sync.']);
+            }
             if ($this->dailyClosing->salesBlocked($location, $businessDate)) {
                 throw ValidationException::withMessages([
                     'closing' => 'Sales are blocked because this business day is finalized. Reopen Daily Closing before posting another sale.',
@@ -104,6 +125,10 @@ class PosSaleService
                 ->where('prescription_required', true)
                 ->exists();
 
+            if ($hasPrescriptionItem && $requireWebPrescriptionReview) {
+                WebPrescriptionReview::validate($user, $data);
+            }
+
             if ($hasPrescriptionItem && blank($data['prescription_reference'] ?? null)) {
                 throw ValidationException::withMessages([
                     'prescription_reference' => 'A prescription reference is required for prescription-only medicines.',
@@ -132,6 +157,10 @@ class PosSaleService
                 'notes' => $data['notes'] ?? null,
                 'created_by' => $user->id,
             ]);
+
+            if ($hasPrescriptionItem && $requireWebPrescriptionReview) {
+                $sale->forceFill(['prescription_reviewed_by' => $user->id, 'prescription_reviewed_at' => now()])->save();
+            }
 
             $subtotal = BigDecimal::zero();
             $discountTotal = BigDecimal::zero();
@@ -236,6 +265,64 @@ class PosSaleService
                 if (isset($data['walk_in_adjustment_v1'])) {
                     $adjustmentLines[] = $line;
                 }
+            }
+
+            if (isset($data['walk_in_total'])) {
+                if (! $requireWebPrescriptionReview || isset($data['walk_in_adjustment_v1']) || $customer !== null || ! $this->settings->sales($tenant)['allow_walk_in_total_override']
+                    || ! $user->hasPermission('pos.price_override')) {
+                    throw ValidationException::withMessages(['walk_in_total' => 'Walk-in total adjustment is not authorized.']);
+                }
+
+                $lines = $sale->lines()->with('allocations')->orderBy('id')->get();
+                $base = BigDecimal::zero();
+                $discountTotal = BigDecimal::zero();
+                $weights = [];
+                foreach ($lines as $line) {
+                    $weights[$line->id] = $line->line_total;
+                    $base = $base->plus($line->line_total);
+                    $discountTotal = $discountTotal->plus($line->discount_amount);
+                }
+                $target = BigDecimal::of((string) $data['walk_in_total'])->toScale(4);
+                $extra = $target->minus($base);
+                if (! $base->isPositive() || $extra->isNegative()) {
+                    throw ValidationException::withMessages(['walk_in_total' => 'The adjusted total cannot be below the original walk-in sale total.']);
+                }
+
+                $shares = WalkInTotalAllocator::distribute($weights, (string) $extra);
+                foreach ($lines as $line) {
+                    $net = BigDecimal::of($line->line_total)->plus($shares[$line->id]);
+                    $gross = $net->plus($line->discount_amount);
+                    $allocationWeights = $line->allocations->sortBy('id')->pluck('line_total', 'id')->all();
+                    $allocatedBase = BigDecimal::zero();
+                    foreach ($allocationWeights as $weight) {
+                        $allocatedBase = $allocatedBase->plus($weight);
+                    }
+                    if (! $allocatedBase->isPositive() && ! $gross->isZero()) {
+                        throw ValidationException::withMessages(['walk_in_total' => 'A line has no positive batch price to allocate.']);
+                    }
+                    $allocationTotals = WalkInTotalAllocator::distribute($allocationWeights, (string) $gross);
+                    foreach ($line->allocations as $allocation) {
+                        $allocationTotal = BigDecimal::of($allocationTotals[$allocation->id]);
+                        $allocation->update([
+                            'line_total' => (string) $allocationTotal,
+                            'unit_price' => $this->decimal($allocationTotal->dividedBy($allocation->quantity, 4, RoundingMode::HalfUp)),
+                        ]);
+                    }
+                    $line->update([
+                        'line_total' => (string) $net,
+                        'unit_price' => $this->decimal($gross->dividedBy($line->quantity, 4, RoundingMode::HalfUp)),
+                    ]);
+                }
+                $subtotal = $target->plus($discountTotal);
+                $audit = 'Walk-in total adjustment: '.$base.' -> '.$target.' AFN';
+                if (filled($data['walk_in_total_reason'] ?? null)) {
+                    $audit .= '; reason: '.trim($data['walk_in_total_reason']);
+                }
+                $notes = trim(($sale->notes ?? '')."\n".$audit);
+                if (mb_strlen($notes) > 1000) {
+                    throw ValidationException::withMessages(['notes' => 'Sale notes and adjustment audit exceed 1000 characters.']);
+                }
+                $sale->update(['notes' => $notes]);
             }
 
             $grandTotal = $subtotal->minus($discountTotal);
