@@ -23,6 +23,7 @@ final readonly class PublishedLicenseEntitlement
         public int $subscriptionExpiresAt,
         public EntitlementPolicy $policy,
     ) {
+        $policy->assertPublishable();
         foreach ([$tenantId, $subscriptionId, $licenseId] as $id) {
             self::requireIdentity($id);
         }
