@@ -32,6 +32,8 @@ jobs:
           cache: true
       - name: Verify independent release trust pin configuration
         run: python3 -m unittest discover -s tool -p 'test_release_trust_pins.py'
+      - name: Verify iOS printer privacy declarations
+        run: python3 -m unittest discover -s tool -p 'test_ios_receipt_privacy.py'
       - name: Install dependencies
         run: flutter pub get
       - name: Generate Drift code
