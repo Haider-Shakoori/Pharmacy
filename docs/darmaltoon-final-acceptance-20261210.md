@@ -87,3 +87,23 @@ Current decision: NO-GO for production. Practical tests are deferred by the user
 - Desktop contract fixture 48389441774, integrated contracts 48389430456, Flutter mobile CI 48389430401, Flutter validation 48389430433 all passed.
 - Release Candidate UAT 48389441827 and Flutter Windows offline build 48389430238 remain in progress at check. The superseded UAT run 48389430431 was cancelled; not credited as a pass.
 - Seven of nine workflow categories verified; no new failure confirmed. Practical testing, release signing, packaging and deployment remain unapproved/unexecuted. Source candidates unchanged.
+
+## 8. Final automated verification — 2026-12-10
+
+All nine tracked workflow categories now have successful conclusions for the frozen candidates (Pharmacy ebfaecaa1673da09be6a46d7700127956483d943; Desktop 846f9f9ced4c69f75dcc6a6af419d30bc6ff420d; integrated code-equivalent pin 70b83bc4f418ea6a1fd0d1af41a00980aae8a9d4).
+
+| Gate | Run | Result |
+| --- | --- | --- |
+| Laravel CI | 48389441892 | Success |
+| Release Candidate UAT | 48389441827 | Success |
+| Desktop CI | 48389414141 | Success |
+| Flutter Mobile CI | 48389430401 | Success |
+| Flutter Mobile Validation | 48389430433 | Success |
+| Flutter Windows Offline EXE workflow | 48389430238 | Success |
+| Integrated cross-platform contracts | 48389430456 | Success |
+| MySQL quota and recovery | 48389441782 | Success |
+| Desktop contract fixtures | 48389441774 | Success |
+
+UAT web job passed golden-path fixture (1 test, 15 assertions), full Laravel regression, PHP formatting, dependency audit and frontend production build. Android UAT job was skipped: do not credit it as executed. Flutter mobile and Windows workflow job steps covered formatting, analysis and tests; Windows log reports 349 passed. No installer or APK build/upload step was present in the inspected runs. Despite the workflow's EXE name, package generation is not established by that green conclusion. Physical Android/iOS/Windows/LAN acceptance, actual package builds and signing approval remain open. Earlier MySQL and Windows-specific skips were covered by their dedicated jobs as documented above.
+
+Decision: automated workflow category verification complete. Proceed to isolated practical acceptance only with appropriate test environment and build inputs. Do not represent this as installed-app or production readiness. No new application commit, deployment, publication, or production/VPS/cPanel mutation.
