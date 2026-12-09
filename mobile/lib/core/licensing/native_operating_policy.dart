@@ -27,7 +27,9 @@ class NativeOperatingPolicy {
   final NativeOperatingMode desktop;
   final NativeOperatingMode mobile;
 
-  factory NativeOperatingPolicy.fromVerifiedClaims(Map<String, Object?> claims) {
+  factory NativeOperatingPolicy.fromVerifiedClaims(
+    Map<String, Object?> claims,
+  ) {
     if (claims['schema_version'] != 2) {
       throw const FormatException('Explicit operating mode policy required.');
     }
