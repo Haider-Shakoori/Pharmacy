@@ -22,6 +22,8 @@ return [
     'connected_windows_sale_return_enabled' => false,
     'connected_windows_transfer_request_enabled' => false,
     'connected_windows_transfer_transition_enabled' => false,
+    'connected_windows_cashier_shift_enabled' => false,
+    'connected_windows_closing_transition_enabled' => false,
 
     // Separate opt-in for platform-issued, per-device connected grants.
     'connected_windows_grants_enabled' => false,
