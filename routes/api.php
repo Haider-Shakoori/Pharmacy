@@ -23,6 +23,7 @@ use App\Http\Controllers\Api\MobileSessionLoginController;
 use App\Http\Controllers\Api\MobileSessionRefreshController;
 use App\Http\Controllers\Api\MobileSyncPullController;
 use App\Http\Controllers\Api\MobileSyncPushController;
+use App\Http\Controllers\Api\OnlineMobileController;
 use App\Http\Controllers\Api\NativeCsvController;
 use App\Http\Controllers\Api\NativePurchasePreviewController;
 use App\Http\Controllers\Api\ReleasedMobileActivationController;
@@ -97,6 +98,16 @@ Route::middleware('api.payload')->group(function (): void {
     Route::post('/v1/mobile/trial/register', TrialDeviceRegistrationController::class)
         ->middleware('throttle:trial-register');
 });
+
+Route::prefix('/v2/mobile/online')
+    ->middleware(['api.payload', 'throttle:mobile-api'])
+    ->group(function (): void {
+        Route::get('/access/branch-scope', [OnlineMobileController::class, 'scope']);
+        Route::get('/pos/catalog', [OnlineMobileController::class, 'catalog']);
+        Route::get('/pos/customers', [OnlineMobileController::class, 'customers']);
+        Route::post('/pos/checkout', [OnlineMobileController::class, 'checkout']);
+        Route::get('/pos/recover', [OnlineMobileController::class, 'recover']);
+    });
 
 Route::prefix('/v2/desktop')
     ->middleware(['api.payload', 'throttle:desktop-api'])
