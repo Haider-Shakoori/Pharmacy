@@ -11,14 +11,17 @@ use App\Models\Medicine;
 use App\Models\ProductBatch;
 use App\Models\PurchaseInvoice;
 use App\Models\PurchaseOrder;
+use App\Models\Role;
 use App\Models\Sale;
 use App\Models\SaleReturn;
 use App\Models\StockLocation;
 use App\Models\StockMovement;
 use App\Models\Supplier;
+use App\Models\User;
 use App\Services\DailyClosing\DailyClosingService;
 use App\Services\Mobile\MobileAccessContext;
 use App\Services\Mobile\NativePurchaseReturnService;
+use App\Services\Settings\PharmacySettings;
 use Brick\Math\BigDecimal;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Exceptions\HttpResponseException;
@@ -96,6 +99,44 @@ final class ConnectedWindowsStockWorkspace
                 'status' => $invoice->status, 'currency' => $invoice->currency, 'total' => $invoice->grand_total,
                 'paid' => $invoice->paid_total, 'due' => $invoice->balance_due,
             ])->values()->all(),
+        ];
+    }
+
+    public function administration(MobileAccessContext $session, string $branch, string $location, string $revision): array
+    {
+        $scope = $this->scope($session, $branch, $location, $revision);
+        // Administration is tenant-wide, so assigned-branch users do not receive
+        // another branch's directory or tenant-global configuration.
+        abort_unless($scope['mode'] === 'all', 403);
+        $users = in_array('users.manage', $scope['permissions'], true);
+        $roles = in_array('roles.manage', $scope['permissions'], true);
+        $settings = in_array('settings.manage', $scope['permissions'], true);
+        abort_unless($users || $roles || $settings, 403);
+        $directory = $users ? User::query()->with(['roles:id,code,name', 'branches:id,code,name'])
+            ->orderBy('id')->limit(101)->get(['id', 'name', 'email', 'is_active', 'branch_access_mode']) : collect();
+        $roleRows = $roles ? Role::query()->with('permissions:id,code')->orderBy('id')->limit(101)->get(['id', 'code', 'name', 'is_system']) : collect();
+        $policy = $settings ? app(PharmacySettings::class) : null;
+
+        return [
+            ...$this->identity($scope, $branch, $location),
+            'management_channel' => 'web',
+            'can_review_users' => $users, 'can_review_roles' => $roles, 'can_review_settings' => $settings,
+            'users_has_more' => $directory->count() > 100, 'roles_has_more' => $roleRows->count() > 100,
+            'users' => $directory->take(100)->map(fn (User $user) => [
+                'id' => (string) $user->id, 'name' => $user->name, 'email' => $user->email, 'active' => $user->is_active,
+                'branch_access_mode' => $user->branch_access_mode, 'roles' => $user->roles->pluck('code')->values()->all(),
+                'branches' => $user->branches->map(fn ($item) => $item->only(['id', 'code', 'name']))->values()->all(),
+            ])->values()->all(),
+            'roles' => $roleRows->take(100)->map(fn (Role $role) => [
+                'id' => (string) $role->id, 'code' => $role->code, 'name' => $role->name, 'system' => $role->is_system,
+                'permissions' => $role->permissions->pluck('code')->sort()->values()->all(),
+            ])->values()->all(),
+            'settings' => $policy === null ? null : [
+                'profile' => $policy->profile($session->tenant),
+                'daily_closing' => $policy->dailyClosing($session->tenant),
+                'inventory' => $policy->inventory($session->tenant),
+                'sales' => $policy->sales($session->tenant),
+            ],
         ];
     }
 
