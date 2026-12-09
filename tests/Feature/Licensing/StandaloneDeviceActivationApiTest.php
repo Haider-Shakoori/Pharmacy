@@ -1314,6 +1314,17 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         $financePath = '/api/v2/desktop/finance/workspace?branch_id='.$location->branch_id.'&stock_location_id='.$location->id;
 
         $historyPath = '/api/v2/desktop/finance/history?branch_id='.$location->branch_id.'&stock_location_id='.$location->id.'&from='.$day.'&to='.$day;
+
+        $detailsPath = '/api/v2/desktop/reports/details?branch_id='.$location->branch_id.'&stock_location_id='.$location->id.'&from='.$day.'&to='.$day;
+        $this->getJson($detailsPath.'&kind=sales', $scoped)->assertStatus(409);
+        foreach (['sales', 'returns', 'purchases', 'movements'] as $kind) {
+            $this->getJson($detailsPath.'&kind='.$kind, $freshHeaders)->assertOk()
+                ->assertJsonPath('data.kind', $kind)->assertJsonPath('data.from', $day)
+                ->assertJsonPath('data.stock_location_id', $location->id)
+                ->assertJsonStructure(['data' => ['columns', 'rows', 'next_cursor']]);
+        }
+        $this->getJson($detailsPath.'&kind=invalid', $freshHeaders)->assertUnprocessable();
+
         $this->getJson($historyPath, $scoped)->assertStatus(409);
         $this->getJson($historyPath, $freshHeaders)->assertOk()
             ->assertJsonPath('data.from', $day)->assertJsonPath('data.to', $day)
