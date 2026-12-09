@@ -4,7 +4,9 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Services\Branches\BranchScopeService;
+use App\Services\Branches\ConnectedWindowsDashboard;
 use App\Services\Branches\ConnectedWindowsPosCatalog;
+use App\Services\Branches\ConnectedWindowsStockWorkspace;
 use App\Services\Mobile\MobileAccessContext;
 use App\Services\Mobile\OnlineMobileCheckout;
 use App\Services\Mobile\ReleasedMobileAccessService;
@@ -56,6 +58,84 @@ final class OnlineMobileController extends Controller
 
         return $this->authorized($request, $access, fn (MobileAccessContext $context): array => $checkout->recover(
             $context, $this->revision($request), $input['branch_id'], $input['stock_location_id'], $input['idempotency_key']));
+    }
+
+    public function dashboard(Request $request, ReleasedMobileAccessService $access, ConnectedWindowsDashboard $dashboard): JsonResponse
+    {
+        $input = $request->validate(['branch_id' => ['required', 'ulid']]);
+
+        return $this->authorized($request, $access, fn (MobileAccessContext $context): array => $dashboard->read($context, $input['branch_id'], $this->revision($request)));
+    }
+
+    public function workspace(Request $request, string $kind, ReleasedMobileAccessService $access, ConnectedWindowsStockWorkspace $workspace): JsonResponse
+    {
+        abort_unless(in_array($kind, ['stock', 'finance', 'transfers'], true), 404);
+        $input = $request->validate([
+            'branch_id' => ['required', 'ulid'],
+            'stock_location_id' => ['required', 'ulid'],
+            'q' => ['nullable', 'string', 'max:120'],
+        ]);
+
+        return $this->authorized($request, $access, function (MobileAccessContext $context) use ($request, $kind, $input, $workspace): array {
+            $branch = $input['branch_id'];
+            $location = $input['stock_location_id'];
+            $revision = $this->revision($request);
+            $result = match ($kind) {
+                'stock' => $workspace->read($context, $branch, $location, $revision, trim($input['q'] ?? '')),
+                'finance' => $workspace->financeWorkspace($context, $branch, $location, $revision),
+                'transfers' => $workspace->transfers($context, $branch, $location, $revision),
+            };
+
+            // Shared projections include desktop write capability hints. Do not
+            // advertise those capabilities to mobile until its write APIs exist.
+            foreach (array_keys($result) as $field) {
+                if (str_starts_with($field, 'can_') || str_ends_with($field, '_enabled')) {
+                    if (is_bool($result[$field])) {
+                        $result[$field] = false;
+                    }
+                }
+            }
+            if ($kind === 'transfers') {
+                $result['destinations'] = [];
+                $result['items'] = array_map(static function (array $row): array {
+                    unset($row['actions']);
+
+                    return $row;
+                }, $result['items']);
+            }
+            $result['read_only'] = true;
+
+            return $result;
+        });
+    }
+
+    public function report(Request $request, ReleasedMobileAccessService $access, ConnectedWindowsStockWorkspace $workspace): JsonResponse
+    {
+        $input = $request->validate([
+            'branch_id' => ['required', 'ulid'],
+            'stock_location_id' => ['required', 'ulid'],
+            'from' => ['required', 'date_format:Y-m-d'],
+            'to' => ['required', 'date_format:Y-m-d', 'after_or_equal:from'],
+            'kind' => ['required', 'in:sales,returns,purchases,movements'],
+            'after' => ['nullable', 'ulid'],
+        ]);
+
+        return $this->authorized($request, $access, fn (MobileAccessContext $context): array => $workspace->detailedReport(
+            $context, $input['branch_id'], $input['stock_location_id'], $this->revision($request),
+            $input['from'], $input['to'], $input['kind'], $input['after'] ?? null));
+    }
+
+    public function historicalFinance(Request $request, ReleasedMobileAccessService $access, ConnectedWindowsStockWorkspace $workspace): JsonResponse
+    {
+        $input = $request->validate([
+            'branch_id' => ['required', 'ulid'],
+            'stock_location_id' => ['required', 'ulid'],
+            'from' => ['required', 'date_format:Y-m-d'],
+            'to' => ['required', 'date_format:Y-m-d', 'after_or_equal:from'],
+        ]);
+
+        return $this->authorized($request, $access, fn (MobileAccessContext $context): array => $workspace->historicalFinance(
+            $context, $input['branch_id'], $input['stock_location_id'], $this->revision($request), $input['from'], $input['to']));
     }
 
     private function searchInput(Request $request): array
