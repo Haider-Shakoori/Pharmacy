@@ -146,6 +146,7 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
 
   Future<void> _initialize() => _run(() async {
     // Storage must be readable before any new checkout can be attempted.
+    setState(() => _ready = false);
     final pending = await _journal().load();
     if (!mounted) return;
     setState(() {
@@ -342,6 +343,14 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
     await _journal().acknowledgeCancellation(client, _revision);
     if (!mounted) return;
     setState(() {
+      final sameLocation = _pending?.locationId == _location?['id'] &&
+          _pending?.branchId == _location?['branch_id'];
+      if (!sameLocation) {
+        _cart.clear();
+        _items.clear();
+        _customers.clear();
+        _customer = null;
+      }
       _cancelled = false;
       _pending = null;
       _receipt = null;
