@@ -10,6 +10,9 @@ return [
     // Dedicated operational routes require their own acceptance and rollout.
     'connected_windows_sync_enabled' => false,
 
+    // Separate write gate: read-only acceptance never enables sale posting.
+    'connected_windows_sale_write_enabled' => false,
+
     // Separate opt-in for platform-issued, per-device connected grants.
     'connected_windows_grants_enabled' => false,
 ];

@@ -505,6 +505,7 @@ final class StandaloneDeviceActivationApiTest extends TestCase
             'pharmacy.license.signing_public_key' => base64_encode(sodium_crypto_sign_publickey($signing)),
         ]);
         $tenant = $this->createTenant(['slug' => 'connected-windows-fixture']);
+        $location = app(InventoryProvisioner::class)->ensureDefaults($tenant);
         $plan = Plan::query()->create([
             'name' => 'Legacy plan', 'code' => 'CONNECTED-FIXTURE', 'price' => 1000, 'billing_period' => 'monthly',
             'max_android_devices' => 1, 'max_windows_devices' => 1, 'max_branches' => 1,
@@ -654,6 +655,52 @@ final class StandaloneDeviceActivationApiTest extends TestCase
             'events' => [['idempotency_key' => 'fixture-unsupported', 'event_type' => 'medicine.upsert', 'payload' => ['name' => 'fixture']]],
         ], $scoped)->assertOk()->assertJsonPath('data.results.0.code', 'branch_event_not_supported');
         $this->getJson('/api/v1/desktop/sync/status', $headers)->assertUnauthorized();
+
+        // Grant the fixture cashier permissions through the tenant's current RBAC.
+        // Existing sessions must observe that change without trusting old scope revisions.
+        $medicineId = $tenant->run(function () use ($tenant, $owner, $location) {
+            $roles = app(RbacProvisioner::class)->ensureForTenant($tenant);
+            User::query()->findOrFail($owner->id)->roles()->sync([$roles['owner']->id]);
+            $medicine = Medicine::query()->create(['medicine_code' => 'WINDOWS-SALE', 'brand_name' => 'Fixture medicine', 'sale_unit' => 'tablet']);
+            $batch = ProductBatch::query()->create([
+                'medicine_id' => $medicine->id, 'branch_id' => $location->branch_id, 'stock_location_id' => $location->id,
+                'batch_number' => 'WINDOWS-LOT', 'batch_key' => 'WINDOWS-LOT', 'expires_at' => today()->addYear(),
+                'status' => 'active', 'received_quantity' => 10, 'available_quantity' => 0, 'purchase_cost' => 4, 'sale_price' => 10,
+            ]);
+            app(StockMovementService::class)->record($batch, '10', 'receipt', 'test', 'windows-seed', 'windows:seed', $owner->id);
+
+            return $medicine->id;
+        });
+        $this->getJson($pullPath, $scoped)->assertStatus(409)->assertJsonPath('code', 'branch_scope_changed');
+        $freshScope = $this->getJson($scopePath, $headers)->assertOk()->json('data');
+        self::assertContains('pos.sell', $freshScope['permissions']);
+        self::assertContains($location->id, $freshScope['location_ids']);
+        $freshHeaders = [...$headers, 'X-Darmaltoon-Branch-Scope' => $freshScope['revision']];
+        $eventKey = 'windows:fixture:sale';
+        $saleEvent = ['event_type' => 'sale.completed', 'idempotency_key' => $eventKey, 'payload' => [
+            'idempotency_key' => $eventKey, 'cashier_user_id' => $owner->id, 'stock_location_id' => $location->id,
+            'lines' => [['medicine_id' => $medicineId, 'quantity' => '2']],
+            'payments' => [['method' => 'cash', 'amount' => '20']],
+        ]];
+        $postSale = fn (array $event) => $this->postJson('/api/v2/desktop/sync/push', ['events' => [$event]], $freshHeaders);
+        $postSale($saleEvent)->assertOk()->assertJsonPath('data.results.0.code', 'windows_sale_write_disabled');
+        config(['license_standalone_activation.connected_windows_sale_write_enabled' => true]);
+        $wrongLocation = $saleEvent;
+        $wrongLocation['payload']['stock_location_id'] = (string) Str::ulid();
+        $postSale($wrongLocation)->assertOk()->assertJsonPath('data.results.0.code', 'branch_location_denied');
+        $wrongCashier = $saleEvent;
+        $wrongCashier['payload']['cashier_user_id'] = $owner->id + 100;
+        $postSale($wrongCashier)->assertOk()->assertJsonPath('data.results.0.code', 'branch_identity_mismatch');
+        $saleId = $postSale($saleEvent)->assertOk()->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $postSale($saleEvent)->assertOk()->assertJsonPath('data.results.0.server_id', $saleId);
+        $tenant->run(function () use ($saleId, $eventKey): void {
+            self::assertSame('20.0000', Sale::query()->findOrFail($saleId)->grand_total);
+            self::assertSame(1, Sale::query()->where('idempotency_key', $eventKey)->count());
+            self::assertSame('8.0000', ProductBatch::query()->where('batch_key', 'WINDOWS-LOT')->sole()->available_quantity);
+        });
+        $tenant->run(fn () => User::query()->findOrFail($owner->id)->roles()->detach());
+        $postSale($saleEvent)->assertStatus(409)->assertJsonPath('code', 'branch_scope_changed');
+        config(['license_standalone_activation.connected_windows_sale_write_enabled' => false]);
 
         $failedCredentials = $signForLogin($sessionChallenge());
         $this->postJson($sessionLoginPath, array_replace($failedCredentials, ['password' => 'wrong']))->assertUnauthorized();

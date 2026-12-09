@@ -60,7 +60,18 @@ final class ConnectedWindowsSyncController extends Controller
         foreach ($input['events'] as $event) {
             try {
                 $results[] = $this->authorized($request, $access, function (MobileAccessContext $context) use ($request, $sync, $event): array {
-                    $result = $sync->push($context, [$event], $this->revision($request), desktop: true, releasedWindows: true)[0];
+                    $revision = $this->revision($request);
+                    if ($event['event_type'] === 'sale.completed' && config('license_standalone_activation.connected_windows_sale_write_enabled') !== true) {
+                        throw new RejectedReleasedSyncEvent([
+                            'idempotency_key' => $event['idempotency_key'],
+                            'status' => 'rejected',
+                            'code' => 'windows_sale_write_disabled',
+                            'message' => 'Keep the original sale until connected Windows writes are authorized.',
+                            'retryable' => true,
+                            'requires_reconciliation' => true,
+                        ]);
+                    }
+                    $result = $sync->push($context, [$event], $revision, desktop: true, releasedWindows: true)[0];
                     if (($result['status'] ?? null) !== 'accepted') {
                         throw new RejectedReleasedSyncEvent($result);
                     }
