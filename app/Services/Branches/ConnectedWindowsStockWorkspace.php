@@ -2,6 +2,7 @@
 
 namespace App\Services\Branches;
 
+use App\Models\Medicine;
 use App\Models\ProductBatch;
 use App\Models\PurchaseInvoice;
 use App\Models\PurchaseOrder;
@@ -176,6 +177,26 @@ final class ConnectedWindowsStockWorkspace
             'lines' => $lines->map(fn ($line) => $line->only(['id', 'medicine_id', 'description', 'ordered_quantity',
                 'unit_cost', 'discount_amount', 'landed_cost_allocated']))->all(),
         ]];
+    }
+
+    public function correctionMedicines(MobileAccessContext $session, string $branch, string $location, string $revision, string $draft, string $search): array
+    {
+        // The same protected correction-draft review is required before exposing choices.
+        $current = $this->corrections($session, $branch, $location, $revision, null, $draft);
+        $query = Medicine::query()->where('is_active', true)
+            ->where(fn ($query) => $query->where('barcode', $search)
+                ->orWhere('medicine_code', 'like', '%'.$search.'%')
+                ->orWhere('brand_name', 'like', '%'.$search.'%')
+                ->orWhere('generic_name', 'like', '%'.$search.'%'))
+            ->orderBy('brand_name')->orderBy('id')->limit(51)->get(['id', 'medicine_code', 'brand_name', 'strength']);
+
+        unset($current['draft']);
+
+        return [...$current, 'draft_id' => $draft, 'has_more' => $query->count() > 50,
+            'medicines' => $query->take(50)->map(fn (Medicine $medicine) => [
+                'id' => $medicine->id, 'code' => $medicine->medicine_code,
+                'name' => $medicine->brand_name, 'strength' => $medicine->strength,
+            ])->values()->all()];
     }
 
     public function previewReturn(MobileAccessContext $session, string $branch, string $revision, array $input): array

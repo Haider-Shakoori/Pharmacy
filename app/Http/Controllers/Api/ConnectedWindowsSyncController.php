@@ -87,6 +87,18 @@ final class ConnectedWindowsSyncController extends Controller
                 $input['stock_location_id'], $this->revision($request), $input['invoice_id'] ?? null, $input['draft_id'] ?? null)));
     }
 
+    public function correctionMedicines(Request $request, StandaloneDeviceActivationService $access, ConnectedWindowsStockWorkspace $workspace): JsonResponse
+    {
+        $input = $request->validate([
+            'branch_id' => ['required', 'ulid'], 'stock_location_id' => ['required', 'ulid'],
+            'draft_id' => ['required', 'ulid'], 'q' => ['required', 'string', 'min:1', 'max:120'],
+        ]);
+
+        return $this->response($this->authorized($request, $access,
+            fn (MobileAccessContext $context): array => $workspace->correctionMedicines($context, $input['branch_id'],
+                $input['stock_location_id'], $this->revision($request), $input['draft_id'], trim($input['q']))));
+    }
+
     public function purchaseReturnPreview(Request $request, StandaloneDeviceActivationService $access, ConnectedWindowsStockWorkspace $workspace): JsonResponse
     {
         $input = $request->validate([

@@ -939,6 +939,17 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         $this->getJson($correctionPath.'&draft_id='.$replacementId, $freshHeaders)->assertOk()
             ->assertJsonPath('data.draft.id', $replacementId)
             ->assertJsonPath('data.draft.lines.0.id', $expectedLine['id']);
+        $replacementMedicine = $tenant->run(function (): string {
+            Medicine::query()->create(['medicine_code' => 'WINDOWS-EDIT-INACTIVE', 'brand_name' => 'Inactive replacement', 'is_active' => false]);
+
+            return Medicine::query()->create(['medicine_code' => 'WINDOWS-EDIT-ACTIVE', 'brand_name' => 'Active replacement'])->id;
+        });
+        $medicinePath = '/api/v2/desktop/purchases/corrections/medicines?branch_id='.$location->branch_id.'&stock_location_id='.$location->id.'&draft_id='.$replacementId.'&q=WINDOWS-EDIT';
+        $this->getJson($medicinePath, $freshHeaders)->assertOk()
+            ->assertJsonPath('data.draft_id', $replacementId)
+            ->assertJsonPath('data.medicines.0.id', $replacementMedicine)
+            ->assertJsonCount(1, 'data.medicines');
+        $this->getJson($medicinePath, $scoped)->assertStatus(409);
         $completeKey = (string) Str::uuid();
         $completion = ['event_type' => 'purchase.correction.complete.v1', 'idempotency_key' => $completeKey, 'payload' => [
             'idempotency_key' => $completeKey, 'actor_id' => (string) $owner->id, 'scope_revision' => $freshScope['revision'],

@@ -107,6 +107,7 @@ Route::prefix('/v2/desktop')
         Route::get('/stock/workspace', [ConnectedWindowsSyncController::class, 'stockWorkspace']);
         Route::get('/purchases/return/sources', [ConnectedWindowsSyncController::class, 'purchaseReturnSources']);
         Route::get('/purchases/corrections', [ConnectedWindowsSyncController::class, 'purchaseCorrections']);
+        Route::get('/purchases/corrections/medicines', [ConnectedWindowsSyncController::class, 'correctionMedicines']);
         Route::post('/purchases/return/preview', [ConnectedWindowsSyncController::class, 'purchaseReturnPreview']);
         Route::get('/sync/status', [ConnectedWindowsSyncController::class, 'status']);
         Route::get('/sync/pull/{stream}', [ConnectedWindowsSyncController::class, 'pull']);
