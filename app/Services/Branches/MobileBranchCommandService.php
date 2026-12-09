@@ -563,7 +563,7 @@ final class MobileBranchCommandService
                 'method' => $refund['method'], 'amount' => (string) BigDecimal::of($refund['amount'])->toScale(4),
             ])->sortBy('method')->values()->all();
             $actual = collect($allocation['refunds'])->sortBy('method')->values()->all();
-            if (! $returnTotal->isEqualTo($data['expected_return_total']) || $confirmed !== $actual) {
+            if ($returnTotal->isEqualTo($data['expected_return_total']) === false || $confirmed !== $actual) {
                 throw ValidationException::withMessages(['refunds' => 'Return value or settlement changed. Review the current refund before posting.']);
             }
         }
