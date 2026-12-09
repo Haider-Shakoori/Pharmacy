@@ -108,6 +108,10 @@ final readonly class OnlineMobileCheckout
         }
 
         $user = User::query()->where('is_active', true)->lockForUpdate()->findOrFail($context->userId);
+        $intent = $this->lockIntent($context, $branch, $location, $input['idempotency_key'], substr($audit, strlen(self::PREFIX)));
+        if ($intent->state === 'cancelled') {
+            throw new HttpResponseException(response()->json(['code' => 'checkout_cancelled'], 409));
+        }
         $existing = Sale::query()->where('idempotency_key', $key)->lockForUpdate()->first();
         if ($existing !== null && ! hash_equals($audit, (string) $existing->notes)) {
             $this->conflict();
@@ -134,6 +138,9 @@ final readonly class OnlineMobileCheckout
             $this->conflict();
         }
 
+        DB::connection('tenant')->table('online_mobile_checkout_intents')->where('idempotency_key', strtolower($input['idempotency_key']))
+            ->update(['state' => 'accepted', 'updated_at' => now()]);
+
         return [
             'status' => 'accepted',
             'idempotency_key' => $input['idempotency_key'],
@@ -146,10 +153,18 @@ final readonly class OnlineMobileCheckout
     {
         $this->checkScope($context, $branch, $location, $revision);
         $key = self::PREFIX.strtolower($clientKey);
+        $intent = DB::connection('tenant')->table('online_mobile_checkout_intents')->where('idempotency_key', strtolower($clientKey))->first();
+        if ($intent !== null) {
+            $this->assertIntentOwner($intent, $context, $branch, $location);
+            if ($intent->state === 'cancelled') {
+                return $this->cancelled($context, $branch, $location, $revision, $clientKey);
+            }
+        }
         $sale = Sale::query()->where('idempotency_key', $key)
             ->where('stock_location_id', $location)->where('created_by', $context->userId)
             ->where('status', 'completed')->where('currency', 'AFN')->first();
-        if ($sale === null || ! str_starts_with((string) $sale->notes, self::PREFIX)) {
+        if ($sale === null || $intent === null || $intent->state !== 'accepted'
+            || ! hash_equals(self::PREFIX.$intent->fingerprint, (string) $sale->notes)) {
             return ['status' => 'unconfirmed', 'idempotency_key' => $clientKey];
         }
 
@@ -157,6 +172,81 @@ final readonly class OnlineMobileCheckout
             'status' => 'accepted',
             'idempotency_key' => $clientKey,
             'receipt' => $this->catalog->receipt($context, $branch, $location, $revision, (string) $sale->id, $key),
+        ];
+    }
+
+    /**
+     * Cancel only after obtaining the same durable lock as submit. A delayed
+     * original request can never post after this transaction commits.
+     */
+    public function cancel(MobileAccessContext $context, string $revision, string $branch, string $location, string $clientKey): array
+    {
+        $this->checkScope($context, $branch, $location, $revision);
+        User::query()->where('is_active', true)->lockForUpdate()->findOrFail($context->userId);
+        $intent = $this->lockIntent($context, $branch, $location, $clientKey, null);
+        $sale = Sale::query()->where('idempotency_key', self::PREFIX.strtolower($clientKey))->lockForUpdate()->first();
+        if ($sale !== null || $intent->state === 'accepted') {
+            if ($sale === null || $intent->state !== 'accepted' || ! hash_equals(self::PREFIX.$intent->fingerprint, (string) $sale->notes)) {
+                $this->conflict();
+            }
+
+            return $this->recover($context, $revision, $branch, $location, $clientKey);
+        }
+        DB::connection('tenant')->table('online_mobile_checkout_intents')->where('idempotency_key', strtolower($clientKey))
+            ->update(['state' => 'cancelled', 'updated_at' => now()]);
+
+        return $this->cancelled($context, $branch, $location, $revision, $clientKey);
+    }
+
+    private function lockIntent(MobileAccessContext $context, string $branch, string $location, string $key, ?string $fingerprint): object
+    {
+        $key = strtolower($key);
+        $table = DB::connection('tenant')->table('online_mobile_checkout_intents');
+        $table->insertOrIgnore([
+            'idempotency_key' => $key,
+            'user_id' => $context->userId,
+            'activation_id' => (string) $context->activation->id,
+            'branch_id' => $branch,
+            'stock_location_id' => $location,
+            'fingerprint' => $fingerprint,
+            'state' => $fingerprint === null ? 'cancelled' : 'submitting',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $intent = $table->where('idempotency_key', $key)->lockForUpdate()->first();
+        if ($intent === null) {
+            $this->conflict();
+        }
+        $this->assertIntentOwner($intent, $context, $branch, $location);
+        if ($intent->state !== 'cancelled' && $fingerprint !== null
+            && ! hash_equals((string) $intent->fingerprint, $fingerprint)) {
+            $this->conflict();
+        }
+
+        return $intent;
+    }
+
+    private function assertIntentOwner(object $intent, MobileAccessContext $context, string $branch, string $location): void
+    {
+        if ((int) $intent->user_id !== $context->userId
+            || $intent->activation_id !== (string) $context->activation->id
+            || $intent->branch_id !== $branch || $intent->stock_location_id !== $location
+            || ! in_array($intent->state, ['submitting', 'accepted', 'cancelled'], true)) {
+            $this->conflict();
+        }
+    }
+
+    private function cancelled(MobileAccessContext $context, string $branch, string $location, string $revision, string $key): array
+    {
+        return [
+            'status' => 'cancelled',
+            'idempotency_key' => $key,
+            'tenant_id' => (string) $context->tenant->id,
+            'user_id' => (string) $context->userId,
+            'activation_id' => (string) $context->activation->id,
+            'branch_id' => $branch,
+            'stock_location_id' => $location,
+            'scope_revision' => $revision,
         ];
     }
 
