@@ -1,5 +1,8 @@
 import 'dart:async';
 
+import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_view.dart';
+import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
 import 'package:businessos_pharmacy/core/database/database_providers.dart';
@@ -506,9 +509,11 @@ class _StockBodyState extends ConsumerState<_StockBody> {
       );
       if (mounted) setState(_reload);
     } catch (error) {
+      reportAppFailure(FailureArea.inventory, error);
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.toString())));
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text(failureMessage(context, classifyFailure(error)))),
+        );
       }
     } finally {
       if (mounted) setState(() => _queuingWriteoff = false);
