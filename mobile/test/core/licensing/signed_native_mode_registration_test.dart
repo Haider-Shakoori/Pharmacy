@@ -2,9 +2,12 @@ import 'dart:convert';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
+import 'package:businessos_pharmacy/core/network/online_mobile_client.dart';
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 class _MemoryStore implements SecureStore {
   final values = <String, String>{};
@@ -68,6 +71,7 @@ void main() {
         String mode = 'hybrid',
         String? offlineMode,
         bool omitLease = false,
+        bool onlinePurpose = false,
       }) async {
         final policy = <String, Object?>{
           'schema_version': 2,
@@ -105,7 +109,9 @@ void main() {
         };
         final access = <String, Object?>{
           ...common,
-          'purpose': 'released_mobile_access',
+          'purpose': onlinePurpose
+              ? 'released_mobile_online_access'
+              : 'released_mobile_access',
           'native_policy': policy,
           'user_id': 1,
           'session_version': 1,
@@ -153,6 +159,75 @@ void main() {
         requireOffline: true,
       );
       expect(verified['native_mode'], 'hybrid');
+      final online = await registration(
+        mode: 'online_only',
+        onlinePurpose: true,
+        omitLease: true,
+      );
+      expect(
+        (await protocol.verifyOnlineRegistration(online))['native_mode'],
+        'online_only',
+      );
+      await expectLater(
+        protocol.verifyRegistration(online, requireOffline: false),
+        throwsFormatException,
+      );
+      await expectLater(
+        protocol.verifyOnlineRegistration(valid),
+        throwsFormatException,
+      );
+      await expectLater(
+        protocol.verifyOnlineRegistration(
+          await registration(mode: 'online_only', onlinePurpose: true),
+        ),
+        throwsFormatException,
+      );
+
+      const revision =
+          'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+      final input = <String, Object?>{
+        'branch_id': 'branch-1',
+        'stock_location_id': 'location-1',
+        'idempotency_key': 'f8cd9217-04b7-456b-a5f4-999ceee169c0',
+      };
+      final intent = OnlineCheckoutIntent(input);
+      input['branch_id'] = 'changed';
+      var attempts = 0;
+      final client = OnlineMobileClient(
+        registration: online,
+        protocol: protocol,
+        client: MockClient((request) async {
+          attempts++;
+          expect(request.url.host, 'darmaltoon.com');
+          expect(request.url.path, '/api/v2/mobile/online/pos/checkout');
+          expect(request.method, 'POST');
+          expect(request.body, intent.body);
+          expect(jsonDecode(request.body)['branch_id'], 'branch-1');
+          expect(request.followRedirects, isFalse);
+          return http.Response(
+            jsonEncode({
+              'data': {
+                'status': 'accepted',
+                'idempotency_key': intent.key,
+                'receipt': {
+                  'tenant_id': online.tenantId,
+                  'user_id': online.userId,
+                  'branch_id': intent.branchId,
+                  'stock_location_id': intent.locationId,
+                  'scope_revision': revision,
+                  'sale_id': 'server-sale-1',
+                  'currency': 'AFN',
+                  'idempotency_key':
+                      'online_mobile_checkout_v1:${intent.key}',
+                },
+              },
+            }),
+            200,
+          );
+        }),
+      );
+      expect((await client.checkout(intent, revision))['sale_id'], 'server-sale-1');
+      expect(attempts, 1);
       for (final invalid in [
         await registration(mode: 'online_only'),
         await registration(mode: 'standalone_offline'),
