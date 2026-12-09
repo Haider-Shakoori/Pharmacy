@@ -39,6 +39,7 @@ use App\Services\Mobile\StandaloneLicenseIssuer;
 use App\Services\Purchasing\RecordSupplierPayment;
 use App\Services\Settings\PharmacySettings;
 use App\Services\Subscriptions\TrialProvisioner;
+use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
@@ -951,7 +952,7 @@ class MobileSyncApiTest extends TestCase
         $revision = $this->withToken($this->accessToken)->getJson('/api/v1/mobile/access/branch-scope')->assertOk()->json('data.revision');
         $this->withHeader('X-Darmaltoon-Branch-Scope', $revision);
         $key = 'sale:scoped-adjustment:completed';
-        $day = \Carbon\CarbonImmutable::parse($refs['day'])->subDay()->toDateString();
+        $day = CarbonImmutable::parse($refs['day'])->subDay()->toDateString();
         $event = ['event_type' => 'sale.walk_in_adjusted.v1', 'idempotency_key' => $key, 'payload' => [
             'idempotency_key' => $key, 'cashier_user_id' => $refs['user'], 'stock_location_id' => $refs['location'],
             'business_date' => $day,
@@ -961,7 +962,7 @@ class MobileSyncApiTest extends TestCase
         ]];
         $post = fn (array $event) => $this->postJson('/api/v1/mobile/sync/push', ['events' => [$event]])->assertOk();
         $future = $event;
-        $future['payload']['business_date'] = \Carbon\CarbonImmutable::parse($refs['day'])->addDay()->toDateString();
+        $future['payload']['business_date'] = CarbonImmutable::parse($refs['day'])->addDay()->toDateString();
         $post($future)->assertJsonPath('data.results.0.status', 'rejected');
         $id = $post($event)->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
         $post($event)->assertJsonPath('data.results.0.server_id', $id);

@@ -393,7 +393,9 @@ class MobileBranchPosWorkspace {
     String branch,
     OfflinePosCheckoutRequest request,
   ) => _withBranch(branch, (db, scope, grant, registration) async {
-    if (request.walkInTotal != null) {
+    if (request.walkInTotal != null &&
+        (!registration.canStageBranchWalkInAdjustment ||
+            !grant.scope.permissions.contains('pos.price_override'))) {
       throw const MobileSyncException(
         'Branch walk-in adjustment is not yet authorized.',
       );
@@ -427,6 +429,12 @@ class MobileBranchPosWorkspace {
       final result =
           await OfflinePosCheckoutService(
             db,
+            authorizeSyncedWalkInAdjustment: () async {
+              final current = await _current(grant);
+              final session = await _registration(current);
+              return session.canStageBranchWalkInAdjustment &&
+                  current.scope.permissions.contains('pos.price_override');
+            },
             authorizeTransaction: () async {
               await _current(grant);
             },
@@ -439,9 +447,14 @@ class MobileBranchPosWorkspace {
               payments: request.payments,
               businessDate: request.businessDate,
               prescriptionReference: request.prescriptionReference,
+              walkInTotal: request.walkInTotal,
             ),
           );
-      await _current(grant);
+      final current = await _current(grant);
+      if (request.walkInTotal != null &&
+          !(await _registration(current)).canStageBranchWalkInAdjustment) {
+        throw const MobileSyncException('Adjustment authority changed.');
+      }
       await _snapshotReady(db, grant);
       return result;
     });

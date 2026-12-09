@@ -122,6 +122,9 @@ class HttpMobileSyncTransport
         events.any(
           (event) =>
               event.eventType != 'sale.completed' ||
+              (event.payload.containsKey('walk_in_adjustment_v1') &&
+                  (!registration.canStageBranchWalkInAdjustment ||
+                      !scope.permissions.contains('pos.price_override'))) ||
               event.payload['idempotency_key'] != event.idempotencyKey ||
               event.payload['cashier_user_id'].toString() !=
                   registration.userId ||

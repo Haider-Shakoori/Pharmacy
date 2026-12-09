@@ -433,6 +433,19 @@ class MobileRegistration {
 
   // Hosted posting must remain disabled until server parity is reconciled.
   bool get canSyncWalkInAdjustment => false;
+
+  // Only the signed branch workspace may use this capability. The workspace
+  // must also revalidate its grant and the current registration at checkout.
+  bool get canStageBranchWalkInAdjustment =>
+      releasedProtocol &&
+      !standalone &&
+      branchAuthority != null &&
+      supportsWalkInAdjustment &&
+      allowWalkInAdjustment &&
+      !accessExpired &&
+      !leaseExpired &&
+      permissions.contains('pos.sell') &&
+      permissions.contains('pos.price_override');
   final bool supportsInvoicePayments,
       supportsCatalogRequests,
       supportsInventoryWriteOff;
