@@ -4,10 +4,10 @@ namespace App\Services\Branches;
 
 use App\Models\BranchStockTransfer;
 use App\Models\CustomerSettlement;
-use App\Models\Expense;
-use App\Models\LedgerAccount;
 use App\Models\DailyClosing;
+use App\Models\Expense;
 use App\Models\GoodsReceipt;
+use App\Models\LedgerAccount;
 use App\Models\Medicine;
 use App\Models\ProductBatch;
 use App\Models\PurchaseInvoice;
@@ -96,7 +96,7 @@ final class MobileBranchCommandService
                         default => null,
                     },
                     'mobile.branch.closing.transition' => 'daily_closing.approve',
-                    'mobile.branch.payment.reverse', 'connected.expense.post.v1' => 'accounting.manage',
+                    'mobile.branch.payment.reverse', 'connected.expense.post.v1', 'connected.expense.reverse.v1' => 'accounting.manage',
                     default => null,
                 };
                 abort_unless($permission !== null && in_array($permission, $scope['permissions'], true), 403);
@@ -110,11 +110,11 @@ final class MobileBranchCommandService
                         && ($payload['scope_revision'] ?? null) === $scope['revision']
                         && array_diff(['purchases.manage', 'purchases.approve', 'inventory.manage', 'accounting.manage'], $scope['permissions']) === [], 403);
                 }
-                if ($connectedWindows && in_array($type, ['mobile.branch.sale.return', 'connected.branch.transfer.request.v1', 'connected.branch.transfer.transition.v1', 'mobile.branch.closing.transition', 'connected.expense.post.v1'], true)) {
+                if ($connectedWindows && in_array($type, ['mobile.branch.sale.return', 'connected.branch.transfer.request.v1', 'connected.branch.transfer.transition.v1', 'mobile.branch.closing.transition', 'connected.expense.post.v1', 'connected.expense.reverse.v1'], true)) {
                     abort_unless(ConnectedWindowsWritePolicy::enabled($type)
                         && ($payload['scope_revision'] ?? null) === $scope['revision'], 403);
                 }
-                if ($type === 'connected.expense.post.v1') {
+                if (in_array($type, ['connected.expense.post.v1', 'connected.expense.reverse.v1'], true)) {
                     abort_unless($connectedWindows, 403);
                 }
                 if ($type === 'connected.branch.transfer.request.v1') {
@@ -176,6 +176,7 @@ final class MobileBranchCommandService
                     'mobile.branch.closing.transition' => $this->closingTransition($payload, $location, $user, $connectedWindows),
                     'mobile.branch.payment.reverse' => $this->reversePayment($session, $payload, $location),
                     'connected.expense.post.v1' => $this->postConnectedExpense($payload, $location, $user, $key),
+                    'connected.expense.reverse.v1' => $this->reverseConnectedExpense($payload, $location, $user),
                 };
                 (clone $journal)->where('idempotency_key', $key)->update(['server_id' => $id, 'updated_at' => now()]);
 
@@ -215,6 +216,26 @@ final class MobileBranchCommandService
         return app(ExpenseService::class)->post([
             ...$data, 'stock_location_id' => $location->id, 'idempotency_key' => $key,
         ], $user->id)->id;
+    }
+
+    private function reverseConnectedExpense(array $payload, StockLocation $location, User $user): string
+    {
+        $data = Validator::make($payload, [
+            'expense_id' => ['required', 'ulid'],
+            'business_date' => ['required', 'date_format:Y-m-d'],
+            'expected_amount' => ['required', 'numeric', 'decimal:0,4', 'gt:0', 'max:999999999999'],
+            'reason' => ['required', 'string', 'max:500'],
+        ])->validate();
+        $expense = Expense::query()->where('stock_location_id', $location->id)->where('currency', 'AFN')
+            ->lockForUpdate()->findOrFail($data['expense_id']);
+        if ($data['business_date'] !== $this->closing->businessDate()
+            || $this->closing->salesBlocked($location, $data['business_date'])
+            || $expense->status !== 'posted'
+            || BigDecimal::of($expense->amount)->isEqualTo($data['expected_amount']) === false) {
+            throw ValidationException::withMessages(['expense_id' => 'Expense or business day changed. Review before reversing.']);
+        }
+
+        return app(ExpenseService::class)->reverse($expense, $data['reason'], $user->id, $data['business_date'])->id;
     }
 
     private function closingTransition(array $payload, StockLocation $location, User $user, bool $connectedWindows = false): string
