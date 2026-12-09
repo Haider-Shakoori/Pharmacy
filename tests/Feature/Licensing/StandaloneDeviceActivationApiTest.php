@@ -5,6 +5,7 @@ namespace Tests\Feature\Licensing;
 use App\Models\Branch;
 use App\Models\BranchStockTransfer;
 use App\Models\Customer;
+use App\Models\Expense;
 use App\Models\LicenseActivation;
 use App\Models\Medicine;
 use App\Models\Plan;
@@ -22,6 +23,7 @@ use App\Models\Supplier;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\Access\RbacProvisioner;
+use App\Services\Accounting\AccountingProvisioner;
 use App\Services\Accounting\OperationalAccountingService;
 use App\Services\Branches\ReleasedMobileBranchGrant;
 use App\Services\DailyClosing\DailyClosingService;
@@ -1273,6 +1275,40 @@ final class StandaloneDeviceActivationApiTest extends TestCase
             'license_standalone_activation.connected_windows_transfer_transition_enabled' => false]);
         $tenant->run(fn () => Branch::query()->findOrFail($destination->branch_id)->update(['is_active' => false]));
         $this->getJson($scopePath, $headers)->assertOk()->assertJsonPath('data.revision', $freshScope['revision']);
+
+        RateLimiter::clear(md5('desktop-api'.'desktop-api|'.$desktopIdentity));
+        RateLimiter::clear(md5('license-activation'.'license-activation|'.request()->ip().'|'));
+        $expenseAccounts = $tenant->run(fn () => [
+            app(AccountingProvisioner::class)->account('operating_expense')->id,
+            app(AccountingProvisioner::class)->account('cash_on_hand')->id,
+        ]);
+        $cashBeforeExpense = $tenant->run(fn () => app(DailyClosingService::class)->snapshot($location)['expected_cash']);
+        $expenseKey = (string) Str::uuid();
+        $expenseEvent = ['event_type' => 'connected.expense.post.v1', 'idempotency_key' => $expenseKey, 'payload' => [
+            'idempotency_key' => $expenseKey, 'actor_id' => (string) $owner->id, 'scope_revision' => $freshScope['revision'],
+            'stock_location_id' => $location->id, 'business_date' => $day, 'currency' => 'AFN',
+            'expense_account_id' => $expenseAccounts[0], 'payment_account_id' => $expenseAccounts[1],
+            'amount' => '2', 'payee' => 'Fixture expense',
+        ]];
+        $postSale($expenseEvent)->assertOk()->assertJsonPath('data.results.0.code', 'windows_expense_disabled');
+        config(['license_standalone_activation.connected_windows_expense_enabled' => true]);
+        $unsigned($expenseEvent)->assertUnauthorized();
+        $invalidExpense = $expenseEvent;
+        $invalidExpense['payload']['amount'] = '0';
+        $postSale($invalidExpense)->assertOk()->assertJsonPath('data.results.0.status', 'rejected');
+        $expenseId = $postSale($expenseEvent)->assertOk()->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $postSale($expenseEvent)->assertOk()->assertJsonPath('data.results.0.server_id', $expenseId);
+        $changedExpense = $expenseEvent;
+        $changedExpense['payload']['amount'] = '3';
+        $postSale($changedExpense)->assertOk()->assertJsonPath('data.results.0.code', 'branch_idempotency_conflict');
+        $tenant->run(function () use ($expenseId, $location, $cashBeforeExpense): void {
+            $expense = Expense::query()->findOrFail($expenseId);
+            self::assertSame($location->id, $expense->stock_location_id);
+            self::assertSame('2.0000', $expense->amount);
+            self::assertSame((string) \Brick\Math\BigDecimal::of($cashBeforeExpense)->minus('2')->toScale(4),
+                app(DailyClosingService::class)->snapshot($location)['expected_cash']);
+        });
+        config(['license_standalone_activation.connected_windows_expense_enabled' => false]);
 
         $tenant->run(fn () => User::query()->findOrFail($owner->id)->roles()->detach());
         $postSale($saleEvent)->assertStatus(409)->assertJsonPath('code', 'branch_scope_changed');
