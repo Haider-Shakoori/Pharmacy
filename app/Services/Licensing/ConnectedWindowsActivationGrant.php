@@ -3,6 +3,7 @@
 namespace App\Services\Licensing;
 
 use App\Enums\EntitlementChannel;
+use App\Enums\NativeOperatingMode;
 use App\Enums\SubscriptionEdition;
 use App\Models\LicenseSupportAction;
 use App\Models\PlatformAdmin;
@@ -38,7 +39,10 @@ final class ConnectedWindowsActivationGrant
             || ! Str::isUuid($deviceId)
             || ! in_array($active->policy->edition, [SubscriptionEdition::AllInOne, SubscriptionEdition::Custom], true)
             || ! $active->policy->allowsChannel(EntitlementChannel::Windows)
-            || ! $active->policy->allowsChannel(EntitlementChannel::DesktopCloudSync)
+            || ($active->policy->usesExplicitModes()
+                ? ($active->policy->toArray()['desktop_mode'] !== NativeOperatingMode::OnlineOnly->value
+                    || config('license_standalone_activation.explicit_online_mode_enabled') !== true)
+                : ! $active->policy->allowsChannel(EntitlementChannel::DesktopCloudSync))
             || $active->policy->toArray()['offline_verification_seconds'] === 0
             || $db->table(StandaloneInstallationAllocation::TABLE)
                 ->where('subscription_id', $active->subscriptionId)->useWritePdo()->exists()) {
