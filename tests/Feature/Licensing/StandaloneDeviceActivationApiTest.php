@@ -1079,6 +1079,57 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         config(['license_standalone_activation.connected_windows_settlement_enabled' => false]);
         $postSale($supplierPayment)->assertOk()->assertJsonPath('data.results.0.code', 'windows_settlement_disabled');
 
+        // Replenish only the disposable fixture's request budget for this scenario.
+        RateLimiter::clear(md5('desktop-api'.'desktop-api|'.$desktopIdentity));
+        RateLimiter::clear(md5('license-activation'.'license-activation|'.request()->ip().'|'));
+        $expiredBatch = $tenant->run(function () use ($medicineId, $location, $owner) {
+            $batch = ProductBatch::query()->create([
+                'medicine_id' => $medicineId, 'branch_id' => $location->branch_id, 'stock_location_id' => $location->id,
+                'batch_number' => 'WINDOWS-EXPIRED-FIXTURE', 'batch_key' => 'WINDOWS-EXPIRED-FIXTURE',
+                'expires_at' => today()->subDay(), 'status' => 'active', 'received_quantity' => 3,
+                'available_quantity' => 0, 'purchase_cost' => 4, 'sale_price' => 10,
+            ]);
+            app(StockMovementService::class)->record($batch, '3', 'receipt', 'test', 'windows-expired-seed', 'windows:expired:seed', $owner->id);
+
+            return $batch->id;
+        });
+        $writeOffKey = (string) Str::uuid();
+        $writeOff = ['event_type' => 'mobile.inventory.write_off', 'idempotency_key' => $writeOffKey, 'payload' => [
+            'idempotency_key' => $writeOffKey, 'actor_id' => (string) $owner->id,
+            'scope_revision' => $freshScope['revision'], 'stock_location_id' => $location->id,
+            'batch_id' => $expiredBatch, 'quantity' => '3', 'reason' => 'Expired fixture stock',
+        ]];
+        $expiredPath = $stockPath.'&q=WINDOWS-EXPIRED-FIXTURE';
+        $this->getJson($expiredPath, $freshHeaders)->assertOk()->assertJsonPath('data.write_off_enabled', false);
+        $postSale($writeOff)->assertOk()->assertJsonPath('data.results.0.code', 'windows_write_off_disabled');
+        config(['license_standalone_activation.connected_windows_write_off_enabled' => true]);
+        $unsigned($writeOff)->assertUnauthorized();
+        $this->getJson($expiredPath, $freshHeaders)->assertOk()
+            ->assertJsonPath('data.write_off_enabled', true)
+            ->assertJsonPath('data.batches.0.id', $expiredBatch)
+            ->assertJsonPath('data.batches.0.available', '3.0000');
+        $wrongWriteOff = $writeOff;
+        $wrongWriteOff['payload']['quantity'] = '2';
+        $postSale($wrongWriteOff)->assertOk()->assertJsonPath('data.results.0.status', 'rejected');
+        $wrongWriteOff['payload']['batch_id'] = (string) Str::ulid();
+        $postSale($wrongWriteOff)->assertOk()->assertJsonPath('data.results.0.code', 'branch_reference_denied');
+        $wrongWriteOff['payload']['batch_id'] = $batchId;
+        $postSale($wrongWriteOff)->assertOk()->assertJsonPath('data.results.0.status', 'rejected');
+        $tenant->run(fn () => self::assertSame('3.0000', ProductBatch::query()->findOrFail($expiredBatch)->available_quantity));
+        $writeOffId = $postSale($writeOff)->assertOk()->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $postSale($writeOff)->assertOk()->assertJsonPath('data.results.0.server_id', $writeOffId);
+        $changedWriteOff = $writeOff;
+        $changedWriteOff['payload']['reason'] = 'Changed write-off reason';
+        $postSale($changedWriteOff)->assertOk()->assertJsonPath('data.results.0.status', 'rejected');
+        $tenant->run(function () use ($expiredBatch, $writeOffKey, $writeOffId): void {
+            self::assertSame('0.0000', ProductBatch::query()->findOrFail($expiredBatch)->available_quantity);
+            $movement = StockMovement::query()->where('idempotency_key', $writeOffKey)->sole();
+            self::assertSame('-3.0000', $movement->quantity_delta);
+            self::assertSame($writeOffId, (string) $movement->source_id);
+            self::assertSame('expired_write_off', $movement->metadata['reason_code']);
+        });
+        config(['license_standalone_activation.connected_windows_write_off_enabled' => false]);
+
         $tenant->run(fn () => User::query()->findOrFail($owner->id)->roles()->detach());
         $postSale($saleEvent)->assertStatus(409)->assertJsonPath('code', 'branch_scope_changed');
         config(['license_standalone_activation.connected_windows_sale_write_enabled' => false]);
