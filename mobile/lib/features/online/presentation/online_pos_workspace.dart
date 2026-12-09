@@ -53,6 +53,7 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
   String? _error;
   bool _busy = false;
   bool _ready = false;
+  bool _cancelled = false;
 
   String t(String en, String fa, String ps) => failureText(context, en, fa, ps);
 
@@ -147,14 +148,32 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
     // Storage must be readable before any new checkout can be attempted.
     final pending = await _journal().load();
     if (!mounted) return;
-    setState(() => _pending = pending);
+    setState(() {
+      _pending = pending;
+      _receipt = null;
+      _cancelled = false;
+      _ready = false;
+    });
     final client = await _client();
     final scope = await client.scope();
     final locations = (scope['locations'] as List).cast<Map<String, dynamic>>();
     if (!mounted) return;
     setState(() {
       _scope = scope;
-      _location = locations.length == 1 ? locations.single : null;
+      final selected = _location?['id'];
+      final matching = locations.where((row) => row['id'] == selected);
+      _location = matching.isNotEmpty
+          ? matching.first
+          : locations.length == 1 ? locations.single : null;
+      if (selected != _location?['id'] && pending == null) {
+        _cart.clear();
+        _items.clear();
+        _customer = null;
+        _customers.clear();
+        _total.clear();
+        _credit.clear();
+        _reviewed = false;
+      }
       _ready = true;
     });
   });
@@ -276,9 +295,60 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
           'رسید تأییدشده هنوز موجود نیست. فروش دیگری ثبت نکنید.',
           'تایید شوی رسید نشته. بل پلور مه ثبتوئ.',
         );
+      } else if (result['status'] == 'cancelled') {
+        _cancelled = true;
       } else {
         _receipt = result;
       }
+    });
+  });
+
+  Future<void> _cancelCheckout() async {
+    if (_busy || _pending == null) return;
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text(t('Cancel original checkout?', 'لغو فروش اصلی؟', 'اصلي پلور لغوه کړئ؟')),
+        content: Text(t(
+          'The server will either confirm cancellation or return the already completed sale. A completed sale cannot be cancelled here.',
+          'سرور لغو را تأیید می‌کند یا فروش ثبت‌شده را بازمی‌گرداند. فروش تکمیل‌شده اینجا لغو نمی‌شود.',
+          'سرور لغوه کېدل تاییدوي یا بشپړ شوی پلور راګرځوي. بشپړ شوی پلور دلته نه لغوه کېږي.',
+        )),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(t('Back', 'برگشت', 'بېرته'))),
+          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(t('Request cancellation', 'درخواست لغو', 'د لغوه کولو غوښتنه'))),
+        ],
+      ),
+    );
+    if (!mounted || confirm != true) return;
+    await _run(() async {
+      final client = await _client();
+      if (!mounted) return;
+      final result = await _journal().cancel(client, _revision);
+      if (!mounted) return;
+      setState(() {
+        if (result['status'] == 'cancelled') {
+          _cancelled = true;
+        } else {
+          _receipt = result;
+        }
+      });
+    });
+  }
+
+  Future<void> _acknowledgeCancellation() => _run(() async {
+    final client = await _client();
+    if (!mounted) return;
+    await _journal().acknowledgeCancellation(client, _revision);
+    if (!mounted) return;
+    setState(() {
+      _cancelled = false;
+      _pending = null;
+      _receipt = null;
+      // Keep the cart for correction only in this same authorized location.
+      _total.clear();
+      _credit.clear();
+      _reviewed = false;
     });
   });
 
@@ -360,7 +430,13 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
                   t('Refresh access', 'تازه‌سازی دسترسی', 'لاسرسی تازه کړئ'),
                 ),
               ),
-              if (_receipt != null) ...[
+              if (_cancelled) ...[
+                Text(t('Cancellation confirmed by server', 'لغو توسط سرور تأیید شد', 'سرور لغوه کېدل تایید کړل')),
+                FilledButton(
+                  onPressed: _busy ? null : _acknowledgeCancellation,
+                  child: Text(t('Acknowledge cancellation', 'تأیید لغو', 'لغوه کېدل ومنئ')),
+                ),
+              ] else if (_receipt != null) ...[
                 Text(t('Sale confirmed', 'فروش تأیید شد', 'پلور تایید شو')),
                 Text('${_receipt!['sale_number']} · ${_receipt!['total']} AFN'),
                 for (final line in (_receipt!['lines'] as List? ?? []))
@@ -387,6 +463,10 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
                       'اصلي پلور تکرار کړئ',
                     ),
                   ),
+                ),
+                OutlinedButton(
+                  onPressed: _busy ? null : _cancelCheckout,
+                  child: Text(t('Request cancellation', 'درخواست لغو', 'د لغوه کولو غوښتنه')),
                 ),
               ],
             ] else ...[
