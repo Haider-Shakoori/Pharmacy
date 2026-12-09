@@ -26,6 +26,38 @@ class OnlineCheckoutIntent {
   final String locationId;
 }
 
+class OnlineCommandIntent {
+  OnlineCommandIntent(Map<String, Object?> input)
+    : body = jsonEncode(input),
+      key = input['idempotency_key'] as String,
+      branchId = input['branch_id'] as String,
+      locationId = input['stock_location_id'] as String,
+      eventType = input['event_type'] as String {
+    if (!RegExp(
+      r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+    ).hasMatch(key) || !allowedTypes.contains(eventType)) {
+      throw const FormatException('Invalid online command identity.');
+    }
+  }
+
+  static const allowedTypes = {
+    'connected.purchase.receive.v1',
+    'mobile.branch.inventory.adjust',
+    'mobile.branch.sale.return',
+    'connected.branch.transfer.request.v1',
+    'connected.branch.transfer.transition.v1',
+    'connected.expense.post.v1',
+    'connected.expense.reverse.v1',
+    'mobile.branch.closing.transition',
+  };
+
+  final String body;
+  final String key;
+  final String branchId;
+  final String locationId;
+  final String eventType;
+}
+
 class OnlineMobileClient {
   OnlineMobileClient({
     required this.registration,
@@ -165,6 +197,32 @@ class OnlineMobileClient {
       revision: revision,
     );
     _scope(result, branch, location, revision);
+    return result;
+  }
+
+  /// Recovery is a read of the original command receipt, not a second write.
+  Future<Map<String, dynamic>> command(
+    OnlineCommandIntent intent,
+    String revision, {
+    bool receiptOnly = false,
+  }) async {
+    final result = await _request(
+      'POST',
+      receiptOnly ? 'commands/receipt' : 'commands/submit',
+      revision: revision,
+      body: intent.body,
+    );
+    _scope(result, intent.branchId, intent.locationId, revision);
+    if (result['activation_id'] != registration.activationId ||
+        result['event_type'] != intent.eventType ||
+        result['idempotency_key'] != intent.key ||
+        (result['status'] != 'accepted' &&
+            !(receiptOnly && result['status'] == 'unconfirmed')) ||
+        (result['status'] == 'accepted' &&
+            (result['server_id'] is! String ||
+                (result['server_id'] as String).isEmpty))) {
+      throw const FormatException('Online command remains unconfirmed.');
+    }
     return result;
   }
 
