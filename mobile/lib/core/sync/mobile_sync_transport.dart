@@ -143,7 +143,9 @@ class HttpMobileSyncTransport
         ),
         registration: registration,
         branchRevision: scope.revision,
-        body: {'events': [event.toApi()]},
+        body: {
+          'events': [event.toApi()],
+        },
       ),
     );
   }

@@ -60,7 +60,9 @@ Future<List<SyncPushResult>> sendScopedSaleEvents(
   for (final event in events) {
     final response = await send(event);
     final raw = response['results'];
-    if (raw is! List || raw.length != 1 || raw.single is! Map<String, dynamic>) {
+    if (raw is! List ||
+        raw.length != 1 ||
+        raw.single is! Map<String, dynamic>) {
       throw const FormatException('Invalid scoped sale acknowledgement.');
     }
     final result = SyncPushResult.fromJson(raw.single as Map<String, dynamic>);
