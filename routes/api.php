@@ -108,6 +108,8 @@ Route::prefix('/v2/mobile/online')
         Route::post('/pos/checkout', [OnlineMobileController::class, 'checkout']);
         Route::get('/pos/recover', [OnlineMobileController::class, 'recover']);
         Route::post('/pos/cancel', [OnlineMobileController::class, 'cancel']);
+        Route::post('/commands/submit', [OnlineMobileController::class, 'command']);
+        Route::post('/commands/receipt', [OnlineMobileController::class, 'commandReceipt']);
         Route::get('/dashboard', [OnlineMobileController::class, 'dashboard']);
         Route::get('/workspace/{kind}', [OnlineMobileController::class, 'workspace'])->whereIn('kind', ['stock', 'finance', 'transfers']);
         Route::get('/reports/detail', [OnlineMobileController::class, 'report']);
