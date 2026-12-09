@@ -3,6 +3,7 @@
 namespace App\Services\Licensing;
 
 use App\Enums\EntitlementChannel;
+use App\Enums\NativeOperatingMode;
 use App\Enums\SubscriptionEdition;
 use App\Enums\SubscriptionStatus;
 use App\Models\License;
@@ -18,6 +19,7 @@ use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
+use InvalidArgumentException;
 use LogicException;
 
 /**
@@ -364,6 +366,10 @@ final readonly class StandaloneDeviceActivationService
                 'access_token' => $this->signer->sign([
                     'v' => 1,
                     'purpose' => self::SESSION_PURPOSE,
+                    ...($active->policy->usesExplicitModes() ? [
+                        ...NativeModeSessionClaims::forPolicy($active->policy, 'windows'),
+                        'native_policy' => $active->policy->toArray(),
+                    ] : []),
                     'tenant_id' => $active->tenantId,
                     'subscription_id' => $active->subscriptionId,
                     'license_id' => $active->licenseId,
@@ -432,6 +438,19 @@ final readonly class StandaloneDeviceActivationService
                         || $claims['entitlement_version'] !== $active->publishedVersion
                         || $claims['issued_at'] < $active->publishedAt
                         || $claims['expires_at'] > $active->subscriptionExpiresAt || $claims['expires_at'] <= $now) {
+                        throw $this->denied();
+                    }
+                    if ($active->policy->usesExplicitModes()) {
+                        try {
+                            NativeModeSessionClaims::requireOperation($active->policy, $claims, 'windows', 'cloud_operation');
+                        } catch (InvalidArgumentException) {
+                            throw $this->denied();
+                        }
+                        if (($claims['native_mode'] ?? null) !== NativeOperatingMode::OnlineOnly->value
+                            || ($claims['native_policy'] ?? null) !== $active->policy->toArray()) {
+                            throw $this->denied();
+                        }
+                    } elseif (isset($claims['native_mode']) || isset($claims['native_policy']) || isset($claims['policy_schema_version'])) {
                         throw $this->denied();
                     }
                     $this->requireCapacity($quotas, $central, $subject, $claims['device_id'], $now);
@@ -592,6 +611,16 @@ final readonly class StandaloneDeviceActivationService
                         || ($claims['policy']['desktop_cloud_sync'] ?? null) !== $active->policy->allowsChannel(EntitlementChannel::DesktopCloudSync)) {
                         throw $this->denied();
                     }
+                    if ($active->policy->usesExplicitModes()) {
+                        $mode = $active->policy->toArray()['desktop_mode'];
+                        if (($claims['policy_schema_version'] ?? null) !== 2
+                            || ($claims['native_mode'] ?? null) !== $mode
+                            || ($claims['policy']['desktop_mode'] ?? null) !== $mode) {
+                            throw $this->denied();
+                        }
+                    } elseif (isset($claims['native_mode']) || isset($claims['policy_schema_version'])) {
+                        throw $this->denied();
+                    }
                     $this->requireCapacity($quotas, $central, $subject, $deviceId, CarbonImmutable::now()->getTimestamp());
                     $activation = $central->table('license_activations')
                         ->where('id', $claims['activation_id'])->where('license_id', $active->licenseId)
@@ -711,6 +740,21 @@ final readonly class StandaloneDeviceActivationService
         if (! $active->policy->allowsChannel(EntitlementChannel::Windows)
             || $active->policy->toArray()['offline_verification_seconds'] === 0) {
             return false;
+        }
+        if ($active->policy->usesExplicitModes()) {
+            $mode = $active->policy->toArray()['desktop_mode'];
+            if ($this->isStandalone($active)) {
+                return $mode === NativeOperatingMode::StandaloneOffline->value;
+            }
+
+            // The connected WPF workspace is server-only. Do not interpret a
+            // hybrid entitlement as permission to use that workspace.
+            return $mode === NativeOperatingMode::OnlineOnly->value
+                && config('license_standalone_activation.explicit_online_mode_enabled') === true
+                && config('license_standalone_activation.connected_windows_enabled') === true
+                && in_array($active->policy->edition, [SubscriptionEdition::AllInOne, SubscriptionEdition::Custom], true)
+                && ! $central->table(StandaloneInstallationAllocation::TABLE)
+                    ->where('subscription_id', $active->subscriptionId)->useWritePdo()->exists();
         }
         if ($this->isStandalone($active)) {
             return ! $active->policy->allowsChannel(EntitlementChannel::DesktopCloudSync);
