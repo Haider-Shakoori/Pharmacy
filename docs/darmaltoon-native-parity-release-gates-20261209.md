@@ -42,3 +42,9 @@ Do not activate dormant policy switches, run production migrations, or publish p
 - Mobile rehearsal `e4d25c3311a7e9197558baaa97b1bef184a48b0e`: CI, UAT, mobile validation, MySQL and desktop contract fixtures passed. Android and Flutter Windows gates stopped at Dart formatting. Applied exact diagnostic patch (formatter blob `2f5914cafb2fe21275869de59e75b181bd5e6940`) in `26f2d5a604c805f280021f10aecb51854d6166df`; eight new workflow runs started, results pending.
 - Separate PR #132 head `e9aabc5716d1be0b9e81e8e52f65f84d732547e7`: PHP formatting and Flutter analysis remain red. Keep these separate from the integrated mobile rehearsal result; do not mark resolved by the rehearsal patch.
 - No changes to production, release switches, migrations or package publication. Next: exact formatter remediation of native parity, PR #132 reconciliation and complete shared-source review; retain practical tests and packaging for final acceptance.
+
+## Batch 8–10 quality remediation follow-up
+
+- Applied the exact CI-generated patches for 33 PHP and 34 Dart files to PR #132 in `008b9676598d0947e2afe8a609657c8745213da1`. All 67 final blob hashes matched the diagnostic diff targets; restored the log-redacted authorization interpolation before hash verification. No quality gate, runtime configuration or production changes were made. Full exact-head CI remains required.
+- Diagnostic candidate analysis reduced 126 reported Dart issues to three informational `avoid_dynamic_calls` diagnostics; these are not yet independently resolved. Strict CI outcome remains open.
+- Native parity PHP formatting failure is separate and remains open. Do not substitute the PR #132 mobile sync file for the native parity version; it contains newer purchase command changes.
