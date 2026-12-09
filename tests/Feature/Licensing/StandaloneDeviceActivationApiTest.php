@@ -18,6 +18,7 @@ use App\Services\Licensing\LicenseKeyService;
 use App\Services\Licensing\OfflineLeaseSigner;
 use App\Services\Licensing\ReleasedDeviceSupport;
 use App\Services\Licensing\SignedTokenVerifier;
+use App\Services\Licensing\StandaloneDeviceActivationService;
 use App\Services\Licensing\StandaloneInstallationAllocation;
 use App\Services\Licensing\StandaloneV2Enrollment;
 use App\Services\Subscriptions\EntitlementPolicy;
@@ -540,6 +541,55 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         self::assertLessThanOrEqual($claims['expires_at'], $access['expires_at']);
         $this->postJson($sessionLoginPath, $sessionProof)->assertUnauthorized();
         $this->getJson('/api/v1/desktop/sync/status', ['Authorization' => 'Bearer '.$session['access_token']])->assertUnauthorized();
+
+        $authority = app(StandaloneDeviceActivationService::class);
+        $this->assertDatabaseHas('license_activations', [
+            'id' => $result['activation_id'], 'current_user_id' => $owner->id,
+            'session_version' => $access['session_version'],
+        ], 'central');
+        self::assertSame((int) $owner->id, $authority->withConnectedOperationalSession(
+            $session['access_token'], fn (Tenant $tenant, LicenseActivation $activation, User $user): int => (int) $user->id,
+        ));
+        $replacement = $this->postJson($sessionLoginPath, $signForLogin($sessionChallenge()))->assertOk()->json('data');
+        $replacementAccess = app(SignedTokenVerifier::class)->verify($replacement['access_token'], 'connected_windows_session');
+        self::assertSame($access['session_version'] + 1, $replacementAccess['session_version']);
+        try {
+            $authority->withConnectedOperationalSession($session['access_token'], fn () => self::fail('Superseded session was accepted.'));
+            self::fail('Superseded session must be denied.');
+        } catch (AuthenticationException) {
+            self::assertTrue(true);
+        }
+        self::assertSame((int) $owner->id, $authority->withConnectedOperationalSession(
+            $replacement['access_token'], fn (Tenant $tenant, LicenseActivation $activation, User $user): int => (int) $user->id,
+        ));
+        $tenant->run(fn () => User::query()->whereKey($owner->id)->update(['is_active' => false]));
+        try {
+            $authority->withConnectedOperationalSession($replacement['access_token'], fn () => self::fail('Inactive user was accepted.'));
+            self::fail('Inactive user must be denied.');
+        } catch (AuthenticationException) {
+            self::assertTrue(true);
+        }
+        $tenant->run(fn () => User::query()->whereKey($owner->id)->update(['is_active' => true]));
+
+        $headers = ['Authorization' => 'Bearer '.$replacement['access_token']];
+        $scopePath = '/api/v2/desktop/access/branch-scope';
+        $pullPath = '/api/v2/desktop/sync/pull/branches';
+        $this->getJson($scopePath, $headers)->assertNotFound();
+        config(['license_standalone_activation.connected_windows_sync_enabled' => true]);
+        $this->getJson($scopePath)->assertUnauthorized();
+        $scope = $this->getJson($scopePath, $headers)->assertOk()->json('data');
+        self::assertFalse($scope['offline_authorized']);
+        $this->getJson($pullPath, $headers)->assertStatus(409)->assertJsonPath('code', 'branch_protocol_required');
+        $this->getJson($pullPath, [...$headers, 'X-Darmaltoon-Branch-Scope' => str_repeat('0', 64)])
+            ->assertStatus(409)->assertJsonPath('code', 'branch_scope_changed');
+        $scoped = [...$headers, 'X-Darmaltoon-Branch-Scope' => $scope['revision']];
+        $this->getJson($pullPath, $scoped)->assertOk()->assertJsonPath('data.scope_revision', $scope['revision']);
+        $this->getJson('/api/v2/desktop/sync/pull/sales', $scoped)
+            ->assertStatus(409)->assertJsonPath('code', 'branch_stream_denied');
+        $this->postJson('/api/v2/desktop/sync/push', [
+            'events' => [['idempotency_key' => 'fixture-unsupported', 'event_type' => 'medicine.upsert', 'payload' => ['name' => 'fixture']]],
+        ], $scoped)->assertOk()->assertJsonPath('data.results.0.code', 'branch_event_not_supported');
+        $this->getJson('/api/v1/desktop/sync/status', $headers)->assertUnauthorized();
 
         $failedCredentials = $signForLogin($sessionChallenge());
         $this->postJson($sessionLoginPath, array_replace($failedCredentials, ['password' => 'wrong']))->assertUnauthorized();

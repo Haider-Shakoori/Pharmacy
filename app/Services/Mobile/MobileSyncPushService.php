@@ -46,7 +46,7 @@ class MobileSyncPushService
 
     public function pushAuthorizedEvent(SyncAccessContext $context, array $event): array
     {
-        $result = $this->pushEvent($context, $event);
+        $result = $this->pushEvent($context, $event, false);
         if (($result['status'] ?? null) !== 'accepted') {
             throw new RejectedReleasedSyncEvent($result);
         }

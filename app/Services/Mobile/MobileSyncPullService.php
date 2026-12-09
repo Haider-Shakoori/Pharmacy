@@ -47,7 +47,7 @@ class MobileSyncPullService
             }
             $sequence = $this->cursors->decodeTransferSequence($cursor, $cursorBinding);
 
-            return $context->tenant->run(function () use ($branchScope, $cursorBinding, $sequence, $limit, $cursor): array {
+            return $this->withinTenant($context, function () use ($branchScope, $cursorBinding, $sequence, $limit, $cursor): array {
                 $pageSize = max(1, min($limit, (int) config('pharmacy.performance.sync_max_page_size', 250)));
                 $query = BranchStockTransfer::query()->with('lines')->where('change_sequence', '>', $sequence);
                 BranchSyncGateway::filter($query, 'branch_transfers', $branchScope);
@@ -65,7 +65,7 @@ class MobileSyncPullService
         $maxPageSize = (int) config('pharmacy.performance.sync_max_page_size', 250);
         $limit = max(1, min($limit, $maxPageSize));
 
-        return $context->tenant->run(function () use (
+        return $this->withinTenant($context, function () use (
             $stream,
             $cursor,
             $decoded,
@@ -295,6 +295,15 @@ class MobileSyncPullService
                 'has_more' => $hasMore,
             ];
         });
+    }
+
+    private function withinTenant(MobileAccessContext $context, \Closure $operation): mixed
+    {
+        if (tenancy()->initialized && (string) tenancy()->tenant->id === (string) $context->tenant->id) {
+            return $operation();
+        }
+
+        return $context->tenant->run($operation);
     }
 
     private function afterCursor(
