@@ -177,9 +177,7 @@ class _ForegroundSyncState extends ConsumerState<ForegroundSync>
       if (mounted) {
         ref
             .read(foregroundSyncFeedbackProvider.notifier)
-            .setMessage(
-              failureMessage(context, classifyFailure(error)),
-            );
+            .setMessage(failureMessage(context, classifyFailure(error)));
       }
       // Pending records remain durable and retry with their original keys.
     } finally {
