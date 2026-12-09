@@ -68,9 +68,11 @@ class _MedicineBarcodeScannerState extends State<MedicineBarcodeScanner> {
 
   @override
   void dispose() {
-    unawaited(_controller.dispose().catchError((Object error) {
-      reportAppFailure(FailureArea.provider, error);
-    }));
+    unawaited(
+      _controller.dispose().catchError((Object error) {
+        reportAppFailure(FailureArea.provider, error);
+      }),
+    );
     super.dispose();
   }
 
