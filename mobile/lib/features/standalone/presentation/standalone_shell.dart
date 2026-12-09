@@ -1,3 +1,6 @@
+import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_view.dart';
+import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
 import 'package:businessos_pharmacy/core/database/database_providers.dart';
@@ -468,12 +471,13 @@ class _OperationsPanelState extends ConsumerState<_OperationsPanel> {
                                                 });
                                               }
                                             } catch (e) {
+                                              reportAppFailure(FailureArea.finance, e);
                                               if (dialog.mounted) {
                                                 ScaffoldMessenger.of(
                                                   dialog,
                                                 ).showSnackBar(
                                                   SnackBar(
-                                                    content: Text(e.toString()),
+                                                    content: Text(failureMessage(dialog, classifyFailure(e))),
                                                   ),
                                                 );
                                               }
@@ -542,9 +546,11 @@ class _OperationsPanelState extends ConsumerState<_OperationsPanel> {
         );
       }
     } catch (e) {
+      reportAppFailure(FailureArea.finance, e);
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(e.toString())));
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text(failureMessage(context, classifyFailure(e)))),
+        );
       }
     } finally {
       if (mounted) setState(() => busy = false);
@@ -1311,7 +1317,7 @@ class _JournalView extends StatelessWidget {
         )
         .get(),
     builder: (context, s) {
-      if (s.hasError) return Text(s.error.toString());
+      if (s.hasError) return AppErrorView(failure: classifyFailure(s.error!));
       if (!s.hasData) return const LinearProgressIndicator();
       if (s.data!.isEmpty) {
         return Text(
