@@ -53,6 +53,7 @@ use App\Services\Subscriptions\HostedUserQuotaWriter;
 use DateTimeImmutable;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
@@ -1010,6 +1011,10 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         config(['license_standalone_activation.connected_windows_purchase_write_enabled' => false,
             'license_standalone_activation.connected_windows_adjustment_write_enabled' => false]);
 
+        // The long integration scenario has exhausted its per-token request budget.
+        // Reset only this fixture's desktop API counter; production throttling
+        // and all device proof/session/branch middleware remain unchanged.
+        RateLimiter::clear(md5('desktop-api'.'desktop-api|'.hash('sha256', substr($freshHeaders['Authorization'], 7)))));
         config(['license_standalone_activation.connected_windows_receive_purchase_enabled' => true]);
         $newPurchaseKey = (string) Str::uuid();
         $day = $correctionSource['day'];
