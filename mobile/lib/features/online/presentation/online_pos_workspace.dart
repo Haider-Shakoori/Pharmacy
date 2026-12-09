@@ -1,0 +1,360 @@
+import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
+import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
+import 'package:businessos_pharmacy/core/decimal/fixed_decimal.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_view.dart';
+import 'package:businessos_pharmacy/core/errors/app_failures.dart';
+import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
+import 'package:businessos_pharmacy/core/network/online_checkout_recovery.dart';
+import 'package:businessos_pharmacy/core/network/online_mobile_client.dart';
+import 'package:businessos_pharmacy/core/storage/secure_store.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
+import 'package:uuid/uuid.dart';
+
+/// Initial server-only POS workspace. No local pharmacy database provider,
+/// hybrid shell, foreground sync or offline transaction writer is mounted.
+class OnlinePosWorkspace extends ConsumerStatefulWidget {
+  const OnlinePosWorkspace({
+    required this.registration,
+    required this.onLock,
+    super.key,
+  });
+
+  final MobileRegistration registration;
+  final VoidCallback onLock;
+
+  @override
+  ConsumerState<OnlinePosWorkspace> createState() => _OnlinePosWorkspaceState();
+}
+
+class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
+  final _search = TextEditingController();
+  final _total = TextEditingController();
+  final _cart = <String, Map<String, dynamic>>{};
+  final _http = http.Client();
+  Map<String, dynamic>? _scope;
+  List<Map<String, dynamic>> _items = [];
+  Map<String, dynamic>? _location;
+  OnlineCheckoutIntent? _pending;
+  Map<String, dynamic>? _receipt;
+  String? _error;
+  bool _busy = false;
+  bool _ready = false;
+
+  String t(String en, String fa, String ps) => failureText(context, en, fa, ps);
+
+  @override
+  void initState() {
+    super.initState();
+    _initialize();
+  }
+
+  @override
+  void dispose() {
+    _http.close();
+    _search.dispose();
+    _total.dispose();
+    super.dispose();
+  }
+
+  Future<OnlineMobileClient> _client() async {
+    final store = ref.read(secureStoreProvider);
+    final repo = ref.read(mobileRegistrationRepositoryProvider);
+    final current = await repo.load();
+    final original = widget.registration;
+    if (current == null ||
+        current.tenantId != original.tenantId ||
+        current.userId != original.userId ||
+        current.activationId != original.activationId ||
+        current.deviceId != original.deviceId) {
+      throw const FormatException('Registration changed.');
+    }
+    final protocol = ReleasedMobileProtocol(store: store);
+    if (!await protocol.isOnlineOnlyCredential(current)) {
+      throw const FormatException('Online-only credential required.');
+    }
+    var active = current;
+    if (current.accessExpired) {
+      active = await protocol.refresh(
+        _http,
+        current,
+        const Duration(seconds: 20),
+      );
+      if (!await repo.replaceIfCurrent(current, active)) {
+        throw const FormatException('Registration changed.');
+      }
+    }
+    await protocol.verifyOnlineRegistration(active);
+    return OnlineMobileClient(
+      registration: active,
+      protocol: protocol,
+      client: _http,
+    );
+  }
+
+  OnlineCheckoutRecovery _journal() =>
+      OnlineCheckoutRecovery(ref.read(secureStoreProvider), widget.registration);
+
+  String get _revision => _scope!['revision'] as String;
+
+  Future<void> _run(Future<void> Function() task) async {
+    if (_busy || !mounted) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await task();
+    } on Object catch (error) {
+      reportAppFailure(FailureArea.checkout, error);
+      if (mounted) {
+        setState(() => _error = _pending == null
+            ? failureMessage(context, classifyFailure(error))
+            : t(
+                'Checkout is unconfirmed. Recover or retry the original request only.',
+                'فروش تأیید نشده است. فقط درخواست اصلی را بازیابی یا تکرار کنید.',
+                'پلور تایید نه شو. یوازې اصلي غوښتنه بېرته ترلاسه یا تکرار کړئ.',
+              ));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _initialize() => _run(() async {
+    // Storage must be readable before any new checkout can be attempted.
+    final pending = await _journal().load();
+    if (!mounted) return;
+    setState(() => _pending = pending);
+    final client = await _client();
+    final scope = await client.scope();
+    final locations = (scope['locations'] as List).cast<Map<String, dynamic>>();
+    if (!mounted) return;
+    setState(() {
+      _scope = scope;
+      _location = locations.length == 1 ? locations.single : null;
+      _ready = true;
+    });
+  });
+
+  Future<void> _find() => _run(() async {
+    final location = _location!;
+    final client = await _client();
+    final result = await client.catalog(
+      branch: location['branch_id'] as String,
+      location: location['id'] as String,
+      revision: _revision,
+      search: _search.text.trim(),
+    );
+    if (!mounted) return;
+    setState(() {
+      _items = (result['items'] as List).cast<Map<String, dynamic>>();
+    });
+  });
+
+  void _add(Map<String, dynamic> item) {
+    final id = item['id'] as String;
+    final prior = _cart[id];
+    final quantity = FixedDecimal.parse(prior?['quantity'] as String? ?? '0') +
+        FixedDecimal.parse('1');
+    setState(() {
+      _cart[id] = {...item, 'quantity': quantity.compact};
+      _total.clear();
+    });
+  }
+
+  Future<void> _submit() => _run(() async {
+    if (!_ready || _pending != null || _location == null || _cart.isEmpty) {
+      return;
+    }
+    final total = FixedDecimal.parse(_total.text);
+    if (!total.isPositive) throw const FormatException('Invalid total.');
+    final client = await _client();
+    if (!mounted) return;
+    final intent = OnlineCheckoutIntent({
+      'branch_id': _location!['branch_id'],
+      'stock_location_id': _location!['id'],
+      'idempotency_key': const Uuid().v4(),
+      'expected_checkout_total': total.toString(),
+      'lines': [
+        for (final item in _cart.values)
+          {'medicine_id': item['id'], 'quantity': item['quantity']},
+      ],
+      'payments': [
+        {'method': 'cash', 'amount': total.toString()},
+      ],
+    });
+    setState(() => _pending = intent);
+    final receipt = await _journal().submit(client, intent, _revision);
+    if (mounted) setState(() => _receipt = receipt);
+  });
+
+  Future<void> _recover({bool retry = false}) => _run(() async {
+    final intent = _pending!;
+    final client = await _client();
+    if (!mounted) return;
+    final result = retry
+        ? await _journal().submit(client, intent, _revision)
+        : await _journal().recover(client, _revision);
+    if (!mounted) return;
+    setState(() {
+      if (result['status'] == 'unconfirmed') {
+        _error = t(
+          'No confirmed receipt yet. Do not create another sale.',
+          'رسید تأییدشده هنوز موجود نیست. فروش دیگری ثبت نکنید.',
+          'تایید شوی رسید نشته. بل پلور مه ثبتوئ.',
+        );
+      } else {
+        _receipt = result;
+      }
+    });
+  });
+
+  Future<void> _acknowledge() => _run(() async {
+    final client = await _client();
+    await _journal().acknowledge(
+      client,
+      _revision,
+      _receipt!['sale_id'] as String,
+    );
+    if (!mounted) return;
+    setState(() {
+      _pending = null;
+      _receipt = null;
+      _cart.clear();
+      _items.clear();
+      _total.clear();
+      _search.clear();
+    });
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final locations = (_scope?['locations'] as List? ?? [])
+        .cast<Map<String, dynamic>>();
+    final locked = _busy || !_ready || _pending != null;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(t('POS · Online Only', 'فروش · فقط آنلاین', 'پلور · یوازې انلاین')),
+        actions: [
+          IconButton(
+            tooltip: t('Diagnostics', 'عیب‌یابی', 'ستونزې موندنه'),
+            onPressed: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(builder: (_) => const AppDiagnosticsView()),
+            ),
+            icon: const Icon(Icons.bug_report_outlined),
+          ),
+          IconButton(
+            tooltip: t('Lock', 'قفل', 'قلف'),
+            onPressed: _busy ? null : widget.onLock,
+            icon: const Icon(Icons.lock_outline),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            if (_busy) const LinearProgressIndicator(),
+            if (_error != null) Text(_error!),
+            if (!_ready)
+              OutlinedButton(
+                onPressed: _busy ? null : _initialize,
+                child: Text(t('Reconnect', 'اتصال دوباره', 'بیا نښلول')),
+              )
+            else if (_pending != null) ...[
+              Text(t('Retained checkout', 'فروش در انتظار تأیید', 'د تایید په تمه پلور')),
+              Text(_pending!.key),
+              if (_receipt != null) ...[
+                Text(t('Sale confirmed', 'فروش تأیید شد', 'پلور تایید شو')),
+                Text('${_receipt!['sale_number']} · ${_receipt!['total']} AFN'),
+                for (final line in (_receipt!['lines'] as List? ?? []))
+                  Text('${line['description']} × ${line['quantity']}'),
+                FilledButton(
+                  onPressed: _busy ? null : _acknowledge,
+                  child: Text(t('Acknowledge receipt', 'تأیید رسید', 'رسید تایید کړئ')),
+                ),
+              ] else ...[
+                FilledButton(
+                  onPressed: _busy ? null : () => _recover(),
+                  child: Text(t('Recover receipt', 'بازیابی رسید', 'رسید ترلاسه کړئ')),
+                ),
+                OutlinedButton(
+                  onPressed: _busy ? null : () => _recover(retry: true),
+                  child: Text(t('Retry exact checkout', 'تکرار فروش اصلی', 'اصلي پلور تکرار کړئ')),
+                ),
+              ],
+            ] else ...[
+              Text(t('Select stock location', 'انتخاب محل موجودی', 'د زېرمې ځای وټاکئ')),
+              for (final location in locations)
+                ChoiceChip(
+                  label: Text(location['name'].toString()),
+                  selected: _location?['id'] == location['id'],
+                  onSelected: locked || _cart.isNotEmpty
+                      ? null
+                      : (_) => setState(() {
+                          _location = location;
+                          _items.clear();
+                        }),
+                ),
+              TextField(
+                controller: _search,
+                enabled: !locked && _location != null,
+                decoration: InputDecoration(
+                  labelText: t('Search medicines', 'جستجوی دوا', 'درمل ولټوئ'),
+                ),
+                onSubmitted: (_) {
+                  if (!locked && _location != null) _find();
+                },
+              ),
+              OutlinedButton(
+                onPressed: locked || _location == null ? null : _find,
+                child: Text(t('Search', 'جستجو', 'لټون')),
+              ),
+              for (final item in _items)
+                ListTile(
+                  title: Text(item['name'].toString()),
+                  subtitle: Text('${item['price_min']}–${item['price_max']} AFN'),
+                  trailing: IconButton(
+                    onPressed: locked || item['prescription_required'] == true
+                        ? null
+                        : () => _add(item),
+                    icon: const Icon(Icons.add),
+                  ),
+                ),
+              const Divider(),
+              for (final item in _cart.values)
+                ListTile(
+                  title: Text(item['name'].toString()),
+                  subtitle: Text('× ${item['quantity']}'),
+                  trailing: IconButton(
+                    onPressed: locked
+                        ? null
+                        : () => setState(() {
+                            _cart.remove(item['id']);
+                            _total.clear();
+                          }),
+                    icon: const Icon(Icons.delete_outline),
+                  ),
+                ),
+              TextField(
+                controller: _total,
+                enabled: !locked && _cart.isNotEmpty,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(
+                  labelText: t('Confirmed cash total (AFN)', 'مبلغ نقدی تأییدشده (افغانی)', 'تایید شوې نغدې (افغانۍ)'),
+                ),
+              ),
+              FilledButton(
+                onPressed: locked || _cart.isEmpty ? null : _submit,
+                child: Text(t('Complete sale', 'تکمیل فروش', 'پلور بشپړ کړئ')),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
