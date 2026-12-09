@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/device/device_identity.dart';
+import 'package:businessos_pharmacy/core/licensing/native_mode_session_guard.dart';
 import 'package:businessos_pharmacy/core/network/server_endpoint.dart';
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
 import 'package:cryptography/cryptography.dart';
@@ -547,6 +548,26 @@ class ReleasedMobileProtocol {
             access['expires_at']) {
       throw const FormatException('Invalid signed mobile session.');
     }
+    final explicit = access.containsKey('native_policy') ||
+        access.containsKey('native_mode') ||
+        access.containsKey('policy_schema_version');
+    if (explicit) {
+      final signedPolicy = access['native_policy'];
+      if (signedPolicy is! Map<String, dynamic>) {
+        throw const FormatException('Signed mobile operating policy missing.');
+      }
+      // This workspace is hybrid. Online-only and standalone credentials
+      // must never reach its local journal or synchronization APIs.
+      requireNativeOperation(
+        verifiedPolicy: signedPolicy,
+        verifiedSession: access,
+        platform: platform,
+        operation: NativeOperation.synchronization,
+      );
+      if (value.leaseToken.isEmpty || value.offlineSessionToken == null) {
+        throw const FormatException('Hybrid offline authority missing.');
+      }
+    }
     if (value.leaseToken.isEmpty &&
         !requireOffline &&
         value.offlineSessionToken == null) {
@@ -586,7 +607,7 @@ class ReleasedMobileProtocol {
               session[field] == entitlement[field],
         ) ||
         policy is! Map ||
-        policy['schema_version'] != 1 ||
+        policy['schema_version'] != (explicit ? 2 : 1) ||
         policy['entitlement_version'] != entitlement['entitlement_version'] ||
         policy['mobile'] != true ||
         !['mobile_only', 'all_in_one', 'custom'].contains(policy['edition']) ||
@@ -604,6 +625,27 @@ class ReleasedMobileProtocol {
       throw const FormatException(
         'Invalid signed offline device or user allowance.',
       );
+    }
+    if (explicit) {
+      final signedPolicy = access['native_policy'] as Map<String, dynamic>;
+      if (jsonEncode(policy) != jsonEncode(signedPolicy) ||
+          jsonEncode(session['native_policy']) != jsonEncode(signedPolicy)) {
+        throw const FormatException('Signed operating policies disagree.');
+      }
+      for (final claims in [entitlement, session]) {
+        requireNativeOperation(
+          verifiedPolicy: signedPolicy,
+          verifiedSession: claims,
+          platform: platform,
+          operation: NativeOperation.localTransaction,
+        );
+      }
+    } else if (entitlement.containsKey('native_mode') ||
+        entitlement.containsKey('policy_schema_version') ||
+        session.containsKey('native_mode') ||
+        session.containsKey('policy_schema_version') ||
+        session.containsKey('native_policy')) {
+      throw const FormatException('Unexpected explicit mode claims.');
     }
     return entitlement;
   }
