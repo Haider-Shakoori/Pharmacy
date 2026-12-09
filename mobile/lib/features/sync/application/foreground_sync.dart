@@ -4,6 +4,7 @@ import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart
 import 'package:businessos_pharmacy/core/config/app_environment.dart';
 import 'package:businessos_pharmacy/core/database/database_providers.dart';
 import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_view.dart';
 import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/network/connection_profile_repository.dart';
 import 'package:businessos_pharmacy/core/network/connection_route_resolver.dart';
@@ -15,7 +16,6 @@ import 'package:businessos_pharmacy/core/sync/background_sync.dart';
 import 'package:businessos_pharmacy/core/sync/mobile_sync_engine.dart';
 import 'package:businessos_pharmacy/core/sync/mobile_sync_repository.dart';
 import 'package:businessos_pharmacy/core/sync/mobile_sync_transport.dart';
-import 'package:businessos_pharmacy/core/sync/sync_models.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
@@ -178,7 +178,7 @@ class _ForegroundSyncState extends ConsumerState<ForegroundSync>
         ref
             .read(foregroundSyncFeedbackProvider.notifier)
             .setMessage(
-              error is MobileSyncException ? error.message : "Synchronization could not finish. Open Sync Status to retry.",
+              failureMessage(context, classifyFailure(error)),
             );
       }
       // Pending records remain durable and retry with their original keys.
