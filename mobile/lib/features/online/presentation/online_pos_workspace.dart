@@ -165,7 +165,9 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
       final matching = locations.where((row) => row['id'] == selected);
       _location = matching.isNotEmpty
           ? matching.first
-          : locations.length == 1 ? locations.single : null;
+          : locations.length == 1
+          ? locations.single
+          : null;
       if (selected != _location?['id'] && pending == null) {
         _cart.clear();
         _items.clear();
@@ -309,15 +311,31 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
-        title: Text(t('Cancel original checkout?', 'لغو فروش اصلی؟', 'اصلي پلور لغوه کړئ؟')),
-        content: Text(t(
-          'The server will either confirm cancellation or return the already completed sale. A completed sale cannot be cancelled here.',
-          'سرور لغو را تأیید می‌کند یا فروش ثبت‌شده را بازمی‌گرداند. فروش تکمیل‌شده اینجا لغو نمی‌شود.',
-          'سرور لغوه کېدل تاییدوي یا بشپړ شوی پلور راګرځوي. بشپړ شوی پلور دلته نه لغوه کېږي.',
-        )),
+        title: Text(
+          t(
+            'Cancel original checkout?',
+            'لغو فروش اصلی؟',
+            'اصلي پلور لغوه کړئ؟',
+          ),
+        ),
+        content: Text(
+          t(
+            'The server will either confirm cancellation or return the already completed sale. A completed sale cannot be cancelled here.',
+            'سرور لغو را تأیید می‌کند یا فروش ثبت‌شده را بازمی‌گرداند. فروش تکمیل‌شده اینجا لغو نمی‌شود.',
+            'سرور لغوه کېدل تاییدوي یا بشپړ شوی پلور راګرځوي. بشپړ شوی پلور دلته نه لغوه کېږي.',
+          ),
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(t('Back', 'برگشت', 'بېرته'))),
-          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(t('Request cancellation', 'درخواست لغو', 'د لغوه کولو غوښتنه'))),
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: Text(t('Back', 'برگشت', 'بېرته')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: Text(
+              t('Request cancellation', 'درخواست لغو', 'د لغوه کولو غوښتنه'),
+            ),
+          ),
         ],
       ),
     );
@@ -343,7 +361,8 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
     await _journal().acknowledgeCancellation(client, _revision);
     if (!mounted) return;
     setState(() {
-      final sameLocation = _pending?.locationId == _location?['id'] &&
+      final sameLocation =
+          _pending?.locationId == _location?['id'] &&
           _pending?.branchId == _location?['branch_id'];
       if (!sameLocation) {
         _cart.clear();
@@ -440,10 +459,22 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
                 ),
               ),
               if (_cancelled) ...[
-                Text(t('Cancellation confirmed by server', 'لغو توسط سرور تأیید شد', 'سرور لغوه کېدل تایید کړل')),
+                Text(
+                  t(
+                    'Cancellation confirmed by server',
+                    'لغو توسط سرور تأیید شد',
+                    'سرور لغوه کېدل تایید کړل',
+                  ),
+                ),
                 FilledButton(
                   onPressed: _busy ? null : _acknowledgeCancellation,
-                  child: Text(t('Acknowledge cancellation', 'تأیید لغو', 'لغوه کېدل ومنئ')),
+                  child: Text(
+                    t(
+                      'Acknowledge cancellation',
+                      'تأیید لغو',
+                      'لغوه کېدل ومنئ',
+                    ),
+                  ),
                 ),
               ] else if (_receipt != null) ...[
                 Text(t('Sale confirmed', 'فروش تأیید شد', 'پلور تایید شو')),
@@ -475,7 +506,13 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
                 ),
                 OutlinedButton(
                   onPressed: _busy ? null : _cancelCheckout,
-                  child: Text(t('Request cancellation', 'درخواست لغو', 'د لغوه کولو غوښتنه')),
+                  child: Text(
+                    t(
+                      'Request cancellation',
+                      'درخواست لغو',
+                      'د لغوه کولو غوښتنه',
+                    ),
+                  ),
                 ),
               ],
             ] else ...[
