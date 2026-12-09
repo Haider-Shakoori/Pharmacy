@@ -93,7 +93,7 @@ class OnlineMobileClient {
       {
         'Accept': 'application/json',
         'Authorization': 'Bearer ${registration.accessToken}',
-        if (revision != null) 'X-Darmaltoon-Branch-Scope': revision,
+        'X-Darmaltoon-Branch-Scope': ?revision,
         if (body != null) 'Content-Type': 'application/json',
       },
       body,
