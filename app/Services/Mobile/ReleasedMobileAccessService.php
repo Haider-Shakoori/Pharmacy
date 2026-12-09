@@ -47,6 +47,8 @@ final readonly class ReleasedMobileAccessService
 {
     public const ACCESS = 'released_mobile_access';
 
+    public const ONLINE_ACCESS = 'released_mobile_online_access';
+
     private const REGISTER = 'released_mobile_register_challenge';
 
     private const REFRESH = 'released_mobile_refresh_challenge';
@@ -139,7 +141,10 @@ final readonly class ReleasedMobileAccessService
     public function refresh(string $token, string $deviceId, ?string $challengeToken = null, ?string $signature = null): array
     {
         $this->enabled();
-        $claims = $this->tokens->verify($token, purpose: self::ACCESS, allowExpired: true);
+        $claims = $this->tokens->verify($token, allowExpired: true);
+        if (! in_array($claims['purpose'] ?? null, [self::ACCESS, self::ONLINE_ACCESS], true)) {
+            throw $this->denied();
+        }
 
         return $this->withSession($claims, $deviceId, function (PublishedLicenseEntitlement $active, Connection $db,
             Tenant $tenant, LicenseActivation $activation, DevicePublicKey $key, User $user) use ($challengeToken, $signature, $token): array {
@@ -279,6 +284,34 @@ final readonly class ReleasedMobileAccessService
             });
     }
 
+    /** Dedicated online-only access. Never use a hybrid bearer or offline lease. */
+    public function online(string $token, Closure $operation): mixed
+    {
+        $this->enabled();
+        abort_unless(config('license_released_mobile.online_only_enabled') === true, 404);
+        if (MobileLanAuthority::serviceOrigin() !== null) {
+            throw $this->denied();
+        }
+        $claims = $this->tokens->verify($token, purpose: self::ONLINE_ACCESS);
+
+        return $this->withSession($claims, (string) ($claims['device_id'] ?? ''),
+            function (PublishedLicenseEntitlement $active, Connection $db, Tenant $tenant,
+                LicenseActivation $activation, DevicePublicKey $key, User $user) use ($claims, $operation): mixed {
+                if (! $active->policy->usesExplicitModes() || ($claims['native_mode'] ?? null) !== NativeOperatingMode::OnlineOnly->value
+                    || now()->getTimestamp() >= min($claims['expires_at'], $active->subscriptionExpiresAt)) {
+                    throw $this->denied();
+                }
+                NativeModeSessionClaims::requireOperation($active->policy, $claims, $activation->platform, 'cloud_operation');
+                $snapshot = $this->snapshot($user);
+                $result = $operation(new MobileAccessContext($tenant, $activation, (int) $user->id, $snapshot, $snapshot['permissions']));
+                if (now()->getTimestamp() >= min($claims['expires_at'], $active->subscriptionExpiresAt)) {
+                    throw $this->denied();
+                }
+
+                return $result;
+            });
+    }
+
     private function withSession(array $claims, string $deviceId, Closure $operation, bool $refreshOnly = false): mixed
     {
         foreach (['tenant_id', 'subscription_id', 'license_id', 'activation_id', 'device_id', 'platform', 'device_key_fingerprint'] as $field) {
@@ -310,18 +343,19 @@ final readonly class ReleasedMobileAccessService
                     throw $this->denied();
                 }
                 if ($active->policy->usesExplicitModes()) {
-                    // The existing mobile API is the hybrid synchronization
-                    // protocol. Do not allow a legacy or online-only session.
+                    // Dedicated token purposes keep online-only access out of
+                    // the hybrid synchronization API.
                     $expected = NativeModeSessionClaims::forPolicy($active->policy, $claims['platform']);
                     foreach ($expected as $field => $value) {
                         if (($claims[$field] ?? null) !== $value) {
                             throw $this->denied();
                         }
                     }
-                    if (($claims['native_policy'] ?? null) !== $active->policy->toArray()) {
+                    $purpose = $expected['native_mode'] === NativeOperatingMode::OnlineOnly->value ? self::ONLINE_ACCESS : self::ACCESS;
+                    if (($claims['purpose'] ?? null) !== $purpose || ($claims['native_policy'] ?? null) !== $active->policy->toArray()) {
                         throw $this->denied();
                     }
-                } elseif (array_key_exists('native_mode', $claims) || array_key_exists('native_policy', $claims) || array_key_exists('policy_schema_version', $claims)) {
+                } elseif (($claims['purpose'] ?? null) !== self::ACCESS || array_key_exists('native_mode', $claims) || array_key_exists('native_policy', $claims) || array_key_exists('policy_schema_version', $claims)) {
                     throw $this->denied();
                 }
                 $activation = LicenseActivation::query()->where('license_id', $active->licenseId)
@@ -356,9 +390,12 @@ final readonly class ReleasedMobileAccessService
             $callback = fn () => $this->authority->withCurrent((string) $tenant->id, $subscriptionId, $licenseId, $version,
                 function (PublishedLicenseEntitlement $active, CentralDeviceQuotaRuntime $quotas, CentralDeviceQuotaSubject $subject,
                     Connection $db) use ($channel, $platform, $deviceId, $operation): mixed {
-                    if ($active->policy->usesExplicitModes()
-                        && $active->policy->toArray()['mobile_mode'] !== NativeOperatingMode::Hybrid->value) {
-                        throw $this->denied();
+                    if ($active->policy->usesExplicitModes()) {
+                        $mode = $active->policy->toArray()['mobile_mode'];
+                        if ($mode !== NativeOperatingMode::Hybrid->value
+                            && ($mode !== NativeOperatingMode::OnlineOnly->value || config('license_released_mobile.online_only_enabled') !== true)) {
+                            throw $this->denied();
+                        }
                     }
                     if (! $active->policy->allowsChannel($channel)
                         || $quotas->evaluateLocked($db, $subject, $deviceId, $platform, now()->getTimestamp()) !== DeviceQuotaDecision::Allowed) {
@@ -458,8 +495,12 @@ final readonly class ReleasedMobileAccessService
                 'native_policy' => $policy,
             ]);
         }
+        $onlineOnly = $active->policy->usesExplicitModes() && $policy['mobile_mode'] === NativeOperatingMode::OnlineOnly->value;
+        if ($onlineOnly) {
+            $payload['purpose'] = self::ONLINE_ACCESS;
+        }
         $offline = null;
-        if ($policy['offline_verification_seconds'] > 0) {
+        if (! $onlineOnly && $policy['offline_verification_seconds'] > 0) {
             $claims = LicenseEntitlementClaims::forDevice($active, $activation->id, $activation->device_id,
                 $activation->platform, $now, $key->fingerprint);
             $token = $this->issuer->issue($claims);
