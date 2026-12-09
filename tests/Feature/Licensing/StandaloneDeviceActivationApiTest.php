@@ -1056,7 +1056,28 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         $paymentId = $postSale($payment)->assertOk()->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
         $postSale($payment)->assertOk()->assertJsonPath('data.results.0.server_id', $paymentId);
         $tenant->run(fn () => self::assertSame('10.0000', Sale::query()->findOrFail($creditId)->due_total));
+        $supplierPaymentKey = (string) Str::uuid();
+        $supplierPayment = ['event_type' => 'mobile.supplier.payment', 'idempotency_key' => $supplierPaymentKey, 'payload' => [
+            'idempotency_key' => $supplierPaymentKey, 'actor_id' => (string) $owner->id,
+            'scope_revision' => $freshScope['revision'], 'stock_location_id' => $location->id,
+            'invoice_id' => $newInvoice, 'party_id' => $correctionSource['supplier'], 'amount' => '5',
+            'expected_balance' => '12', 'currency' => 'AFN', 'method' => 'cash', 'business_date' => $day,
+        ]];
+        $supplierChoicesPath = '/api/v2/desktop/settlements/choices?branch_id='.$location->branch_id.'&stock_location_id='.$location->id.'&kind=supplier&q=Fixture%20supplier';
+        $this->getJson($supplierChoicesPath, $scoped)->assertStatus(409);
+        $supplierChoices = $this->getJson($supplierChoicesPath, $freshHeaders)->assertOk()->json('data.items');
+        $invoiceChoice = collect($supplierChoices)->firstWhere('id', $newInvoice);
+        self::assertNotNull($invoiceChoice);
+        self::assertSame('12.0000', $invoiceChoice['due']);
+        $staleSupplierPayment = $supplierPayment;
+        $staleSupplierPayment['payload']['expected_balance'] = '11';
+        $postSale($staleSupplierPayment)->assertOk()->assertJsonPath('data.results.0.status', 'rejected');
+        $tenant->run(fn () => self::assertSame('12.0000', PurchaseInvoice::query()->findOrFail($newInvoice)->balance_due));
+        $supplierPaymentId = $postSale($supplierPayment)->assertOk()->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $postSale($supplierPayment)->assertOk()->assertJsonPath('data.results.0.server_id', $supplierPaymentId);
+        $tenant->run(fn () => self::assertSame('7.0000', PurchaseInvoice::query()->findOrFail($newInvoice)->balance_due));
         config(['license_standalone_activation.connected_windows_settlement_enabled' => false]);
+        $postSale($supplierPayment)->assertOk()->assertJsonPath('data.results.0.code', 'windows_settlement_disabled');
 
         $tenant->run(fn () => User::query()->findOrFail($owner->id)->roles()->detach());
         $postSale($saleEvent)->assertStatus(409)->assertJsonPath('code', 'branch_scope_changed');
