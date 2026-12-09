@@ -17,6 +17,8 @@
     <key>NSCameraUsageDescription</key><string>Darmaltoon uses the camera to scan medicine barcodes and QR codes.</string>
     <key>NSPhotoLibraryUsageDescription</key><string>Darmaltoon uses selected photos for medicine and inventory records.</string>
     <key>NSPhotoLibraryAddUsageDescription</key><string>Darmaltoon saves selected pharmacy images when requested.</string>
+    <key>NSBluetoothAlwaysUsageDescription</key><string>Darmaltoon uses Bluetooth to find and connect to your receipt printer when you request printing.</string>
+    <key>NSBluetoothPeripheralUsageDescription</key><string>Darmaltoon uses Bluetooth to connect to your receipt printer.</string>
     <key>NSLocalNetworkUsageDescription</key><string>Darmaltoon connects to your pharmacy server on the local network.</string>
     <key>NSAppTransportSecurity</key>
     <dict><key>NSAllowsLocalNetworking</key><true/></dict>
