@@ -84,14 +84,14 @@ final class BranchSyncGateway
 
                             continue;
                         }
-                        if ($event['event_type'] === 'purchase.correction.complete.v1') {
-                            $results[] = $this->defer($key, 'purchase_correction_completion_unavailable', 'Retain the original correction until completion is supported.');
-
-                            continue;
-                        }
                         $flag = $event['event_type'] === 'purchase.return.v1' ? 'native_purchase_return_v1' : 'native_purchase_correction_v1';
                         if (config('pharmacy.'.$flag) !== true) {
                             $results[] = $this->defer($key, 'purchase_contract_disabled', 'Retain this purchase command until the versioned contract is enabled.');
+
+                            continue;
+                        }
+                        if ($event['event_type'] === 'purchase.correction.complete.v1') {
+                            $results[] = app(MobileBranchCommandService::class)->execute($freshSession, $scope, $event);
 
                             continue;
                         }

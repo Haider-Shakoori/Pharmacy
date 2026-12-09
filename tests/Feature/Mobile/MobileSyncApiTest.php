@@ -443,6 +443,59 @@ class MobileSyncApiTest extends TestCase
             $this->assertSame('10.0000', ProductBatch::findOrFail($refs['foreign_batch'])->available_quantity);
             $this->assertSame($refs['location'], SaleReturn::findOrFail($returnId)->stock_location_id);
         });
+
+        // Reconcile a separate, untouched unpaid purchase and repost its linked draft.
+        config(['pharmacy.native_purchase_correction_v1' => true]);
+        $original = $post($command('mobile.branch.purchase.create', [
+            'supplier_id' => $purchase['supplier'], 'order_date' => $refs['day'], 'currency' => 'AFN',
+            'lines' => [['medicine_id' => $purchase['medicine'], 'ordered_quantity' => '5', 'unit_cost' => '4']],
+        ]))->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        foreach (['submit', 'approve'] as $operation) {
+            $post($command('mobile.branch.purchase.transition', ['purchase_order_id' => $original, 'operation' => $operation]))
+                ->assertJsonPath('data.results.0.status', 'accepted');
+        }
+        $originalLine = $this->tenant->run(fn () => PurchaseOrder::findOrFail($original)->lines()->sole()->id);
+        $originalReceipt = $post($command('mobile.branch.receipt.capture', [
+            'purchase_order_id' => $original, 'received_at' => now()->toISOString(),
+            'lines' => [['purchase_order_line_id' => $originalLine, 'received_quantity' => '5', 'unit_cost' => '4',
+                'sale_price' => '10', 'batch_number' => 'CORRECTION-ORIGINAL', 'expires_at' => today()->addMonths(6)->toDateString()]],
+        ]))->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $post($command('mobile.branch.receipt.post', ['goods_receipt_id' => $originalReceipt]))->assertJsonPath('data.results.0.status', 'accepted');
+        $originalInvoice = $post($command('mobile.branch.purchase.invoice', [
+            'purchase_order_id' => $original, 'goods_receipt_id' => $originalReceipt,
+            'invoice_date' => $refs['day'], 'due_date' => $refs['day'],
+        ]))->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $correction = $command('purchase.correction.v1', [
+            'order_id' => $original, 'invoice_id' => $originalInvoice, 'supplier_id' => $purchase['supplier'],
+            'location_id' => $refs['location'], 'scope_revision' => $revision, 'business_date' => $refs['day'],
+            'expected_total' => '20', 'expected_receipt_ids' => [$originalReceipt], 'reason' => 'Correct quantity',
+        ]);
+        $draft = $post($correction)->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $post($correction)->assertJsonPath('data.results.0.server_id', $draft);
+        $snapshot = $this->tenant->run(fn () => PurchaseOrder::findOrFail($draft)->lines()->get()
+            ->map(fn ($line) => $line->only(['id', 'medicine_id', 'ordered_quantity', 'unit_cost', 'discount_amount', 'landed_cost_allocated']))->all());
+        $complete = $command('purchase.correction.complete.v1', [
+            'purchase_order_id' => $draft, 'scope_revision' => $revision, 'business_date' => $refs['day'],
+            'expected_total' => '20', 'expected_lines' => $snapshot, 'due_date' => $refs['day'],
+            'lines' => [['medicine_id' => $purchase['medicine'], 'ordered_quantity' => '6', 'unit_cost' => '4',
+                'discount_amount' => '0', 'landed_cost_allocated' => '0', 'sale_price' => '10',
+                'batch_number' => 'CORRECTION-REPOST', 'expires_at' => today()->addMonths(6)->toDateString()]],
+        ]);
+        $stale = $complete;
+        $stale['payload']['expected_total'] = '21';
+        $post($stale)->assertJsonPath('data.results.0.status', 'rejected');
+        $replacementInvoice = $post($complete)->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $post($complete)->assertJsonPath('data.results.0.server_id', $replacementInvoice);
+        $this->tenant->run(function () use ($original, $originalReceipt, $originalInvoice, $draft, $replacementInvoice): void {
+            $this->assertSame('cancelled', PurchaseOrder::findOrFail($original)->status);
+            $this->assertSame('cancelled', PurchaseInvoice::findOrFail($originalInvoice)->status);
+            $this->assertSame('0.0000', ProductBatch::where('goods_receipt_id', $originalReceipt)->sole()->available_quantity);
+            $this->assertSame('received', PurchaseOrder::findOrFail($draft)->status);
+            $invoice = PurchaseInvoice::findOrFail($replacementInvoice);
+            $this->assertSame('24.0000', $invoice->balance_due);
+            $this->assertSame('6.0000', ProductBatch::where('goods_receipt_id', $invoice->goods_receipt_id)->sole()->available_quantity);
+            $this->assertSame(1, PurchaseInvoice::where('purchase_order_id', $draft)->count());
+        });
     }
 
     public function test_mobile_branch_operations_require_release_and_current_branch_authority(): void
