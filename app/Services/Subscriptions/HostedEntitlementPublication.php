@@ -58,6 +58,7 @@ final readonly class HostedEntitlementPublication
             }
         }
 
+        $stagedPolicy->assertPublishable();
         $policy = $stagedPolicy->toArray();
         if ($priorActiveRevision < 0 || $priorActiveRevision >= $policy['entitlement_version']) {
             throw new InvalidArgumentException('Publication must advance the last active revision.');
