@@ -23,7 +23,7 @@ class ReceiptPrintSheet extends StatefulWidget {
 }
 
 class _ReceiptPrintSheetState extends State<ReceiptPrintSheet> {
-  final FlutterThermalPrinter _printer = FlutterThermalPrinter.instance;
+  FlutterThermalPrinter? _printer;
   StreamSubscription<List<Printer>>? _subscription;
   List<Printer> _printers = <Printer>[];
   ReceiptPaperWidth _paperWidth = ReceiptPaperWidth.mm80;
@@ -31,90 +31,115 @@ class _ReceiptPrintSheetState extends State<ReceiptPrintSheet> {
   String? _error;
   bool _scanning = false;
 
-  @override
-  void initState() {
-    super.initState();
-    _subscription = _printer.devicesStream.listen((List<Printer> printers) {
-      if (!mounted) {
-        return;
-      }
+  String _message(String en, String fa, String ps) =>
+      switch (Localizations.localeOf(context).languageCode) {
+        'fa' => fa,
+        'ps' => ps,
+        _ => en,
+      };
 
-      setState(() {
-        _printers = printers
-            .where(
-              (Printer printer) =>
-                  (printer.name?.trim().isNotEmpty ?? false) ||
-                  (printer.address?.trim().isNotEmpty ?? false),
-            )
-            .toList(growable: false);
-      });
+  void _report(Object error, StackTrace stack) {
+    debugPrint('Receipt printer: ${error.runtimeType}\n$stack');
+    if (!mounted) return;
+    setState(() {
+      _error = _message(
+        'Sale saved. Printer unavailable. Check Bluetooth, permissions and printer connection, then try again.',
+        'فروش ثبت شد. چاپگر در دسترس نیست. بلوتوث، اجازه‌ها و اتصال چاپگر را بررسی کنید.',
+        'پلور ثبت شو. چاپګر نشته. بلوتوث، اجازې او اړیکه وګورئ او بیا هڅه وکړئ.',
+      );
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) => _scan());
+  }
+
+  // Opening a receipt must not initialize or scan native Bluetooth devices.
+  // The cashier explicitly requests discovery with the Scan printers button.
+  FlutterThermalPrinter _initializePrinter() {
+    if (_printer case final existing?) return existing;
+    final printer = FlutterThermalPrinter.instance;
+    _printer = printer;
+    _subscription = printer.devicesStream.listen(
+      (List<Printer> printers) {
+        if (!mounted) return;
+        setState(() {
+          _printers = printers
+              .where(
+                (Printer printer) =>
+                    (printer.name?.trim().isNotEmpty ?? false) ||
+                    (printer.address?.trim().isNotEmpty ?? false),
+              )
+              .toList(growable: false);
+        });
+      },
+      onError: (Object error, StackTrace stack) => _report(error, stack),
+    );
+    return printer;
+  }
+
+  Future<void> _cleanup(
+    StreamSubscription<List<Printer>>? subscription,
+    FlutterThermalPrinter? printer,
+  ) async {
+    try {
+      await subscription?.cancel();
+    } on Object catch (error, stack) {
+      debugPrint('Printer stream cleanup: ${error.runtimeType}\n$stack');
+    }
+    try {
+      await printer?.stopScan();
+    } on Object catch (error, stack) {
+      debugPrint('Printer scan cleanup: ${error.runtimeType}\n$stack');
+    }
   }
 
   @override
   void dispose() {
-    _subscription?.cancel();
-    _printer.stopScan();
+    unawaited(_cleanup(_subscription, _printer));
     super.dispose();
   }
 
   Future<void> _scan() async {
-    if (_scanning) {
-      return;
-    }
-
+    if (!mounted || _scanning || _workingPrinterId != null) return;
     setState(() {
       _scanning = true;
       _error = null;
     });
 
     try {
-      await _printer.getPrinters(
+      final printer = _initializePrinter();
+      await printer.getPrinters(
         connectionTypes: <ConnectionType>[
-          ConnectionType.USB,
+          if (Theme.of(context).platform != TargetPlatform.iOS)
+            ConnectionType.USB,
           ConnectionType.BLE,
           ConnectionType.NETWORK,
         ],
         androidUsesFineLocation: false,
       );
-    } on Object catch (error) {
-      if (mounted) {
-        setState(() {
-          _error = error.toString();
-        });
-      }
+    } on Object catch (error, stack) {
+      _report(error, stack);
     } finally {
-      if (mounted) {
-        setState(() {
-          _scanning = false;
-        });
-      }
+      if (mounted) setState(() => _scanning = false);
     }
   }
 
   Future<void> _print(Printer printer) async {
+    if (!mounted || _scanning || _workingPrinterId != null) return;
     final AppStrings strings = AppStrings.of(context);
     setState(() {
       _workingPrinterId = printer.deviceId;
       _error = null;
     });
 
+    FlutterThermalPrinter? service;
+    bool connected = false;
     try {
-      final bool connected = await _printer.connect(
+      service = _initializePrinter();
+      connected = await service.connect(
         printer,
         connectionStabilizationDelay: const Duration(seconds: 2),
       );
-
-      if (!connected) {
-        throw Exception(strings.receiptPrinterConnectFailed);
-      }
-
-      if (!mounted) {
-        return;
-      }
-
-      await _printer.printWidget(
+      if (!connected) throw StateError(strings.receiptPrinterConnectFailed);
+      if (!mounted) return;
+      await service.printWidget(
         context,
         printer: printer,
         widget: OfflineReceiptPaper(
@@ -129,25 +154,22 @@ class _ReceiptPrintSheetState extends State<ReceiptPrintSheet> {
         printOnBle: true,
         cutAfterPrinted: true,
       );
-
-      await _printer.disconnect(printer);
-
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(strings.receiptPrinted)));
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text(strings.receiptPrinted)),
+        );
       }
-    } on Object catch (error) {
-      if (mounted) {
-        setState(() {
-          _error = error.toString();
-        });
-      }
+    } on Object catch (error, stack) {
+      _report(error, stack);
     } finally {
-      if (mounted) {
-        setState(() {
-          _workingPrinterId = null;
-        });
+      if (connected && service != null) {
+        try {
+          await service.disconnect(printer);
+        } on Object catch (error, stack) {
+          debugPrint('Printer disconnect: ${error.runtimeType}\n$stack');
+        }
       }
+      if (mounted) setState(() => _workingPrinterId = null);
     }
   }
 
@@ -195,7 +217,7 @@ class _ReceiptPrintSheetState extends State<ReceiptPrintSheet> {
               ),
               const SizedBox(height: 12),
               OutlinedButton.icon(
-                onPressed: _scanning ? null : _scan,
+                onPressed: _scanning || _workingPrinterId != null ? null : _scan,
                 icon: const Icon(Icons.refresh_rounded),
                 label: Text(
                   _scanning
@@ -234,7 +256,7 @@ class _ReceiptPrintSheetState extends State<ReceiptPrintSheet> {
                         ].join(' • '),
                       ),
                       trailing: FilledButton(
-                        onPressed: _workingPrinterId == null
+                        onPressed: _workingPrinterId == null && !_scanning
                             ? () => _print(printer)
                             : null,
                         child: _workingPrinterId == printer.deviceId
