@@ -1,0 +1,108 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:businessos_pharmacy/core/auth/mobile_registration_client.dart';
+import 'package:businessos_pharmacy/core/sync/sync_models.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
+
+enum FailureKind {
+  connection,
+  timeout,
+  authorization,
+  validation,
+  conflict,
+  unavailable,
+  device,
+  storage,
+  unexpected,
+}
+
+enum FailureArea {
+  startup,
+  framework,
+  asynchronous,
+  navigation,
+  provider,
+  authentication,
+  database,
+  foregroundSync,
+  backgroundSync,
+  checkout,
+  receipt,
+}
+
+FailureKind classifyFailure(Object error) {
+  if (error is TimeoutException) return FailureKind.timeout;
+  if (error is SocketException || error is http.ClientException) {
+    return FailureKind.connection;
+  }
+  if (error is MobileSyncException && error.statusCode != null) {
+    return switch (error.statusCode!) {
+      401 || 403 => FailureKind.authorization,
+      400 || 422 => FailureKind.validation,
+      409 => FailureKind.conflict,
+      408 => FailureKind.timeout,
+      429 || >= 500 => FailureKind.unavailable,
+      _ => FailureKind.unexpected,
+    };
+  }
+  if (error is MobileRegistrationException) {
+    return error.retryable
+        ? FailureKind.unavailable
+        : FailureKind.authorization;
+  }
+  if (error is FormatException) return FailureKind.validation;
+  if (error is PlatformException || error is MissingPluginException) {
+    return FailureKind.device;
+  }
+  if (error is FileSystemException) return FailureKind.storage;
+  return FailureKind.unexpected;
+}
+
+@immutable
+class FailureRecord {
+  const FailureRecord(this.code, this.area, this.kind, this.at);
+  final String code;
+  final FailureArea area;
+  final FailureKind kind;
+  final DateTime at;
+}
+
+/// Bounded session-only diagnostic history. Never retain exception text, stack
+/// values, URLs, tokens, patient records, or database contents. No upload.
+class AppFailures {
+  AppFailures({this.capacity = 40}) : assert(capacity > 0);
+
+  static final instance = AppFailures();
+  final int capacity;
+  final ValueNotifier<List<FailureRecord>> history = ValueNotifier(const []);
+  final ValueNotifier<FailureRecord?> notice = ValueNotifier(null);
+  int _sequence = 0;
+
+  FailureRecord record(
+    FailureArea area,
+    Object error, {
+    FailureKind? kind,
+    bool notify = false,
+  }) {
+    final record = FailureRecord(
+      'DM-${area.name.toUpperCase()}-${++_sequence}',
+      area,
+      kind ?? classifyFailure(error),
+      DateTime.now().toUtc(),
+    );
+    final entries = [...history.value, record];
+    history.value = List.unmodifiable(
+      entries.skip(entries.length > capacity ? entries.length - capacity : 0),
+    );
+    debugPrint('Darmaltoon ${record.code} ${record.kind.name}');
+    if (notify) notice.value = record;
+    return record;
+  }
+
+  void dismiss(FailureRecord record) {
+    if (identical(notice.value, record)) notice.value = null;
+  }
+}
