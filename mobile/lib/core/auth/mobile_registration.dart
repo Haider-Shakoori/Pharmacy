@@ -413,7 +413,9 @@ class MobileRegistration {
   final bool standalone;
   final DateTime? subscriptionExpiresAt;
   final String? subscriptionStatus, serverBusinessDate;
-  final bool supportsPurchaseReturn, supportsPurchaseCorrection, supportsNativeCsv;
+  final bool supportsPurchaseReturn,
+      supportsPurchaseCorrection,
+      supportsNativeCsv;
   final bool supportsInvoicePayments,
       supportsCatalogRequests,
       supportsInventoryWriteOff;

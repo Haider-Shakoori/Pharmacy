@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:businessos_pharmacy/core/branches/branch_command_policy.dart';
 import 'package:businessos_pharmacy/core/branches/branch_stream_policy.dart';
@@ -8,6 +9,7 @@ import 'package:businessos_pharmacy/core/branches/mobile_branch_read_workspace.d
 import 'package:businessos_pharmacy/core/decimal/fixed_decimal.dart';
 import 'package:businessos_pharmacy/features/medicines/presentation/medicine_ui_strings.dart';
 import 'package:flutter/material.dart';
+import 'package:businessos_pharmacy/features/standalone/data/standalone_csv_files.dart';
 
 class BranchTransactionsScreen extends StatefulWidget {
   const BranchTransactionsScreen({
@@ -125,6 +127,24 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
       'پرداخت صورت‌حساب عرضه‌کننده',
       'د عرضه کوونکي بل ورکول',
     ),
+    'complete_correction': (
+      'purchase.correction.complete.v1',
+      'Edit and post replacement draft',
+      'ویرایش و ثبت پیش‌نویس جایگزین',
+      'بدیله مسوده سمه او ثبت کړئ',
+    ),
+    'purchase_correction': (
+      'purchase.correction.v1',
+      'Correct unpaid posted purchase',
+      'اصلاح خرید ثبت‌شده پرداخت‌نشده',
+      'د ناتادیه ثبت شوي پېرود سمون',
+    ),
+    'purchase_return': (
+      'purchase.return.v1',
+      'Return stock with confirmed settlement',
+      'برگشت موجودی با تسویه تأییدشده',
+      'زېرمتون له تایید شوې تادیې سره بېرته ورکول',
+    ),
     'credit': (
       'mobile.supplier.credit_note',
       'Return stock to supplier',
@@ -161,6 +181,11 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
   final _fields = <String, TextEditingController>{};
   final _lines = <Map<String, dynamic>>[];
   Set<String> _permissions = {};
+  String? _loadedScopeRevision;
+  bool _purchaseReturns = false, _purchaseCorrections = false;
+  bool _csvMedicines = false, _csvInventory = false;
+  Map<String, dynamic>? _returnPreview;
+  String? _returnPreviewInput;
   String? _action, _message;
   Map<String, dynamic>? _pending;
   bool _busy = false;
@@ -184,24 +209,33 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) => _load(false));
   }
 
+  void _clearAuthorizedView() {
+    _records.clear();
+    _selected.clear();
+    _permissions = {};
+    _loadedScopeRevision = null;
+    _lines.clear();
+    _clearReturnPreview();
+    _csvMedicines = false;
+    _csvInventory = false;
+    _purchaseReturns = false;
+    _purchaseCorrections = false;
+    _action = null;
+    _pending = null;
+  }
+
   Future<void> _checkAuthority() async {
     if (_checkingAuthority || _busy || !mounted) return;
     _checkingAuthority = true;
     try {
       final grant = await widget.grants.authorize();
-      if (!grant.scope.locationsFor(widget.branch).contains(widget.location)) {
+      if (!grant.scope.locationsFor(widget.branch).contains(widget.location) ||
+          (_loadedScopeRevision != null &&
+              _loadedScopeRevision != grant.scope.revision)) {
         throw StateError('revoked');
       }
     } on Object {
-      if (mounted) {
-        setState(() {
-          _records.clear();
-          _selected.clear();
-          _permissions = {};
-          _lines.clear();
-          _action = null;
-        });
-      }
+      if (mounted) setState(_clearAuthorizedView);
     } finally {
       _checkingAuthority = false;
     }
@@ -216,6 +250,7 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
         _records.clear();
         _selected.clear();
         _lines.clear();
+        _clearReturnPreview();
       });
     }
   }
@@ -237,22 +272,37 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
       _message = null;
     });
     try {
-      await widget.grants.authorize();
+      final initial = await widget.grants.authorize();
+      if (!initial.scope
+          .locationsFor(widget.branch)
+          .contains(widget.location)) {
+        throw StateError('revoked');
+      }
+      if (_loadedScopeRevision != null &&
+          _loadedScopeRevision != initial.scope.revision) {
+        if (mounted) setState(_clearAuthorizedView);
+        throw StateError('Refresh records after authority changes.');
+      }
       await work();
       final grant = await widget.grants.authorize();
-      if (!grant.scope.branches.containsKey(widget.branch)) {
+      if (!grant.scope.locationsFor(widget.branch).contains(widget.location) ||
+          initial.scope.revision != grant.scope.revision) {
         throw StateError('revoked');
       }
     } on Object {
       // Never render cached data after authority failure. Requests remain in
       // secure storage, including those whose server response was interrupted.
       try {
-        await widget.grants.authorize();
+        final grant = await widget.grants.authorize();
+        if (!grant.scope
+                .locationsFor(widget.branch)
+                .contains(widget.location) ||
+            (_loadedScopeRevision != null &&
+                _loadedScopeRevision != grant.scope.revision)) {
+          throw StateError('revoked');
+        }
       } on Object {
-        _records.clear();
-        _selected.clear();
-        _permissions = {};
-        _lines.clear();
+        if (mounted) setState(_clearAuthorizedView);
       }
       if (mounted) {
         _message = t(
@@ -290,15 +340,36 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
       loaded[stream] = await widget.reads.rows(widget.branch, stream);
     }
     final pending = await widget.commands.pending();
+    final registration = await widget.commands.registrations.load();
+    final current = await widget.grants.authorize();
+    if (current.scope.revision != grant.scope.revision ||
+        !current.scope.locationsFor(widget.branch).contains(widget.location)) {
+      throw StateError('Authority changed while loading records.');
+    }
     if (!mounted) return;
     setState(() {
+      _loadedScopeRevision = grant.scope.revision;
       _permissions = grant.scope.permissions;
+      _purchaseReturns = registration?.supportsPurchaseReturn == true;
+      _purchaseCorrections = registration?.supportsPurchaseCorrection == true;
+      _csvMedicines =
+          registration?.supportsNativeCsv == true &&
+          grant.scope.mode == 'all' &&
+          grant.scope.permissions.contains('medicines.manage');
+      _csvInventory =
+          registration?.supportsNativeCsv == true &&
+          grant.scope.permissions.containsAll({
+            'inventory.manage',
+            'inventory.adjust',
+            'accounting.manage',
+          });
       _records
         ..clear()
         ..addAll(loaded);
       _selected.clear();
       _lines.clear();
       _pending = pending;
+      _clearReturnPreview();
     });
   });
 
@@ -339,9 +410,47 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
           ? null
           : (id) => setState(() {
               _selected[name] = options.firstWhere((row) => row['id'] == id);
+              if (_action == 'purchase_return') {
+                _clearReturnPreview();
+                if (name == 'purchase_line') _selected.remove('batch');
+              }
+              if (name == 'invoice') {
+                _selected.remove('batch');
+                _selected.remove('purchase_line');
+              }
               if (name == 'order' || name == 'sale') {
                 _selected.remove('line');
                 _lines.clear();
+                if (_action == 'complete_correction' && name == 'order') {
+                  _selected.remove('medicine');
+                  for (final item in _correctionExpected()) {
+                    _lines.add({
+                      'medicine_id': item['medicine_id'],
+                      'ordered_quantity': item['ordered_quantity'],
+                      'unit_cost': item['unit_cost'],
+                      'discount_amount': item['discount_amount'],
+                      'landed_cost_allocated': item['landed_cost_allocated'],
+                    });
+                  }
+                }
+              }
+              if (_action == 'complete_correction' && name == 'medicine') {
+                final current = _lines
+                    .where((row) => row['medicine_id'] == id)
+                    .firstOrNull;
+                field('qty').text =
+                    current?['ordered_quantity']?.toString() ?? '1';
+                field('cost').text = current?['unit_cost']?.toString() ?? '0';
+                field('discount').text =
+                    current?['discount_amount']?.toString() ?? '0';
+                field('landed').text =
+                    current?['landed_cost_allocated']?.toString() ?? '0';
+                field('batch').text =
+                    current?['batch_number']?.toString() ?? '';
+                field('manufactured').text =
+                    current?['manufactured_at']?.toString() ?? '';
+                field('expiry').text = current?['expires_at']?.toString() ?? '';
+                field('price').text = current?['sale_price']?.toString() ?? '';
               }
             }),
     );
@@ -357,6 +466,9 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
   }) => TextField(
     controller: field(name, initial),
     enabled: !_busy,
+    onChanged: _action == 'purchase_return' && (name == 'qty' || name == 'date')
+        ? (_) => setState(_clearReturnPreview)
+        : null,
     keyboardType: numeric
         ? const TextInputType.numberWithOptions(decimal: true, signed: true)
         : TextInputType.text,
@@ -368,15 +480,60 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
   String decimal(String name, {bool positive = false}) {
     final text = value(name);
     if (!RegExp(r'^-?\d{1,12}(?:\.\d{1,4})?$').hasMatch(text) ||
-        positive && !FixedDecimal.parse(text).isPositive) {
+        positive && !FixedDecimal.parse(text).isPositive)
       throw const FormatException('Invalid amount');
-    }
     return text;
   }
+
+  List<Map<String, dynamic>> _correctionExpected() =>
+      ((selected('order')['lines'] as List?) ?? [])
+          .cast<Map<String, dynamic>>()
+          .map(
+            (line) => <String, dynamic>{
+              for (final key in [
+                'id',
+                'medicine_id',
+                'ordered_quantity',
+                'unit_cost',
+                'discount_amount',
+                'landed_cost_allocated',
+              ])
+                key: line[key],
+            },
+          )
+          .toList();
 
   void _addLine() {
     try {
       final action = _action;
+      if (action == 'complete_correction') {
+        selected('order');
+        final medicine = selected('medicine')['id'];
+        String? optional(String name) =>
+            value(name).isEmpty ? null : value(name);
+        final revised = <String, dynamic>{
+          'medicine_id': medicine,
+          'ordered_quantity': decimal('qty', positive: true),
+          'unit_cost': decimal('cost'),
+          'discount_amount': decimal('discount'),
+          'landed_cost_allocated': decimal('landed'),
+          'batch_number': optional('batch'),
+          'manufactured_at': optional('manufactured'),
+          'expires_at': optional('expiry'),
+          'sale_price': value('price').isEmpty ? null : decimal('price'),
+        };
+        setState(() {
+          final index = _lines.indexWhere(
+            (row) => row['medicine_id'] == medicine,
+          );
+          if (index < 0) {
+            _lines.add(revised);
+          } else {
+            _lines[index] = revised;
+          }
+        });
+        return;
+      }
       final line = action == 'sale'
           ? <String, dynamic>{
               'medicine_id': selected('medicine')['id'],
@@ -407,9 +564,8 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
           : action == 'capture'
           ? 'purchase_order_line_id'
           : 'sale_line_id';
-      if (_lines.any((row) => row[idKey] == line[idKey])) {
+      if (_lines.any((row) => row[idKey] == line[idKey]))
         throw const FormatException('Duplicate line');
-      }
       setState(() => _lines.add(line));
     } on Object {
       setState(
@@ -421,6 +577,48 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
       );
     }
   }
+
+  Map<String, dynamic> _returnInput() {
+    final invoice = selected('invoice');
+    final batch = selected('batch');
+    final line = selected('purchase_line');
+    return {
+      'order_id': invoice['purchase_order_id'],
+      'invoice_id': invoice['id'],
+      'supplier_id': invoice['supplier_id'],
+      'receipt_line_id': line['id'],
+      'batch_id': batch['id'],
+      'location_id': widget.location,
+      'quantity': decimal('qty', positive: true),
+      'landed_cost_treatment': value('landed_treatment'),
+      'business_date': value('date'),
+    };
+  }
+
+  void _clearReturnPreview() {
+    _returnPreview = null;
+    _returnPreviewInput = null;
+    _fields['refund_amount']?.clear();
+  }
+
+  Future<void> _calculateReturn() => _run(() async {
+    _clearReturnPreview();
+    final input = _returnInput();
+    final grant = await widget.grants.authorize();
+    final registration = await widget.commands.registrations.load();
+    if (registration == null) throw StateError('Sign in again.');
+    final preview = await widget.commands.transport.nativeReturnPreview(
+      registration: registration,
+      scope: grant.scope,
+      branch: widget.branch,
+      location: widget.location,
+      input: input,
+    );
+    if (!mounted) return;
+    _returnPreview = preview;
+    _returnPreviewInput = jsonEncode(input);
+    field('refund_amount').text = '';
+  });
 
   Future<void> _queue() => _run(() async {
     final action = _action!;
@@ -455,9 +653,8 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
               .multiply(FixedDecimal.parse(line['unit_price'] as String));
         }
         final paid = FixedDecimal.parse(decimal('amount'));
-        if (paid.isNegative || paid.compareTo(total) > 0) {
+        if (paid.isNegative || paid.compareTo(total) > 0)
           throw const FormatException('Invalid payment');
-        }
         final credit = total - paid;
         payload.addAll({
           'lines': List.of(_lines),
@@ -538,6 +735,86 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
           'method': value('method').isEmpty ? 'cash' : value('method'),
           'reference': value('reference'),
         });
+      case 'complete_correction':
+        final draft = selected('order');
+        if (draft['status'] != 'draft' ||
+            !(draft['number'] as String).startsWith('PO-COR-') ||
+            draft['stock_location_id'] != widget.location ||
+            _lines.isEmpty) {
+          throw const FormatException(
+            'Review the linked draft and receipt lines.',
+          );
+        }
+        payload.addAll({
+          'purchase_order_id': draft['id'],
+          'expected_total': draft['grand_total'],
+          'expected_lines': _correctionExpected(),
+          'lines': List.of(_lines),
+          'due_date': value('due'),
+        });
+      case 'purchase_correction':
+        final document = selected('invoice');
+        final orderId = document['purchase_order_id'];
+        final receipts = (_records['goods_receipts'] ?? [])
+            .where(
+              (row) =>
+                  row['purchase_order_id'] == orderId &&
+                  row['stock_location_id'] == widget.location &&
+                  row['status'] == 'posted',
+            )
+            .toList();
+        if (document['status'] != 'open' ||
+            !FixedDecimal.parse(document['paid_total'].toString()).isZero ||
+            orderId == null ||
+            receipts.isEmpty ||
+            !receipts.any((row) => row['id'] == document['goods_receipt_id'])) {
+          throw const FormatException(
+            'Only unpaid posted purchases can be corrected.',
+          );
+        }
+        payload.addAll({
+          'order_id': orderId,
+          'invoice_id': document['id'],
+          'supplier_id': document['supplier_id'],
+          'expected_total': document['grand_total'],
+          'expected_receipt_ids': receipts.map((row) => row['id']).toList(),
+          'reason': value('reason'),
+        });
+      case 'purchase_return':
+        final input = _returnInput();
+        final preview = _returnPreview;
+        final grant = await widget.grants.authorize();
+        if (preview == null ||
+            _returnPreviewInput != jsonEncode(input) ||
+            preview['scope_revision'] != grant.scope.revision) {
+          throw StateError('Calculate the current return before confirming.');
+        }
+        final refund = FixedDecimal.parse(decimal('refund_amount'));
+        if (refund !=
+                FixedDecimal.parse(preview['confirmed_refund'] as String) ||
+            (refund.isPositive && value('reference').isEmpty)) {
+          throw const FormatException(
+            'Confirm the exact received refund or supplier credit.',
+          );
+        }
+        payload.addAll({
+          ...input,
+          for (final name in [
+            'expected_quantity',
+            'expected_total',
+            'expected_paid',
+            'expected_due',
+            'expected_credit',
+            'expected_inventory_value',
+          ])
+            name: preview[name],
+          'confirmed_refund': refund.toString(),
+          'settlement_method': value('method'),
+          'refund_reference': value('reference').isEmpty
+              ? null
+              : value('reference'),
+          'reason': value('reason'),
+        });
       case 'credit':
         payload.addAll({
           'invoice_id': selected('invoice')['id'],
@@ -563,6 +840,7 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
       payload,
     );
     _pending = await widget.commands.pending();
+    _clearReturnPreview();
     _lines.clear();
     _message = t(
       'Request saved. Synchronize to confirm posting.',
@@ -571,13 +849,93 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
     );
   });
 
+  Future<void> _saveCsvTemplate(String kind) => _run(() async {
+    final grant = await widget.grants.authorize();
+    final user = await widget.commands.registrations.load();
+    if (user == null) throw StateError('Sign in again.');
+    final csv = await widget.commands.transport.nativeCsvTemplate(
+      registration: user,
+      scope: grant.scope,
+      branch: widget.branch,
+      location: widget.location,
+      kind: kind,
+    );
+    await StandaloneCsvFiles.save('$kind-template.csv', csv);
+  });
+
+  Future<void> _queueCsv(String kind) => _run(() async {
+    final csv = await StandaloneCsvFiles.pick();
+    if (csv == null || !mounted) return;
+    if (utf8.encode(csv).length > 48000) {
+      throw const FormatException(
+        'CSV exceeds 48 KB. Split the file or use the web application.',
+      );
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text(
+          t(
+            'Confirm CSV import',
+            'تأیید وارد کردن CSV',
+            'د CSV واردول تایید کړئ',
+          ),
+        ),
+        content: Text(
+          t(
+            'Submit the selected CSV to the server using the current authorized scope. No local stock will be posted before confirmation.',
+            'فایل CSV انتخاب‌شده با مجوز فعلی به سرور ارسال می‌شود. پیش از تأیید، موجودی محلی ثبت نمی‌شود.',
+            'ټاکل شوی CSV به د اوسني اجازه لرونکي حدودو سره سرور ته واستول شي. تر تایید مخکې محلي زېرمتون نه ثبتېږي.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: Text(t('Cancel', 'لغو', 'لغوه')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: Text(t('Save request', 'ذخیره درخواست', 'غوښتنه خوندي کړئ')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final current = await widget.grants.authorize();
+    if (current.scope.revision != _loadedScopeRevision ||
+        !current.scope.locationsFor(widget.branch).contains(widget.location)) {
+      throw StateError('Refresh authorization before importing CSV.');
+    }
+    await widget.commands.enqueue(
+      widget.branch,
+      widget.location,
+      'native.csv.import.v1',
+      {'kind': kind, 'csv': csv},
+    );
+    _pending = await widget.commands.pending();
+    _message = t(
+      'CSV request retained. Synchronize to import.',
+      'درخواست CSV ذخیره شد. برای وارد کردن همگام‌سازی کنید.',
+      'د CSV غوښتنه خوندي شوه. د واردولو لپاره همغږي وکړئ.',
+    );
+  });
+
   @override
   Widget build(BuildContext context) {
     final options = _actions.entries
         .where(
-          (entry) => BranchCommandPolicy.allowed(entry.value.$1, {
-            'operation': entry.key,
-          }, _permissions),
+          (entry) =>
+              (entry.key != 'purchase_return' || _purchaseReturns) &&
+              (![
+                    'purchase_correction',
+                    'complete_correction',
+                  ].contains(entry.key) ||
+                  _purchaseCorrections) &&
+              BranchCommandPolicy.allowed(entry.value.$1, {
+                'operation': entry.key,
+                if (entry.key == 'purchase_return')
+                  'confirmed_refund': '0.0000',
+              }, _permissions),
         )
         .toList();
     final action = _action;
@@ -672,6 +1030,50 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
                 ),
               ),
           ] else ...[
+            if (_csvMedicines) ...[
+              OutlinedButton(
+                onPressed: _busy ? null : () => _saveCsvTemplate('medicines'),
+                child: Text(
+                  t(
+                    'Download medicine CSV',
+                    'دانلود CSV دوا',
+                    'د درملو CSV ښکته کړئ',
+                  ),
+                ),
+              ),
+              OutlinedButton(
+                onPressed: _busy ? null : () => _queueCsv('medicines'),
+                child: Text(
+                  t(
+                    'Import medicine CSV',
+                    'وارد کردن CSV دوا',
+                    'د درملو CSV واردول',
+                  ),
+                ),
+              ),
+            ],
+            if (_csvInventory) ...[
+              OutlinedButton(
+                onPressed: _busy ? null : () => _saveCsvTemplate('inventory'),
+                child: Text(
+                  t(
+                    'Download inventory CSV',
+                    'دانلود CSV موجودی',
+                    'د زېرمتون CSV ښکته کړئ',
+                  ),
+                ),
+              ),
+              OutlinedButton(
+                onPressed: _busy ? null : () => _queueCsv('inventory'),
+                child: Text(
+                  t(
+                    'Import inventory CSV',
+                    'وارد کردن CSV موجودی',
+                    'د زېرمتون CSV واردول',
+                  ),
+                ),
+              ),
+            ],
             DropdownButtonFormField<String>(
               initialValue: action,
               isExpanded: true,
@@ -691,6 +1093,7 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
               onChanged: _busy
                   ? null
                   : (value) => setState(() {
+                      _clearReturnPreview();
                       _action = value;
                       _selected.clear();
                       _lines.clear();
@@ -736,6 +1139,126 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
                   ),
                 ),
               ],
+              if (action == 'complete_correction') ...[
+                _pick(
+                  'order',
+                  'purchase_orders',
+                  'Linked replacement draft',
+                  'پیش‌نویس جایگزین مرتبط',
+                  'تړلې بدیله مسوده',
+                  rows: (_records['purchase_orders'] ?? [])
+                      .where(
+                        (row) =>
+                            row['status'] == 'draft' &&
+                            (row['number'] as String? ?? '').startsWith(
+                              'PO-COR-',
+                            ) &&
+                            row['stock_location_id'] == widget.location,
+                      )
+                      .toList(),
+                ),
+                _pick(
+                  'medicine',
+                  'medicines',
+                  'Medicine to edit or add',
+                  'دوا برای ویرایش یا افزودن',
+                  'د سمون یا زیاتولو درمل',
+                ),
+                _input(
+                  'qty',
+                  'Quantity',
+                  'مقدار',
+                  'مقدار',
+                  initial: '1',
+                  numeric: true,
+                ),
+                _input(
+                  'cost',
+                  'Unit cost',
+                  'قیمت خرید',
+                  'د پېرود بیه',
+                  initial: '0',
+                  numeric: true,
+                ),
+                _input(
+                  'discount',
+                  'Discount',
+                  'تخفیف',
+                  'تخفیف',
+                  initial: '0',
+                  numeric: true,
+                ),
+                _input(
+                  'landed',
+                  'Landed cost',
+                  'هزینه جانبی',
+                  'اضافي لګښت',
+                  initial: '0',
+                  numeric: true,
+                ),
+                _input(
+                  'batch',
+                  'Batch number (optional)',
+                  'شماره بچ (اختیاری)',
+                  'د بچ شمېره (اختیاري)',
+                ),
+                _input(
+                  'manufactured',
+                  'Manufacture date (optional)',
+                  'تاریخ تولید (اختیاری)',
+                  'د جوړېدو نېټه (اختیاري)',
+                ),
+                _input(
+                  'expiry',
+                  'Expiry date (YYYY-MM-DD)',
+                  'تاریخ انقضا',
+                  'د ختمېدو نېټه',
+                ),
+                _input(
+                  'price',
+                  'Sale price (optional)',
+                  'قیمت فروش (اختیاری)',
+                  'د پلور بیه (اختیاري)',
+                  numeric: true,
+                ),
+                OutlinedButton(
+                  onPressed: _busy ? null : _addLine,
+                  child: Text(
+                    t(
+                      'Add or update line',
+                      'افزودن یا به‌روزرسانی قلم',
+                      'توکی زیات یا سم کړئ',
+                    ),
+                  ),
+                ),
+                for (var i = 0; i < _lines.length; i++)
+                  ListTile(
+                    title: Text(
+                      _label(
+                        (_records['medicines'] ?? []).firstWhere(
+                          (row) => row['id'] == _lines[i]['medicine_id'],
+                          orElse: () => {'id': _lines[i]['medicine_id']},
+                        ),
+                      ),
+                    ),
+                    subtitle: Text(
+                      '${_lines[i]['ordered_quantity']} × ${_lines[i]['unit_cost']} AFN',
+                    ),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.delete_outline),
+                      onPressed: _busy
+                          ? null
+                          : () => setState(() => _lines.removeAt(i)),
+                    ),
+                  ),
+                Text(
+                  t(
+                    'Posting requires server confirmation of the corrected stock and unpaid supplier invoice.',
+                    'ثبت نیازمند تأیید سرور برای موجودی اصلاح‌شده و فاکتور پرداخت‌نشده است.',
+                    'ثبت د سم شوي زېرمتون او ناتادیه بل لپاره د سرور تایید غواړي.',
+                  ),
+                ),
+              ],
               if (action == 'order') ...[
                 _pick(
                   'supplier',
@@ -770,13 +1293,167 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
                   'صورت‌حساب فروش',
                   'د پلور بل',
                 ),
-              if (['supplier', 'credit'].contains(action))
+              if ([
+                'supplier',
+                'credit',
+                'purchase_return',
+                'purchase_correction',
+              ].contains(action))
                 _pick(
                   'invoice',
                   'purchase_invoices',
                   'Supplier invoice',
                   'صورت‌حساب عرضه‌کننده',
                   'د عرضه کوونکي بل',
+                ),
+              if (action == 'purchase_return') ...[
+                _pick(
+                  'purchase_line',
+                  '',
+                  'Original receipt line',
+                  'قلم رسید اصلی',
+                  'د اصلي رسید توکی',
+                  rows: (_records['goods_receipts'] ?? [])
+                      .where(
+                        (r) =>
+                            r['id'] ==
+                            _selected['invoice']?['goods_receipt_id'],
+                      )
+                      .expand(
+                        (r) => (r['lines'] as List? ?? [])
+                            .whereType<Map<String, dynamic>>(),
+                      )
+                      .map(
+                        (r) => {
+                          ...r,
+                          'name':
+                              '${r['batch_number'] ?? ''} · ${r['received_quantity']}',
+                        },
+                      )
+                      .toList(),
+                ),
+                _pick(
+                  'batch',
+                  'inventory',
+                  'Original batch',
+                  'بچ اصلی',
+                  'اصلي بچ',
+                  rows: (_records['inventory'] ?? [])
+                      .where(
+                        (r) =>
+                            r['goods_receipt_id'] ==
+                                _selected['invoice']?['goods_receipt_id'] &&
+                            r['medicine_id'] ==
+                                _selected['purchase_line']?['medicine_id'],
+                      )
+                      .toList(),
+                ),
+                _input(
+                  'qty',
+                  'Return quantity',
+                  'مقدار برگشت',
+                  'د بېرته ورکولو مقدار',
+                  initial: '1',
+                  numeric: true,
+                ),
+                _input(
+                  'refund_amount',
+                  'Actual refund or credit received (AFN)',
+                  'بازپرداخت یا اعتبار دریافت‌شده',
+                  'ترلاسه شوې بېرته ورکړه یا اعتبار',
+                  initial: '0',
+                  numeric: true,
+                ),
+                DropdownButtonFormField<String>(
+                  decoration: InputDecoration(
+                    labelText: t(
+                      'Landed cost treatment',
+                      'هزینه جانبی',
+                      'اضافي لګښت',
+                    ),
+                  ),
+                  initialValue: value('landed_treatment').isEmpty
+                      ? null
+                      : value('landed_treatment'),
+                  items: [
+                    DropdownMenuItem(
+                      value: 'refundable',
+                      child: Text(
+                        t('Refundable', 'قابل برگشت', 'بېرته ورکول کېږي'),
+                      ),
+                    ),
+                    DropdownMenuItem(
+                      value: 'non_refundable',
+                      child: Text(
+                        t(
+                          'Non-refundable',
+                          'غیرقابل برگشت',
+                          'نه بېرته ورکول کېږي',
+                        ),
+                      ),
+                    ),
+                  ],
+                  onChanged: _busy
+                      ? null
+                      : (v) => setState(() {
+                          field('landed_treatment').text = v ?? '';
+                          _clearReturnPreview();
+                        }),
+                ),
+                DropdownButtonFormField<String>(
+                  decoration: InputDecoration(
+                    labelText: t(
+                      'Settlement method',
+                      'روش تسویه',
+                      'د تادیې لاره',
+                    ),
+                  ),
+                  initialValue: value('method'),
+                  items: [
+                    DropdownMenuItem(
+                      value: 'cash',
+                      child: Text(t('Cash', 'نقد', 'نغدې')),
+                    ),
+                    DropdownMenuItem(
+                      value: 'bank',
+                      child: Text(t('Bank', 'بانک', 'بانک')),
+                    ),
+                    DropdownMenuItem(
+                      value: 'credit',
+                      child: Text(
+                        t(
+                          'Supplier credit',
+                          'اعتبار عرضه‌کننده',
+                          'د عرضه کوونکي اعتبار',
+                        ),
+                      ),
+                    ),
+                  ],
+                  onChanged: _busy
+                      ? null
+                      : (v) => field('method').text = v ?? 'cash',
+                ),
+                _input(
+                  'reference',
+                  'Settlement reference',
+                  'مرجع تسویه',
+                  'د تادیې مرجع',
+                ),
+                Text(
+                  t(
+                    'Confirm the credit with the supplier. The server checks the exact allocation before posting.',
+                    'اعتبار را با عرضه‌کننده تأیید کنید. سرور محاسبه دقیق را بررسی می‌کند.',
+                    'اعتبار له عرضه کوونکي سره تایید کړئ. سرور دقیق حساب ګوري.',
+                  ),
+                ),
+              ],
+              if (action == 'purchase_correction')
+                Text(
+                  t(
+                    'The original unpaid receipt will be reversed and a linked draft created after server confirmation.',
+                    'پس از تأیید سرور رسید اصلی برگشت و پیش‌نویس مرتبط ایجاد می‌شود.',
+                    'د سرور له تایید وروسته اصلي رسید بېرته ګرځي او تړلې مسوده جوړېږي.',
+                  ),
                 ),
               if (['adjust', 'writeoff', 'credit'].contains(action))
                 _pick(
@@ -946,7 +1623,7 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
                   'مرجع پرداخت / صورت‌حساب',
                   'د تادیې / بل حواله',
                 ),
-              if (action == 'invoice')
+              if (action == 'invoice' || action == 'complete_correction')
                 _input(
                   'due',
                   'Due date (YYYY-MM-DD)',
@@ -962,6 +1639,8 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
                 'reopen',
                 'reverse_customer',
                 'reverse_supplier',
+                'purchase_return',
+                'purchase_correction',
               ].contains(action))
                 _input('reason', 'Reason', 'دلیل', 'لامل'),
               if (action == 'return')
@@ -972,6 +1651,32 @@ class _BranchTransactionsState extends State<BranchTransactionsScreen>
                     'بېرته ستنول لومړی پور کموي؛ پاتې پیسې د اصلي تادیې لارو بېرته ورکول کېږي.',
                   ),
                 ),
+              if (action == 'purchase_return') ...[
+                OutlinedButton(
+                  onPressed: _busy ? null : _calculateReturn,
+                  child: Text(
+                    t(
+                      'Calculate server return',
+                      'محاسبه برگشت از سرور',
+                      'د سرور بېرته ورکړه محاسبه کړئ',
+                    ),
+                  ),
+                ),
+                if (_returnPreview != null) ...[
+                  Text(
+                    '${t('Calculated supplier credit', 'اعتبار محاسبه‌شده تأمین‌کننده', 'محاسبه شوی د عرضه کوونکي اعتبار')}: AFN ${_returnPreview!['expected_credit']}',
+                  ),
+                  Text(
+                    '${t('Stock value removed', 'ارزش موجودی برگشتی', 'د بېرته ورکړل شوي زېرمتون ارزښت')}: AFN ${_returnPreview!['expected_inventory_value']}',
+                  ),
+                  Text(
+                    '${t('Remaining payable', 'بدهی باقی‌مانده', 'پاتې پور')}: AFN ${_returnPreview!['revised_due']}',
+                  ),
+                  Text(
+                    '${t('Required confirmed refund or credit', 'بازپرداخت یا اعتبار لازم', 'اړینه تایید شوې بېرته ورکړه یا اعتبار')}: AFN ${_returnPreview!['confirmed_refund']}',
+                  ),
+                ],
+              ],
               FilledButton(
                 onPressed: _busy || !options.any((entry) => entry.key == action)
                     ? null
