@@ -6,6 +6,9 @@ import 'package:businessos_pharmacy/core/auth/mobile_registration_repository.dar
 import 'package:businessos_pharmacy/core/database/database_providers.dart';
 import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
 import 'package:businessos_pharmacy/core/decimal/fixed_decimal.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_view.dart';
+import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/licensing/offline_lease_authorizer.dart';
 import 'package:businessos_pharmacy/core/licensing/offline_lease_verifier.dart';
 import 'package:businessos_pharmacy/core/localization/app_strings.dart';
@@ -46,7 +49,10 @@ class OfflinePosPanel extends ConsumerWidget {
 
     return registration.when(
       loading: () => const Center(child: CircularProgressIndicator()),
-      error: (Object error, StackTrace stackTrace) => Text(error.toString()),
+      error: (Object error, StackTrace stackTrace) => AppErrorView(
+        failure: classifyFailure(error),
+        onRetry: () => ref.invalidate(mobileRegistrationProvider),
+      ),
       data: (MobileRegistration? mobileRegistration) {
         if (mobileRegistration == null) {
           return Card(
@@ -70,8 +76,10 @@ class OfflinePosPanel extends ConsumerWidget {
             .watch(pharmacyDatabaseProvider)
             .when(
               loading: () => const Center(child: CircularProgressIndicator()),
-              error: (Object error, StackTrace stackTrace) =>
-                  Text(error.toString()),
+              error: (Object error, StackTrace stackTrace) => AppErrorView(
+                failure: classifyFailure(error),
+                // Do not dispose/reopen an active database from an error view.
+              ),
               data: (PharmacyDatabase pharmacyDatabase) => _OfflinePosBody(
                 key: ValueKey((pharmacyDatabase, mobileRegistration.userId)),
                 database: pharmacyDatabase,
@@ -831,9 +839,11 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
       } else {
         await _complete(choice);
       }
-    } catch (error, stack) {
-      debugPrint("POS review failed: ${error.runtimeType}\n$stack");
-      if (mounted) setState(() => _error = error.toString());
+    } catch (error) {
+      reportAppFailure(FailureArea.checkout, error);
+      if (mounted) {
+        setState(() => _error = failureMessage(context, classifyFailure(error)));
+      }
     } finally {
       if (mounted) setState(() => _working = false);
     }
@@ -875,8 +885,8 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
           walkInTotal: choice.walkInTotal,
         ),
       );
-    } catch (error, stack) {
-      debugPrint("POS commit failed: ${error.runtimeType}\n$stack");
+    } catch (error) {
+      reportAppFailure(FailureArea.checkout, error);
       if (mounted) {
         setState(() {
           _checkingOut = false;
@@ -922,8 +932,8 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
       if (receipt == null) throw StateError('Receipt unavailable.');
       if (mounted && choice.share) await _shareReceipt(receipt);
       if (mounted && choice.print) await _showReceipt(receipt);
-    } on Object catch (error, stack) {
-      debugPrint('POS post-commit: ${error.runtimeType}\n$stack');
+    } on Object catch (error) {
+      reportAppFailure(FailureArea.receipt, error);
       if (mounted) {
         setState(
           () => _error = _posText(
@@ -947,8 +957,8 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
     });
     try {
       await action();
-    } on Object catch (error, stack) {
-      debugPrint('POS receipt action: ${error.runtimeType}\n$stack');
+    } on Object catch (error) {
+      reportAppFailure(FailureArea.receipt, error);
       if (mounted) {
         setState(
           () => _error = _posText(
