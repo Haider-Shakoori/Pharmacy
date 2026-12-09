@@ -49,7 +49,7 @@ class MobileRegistrationRepository {
       try {
         if (previous != null) await previous;
         final result = await NativeSyncLock.run(
-          operation,
+          () => NativeSyncLock.run(operation, domain: 'online-checkout'),
           domain: 'registration',
         );
         final notify = onChanged;
@@ -104,7 +104,9 @@ class MobileRegistrationRepository {
       _serialize(() async {
         // A corrupt or unknown prior record is not an empty installation.
         if (await _store.read(_storageKey) != null ||
-            await _hasRetainedOperations()) return false;
+            await _hasRetainedOperations()) {
+          return false;
+        }
         await _store.write(_storageKey, jsonEncode(registration.toJson()));
         return true;
       });
