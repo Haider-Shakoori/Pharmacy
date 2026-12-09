@@ -358,10 +358,7 @@ void main() {
         (await afterRestart.recover(cancellationClient, revision))['status'],
         'cancelled',
       );
-      await afterRestart.acknowledgeCancellation(
-        cancellationClient,
-        revision,
-      );
+      await afterRestart.acknowledgeCancellation(cancellationClient, revision);
       expect(await afterRestart.load(), isNull);
 
       for (final invalid in [
