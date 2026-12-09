@@ -4,6 +4,7 @@ namespace App\Services\Branches;
 
 use App\Models\ProductBatch;
 use App\Models\PurchaseInvoice;
+use App\Models\StockMovement;
 use App\Services\DailyClosing\DailyClosingService;
 use App\Services\Mobile\MobileAccessContext;
 use App\Services\Mobile\NativePurchaseReturnService;
@@ -76,6 +77,45 @@ final class ConnectedWindowsStockWorkspace
                 'status' => $invoice->status, 'currency' => $invoice->currency, 'total' => $invoice->grand_total,
                 'paid' => $invoice->paid_total, 'due' => $invoice->balance_due,
             ])->values()->all(),
+        ];
+    }
+
+    public function returnSources(MobileAccessContext $session, string $branch, string $location, string $revision, string $invoiceId): array
+    {
+        $scope = $this->scope($session, $branch, $location, $revision);
+        abort_unless(array_diff(['inventory.adjust', 'purchases.manage', 'accounting.manage'], $scope['permissions']) === [], 403);
+        $invoice = PurchaseInvoice::query()->whereKey($invoiceId)
+            ->whereHas('purchaseOrder', fn ($query) => $query->where('stock_location_id', $location))
+            ->whereHas('goodsReceipt', fn ($query) => $query->where('stock_location_id', $location))
+            ->with(['goodsReceipt', 'purchaseOrder'])->firstOrFail();
+        $receipt = $invoice->goodsReceipt;
+        $order = $invoice->purchaseOrder;
+        abort_unless($receipt->purchase_order_id === $order->id && $receipt->supplier_id === $invoice->supplier_id
+            && $order->supplier_id === $invoice->supplier_id && $receipt->status === 'posted', 409);
+        $lines = $receipt->lines()->with('medicine:id,brand_name')->orderBy('id')->limit(251)->get();
+        abort_if($lines->count() > 250, 409);
+        $keys = $lines->map(fn ($line) => "grn:{$receipt->id}:{$line->id}")->all();
+        $movements = StockMovement::query()->whereIn('idempotency_key', $keys)->get()->keyBy('idempotency_key');
+        $batches = ProductBatch::query()->where('branch_id', $branch)->where('stock_location_id', $location)
+            ->where('supplier_id', $invoice->supplier_id)->whereIn('id', $movements->pluck('product_batch_id'))->get()->keyBy('id');
+        $sources = [];
+        foreach ($lines as $line) {
+            $movement = $movements->get("grn:{$receipt->id}:{$line->id}");
+            $batch = $movement === null ? null : $batches->get($movement->product_batch_id);
+            if ($batch === null || $batch->medicine_id !== $line->medicine_id || $batch->status === 'recalled') {
+                continue;
+            }
+            $sources[] = [
+                'receipt_line_id' => $line->id, 'batch_id' => $batch->id, 'medicine' => $line->medicine?->brand_name ?? '',
+                'batch_number' => $batch->batch_number, 'available' => $batch->available_quantity,
+                'received' => $line->received_quantity,
+            ];
+        }
+
+        return [
+            ...$this->identity($scope, $branch, $location),
+            'invoice_id' => $invoice->id, 'order_id' => $order->id, 'supplier_id' => $invoice->supplier_id,
+            'sources' => $sources,
         ];
     }
 

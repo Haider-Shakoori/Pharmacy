@@ -840,6 +840,12 @@ final class StandaloneDeviceActivationApiTest extends TestCase
             ->assertJsonCount(1, 'data.invoices');
         $this->getJson('/api/v2/desktop/stock/workspace?branch_id='.$location->branch_id.'&stock_location_id='.(string) Str::ulid(), $freshHeaders)
             ->assertForbidden();
+        $returnSourcesPath = '/api/v2/desktop/purchases/return/sources?branch_id='.$location->branch_id.'&stock_location_id='.$location->id.'&invoice_id='.$source['invoice'];
+        $this->getJson($returnSourcesPath, $freshHeaders)->assertOk()
+            ->assertJsonPath('data.sources.0.receipt_line_id', $source['receipt_line'])
+            ->assertJsonPath('data.sources.0.batch_id', $source['batch'])
+            ->assertJsonCount(1, 'data.sources');
+        $this->getJson($returnSourcesPath, $scoped)->assertStatus(409);
         $previewInput = [
             'branch_id' => $location->branch_id, 'location_id' => $location->id,
             'order_id' => $source['order'], 'invoice_id' => $source['invoice'], 'supplier_id' => $source['supplier'],
