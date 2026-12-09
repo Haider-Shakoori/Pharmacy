@@ -3,6 +3,7 @@
 namespace App\Services\Mobile;
 
 use App\Enums\EntitlementChannel;
+use App\Enums\NativeOperatingMode;
 use App\Enums\SubscriptionStatus;
 use App\Models\License;
 use App\Models\LicenseActivation;
@@ -24,6 +25,7 @@ use App\Services\Licensing\HostedReleasedLicenseAuthority;
 use App\Services\Licensing\LicenseEntitlementClaims;
 use App\Services\Licensing\LicenseEntitlementIssuer;
 use App\Services\Licensing\LicenseKeyService;
+use App\Services\Licensing\NativeModeSessionClaims;
 use App\Services\Licensing\OfflineLeaseSigner;
 use App\Services\Licensing\PublishedLicenseEntitlement;
 use App\Services\Licensing\SignedTokenVerifier;
@@ -307,6 +309,21 @@ final readonly class ReleasedMobileAccessService
                     $claims['expires_at'] > $active->subscriptionExpiresAt)) {
                     throw $this->denied();
                 }
+                if ($active->policy->usesExplicitModes()) {
+                    // The existing mobile API is the hybrid synchronization
+                    // protocol. Do not allow a legacy or online-only session.
+                    $expected = NativeModeSessionClaims::forPolicy($active->policy, $claims['platform']);
+                    foreach ($expected as $field => $value) {
+                        if (($claims[$field] ?? null) !== $value) {
+                            throw $this->denied();
+                        }
+                    }
+                    if (($claims['native_policy'] ?? null) !== $active->policy->toArray()) {
+                        throw $this->denied();
+                    }
+                } elseif (array_key_exists('native_mode', $claims) || array_key_exists('native_policy', $claims) || array_key_exists('policy_schema_version', $claims)) {
+                    throw $this->denied();
+                }
                 $activation = LicenseActivation::query()->where('license_id', $active->licenseId)
                     ->where('device_id', $claims['device_id'])->lockForUpdate()->find($claims['activation_id']);
                 if ($activation === null || (int) $activation->session_version !== $claims['session_version']
@@ -339,6 +356,10 @@ final readonly class ReleasedMobileAccessService
             $callback = fn () => $this->authority->withCurrent((string) $tenant->id, $subscriptionId, $licenseId, $version,
                 function (PublishedLicenseEntitlement $active, CentralDeviceQuotaRuntime $quotas, CentralDeviceQuotaSubject $subject,
                     Connection $db) use ($channel, $platform, $deviceId, $operation): mixed {
+                    if ($active->policy->usesExplicitModes()
+                        && $active->policy->toArray()['mobile_mode'] !== NativeOperatingMode::Hybrid->value) {
+                        throw $this->denied();
+                    }
                     if (! $active->policy->allowsChannel($channel)
                         || $quotas->evaluateLocked($db, $subject, $deviceId, $platform, now()->getTimestamp()) !== DeviceQuotaDecision::Allowed) {
                         throw $this->denied();
@@ -430,6 +451,13 @@ final readonly class ReleasedMobileAccessService
             'permissions' => $snapshot['permissions'],
         ];
         $policy = $active->policy->toArray();
+        if ($active->policy->usesExplicitModes()) {
+            // Sign the complete policy together with the device/user session.
+            // A server response's unsigned policy object is not authority.
+            $payload = array_replace($payload, NativeModeSessionClaims::forPolicy($active->policy, $activation->platform), [
+                'native_policy' => $policy,
+            ]);
+        }
         $offline = null;
         if ($policy['offline_verification_seconds'] > 0) {
             $claims = LicenseEntitlementClaims::forDevice($active, $activation->id, $activation->device_id,
