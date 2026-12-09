@@ -1015,6 +1015,7 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         // Reset only this fixture's desktop API counter; production throttling
         // and all device proof/session/branch middleware remain unchanged.
         RateLimiter::clear(md5('desktop-api'.'desktop-api|'.hash('sha256', substr($freshHeaders['Authorization'], 7)))));
+        RateLimiter::clear(md5('license-activation'.'license-activation|'.request()->ip().'|'));
         config(['license_standalone_activation.connected_windows_receive_purchase_enabled' => true]);
         $newPurchaseKey = (string) Str::uuid();
         $day = $correctionSource['day'];
