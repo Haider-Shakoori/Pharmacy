@@ -58,21 +58,18 @@ class _ReceiptPrintSheetState extends State<ReceiptPrintSheet> {
     if (_printer case final existing?) return existing;
     final printer = FlutterThermalPrinter.instance;
     _printer = printer;
-    _subscription = printer.devicesStream.listen(
-      (List<Printer> printers) {
-        if (!mounted) return;
-        setState(() {
-          _printers = printers
-              .where(
-                (Printer printer) =>
-                    (printer.name?.trim().isNotEmpty ?? false) ||
-                    (printer.address?.trim().isNotEmpty ?? false),
-              )
-              .toList(growable: false);
-        });
-      },
-      onError: (Object error, StackTrace stack) => _report(error, stack),
-    );
+    _subscription = printer.devicesStream.listen((List<Printer> printers) {
+      if (!mounted) return;
+      setState(() {
+        _printers = printers
+            .where(
+              (Printer printer) =>
+                  (printer.name?.trim().isNotEmpty ?? false) ||
+                  (printer.address?.trim().isNotEmpty ?? false),
+            )
+            .toList(growable: false);
+      });
+    }, onError: (Object error, StackTrace stack) => _report(error, stack));
     return printer;
   }
 
@@ -86,9 +83,11 @@ class _ReceiptPrintSheetState extends State<ReceiptPrintSheet> {
 
   @override
   void dispose() {
-    unawaited(_subscription?.cancel().catchError((Object error) {
-      reportAppFailure(FailureArea.receipt, error);
-    }));
+    unawaited(
+      _subscription?.cancel().catchError((Object error) {
+        reportAppFailure(FailureArea.receipt, error);
+      }),
+    );
     unawaited(_cleanup(_printer));
     super.dispose();
   }
@@ -152,9 +151,8 @@ class _ReceiptPrintSheetState extends State<ReceiptPrintSheet> {
         cutAfterPrinted: true,
       );
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(content: Text(strings.receiptPrinted)),
-        );
+        ScaffoldMessenger.maybeOf(context)
+            ?.showSnackBar(SnackBar(content: Text(strings.receiptPrinted)));
       }
     } on Object catch (error, stack) {
       _report(error, stack);
@@ -214,7 +212,9 @@ class _ReceiptPrintSheetState extends State<ReceiptPrintSheet> {
               ),
               const SizedBox(height: 12),
               OutlinedButton.icon(
-                onPressed: _scanning || _workingPrinterId != null ? null : _scan,
+                onPressed: _scanning || _workingPrinterId != null
+                    ? null
+                    : _scan,
                 icon: const Icon(Icons.refresh_rounded),
                 label: Text(
                   _scanning
