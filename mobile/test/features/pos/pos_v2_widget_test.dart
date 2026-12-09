@@ -22,6 +22,7 @@ import 'package:businessos_pharmacy/features/pos/data/held_sale_repository.dart'
 import 'package:businessos_pharmacy/features/pos/data/offline_pos_checkout_service.dart';
 import 'package:businessos_pharmacy/features/pos/domain/offline_pos_models.dart';
 import 'package:businessos_pharmacy/features/pos/presentation/offline_pos_panel.dart';
+import 'package:businessos_pharmacy/features/receipt/presentation/receipt_print_sheet.dart';
 import 'package:businessos_pharmacy/features/standalone/presentation/standalone_gate.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:drift/native.dart';
@@ -689,6 +690,94 @@ void main() {
     expect(tester.widget<CheckboxListTile>(printToggle).value, isFalse);
     await tester.tap(find.text('Complete offline sale'));
     await settleDatabase(tester);
+    final rows = await tester.runAsync(
+      () => db.customSelect('SELECT total,sync_state FROM local_sales').get(),
+    );
+    expect(rows, hasLength(1));
+    expect(rows!.single.read<String>('total'), '60.0000');
+    expect(rows.single.read<String>('sync_state'), 'pending');
+    final outbox = await tester.runAsync(
+      () => db
+          .customSelect('SELECT COUNT(*) AS n FROM sync_outbox_entries')
+          .getSingle(),
+    );
+    expect(outbox!.read<int>('n'), 1);
+    expect(find.text('Null check operator used on a null value'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('receipt-enabled checkout saves once without automatic printer discovery', (
+    tester,
+  ) async {
+    final db = PharmacyDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final store = _MemorySecureStore();
+    final now = DateTime.now();
+    final registration = await tester.runAsync(() async {
+      final u = await _registration(
+        issuedAt: now.subtract(const Duration(minutes: 1)),
+        expiresAt: now.add(const Duration(days: 2)),
+      );
+      await MobileRegistrationRepository(store).save(u);
+      await db.customStatement(
+        "INSERT INTO local_medicines(prescription_required, id,brand_name) VALUES(0, 'm1','Augmentin'),(0, 'm2','Cefixime')",
+      );
+      await db.customStatement(
+        "INSERT INTO local_inventory_batches(id,medicine_id,stock_location_id,batch_number,available_quantity,sale_price,purchase_cost) VALUES('b1','m1','main','LOT1','10','28','15'),('b2','m2','main','LOT2','10','32','20')",
+      );
+      return u;
+    });
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          secureStoreProvider.overrideWithValue(store),
+          mobileRegistrationProvider.overrideWith((ref) async => registration),
+          pharmacyDatabaseProvider.overrideWith((ref) async => db),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          localizationsDelegates: darmaltoonLocalizationDelegates,
+          supportedLocales: const [Locale('en'), Locale('fa'), Locale('ps')],
+          home: const Scaffold(body: SafeArea(child: OfflinePosPanel())),
+        ),
+      ),
+    );
+    await settleDatabase(tester);
+    await tester.enterText(find.byType(TextField).first, 'Augmentin');
+    await tester.pump(const Duration(milliseconds: 300));
+    await settleDatabase(tester);
+    await tester.tap(find.byKey(const ValueKey('pos-add-m1')));
+    await tester.pump();
+    await tester.enterText(find.byType(TextField).first, 'Cefixime');
+    await tester.pump(const Duration(milliseconds: 300));
+    await settleDatabase(tester);
+    await tester.tap(find.byKey(const ValueKey('pos-add-m2')));
+    await tester.pump();
+    await tester.tap(find.text('Charge'));
+    await settleDatabase(tester);
+    expect(find.text('Checkout'), findsOneWidget);
+    final scroll = find.descendant(
+      of: find.byKey(const ValueKey('pos-checkout-scroll')),
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is Scrollable && widget.axisDirection == AxisDirection.down,
+      ),
+    );
+    expect(scroll, findsOneWidget);
+    final printToggle = find.byKey(const ValueKey('pos-checkout-print'));
+    await tester.scrollUntilVisible(printToggle, 180, scrollable: scroll);
+    await tester.pumpAndSettle();
+    expect(tester.widget<CheckboxListTile>(printToggle).value, isTrue);
+    await tester.tap(find.text('Complete offline sale'));
+    await settleDatabase(tester);
+    expect(find.byType(ReceiptPrintSheet), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    Navigator.of(tester.element(find.byType(ReceiptPrintSheet))).pop();
+    await tester.pumpAndSettle();
     final rows = await tester.runAsync(
       () => db.customSelect('SELECT total,sync_state FROM local_sales').get(),
     );
