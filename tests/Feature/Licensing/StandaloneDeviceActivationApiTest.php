@@ -1450,6 +1450,19 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         config(['license_standalone_activation.connected_windows_enabled' => false]);
         $this->postJson($refreshPath, $refreshInput)->assertUnauthorized();
         $this->postJson($sessionChallengePath, $sessionInput)->assertNotFound();
+
+        // The separate sync gate must never outlive the connected edition gate.
+        $this->getJson($scopePath, $headers)->assertUnauthorized();
+        config(['license_standalone_activation.connected_windows_enabled' => true]);
+        $this->getJson($scopePath, $headers)->assertOk();
+
+        // Revocation must immediately deny a previously issued bearer session,
+        // even when both operational gates are enabled.
+        LicenseActivation::query()->whereKey($result['activation_id'])->update(['revoked_at' => now()]);
+        $this->getJson($scopePath, $headers)->assertUnauthorized();
+        $this->postJson($refreshPath, $refreshInput)->assertUnauthorized();
+        config(['license_standalone_activation.connected_windows_enabled' => false]);
+
     }
 
     public function test_connected_windows_keys_are_individual_and_last_slot_is_rechecked_at_redemption(): void
