@@ -1,10 +1,10 @@
 import 'dart:async';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
-import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
-import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/database/local_database_scope.dart';
 import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
+import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 final FutureProvider<LocalDatabaseScope> localDatabaseScopeProvider =
@@ -43,9 +43,11 @@ final FutureProvider<PharmacyDatabase> pharmacyDatabaseProvider =
       final PharmacyDatabase database = PharmacyDatabase.forScope(scope);
 
       ref.onDispose(() {
-        unawaited(database.close().catchError((Object error) {
-          reportAppFailure(FailureArea.database, error);
-        }));
+        unawaited(
+          database.close().catchError((Object error) {
+            reportAppFailure(FailureArea.database, error);
+          }),
+        );
       });
 
       return database;
