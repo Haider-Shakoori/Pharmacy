@@ -141,6 +141,25 @@ final readonly class OnlineMobileCheckout
         ];
     }
 
+    /** Look up a previously accepted checkout, never infer a missing sale failed. */
+    public function recover(MobileAccessContext $context, string $revision, string $branch, string $location, string $clientKey): array
+    {
+        $this->checkScope($context, $branch, $location, $revision);
+        $key = self::PREFIX.strtolower($clientKey);
+        $sale = Sale::query()->where('idempotency_key', $key)
+            ->where('stock_location_id', $location)->where('created_by', $context->userId)
+            ->where('status', 'completed')->where('currency', 'AFN')->first();
+        if ($sale === null || ! str_starts_with((string) $sale->notes, self::PREFIX)) {
+            return ['status' => 'unconfirmed', 'idempotency_key' => $clientKey];
+        }
+
+        return [
+            'status' => 'accepted',
+            'idempotency_key' => $clientKey,
+            'receipt' => $this->catalog->receipt($context, $branch, $location, $revision, (string) $sale->id, $key),
+        ];
+    }
+
     private function conflict(): never
     {
         throw new HttpResponseException(response()->json([
