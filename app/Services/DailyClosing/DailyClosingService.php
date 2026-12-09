@@ -6,6 +6,7 @@ use App\Models\CashierShift;
 use App\Models\CustomerSettlement;
 use App\Models\DailyClosing;
 use App\Models\DailyClosingEvent;
+use App\Models\Expense;
 use App\Models\JournalLine;
 use App\Models\Sale;
 use App\Models\SalePayment;
@@ -89,10 +90,10 @@ class DailyClosingService
             ->selectRaw('ledger_accounts.system_key, SUM(journal_lines.credit) as total')
             ->pluck('total', 'system_key');
 
-        $supplierCash = JournalLine::query()
+        $outgoingCash = JournalLine::query()
             ->join('journal_entries', 'journal_entries.id', '=', 'journal_lines.journal_entry_id')
             ->join('ledger_accounts', 'ledger_accounts.id', '=', 'journal_lines.ledger_account_id')
-            ->where('journal_entries.source_type', SupplierPayment::class)
+            ->whereIn('journal_entries.source_type', [SupplierPayment::class, Expense::class])
             ->whereIn('journal_entries.status', ['posted', 'reversed'])
             ->whereDate('journal_entries.business_date', $date)
             ->where('journal_lines.stock_location_id', $location->id)
@@ -115,7 +116,7 @@ class DailyClosingService
             ->pluck('total', 'method');
 
         $cash = BigDecimal::of((string) ($payments['cash'] ?? 0))->plus(BigDecimal::of((string) ($settlements['cash'] ?? 0)))
-            ->minus($change)->minus((string) $supplierCash)->minus((string) ($reversals['cash_on_hand'] ?? 0))
+            ->minus($change)->minus((string) $outgoingCash)->minus((string) ($reversals['cash_on_hand'] ?? 0))
             ->minus(BigDecimal::of((string) ($refunds['cash'] ?? 0)));
         $bank = BigDecimal::of((string) ($payments['bank'] ?? 0))->plus(BigDecimal::of((string) ($settlements['bank'] ?? 0)))
             ->minus(BigDecimal::of((string) ($refunds['bank'] ?? 0)))->minus((string) ($reversals['bank'] ?? 0));
@@ -217,7 +218,8 @@ class DailyClosingService
                 ->whereDate('journal_entries.business_date', $shift->business_date->toDateString())
                 ->where('journal_entries.occurred_at', '>=', $shift->opened_at)
                 ->where('ledger_accounts.system_key', 'cash_on_hand')
-                ->where(fn ($q) => $q->where('journal_entries.source_type', SupplierPayment::class)->orWhere(fn ($q) => $q->where('journal_entries.source_type', CustomerSettlement::class)->where('journal_entries.source_event', 'reversal')))
+                ->whereIn('journal_entries.status', ['posted', 'reversed'])
+                ->where(fn ($q) => $q->whereIn('journal_entries.source_type', [SupplierPayment::class, Expense::class])->orWhere(fn ($q) => $q->where('journal_entries.source_type', CustomerSettlement::class)->where('journal_entries.source_event', 'reversal')))
                 ->selectRaw('COALESCE(SUM(journal_lines.debit - journal_lines.credit),0) as net')->value('net');
 
             $expected = BigDecimal::of($shift->opening_cash)
