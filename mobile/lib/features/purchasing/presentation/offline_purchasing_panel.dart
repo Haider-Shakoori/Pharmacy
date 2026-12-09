@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_view.dart';
+import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
 import 'package:businessos_pharmacy/core/database/database_providers.dart';
 import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
@@ -219,9 +222,11 @@ class _PurchasingBrowserState extends State<_PurchasingBrowser> {
         [DateTime.now().millisecondsSinceEpoch ~/ 1000, key],
       );
     } catch (error) {
+      reportAppFailure(FailureArea.purchasing, error);
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.toString())));
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text(failureMessage(context, classifyFailure(error)))),
+        );
       }
     } finally {
       if (mounted) {
@@ -339,9 +344,11 @@ class _PurchasingBrowserState extends State<_PurchasingBrowser> {
         ),
       );
     } catch (error) {
+      reportAppFailure(FailureArea.purchasing, error);
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.toString())));
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text(failureMessage(context, classifyFailure(error)))),
+        );
       }
     }
   }
