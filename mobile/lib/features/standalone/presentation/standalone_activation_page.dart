@@ -1,9 +1,9 @@
-import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
-import 'package:businessos_pharmacy/core/errors/app_error_view.dart';
-import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
 import 'package:businessos_pharmacy/core/device/device_identity_service.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_view.dart';
+import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
 import 'package:businessos_pharmacy/core/theme/darmaltoon_widgets.dart';
 import 'package:businessos_pharmacy/features/medicines/presentation/medicine_ui_strings.dart';
