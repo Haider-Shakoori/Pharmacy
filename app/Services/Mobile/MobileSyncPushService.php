@@ -324,6 +324,7 @@ class MobileSyncPushService
                     'stock_location_id' => $resolved['stock_location_id'],
                     'customer_id' => $resolved['customer_id'],
                     '_allow_inactive_references' => ! $strictBranchScope,
+                    '_authenticated_sync' => true,
                     'business_date' => $payload['business_date'] ?? null,
                     '_strict_branch_scope' => $strictBranchScope,
                     'idempotency_key' => $idempotencyKey,

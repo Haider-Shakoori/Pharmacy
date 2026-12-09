@@ -58,6 +58,7 @@ class PosSaleService
                     if ((string) $existing->stock_location_id !== (string) $data['stock_location_id']
                         || (int) $existing->created_by !== (int) $user->id
                         || $existing->status !== 'completed'
+                        || (isset($data['business_date']) && $existing->business_date->toDateString() !== $data['business_date'])
                         || ! str_starts_with((string) $existing->notes, SyncedWalkInAdjustment::AUDIT_PREFIX)
                         || ! str_ends_with((string) $existing->notes, '; hash='.$hash)) {
                         throw ValidationException::withMessages(['walk_in_adjustment_v1' => 'The existing sale does not match this adjustment.']);
@@ -78,7 +79,7 @@ class PosSaleService
 
             $tenant = $this->tenantContext->tenant();
             $currentBusinessDate = $this->businessDates->resolve($tenant);
-            $offlineBusinessDate = $allowInactiveReferences ? ($data['business_date'] ?? null) : null;
+            $offlineBusinessDate = ($data['_authenticated_sync'] ?? false) ? ($data['business_date'] ?? null) : null;
             if ($offlineBusinessDate !== null && $offlineBusinessDate > $currentBusinessDate) {
                 throw ValidationException::withMessages(['business_date' => 'Offline sale business date cannot be in the future.']);
             }

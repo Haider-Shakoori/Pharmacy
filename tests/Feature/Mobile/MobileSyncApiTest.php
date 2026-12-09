@@ -932,6 +932,50 @@ class MobileSyncApiTest extends TestCase
         });
     }
 
+    public function test_scoped_adjusted_sale_preserves_business_date_and_rejects_changed_replay(): void
+    {
+        $refs = $this->tenant->run(function (): array {
+            $user = User::query()->where('email', 'mobile@sync.test')->sole();
+            $roles = app(RbacProvisioner::class)->ensureForTenant($this->tenant);
+            $user->roles()->sync([$roles['owner']->id]);
+            $location = StockLocation::query()->where('code', 'MAIN')->sole();
+            $user->forceFill(['branch_access_mode' => 'assigned'])->save();
+            $user->branches()->sync([$location->branch_id]);
+            app(PharmacySettings::class)->record($this->tenant)->update(['sales_policy' => ['allow_walk_in_total_override' => true]]);
+
+            return ['user' => (string) $user->id, 'location' => $location->id,
+                'medicine' => Medicine::query()->where('medicine_code', 'SYNC-001')->sole()->id,
+                'day' => app(BusinessDateResolver::class)->resolve($this->tenant)];
+        });
+        config(['pharmacy.native_walk_in_adjustment_v1' => true]);
+        $revision = $this->withToken($this->accessToken)->getJson('/api/v1/mobile/access/branch-scope')->assertOk()->json('data.revision');
+        $this->withHeader('X-Darmaltoon-Branch-Scope', $revision);
+        $key = 'sale:scoped-adjustment:completed';
+        $day = \Carbon\CarbonImmutable::parse($refs['day'])->subDay()->toDateString();
+        $event = ['event_type' => 'sale.walk_in_adjusted.v1', 'idempotency_key' => $key, 'payload' => [
+            'idempotency_key' => $key, 'cashier_user_id' => $refs['user'], 'stock_location_id' => $refs['location'],
+            'business_date' => $day,
+            'lines' => [['medicine_id' => $refs['medicine'], 'quantity' => '2', 'original_line_total' => '20', 'adjusted_line_total' => '25']],
+            'payments' => [['method' => 'cash', 'amount' => '25']],
+            'walk_in_adjustment_v1' => ['original_total' => '20', 'target_total' => '25'],
+        ]];
+        $post = fn (array $event) => $this->postJson('/api/v1/mobile/sync/push', ['events' => [$event]])->assertOk();
+        $future = $event;
+        $future['payload']['business_date'] = \Carbon\CarbonImmutable::parse($refs['day'])->addDay()->toDateString();
+        $post($future)->assertJsonPath('data.results.0.status', 'rejected');
+        $id = $post($event)->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $post($event)->assertJsonPath('data.results.0.server_id', $id);
+        $changed = $event;
+        $changed['payload']['business_date'] = $refs['day'];
+        $post($changed)->assertJsonPath('data.results.0.status', 'rejected');
+        $this->tenant->run(function () use ($id, $day, $key): void {
+            $sale = Sale::query()->findOrFail($id);
+            $this->assertSame($day, $sale->business_date->toDateString());
+            $this->assertSame('25.0000', $sale->grand_total);
+            $this->assertSame(1, Sale::query()->where('idempotency_key', $key)->count());
+        });
+    }
+
     public function test_mobile_sale_push_is_idempotent_and_returns_acknowledgement(): void
     {
         $references = $this->tenant->run(function (): array {
