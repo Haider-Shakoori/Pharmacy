@@ -574,7 +574,8 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
         branch = _branch,
         location = _location;
     final pos = scope?.permissions.contains('pos.sell') ?? false;
-    final canAdjust = widget.registration.canStageBranchWalkInAdjustment &&
+    final canAdjust =
+        widget.registration.canStageBranchWalkInAdjustment &&
         (scope?.permissions.contains('pos.price_override') ?? false);
     final canTransfer =
         scope?.permissions.any((p) => p.startsWith('transfers.')) ?? false;

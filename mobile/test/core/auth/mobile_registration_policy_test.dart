@@ -2,46 +2,65 @@ import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('branch adjustment capability fails closed without current authority', () {
-    final now = DateTime.now().toUtc();
-    final base = MobileRegistration(
-      tenantId: 'tenant-1',
-      tenantName: 'Pharmacy',
-      activationId: 'activation-1',
-      deviceId: 'device-1',
-      accessToken: 'access',
-      accessExpiresAt: now.add(const Duration(minutes: 5)),
-      leaseToken: 'lease',
-      leaseExpiresAt: now.add(const Duration(minutes: 5)),
-      userId: '7',
-      userName: 'Cashier',
-      userEmail: 'cashier@example.test',
-      permissions: const ['pos.sell', 'pos.price_override'],
-      releasedProtocol: true,
-      branchAuthority: const {'token': 'fixture', 'scope': <String, dynamic>{}},
-      supportsWalkInAdjustment: true,
-      allowWalkInAdjustment: true,
-    ).toJson();
-    expect(
-      MobileRegistration.fromJson(base).canStageBranchWalkInAdjustment,
-      isTrue,
-    );
-    for (final denied in <Map<String, Object?>>[
-      {'native_walk_in_adjustment_v1': false},
-      {'allow_walk_in_total_override': false},
-      {'branch_authority': null},
-      {'permissions': ['pos.sell']},
-      {'access_expires_at': now.subtract(const Duration(minutes: 1)).toIso8601String()},
-      {'lease_expires_at': now.subtract(const Duration(minutes: 1)).toIso8601String()},
-    ]) {
+  test(
+    'branch adjustment capability fails closed without current authority',
+    () {
+      final now = DateTime.now().toUtc();
+      final base = MobileRegistration(
+        tenantId: 'tenant-1',
+        tenantName: 'Pharmacy',
+        activationId: 'activation-1',
+        deviceId: 'device-1',
+        accessToken: 'access',
+        accessExpiresAt: now.add(const Duration(minutes: 5)),
+        leaseToken: 'lease',
+        leaseExpiresAt: now.add(const Duration(minutes: 5)),
+        userId: '7',
+        userName: 'Cashier',
+        userEmail: 'cashier@example.test',
+        permissions: const ['pos.sell', 'pos.price_override'],
+        releasedProtocol: true,
+        branchAuthority: const {
+          'token': 'fixture',
+          'scope': <String, dynamic>{},
+        },
+        supportsWalkInAdjustment: true,
+        allowWalkInAdjustment: true,
+      ).toJson();
       expect(
-        MobileRegistration.fromJson({...base, ...denied})
-            .canStageBranchWalkInAdjustment,
+        MobileRegistration.fromJson(base).canStageBranchWalkInAdjustment,
+        isTrue,
+      );
+      for (final denied in <Map<String, Object?>>[
+        {'native_walk_in_adjustment_v1': false},
+        {'allow_walk_in_total_override': false},
+        {'branch_authority': null},
+        {
+          'permissions': ['pos.sell'],
+        },
+        {
+          'access_expires_at': now
+              .subtract(const Duration(minutes: 1))
+              .toIso8601String(),
+        },
+        {
+          'lease_expires_at': now
+              .subtract(const Duration(minutes: 1))
+              .toIso8601String(),
+        },
+      ]) {
+        expect(
+          MobileRegistration.fromJson({...base, ...denied})
+              .canStageBranchWalkInAdjustment,
+          isFalse,
+        );
+      }
+      expect(
+        MobileRegistration.fromJson(base).canSyncWalkInAdjustment,
         isFalse,
       );
-    }
-    expect(MobileRegistration.fromJson(base).canSyncWalkInAdjustment, isFalse);
-  });
+    },
+  );
 
   test('registration snapshot carries inventory alert policy', () {
     final MobileRegistration registration = MobileRegistration.fromApi(

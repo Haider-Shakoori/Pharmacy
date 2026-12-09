@@ -3,13 +3,19 @@
 namespace Tests\Feature\Licensing;
 
 use App\Models\LicenseActivation;
+use App\Models\Medicine;
 use App\Models\Plan;
 use App\Models\PlatformAdmin;
+use App\Models\ProductBatch;
+use App\Models\Sale;
 use App\Models\Role;
 use App\Models\Subscription;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\Access\RbacProvisioner;
+use App\Services\Branches\ReleasedMobileBranchGrant;
+use App\Services\Inventory\InventoryProvisioner;
+use App\Services\Inventory\StockMovementService;
 use App\Services\Licensing\ConnectedWindowsActivationGrant;
 use App\Services\Licensing\DevicePublicKey;
 use App\Services\Licensing\HostedChannelAccess;
@@ -20,6 +26,7 @@ use App\Services\Licensing\ReleasedDeviceSupport;
 use App\Services\Licensing\SignedTokenVerifier;
 use App\Services\Licensing\StandaloneInstallationAllocation;
 use App\Services\Licensing\StandaloneV2Enrollment;
+use App\Services\Settings\PharmacySettings;
 use App\Services\Subscriptions\EntitlementPolicy;
 use App\Services\Subscriptions\HostedCentralRolloutReservation;
 use App\Services\Subscriptions\HostedCentralWriteHoldRehearsal;
@@ -292,6 +299,20 @@ final class StandaloneDeviceActivationApiTest extends TestCase
             ]);
             $owner->roles()->sync([$roles['owner']->id]);
         });
+        $location = app(InventoryProvisioner::class)->ensureDefaults($tenant);
+        $medicineId = $tenant->run(function () use ($tenant, $location) {
+            $owner = User::query()->where('email', 'mobile-owner@fixture.test')->sole();
+            $medicine = Medicine::query()->create(['medicine_code' => 'RELEASED-ADJUSTMENT', 'brand_name' => 'Fixture medicine', 'sale_unit' => 'tablet']);
+            $batch = ProductBatch::query()->create([
+                'medicine_id' => $medicine->id, 'branch_id' => $location->branch_id, 'stock_location_id' => $location->id,
+                'batch_number' => 'RELEASED-LOT', 'batch_key' => 'RELEASED-LOT', 'expires_at' => today()->addYear(),
+                'status' => 'active', 'received_quantity' => 10, 'available_quantity' => 0, 'purchase_cost' => 4, 'sale_price' => 10,
+            ]);
+            app(StockMovementService::class)->record($batch, '10', 'receipt', 'test', 'released-seed', 'released:seed', $owner->id);
+            app(PharmacySettings::class)->record($tenant)->update(['sales_policy' => ['allow_walk_in_total_override' => true]]);
+
+            return $medicine->id;
+        });
         $android = sodium_crypto_sign_keypair();
         $ios = sodium_crypto_sign_keypair();
         $input = [
@@ -332,6 +353,7 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         self::assertSame('mobile_only', $claims['policy']['edition']);
         self::assertSame('android', $claims['platform']);
         self::assertSame(3600, $claims['expires_at'] - $claims['issued_at']);
+        self::assertFalse($registered['native_walk_in_adjustment_v1']);
         $this->postJson($completePath, $proof)->assertUnauthorized();
         $this->postJson($challengePath, array_replace($input, ['device_id' => '22222222-2222-4222-8222-222222222222']))->assertUnauthorized();
 
@@ -352,6 +374,7 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         ])->assertOk()->assertJsonPath('data.results.0.status', 'rejected');
         $this->withToken($iosRegistered['access_token'])->getJson('/api/v1/mobile/sync/pull/medicines')->assertOk();
         $this->withToken($registered['access_token'])->postJson('/api/v1/mobile/session/refresh')->assertUnauthorized();
+        config(['pharmacy.branch_management.mobile_offline_grants' => true, 'pharmacy.branch_management.mobile_operations' => true, 'pharmacy.native_walk_in_adjustment_v1' => true]);
         $refreshInput = ['device_id' => $input['device_id']];
         $refresh = $this->withToken($registered['access_token'])->postJson('/api/v2/mobile/activation/refresh/challenge', $refreshInput)->assertOk()->json('data');
         $refreshProof = [
@@ -362,6 +385,35 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         $refreshed = $this->postJson('/api/v2/mobile/activation/refresh/complete', $refreshProof)->assertOk()->json('data');
         $this->postJson('/api/v2/mobile/activation/refresh/complete', $refreshProof)->assertUnauthorized();
         $this->withToken($refreshed['access_token'])->getJson('/api/v1/mobile/sync/pull/medicines')->assertOk();
+        self::assertTrue($refreshed['native_walk_in_adjustment_v1']);
+        self::assertTrue($refreshed['allow_walk_in_total_override']);
+        $grant = app(SignedTokenVerifier::class)->verify($refreshed['branch_authority']['token'], ReleasedMobileBranchGrant::PURPOSE);
+        self::assertContains($location->id, $grant['location_ids']);
+        self::assertContains('pos.price_override', $grant['permissions']);
+        $this->withHeader('X-Darmaltoon-Branch-Scope', $grant['revision']);
+        $eventKey = 'sale:released-adjustment:completed';
+        $event = ['event_type' => 'sale.walk_in_adjusted.v1', 'idempotency_key' => $eventKey, 'payload' => [
+            'idempotency_key' => $eventKey, 'cashier_user_id' => $grant['user_id'], 'stock_location_id' => $location->id,
+            'business_date' => $refreshed['business_date'],
+            'lines' => [['medicine_id' => $medicineId, 'quantity' => '2', 'original_line_total' => '20', 'adjusted_line_total' => '25']],
+            'payments' => [['method' => 'cash', 'amount' => '25']],
+            'walk_in_adjustment_v1' => ['original_total' => '20', 'target_total' => '25'],
+        ]];
+        $post = fn (array $event) => $this->postJson('/api/v1/mobile/sync/push', ['events' => [$event]])->assertOk();
+        config(['pharmacy.native_walk_in_adjustment_v1' => false]);
+        $post($event)->assertJsonPath('data.results.0.status', 'rejected');
+        config(['pharmacy.native_walk_in_adjustment_v1' => true]);
+        $saleId = $post($event)->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $post($event)->assertJsonPath('data.results.0.server_id', $saleId);
+        $changed = $event;
+        $changed['payload']['walk_in_adjustment_v1']['target_total'] = '26';
+        $post($changed)->assertJsonPath('data.results.0.status', 'rejected');
+        $tenant->run(function () use ($saleId, $eventKey): void {
+            self::assertSame('25.0000', Sale::query()->findOrFail($saleId)->grand_total);
+            self::assertSame(1, Sale::query()->where('idempotency_key', $eventKey)->count());
+            self::assertSame('8.0000', ProductBatch::query()->where('batch_key', 'RELEASED-LOT')->sole()->available_quantity);
+        });
+        $this->withoutHeader('X-Darmaltoon-Branch-Scope');
         $tenant->run(fn () => User::query()->where('email', $input['email'])->update(['is_active' => false]));
         $this->getJson('/api/v1/mobile/sync/pull/medicines')->assertUnauthorized();
         $this->postJson('/api/v1/mobile/sync/push', [
