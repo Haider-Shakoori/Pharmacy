@@ -203,7 +203,7 @@ void main() {
           expect(request.url.path, '/api/v2/mobile/online/pos/checkout');
           expect(request.method, 'POST');
           expect(request.body, intent.body);
-          expect(jsonDecode(request.body)['branch_id'], 'branch-1');
+          expect((jsonDecode(request.body) as Map<String, dynamic>)['branch_id'], 'branch-1');
           expect(request.followRedirects, isFalse);
           return http.Response(
             jsonEncode({
@@ -321,7 +321,7 @@ void main() {
         client: MockClient((request) async {
           if (request.method == 'POST') {
             expect(request.url.path, '/api/v2/mobile/online/pos/cancel');
-            expect(jsonDecode(request.body)['idempotency_key'], intent.key);
+            expect((jsonDecode(request.body) as Map<String, dynamic>)['idempotency_key'], intent.key);
             cancelledOnServer = true;
             // Server committed cancellation, but the response was lost.
             throw http.ClientException('simulated lost cancellation response');
