@@ -79,6 +79,12 @@ class PosSaleService
                     throw ValidationException::withMessages(['expected_checkout_total' => 'The accepted sale does not match the original confirmed total.']);
                 }
 
+                if (($data['_connected_checkout'] ?? false)
+                    && ((string) $existing->customer_id !== (string) ($data['customer_id'] ?? '')
+                        || ! BigDecimal::of($existing->due_total)->isEqualTo((string) $data['_expected_credit']))) {
+                    throw ValidationException::withMessages(['idempotency_key' => 'The accepted customer or credit amount differs from the original confirmed sale.']);
+                }
+
                 return $existing->load(['lines.allocations.batch', 'payments', 'customer', 'location']);
             }
 
@@ -130,6 +136,10 @@ class PosSaleService
                 ->whereIn('id', collect($data['lines'])->pluck('medicine_id'))
                 ->where('prescription_required', true)
                 ->exists();
+
+            if ($hasPrescriptionItem && ($data['_connected_checkout'] ?? false)) {
+                throw ValidationException::withMessages(['prescription_reference' => 'Prescription sales require the approved prescription review workflow.']);
+            }
 
             if ($hasPrescriptionItem && $requireWebPrescriptionReview) {
                 WebPrescriptionReview::validate($user, $data);

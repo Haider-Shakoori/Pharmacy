@@ -14,6 +14,7 @@ use App\Services\Inventory\InventoryAdjustmentService;
 use App\Services\Purchasing\RecordSupplierPayment;
 use App\Services\Sales\PosSaleService;
 use App\Services\Sync\SyncAccessContext;
+use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Validator;
@@ -35,11 +36,12 @@ class MobileSyncPushService
         SyncAccessContext $context,
         array $events,
         bool $strictBranchScope = false,
+        bool $connectedCheckout = false,
     ): array {
         $results = [];
 
         foreach ($events as $event) {
-            $results[] = $this->pushEvent($context, $event, $strictBranchScope);
+            $results[] = $this->pushEvent($context, $event, $strictBranchScope, $connectedCheckout);
         }
 
         return $results;
@@ -68,6 +70,7 @@ class MobileSyncPushService
         SyncAccessContext $context,
         array $event,
         bool $strictBranchScope,
+        bool $connectedCheckout = false,
     ): array {
         $idempotencyKey = (string) ($event['idempotency_key'] ?? '');
         $eventType = (string) ($event['event_type'] ?? '');
@@ -312,12 +315,28 @@ class MobileSyncPushService
                 $payload,
                 $idempotencyKey,
                 $strictBranchScope,
+                $connectedCheckout,
             ): array {
                 $user = User::query()
                     ->whereKey($context->userId)
                     ->where('is_active', true)
                     ->firstOrFail();
 
+                $versioned = ($payload['checkout_protocol'] ?? null) === 'connected_checkout_v1';
+                if ($versioned && (! $connectedCheckout || ! $strictBranchScope || array_key_exists('walk_in_adjustment_v1', $payload))) {
+                    throw ValidationException::withMessages(['checkout_protocol' => 'Connected checkout is not authorized.']);
+                }
+                if ($versioned) {
+                    unset($payload['customer_email'], $payload['customer_phone'], $payload['stock_location_code']);
+                    if (is_array($payload['lines'] ?? null)) {
+                        foreach ($payload['lines'] as &$line) {
+                            if (is_array($line)) {
+                                unset($line['medicine_code']);
+                            }
+                        }
+                        unset($line);
+                    }
+                }
                 $resolved = $this->resolveReferences($payload);
 
                 $data = [
@@ -381,7 +400,34 @@ class MobileSyncPushService
                     ])->validate();
                 }
 
-                if (array_key_exists('expected_checkout_total', $payload)) {
+                if ($versioned) {
+                    $data['expected_checkout_total'] = $payload['expected_checkout_total'] ?? null;
+                    Validator::make($data, [
+                        'expected_checkout_total' => ['required', 'numeric', 'decimal:0,4', 'gt:0', 'max:999999999999'],
+                        'lines' => ['required', 'array', 'min:1', 'max:50'],
+                        'lines.*.quantity' => ['required', 'numeric', 'decimal:0,4', 'gt:0', 'max:99999999'],
+                        'lines.*.override_price' => ['prohibited'],
+                        'lines.*.unit_price' => ['prohibited'],
+                        'lines.*.discount_amount' => ['prohibited'],
+                        'payments' => ['required', 'array', 'min:1', 'max:2'],
+                        'payments.*.method' => ['required', 'distinct', Rule::in(['cash', 'credit'])],
+                        'payments.*.amount' => ['required', 'numeric', 'decimal:0,4', 'gt:0', 'max:999999999999'],
+                    ])->validate();
+                    $settled = BigDecimal::zero();
+                    $credit = BigDecimal::zero();
+                    foreach ($data['payments'] as $payment) {
+                        $settled = $settled->plus((string) $payment['amount']);
+                        if ($payment['method'] === 'credit') {
+                            $credit = $credit->plus((string) $payment['amount']);
+                        }
+                    }
+                    if (! $settled->isEqualTo((string) $data['expected_checkout_total'])
+                        || (! $credit->isZero() && $data['customer_id'] === null)) {
+                        throw ValidationException::withMessages(['payments' => 'Exact cash and credit amounts and a customer for credit are required.']);
+                    }
+                    $data['_connected_checkout'] = true;
+                    $data['_expected_credit'] = (string) $credit;
+                } elseif (array_key_exists('expected_checkout_total', $payload)) {
                     $data['expected_checkout_total'] = $payload['expected_checkout_total'];
                     Validator::make($data, [
                         'expected_checkout_total' => ['required', 'numeric', 'decimal:0,4', 'gt:0', 'max:999999999999'],

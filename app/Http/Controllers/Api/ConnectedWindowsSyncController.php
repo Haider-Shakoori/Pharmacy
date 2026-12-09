@@ -50,6 +50,18 @@ final class ConnectedWindowsSyncController extends Controller
                 $input['stock_location_id'], $this->revision($request), trim($input['q']))));
     }
 
+    public function posCustomers(Request $request, StandaloneDeviceActivationService $access, ConnectedWindowsPosCatalog $catalog): JsonResponse
+    {
+        $input = $request->validate([
+            'branch_id' => ['required', 'ulid'], 'stock_location_id' => ['required', 'ulid'],
+            'q' => ['required', 'string', 'min:1', 'max:120'],
+        ]);
+
+        return $this->response($this->authorized($request, $access,
+            fn (MobileAccessContext $context): array => $catalog->customers($context, $input['branch_id'],
+                $input['stock_location_id'], $this->revision($request), trim($input['q']))));
+    }
+
     public function stockWorkspace(Request $request, StandaloneDeviceActivationService $access, ConnectedWindowsStockWorkspace $workspace): JsonResponse
     {
         $input = $request->validate([

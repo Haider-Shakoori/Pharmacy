@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Licensing;
 
+use App\Models\Customer;
 use App\Models\LicenseActivation;
 use App\Models\Medicine;
 use App\Models\Plan;
@@ -696,6 +697,7 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         $catalogPath = '/api/v2/desktop/pos/catalog?branch_id='.$location->branch_id.'&stock_location_id='.$location->id.'&q=WINDOWS-SALE';
         $this->getJson($catalogPath, $scoped)->assertStatus(409)->assertJsonPath('code', 'branch_scope_changed');
         $this->getJson($catalogPath, $freshHeaders)->assertOk()
+            ->assertJsonPath('data.checkout_protocol', 'connected_checkout_v1')
             ->assertJsonPath('data.items.0.code', 'WINDOWS-SALE')
             ->assertJsonCount(1, 'data.items')
             ->assertJsonMissingPath('data.items.0.purchase_cost');
@@ -975,6 +977,28 @@ final class StandaloneDeviceActivationApiTest extends TestCase
             self::assertSame(1, $replacement->invoices()->count());
             self::assertSame('30.0000', PurchaseInvoice::query()->findOrFail($completedInvoice)->balance_due);
             self::assertSame('6.0000', ProductBatch::query()->where('batch_number', 'WINDOWS-CORRECTED-LOT')->sole()->available_quantity);
+        });
+        $creditCustomer = $tenant->run(fn () => Customer::query()->create([
+            'name' => 'Windows credit fixture', 'credit_limit' => '30', 'is_active' => true,
+        ])->id);
+        $customersPath = '/api/v2/desktop/pos/customers?branch_id='.$location->branch_id.'&stock_location_id='.$location->id.'&q=Windows%20credit';
+        $this->getJson($customersPath, $freshHeaders)->assertOk()->assertJsonPath('data.customers.0.id', $creditCustomer);
+        $this->getJson($customersPath, $scoped)->assertStatus(409);
+        $creditSale = $saleEvent;
+        $creditSale['idempotency_key'] = 'windows:fixture:credit';
+        $creditSale['payload'] = array_replace($creditSale['payload'], [
+            'idempotency_key' => $creditSale['idempotency_key'], 'local_id' => $creditSale['idempotency_key'],
+            'checkout_protocol' => 'connected_checkout_v1', 'customer_id' => $creditCustomer,
+            'expected_checkout_total' => '20', 'payments' => [['method' => 'cash', 'amount' => '5'], ['method' => 'credit', 'amount' => '15']],
+        ]);
+        $short = $creditSale;
+        $short['payload']['payments'][1]['amount'] = '14';
+        $postSale($short)->assertOk()->assertJsonPath('data.results.0.status', 'rejected');
+        $creditId = $postSale($creditSale)->assertOk()->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $postSale($creditSale)->assertOk()->assertJsonPath('data.results.0.server_id', $creditId);
+        $tenant->run(function () use ($creditId, $batchId): void {
+            self::assertSame('15.0000', Sale::query()->findOrFail($creditId)->due_total);
+            self::assertSame('4.0000', ProductBatch::query()->findOrFail($batchId)->available_quantity);
         });
         config(['license_standalone_activation.connected_windows_purchase_write_enabled' => false,
             'license_standalone_activation.connected_windows_adjustment_write_enabled' => false]);
