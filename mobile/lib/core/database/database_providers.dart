@@ -5,10 +5,19 @@ import 'package:businessos_pharmacy/core/database/local_database_scope.dart';
 import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
 import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
 import 'package:businessos_pharmacy/core/errors/app_failures.dart';
+import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
+import 'package:businessos_pharmacy/core/storage/secure_store.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 final FutureProvider<LocalDatabaseScope> localDatabaseScopeProvider =
     FutureProvider<LocalDatabaseScope>((Ref ref) async {
+      final store = ref.watch(secureStoreProvider);
+      final registration = await ref.watch(mobileRegistrationProvider.future);
+      if (registration != null &&
+          await ReleasedMobileProtocol(store: store)
+              .isOnlineOnlyCredential(registration)) {
+        throw StateError('Online-only mode has no operational local database.');
+      }
       final identity = await ref.watch(
         mobileRegistrationProvider.selectAsync(
           (registration) => registration == null
