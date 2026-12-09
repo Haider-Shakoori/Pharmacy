@@ -75,6 +75,58 @@ class MobileSyncPushService
             ? $event['payload']
             : [];
 
+        if (in_array($eventType, ['purchase.return.v1', 'purchase.correction.v1', 'purchase.correction.complete.v1'], true) && ! $strictBranchScope) {
+            return $this->rejected($idempotencyKey, 'branch_protocol_required', 'Current branch authorization is required.', retryable: true);
+        }
+
+        if ($eventType === 'purchase.correction.complete.v1') {
+            return $this->rejected($idempotencyKey, 'purchase_correction_completion_unavailable', 'Retain this correction until completion is supported.', retryable: true);
+        }
+
+        if ($eventType === 'purchase.correction.v1') {
+            if (config('pharmacy.native_purchase_correction_v1') !== true) {
+                return $this->rejected($idempotencyKey, 'purchase_correction_contract_disabled', 'Retain this correction until the server supports the versioned contract.', retryable: true);
+            }
+
+            try {
+                $id = $this->withinTenant($context, fn () => app(NativePurchaseCorrectionService::class)->post($context, $idempotencyKey, $payload));
+
+                return ['idempotency_key' => $idempotencyKey, 'status' => 'accepted', 'server_id' => $id];
+            } catch (ValidationException $exception) {
+                return $this->rejected($idempotencyKey, 'validation_failed', (string) collect($exception->errors())->flatten()->first());
+            } catch (ModelNotFoundException) {
+                return $this->rejected($idempotencyKey, 'reference_missing', 'Exact purchase references are unavailable.');
+            } catch (HttpExceptionInterface $exception) {
+                return $this->rejected($idempotencyKey, 'permission_or_identity', 'Purchase correction authority or identity could not be verified.');
+            } catch (Throwable $exception) {
+                report($exception);
+
+                return $this->rejected($idempotencyKey, 'server_error', 'Check the server before retrying this correction.', retryable: true);
+            }
+        }
+
+        if ($eventType === 'purchase.return.v1') {
+            if (config('pharmacy.native_purchase_return_v1') !== true) {
+                return $this->rejected($idempotencyKey, 'purchase_return_contract_disabled', 'Retain this return until the server supports the versioned purchasing contract.', retryable: true);
+            }
+
+            try {
+                $id = $this->withinTenant($context, fn () => app(NativePurchaseReturnService::class)->post($context, $idempotencyKey, $payload));
+
+                return ['idempotency_key' => $idempotencyKey, 'status' => 'accepted', 'server_id' => $id];
+            } catch (ValidationException $exception) {
+                return $this->rejected($idempotencyKey, 'validation_failed', (string) collect($exception->errors())->flatten()->first());
+            } catch (ModelNotFoundException) {
+                return $this->rejected($idempotencyKey, 'reference_missing', 'Exact purchase references are unavailable.');
+            } catch (HttpExceptionInterface $exception) {
+                return $this->rejected($idempotencyKey, 'permission_or_identity', 'Purchase return authority or identity could not be verified.');
+            } catch (Throwable $exception) {
+                report($exception);
+
+                return $this->rejected($idempotencyKey, 'server_error', 'Check the server before retrying this return.', retryable: true);
+            }
+        }
+
         if ($eventType === 'mobile.supplier.credit_note') {
             try {
                 $id = app(MobileSupplierReturnService::class)->post($context, $idempotencyKey, $payload);

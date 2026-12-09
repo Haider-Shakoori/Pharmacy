@@ -1151,6 +1151,27 @@ class MobileSyncApiTest extends TestCase
             ->assertJsonPath('data.results.0.retryable', false);
     }
 
+    public function test_native_purchase_events_require_explicit_branch_authority(): void
+    {
+        $this->withToken($this->accessToken);
+        foreach (['purchase.return.v1', 'purchase.correction.v1', 'purchase.correction.complete.v1'] as $type) {
+            $key = (string) Str::uuid();
+            $event = ['idempotency_key' => $key, 'event_type' => $type, 'payload' => ['idempotency_key' => $key]];
+            $this->postJson('/api/v1/mobile/sync/push', ['events' => [$event]])->assertOk()
+                ->assertJsonPath('data.results.0.code', 'branch_protocol_required')
+                ->assertJsonPath('data.results.0.status', 'rejected');
+        }
+        $revision = $this->getJson('/api/v1/mobile/access/branch-scope')->assertOk()->json('data.revision');
+        $this->withHeader('X-Darmaltoon-Branch-Scope', $revision);
+        foreach (['purchase.return.v1', 'purchase.correction.v1', 'purchase.correction.complete.v1'] as $type) {
+            $key = (string) Str::uuid();
+            $event = ['idempotency_key' => $key, 'event_type' => $type, 'payload' => ['scope_revision' => $revision]];
+            $this->postJson('/api/v1/mobile/sync/push', ['events' => [$event]])->assertOk()
+                ->assertJsonPath('data.results.0.code', 'branch_purchase_authority_required')
+                ->assertJsonPath('data.results.0.requires_reconciliation', true);
+        }
+    }
+
     public function test_native_csv_and_purchase_preview_routes_are_disabled_by_default(): void
     {
         foreach (['desktop', 'mobile'] as $channel) {

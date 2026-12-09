@@ -73,6 +73,38 @@ final class BranchSyncGateway
                 foreach ($events as $event) {
                     $key = $event['idempotency_key'];
                     $payload = $event['payload'];
+                    if (in_array($event['event_type'], ['purchase.return.v1', 'purchase.correction.v1', 'purchase.correction.complete.v1'], true)) {
+                        $enabled = $desktop
+                            ? config('pharmacy.native_desktop_purchase_commands') === true && config('pharmacy.branch_management.desktop_offline_grants') === true
+                            : $releasedMobile && config('pharmacy.branch_management.mobile_extended_transactions') === true
+                                && config('pharmacy.branch_management.mobile_offline_grants') === true
+                                && config('pharmacy.branch_management.mobile_operations') === true;
+                        if (! $enabled || ($payload['scope_revision'] ?? null) !== $revision) {
+                            $results[] = $this->defer($key, 'branch_purchase_authority_required', 'Current authorized branch purchasing scope is required.');
+
+                            continue;
+                        }
+                        if ($event['event_type'] === 'purchase.correction.complete.v1') {
+                            $results[] = $this->defer($key, 'purchase_correction_completion_unavailable', 'Retain the original correction until completion is supported.');
+
+                            continue;
+                        }
+                        $flag = $event['event_type'] === 'purchase.return.v1' ? 'native_purchase_return_v1' : 'native_purchase_correction_v1';
+                        if (config('pharmacy.'.$flag) !== true) {
+                            $results[] = $this->defer($key, 'purchase_contract_disabled', 'Retain this purchase command until the versioned contract is enabled.');
+
+                            continue;
+                        }
+                        $code = app(BranchScopedMobileMutation::class)->rejection($freshSession, $scope, $event);
+                        if ($code !== null) {
+                            $results[] = $this->defer($key, $code, 'Exact branch references and current permissions are required.');
+
+                            continue;
+                        }
+                        $results[] = $this->pushes->push($freshSession, [$event], strictBranchScope: true)[0];
+
+                        continue;
+                    }
                     if ($desktop && $event['event_type'] === 'inventory.adjusted'
                         && config('pharmacy.branch_management.desktop_adjustment_sync') === true) {
                         $results[] = $this->desktopAdjustments->push($freshSession, $scope, $key, $payload);
