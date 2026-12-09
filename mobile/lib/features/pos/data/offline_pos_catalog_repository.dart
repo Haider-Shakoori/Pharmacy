@@ -105,6 +105,7 @@ class OfflinePosCatalogRepository {
       });
       yield* Stream.fromIterable(medicines);
     }
+
     // Use one expiry boundary for the whole search, including large catalogs.
     final DateTime now = DateTime.now();
     final DateTime startOfToday = DateTime(now.year, now.month, now.day);
