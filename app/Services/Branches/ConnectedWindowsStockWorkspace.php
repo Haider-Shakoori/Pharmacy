@@ -12,6 +12,7 @@ use App\Models\ProductBatch;
 use App\Models\PurchaseInvoice;
 use App\Models\PurchaseOrder;
 use App\Models\Sale;
+use App\Models\SaleReturn;
 use App\Models\StockLocation;
 use App\Models\StockMovement;
 use App\Models\Supplier;
@@ -95,6 +96,51 @@ final class ConnectedWindowsStockWorkspace
                 'status' => $invoice->status, 'currency' => $invoice->currency, 'total' => $invoice->grand_total,
                 'paid' => $invoice->paid_total, 'due' => $invoice->balance_due,
             ])->values()->all(),
+        ];
+    }
+
+    public function detailedReport(MobileAccessContext $session, string $branch, string $location, string $revision, string $from, string $to, string $kind, ?string $after): array
+    {
+        $scope = $this->scope($session, $branch, $location, $revision);
+        abort_unless(in_array('reports.view', $scope['permissions'], true), 403);
+        $start = CarbonImmutable::createFromFormat('!Y-m-d', $from);
+        $end = CarbonImmutable::createFromFormat('!Y-m-d', $to);
+        abort_unless($start <= $end && $start->diffInDays($end) <= 366 && $to <= $this->closing->businessDate(), 422);
+        [$query, $dateField, $columns, $project] = match ($kind) {
+            'sales' => [
+                Sale::query()->where('stock_location_id', $location)->where('status', 'completed')->where('currency', 'AFN'),
+                'business_date', ['number', 'date', 'total', 'discount', 'paid', 'current_due', 'payment_status'],
+                fn (Sale $row) => [$row->sale_number, $row->business_date->toDateString(), $row->grand_total, $row->discount_total, $row->paid_total, $row->due_total, $row->payment_status],
+            ],
+            'returns' => [
+                SaleReturn::query()->where('stock_location_id', $location)->where('status', 'completed')
+                    ->whereHas('sale', fn ($q) => $q->where('stock_location_id', $location)->where('currency', 'AFN')),
+                'business_date', ['number', 'date', 'refund_total', 'reason'],
+                fn (SaleReturn $row) => [$row->return_number, $row->business_date->toDateString(), $row->refund_total, $row->reason ?? ''],
+            ],
+            'purchases' => [
+                PurchaseInvoice::query()->where('currency', 'AFN')
+                    ->whereHas('goodsReceipt', fn ($q) => $q->where('stock_location_id', $location))->with('supplier:id,name'),
+                'invoice_date', ['number', 'date', 'supplier', 'total', 'paid', 'current_due', 'status'],
+                fn (PurchaseInvoice $row) => [$row->invoice_number, $row->invoice_date->toDateString(), $row->supplier?->name ?? '', $row->grand_total, $row->paid_total, $row->balance_due, $row->status],
+            ],
+            'movements' => [
+                StockMovement::query()->where('stock_location_id', $location)->where('branch_id', $branch)
+                    ->with(['medicine:id,brand_name', 'batch:id,batch_number']),
+                'occurred_at', ['occurred_at', 'medicine', 'batch', 'type', 'quantity', 'balance_after'],
+                fn (StockMovement $row) => [$row->occurred_at->toDateTimeString(), $row->medicine?->brand_name ?? '', $row->batch?->batch_number ?? '', $row->movement_type, $row->quantity_delta, $row->balance_after],
+            ],
+        };
+        $records = $query->whereDate($dateField, '>=', $from)->whereDate($dateField, '<=', $to)
+            ->when($after !== null, fn ($q) => $q->where('id', '>', $after))->orderBy('id')->limit(51)->get();
+        $page = $records->take(50);
+
+        return [
+            ...$this->identity($scope, $branch, $location),
+            'kind' => $kind, 'from' => $from, 'to' => $to, 'currency' => 'AFN',
+            'columns' => $columns,
+            'rows' => $page->map(fn ($row) => ['id' => $row->id, 'values' => array_map(fn ($value) => (string) $value, $project($row))])->values()->all(),
+            'next_cursor' => $records->count() > 50 ? $page->last()->id : null,
         ];
     }
 
