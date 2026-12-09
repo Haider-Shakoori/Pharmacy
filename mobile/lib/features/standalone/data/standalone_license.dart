@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/licensing/native_mode_session_guard.dart';
@@ -62,6 +63,7 @@ class StandaloneLicense {
         if (policy is! Map<String, dynamic> ||
             platform is! String ||
             !['android', 'ios'].contains(platform) ||
+            platform != Platform.operatingSystem ||
             NativeOperatingPolicy.fromVerifiedClaims(policy).mobile !=
                 NativeOperatingMode.standaloneOffline) {
           throw const FormatException('Signed standalone mode required.');
