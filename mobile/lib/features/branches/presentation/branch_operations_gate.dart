@@ -976,7 +976,8 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
                                   'partially_received',
                                 ].contains(row['status']))
                               for (final line
-                                  in row['lines'] as List? ?? const [])
+                                  in (row['lines'] as List? ?? const [])
+                                      .whereType<Map<String, dynamic>>())
                                 ListTile(
                                   title: Text(
                                     '${line["in_transit_quantity"]} remaining',

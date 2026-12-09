@@ -250,7 +250,7 @@ class HttpMobileSyncTransport
         rows is! List ||
         rows.length != 1 ||
         rows.single is! Map ||
-        rows.single['branch_id'] != branchId ||
+        (rows.single as Map)['branch_id'] != branchId ||
         data['total'] is! Map<String, dynamic>) {
       throw const MobileSyncException(
         'Invalid branch financial report response.',
