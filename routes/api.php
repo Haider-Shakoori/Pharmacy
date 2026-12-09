@@ -107,6 +107,10 @@ Route::prefix('/v2/mobile/online')
         Route::get('/pos/customers', [OnlineMobileController::class, 'customers']);
         Route::post('/pos/checkout', [OnlineMobileController::class, 'checkout']);
         Route::get('/pos/recover', [OnlineMobileController::class, 'recover']);
+        Route::get('/dashboard', [OnlineMobileController::class, 'dashboard']);
+        Route::get('/workspace/{kind}', [OnlineMobileController::class, 'workspace'])->whereIn('kind', ['stock', 'finance', 'transfers']);
+        Route::get('/reports/detail', [OnlineMobileController::class, 'report']);
+        Route::get('/reports/finance', [OnlineMobileController::class, 'historicalFinance']);
     });
 
 Route::prefix('/v2/desktop')
