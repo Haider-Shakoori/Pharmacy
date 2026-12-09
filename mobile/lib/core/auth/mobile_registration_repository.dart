@@ -62,9 +62,16 @@ class MobileRegistrationRepository {
     })();
   }
 
-  Future<void> save(MobileRegistration registration) => _serialize(
-    () => _store.write(_storageKey, jsonEncode(registration.toJson())),
-  );
+  Future<bool> _hasRetainedOperations() async =>
+      await _store.read('darmaltoon.online.checkout.recovery.v1') != null ||
+      await _store.read('darmaltoon.online.command.recovery.v1') != null;
+
+  Future<void> save(MobileRegistration registration) => _serialize(() async {
+    if (await _hasRetainedOperations()) {
+      throw StateError('Resolve retained operations before replacing registration.');
+    }
+    await _store.write(_storageKey, jsonEncode(registration.toJson()));
+  });
 
   Future<bool> replaceIfCurrent(
     MobileRegistration previous,
@@ -80,6 +87,15 @@ class MobileRegistrationRepository {
         current.leaseToken != previous.leaseToken) {
       return false;
     }
+    if (await _hasRetainedOperations() &&
+        (refreshed.tenantId != previous.tenantId ||
+            refreshed.userId != previous.userId ||
+            refreshed.activationId != previous.activationId ||
+            refreshed.deviceId != previous.deviceId ||
+            refreshed.standalone != previous.standalone ||
+            refreshed.releasedProtocol != previous.releasedProtocol)) {
+      return false;
+    }
     await _store.write(_storageKey, jsonEncode(refreshed.toJson()));
     return true;
   });
@@ -87,10 +103,16 @@ class MobileRegistrationRepository {
   Future<bool> saveIfAbsent(MobileRegistration registration) =>
       _serialize(() async {
         // A corrupt or unknown prior record is not an empty installation.
-        if (await _store.read(_storageKey) != null) return false;
+        if (await _store.read(_storageKey) != null ||
+            await _hasRetainedOperations()) return false;
         await _store.write(_storageKey, jsonEncode(registration.toJson()));
         return true;
       });
 
-  Future<void> clear() => _serialize(() => _store.delete(_storageKey));
+  Future<void> clear() => _serialize(() async {
+    if (await _hasRetainedOperations()) {
+      throw StateError('Resolve retained operations before removing registration.');
+    }
+    await _store.delete(_storageKey);
+  });
 }
