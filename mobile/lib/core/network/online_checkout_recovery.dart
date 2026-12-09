@@ -83,6 +83,32 @@ class OnlineCheckoutRecovery {
     return client.recover(intent, revision);
   }, domain: 'online-checkout');
 
+  Future<Map<String, dynamic>> cancel(
+    OnlineMobileClient client,
+    String revision,
+  ) => NativeSyncLock.run(() async {
+    final intent = await load();
+    if (intent == null) {
+      throw const FormatException('No retained checkout.');
+    }
+    return client.cancel(intent, revision);
+  }, domain: 'online-checkout');
+
+  Future<void> acknowledgeCancellation(
+    OnlineMobileClient client,
+    String revision,
+  ) => NativeSyncLock.run(() async {
+    final intent = await load();
+    if (intent == null) {
+      throw const FormatException('No retained checkout.');
+    }
+    final result = await client.recover(intent, revision);
+    if (result['status'] != 'cancelled' || result['idempotency_key'] != intent.key) {
+      throw const FormatException('Cancellation remains unconfirmed.');
+    }
+    await store.delete(storageKey);
+  }, domain: 'online-checkout');
+
   /// Called only after explicit receipt acknowledgement. Recheck the server
   /// under the same lock, so a lost response cannot authorize deletion.
   Future<void> acknowledge(
