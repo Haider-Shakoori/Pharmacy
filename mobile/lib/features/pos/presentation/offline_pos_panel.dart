@@ -802,7 +802,6 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
         _cart
           ..clear()
           ..addAll(fresh);
-        _working = false;
       });
       final allowAdjustment =
           widget.registration.permissions.contains('pos.price_override') &&
@@ -813,7 +812,7 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
       final choice = await Navigator.of(context).push<_CheckoutChoice>(
         MaterialPageRoute(
           builder: (_) => _CheckoutPage(
-            cart: _cart,
+            cart: List<_CartEntry>.unmodifiable(_cart),
             customer: _customer,
             database: widget.database,
             allowAdjustment: allowAdjustment,
@@ -824,10 +823,10 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
         ),
       );
       if (!mounted) return;
-      setState(() {});
       if (choice == null) return;
       setState(() => _customer = choice.customer);
       if (choice.hold) {
+        setState(() => _working = false);
         await _hold();
       } else {
         await _complete(choice);
@@ -893,21 +892,21 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
       _cart.clear();
       _customer = null;
     });
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          widget.registration.standalone
+    try {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text(
+            widget.registration.standalone
               ? _posText(
                   context,
                   'Sale posted locally',
                   'فروش محلی ثبت شد',
                   'پلور ځايي ثبت شو',
                 )
-              : '${strings.posSaleSaved} · ${strings.posSyncPending}',
+                : '${strings.posSaleSaved} · ${strings.posSyncPending}',
+          ),
         ),
-      ),
-    );
-    try {
+      );
       final receipt = await _receipts.find(result.saleLocalId);
       final recent = await _receipts.recentCompleted();
       if (!mounted) return;
@@ -916,7 +915,8 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
       if (receipt == null) throw StateError('Receipt unavailable.');
       if (mounted && choice.share) await _shareReceipt(receipt);
       if (mounted && choice.print) await _showReceipt(receipt);
-    } catch (_) {
+    } on Object catch (error, stack) {
+      debugPrint('POS post-commit: ${error.runtimeType}\n$stack');
       if (mounted) {
         setState(
           () => _error = _posText(
@@ -929,6 +929,29 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
       }
     } finally {
       if (mounted) setState(() => _checkingOut = false);
+    }
+  }
+
+  Future<void> _receiptAction(Future<void> Function() action) async {
+    if (!mounted || _working || _checkingOut) return;
+    setState(() {
+      _working = true;
+      _error = null;
+    });
+    try {
+      await action();
+    } on Object catch (error, stack) {
+      debugPrint('POS receipt action: ${error.runtimeType}\n$stack');
+      if (mounted) {
+        setState(() => _error = _posText(
+          context,
+          'Sale saved. Receipt action failed; try again from Recent receipts.',
+          'فروش ثبت شد. عملیات رسید ناکام بود؛ از رسیدهای اخیر دوباره تلاش کنید.',
+          'پلور ثبت شو. د رسید کار ناکام شو؛ له وروستیو رسیدونو بیا هڅه وکړئ.',
+        ));
+      }
+    } finally {
+      if (mounted) setState(() => _working = false);
     }
   }
 
@@ -951,7 +974,7 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
     try {
       opened = await launchUrl(url, mode: LaunchMode.externalApplication);
     } catch (_) {}
-    if (!opened) {
+    if (!opened && mounted) {
       await Clipboard.setData(ClipboardData(text: text));
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1322,7 +1345,7 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
                               tooltip: strings.receiptPrint,
                               onPressed: busy
                                   ? null
-                                  : () => _showReceipt(receipt),
+                                  : () => _receiptAction(() => _showReceipt(receipt)),
                               icon: const Icon(Icons.print_outlined),
                             ),
                             IconButton(
@@ -1334,7 +1357,7 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
                               ),
                               onPressed: busy
                                   ? null
-                                  : () => _shareReceipt(receipt),
+                                  : () => _receiptAction(() => _shareReceipt(receipt)),
                               icon: const Icon(Icons.share_outlined),
                             ),
                           ],
