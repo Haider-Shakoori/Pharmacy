@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
+import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/localization/app_strings.dart';
 import 'package:businessos_pharmacy/features/receipt/domain/offline_receipt.dart';
 import 'package:businessos_pharmacy/features/receipt/presentation/offline_receipt_paper.dart';
@@ -39,7 +41,7 @@ class _ReceiptPrintSheetState extends State<ReceiptPrintSheet> {
       };
 
   void _report(Object error, StackTrace stack) {
-    debugPrint('Receipt printer: ${error.runtimeType}\n$stack');
+    reportAppFailure(FailureArea.receipt, error);
     if (!mounted) return;
     setState(() {
       _error = _message(
@@ -74,25 +76,20 @@ class _ReceiptPrintSheetState extends State<ReceiptPrintSheet> {
     return printer;
   }
 
-  Future<void> _cleanup(
-    StreamSubscription<List<Printer>>? subscription,
-    FlutterThermalPrinter? printer,
-  ) async {
-    try {
-      await subscription?.cancel();
-    } on Object catch (error, stack) {
-      debugPrint('Printer stream cleanup: ${error.runtimeType}\n$stack');
-    }
+  Future<void> _cleanup(FlutterThermalPrinter? printer) async {
     try {
       await printer?.stopScan();
-    } on Object catch (error, stack) {
-      debugPrint('Printer scan cleanup: ${error.runtimeType}\n$stack');
+    } on Object catch (error) {
+      reportAppFailure(FailureArea.receipt, error);
     }
   }
 
   @override
   void dispose() {
-    unawaited(_cleanup(_subscription, _printer));
+    unawaited(_subscription?.cancel().catchError((Object error) {
+      reportAppFailure(FailureArea.receipt, error);
+    }));
+    unawaited(_cleanup(_printer));
     super.dispose();
   }
 
@@ -165,8 +162,8 @@ class _ReceiptPrintSheetState extends State<ReceiptPrintSheet> {
       if (connected && service != null) {
         try {
           await service.disconnect(printer);
-        } on Object catch (error, stack) {
-          debugPrint('Printer disconnect: ${error.runtimeType}\n$stack');
+        } on Object catch (error) {
+          reportAppFailure(FailureArea.receipt, error);
         }
       }
       if (mounted) setState(() => _workingPrinterId = null);
