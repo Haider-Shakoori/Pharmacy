@@ -57,6 +57,7 @@ use App\Services\Subscriptions\HostedTenantShadowInstaller;
 use App\Services\Subscriptions\HostedTenantWriteHoldRehearsal;
 use App\Services\Subscriptions\HostedUserQuotaWriter;
 use DateTimeImmutable;
+use Brick\Math\BigDecimal;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
@@ -1305,7 +1306,7 @@ final class StandaloneDeviceActivationApiTest extends TestCase
             $expense = Expense::query()->findOrFail($expenseId);
             self::assertSame($location->id, $expense->stock_location_id);
             self::assertSame('2.0000', $expense->amount);
-            self::assertSame((string) \Brick\Math\BigDecimal::of($cashBeforeExpense)->minus('2')->toScale(4),
+            self::assertSame((string) BigDecimal::of($cashBeforeExpense)->minus('2')->toScale(4),
                 app(DailyClosingService::class)->snapshot($location)['expected_cash']);
         });
         config(['license_standalone_activation.connected_windows_expense_enabled' => false]);
