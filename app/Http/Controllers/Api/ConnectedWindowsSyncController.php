@@ -74,6 +74,41 @@ final class ConnectedWindowsSyncController extends Controller
                 $input['stock_location_id'], $this->revision($request), $input['sale_id'], $input['idempotency_key'])));
     }
 
+    public function saleReturnSources(Request $request, StandaloneDeviceActivationService $access, ConnectedWindowsStockWorkspace $workspace): JsonResponse
+    {
+        $input = $request->validate([
+            'branch_id' => ['required', 'ulid'], 'stock_location_id' => ['required', 'ulid'],
+            'sale_number' => ['required', 'string', 'max:120'],
+        ]);
+
+        return $this->response($this->authorized($request, $access,
+            fn (MobileAccessContext $context): array => $workspace->saleReturnSources($context, $input['branch_id'],
+                $input['stock_location_id'], $this->revision($request), trim($input['sale_number']))));
+    }
+
+    public function saleReturnQuote(Request $request, StandaloneDeviceActivationService $access, ConnectedWindowsStockWorkspace $workspace): JsonResponse
+    {
+        $input = $request->validate([
+            'branch_id' => ['required', 'ulid'], 'stock_location_id' => ['required', 'ulid'],
+            'sale_id' => ['required', 'ulid'], 'lines' => ['required', 'array', 'min:1', 'max:100'],
+            'lines.*.sale_line_id' => ['required', 'ulid', 'distinct:strict'],
+            'lines.*.quantity' => ['required', 'numeric', 'decimal:0,4', 'gt:0', 'max:999999999999'],
+        ]);
+
+        return $this->response($this->authorized($request, $access,
+            fn (MobileAccessContext $context): array => $workspace->saleReturnQuote($context, $input['branch_id'],
+                $input['stock_location_id'], $this->revision($request), $input['sale_id'], $input['lines'])));
+    }
+
+    public function transfers(Request $request, StandaloneDeviceActivationService $access, ConnectedWindowsStockWorkspace $workspace): JsonResponse
+    {
+        $input = $request->validate(['branch_id' => ['required', 'ulid'], 'stock_location_id' => ['required', 'ulid']]);
+
+        return $this->response($this->authorized($request, $access,
+            fn (MobileAccessContext $context): array => $workspace->transfers($context, $input['branch_id'],
+                $input['stock_location_id'], $this->revision($request))));
+    }
+
     public function settlementChoices(Request $request, StandaloneDeviceActivationService $access, ConnectedWindowsStockWorkspace $workspace): JsonResponse
     {
         $input = $request->validate([
