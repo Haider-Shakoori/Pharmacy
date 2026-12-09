@@ -1,0 +1,98 @@
+<?php
+
+namespace App\Services\Branches;
+
+use App\Models\ProductBatch;
+use App\Models\PurchaseInvoice;
+use App\Services\DailyClosing\DailyClosingService;
+use App\Services\Mobile\MobileAccessContext;
+use App\Services\Mobile\NativePurchaseReturnService;
+use Illuminate\Http\Exceptions\HttpResponseException;
+
+final class ConnectedWindowsStockWorkspace
+{
+    public function __construct(
+        private readonly BranchScopeService $scopes,
+        private readonly DailyClosingService $closing,
+        private readonly NativePurchaseReturnService $returns,
+    ) {}
+
+    private function scope(MobileAccessContext $session, string $branch, string $location, string $revision): array
+    {
+        $scope = $this->scopes->forUser($session->userId);
+        if (! hash_equals($scope['revision'], $revision)) {
+            throw new HttpResponseException(response()->json(['code' => 'branch_scope_changed'], 409));
+        }
+        abort_unless(in_array($branch, $scope['branch_ids'], true)
+            && collect($scope['locations'])->contains(fn ($item) => $item['id'] === $location && $item['branch_id'] === $branch), 403);
+
+        return $scope;
+    }
+
+    private function identity(array $scope, string $branch, string $location): array
+    {
+        return [
+            'schema_version' => 1, 'tenant_id' => $scope['tenant_id'], 'user_id' => $scope['user_id'],
+            'branch_id' => $branch, 'stock_location_id' => $location, 'scope_revision' => $scope['revision'],
+            'business_date' => $this->closing->businessDate(),
+        ];
+    }
+
+    public function read(MobileAccessContext $session, string $branch, string $location, string $revision, string $search): array
+    {
+        $scope = $this->scope($session, $branch, $location, $revision);
+        $inventory = in_array('inventory.adjust', $scope['permissions'], true);
+        $purchases = in_array('purchases.manage', $scope['permissions'], true)
+            && in_array('accounting.manage', $scope['permissions'], true);
+        abort_unless($inventory || $purchases, 403);
+        $batches = $inventory ? ProductBatch::query()->where('branch_id', $branch)->where('stock_location_id', $location)
+            ->with('medicine:id,brand_name,medicine_code')
+            ->when($search !== '', fn ($query) => $query->where(fn ($query) => $query->where('batch_number', 'like', '%'.$search.'%')
+                ->orWhereHas('medicine', fn ($query) => $query->where('brand_name', 'like', '%'.$search.'%')->orWhere('medicine_code', 'like', '%'.$search.'%'))))
+            ->orderBy('id')->limit(51)->get() : collect();
+        $invoices = $purchases ? PurchaseInvoice::query()
+            ->whereHas('purchaseOrder', fn ($query) => $query->where('stock_location_id', $location))
+            ->whereHas('goodsReceipt', fn ($query) => $query->where('stock_location_id', $location))
+            ->when($search !== '', fn ($query) => $query->where('invoice_number', 'like', '%'.$search.'%'))
+            ->orderByDesc('invoice_date')->orderByDesc('id')->limit(51)->get() : collect();
+
+        return [
+            ...$this->identity($scope, $branch, $location),
+            'can_adjust' => $inventory,
+            'can_manage_purchases' => $purchases,
+            'adjustment_write_enabled' => $inventory && ConnectedWindowsWritePolicy::enabled('inventory.adjusted')
+                && config('pharmacy.branch_management.desktop_adjustment_sync') === true,
+            'purchase_write_enabled' => $inventory && $purchases && ConnectedWindowsWritePolicy::enabled('purchase.return.v1')
+                && config('pharmacy.native_desktop_purchase_commands') === true,
+            'batches_has_more' => $batches->count() > 50,
+            'invoices_has_more' => $invoices->count() > 50,
+            'batches' => $batches->take(50)->map(fn (ProductBatch $batch) => [
+                'id' => $batch->id, 'medicine' => $batch->medicine?->brand_name ?? '', 'batch_number' => $batch->batch_number,
+                'status' => $batch->status, 'available' => $batch->available_quantity, 'expires_at' => $batch->expires_at?->toDateString(),
+            ])->values()->all(),
+            'invoices' => $invoices->take(50)->map(fn (PurchaseInvoice $invoice) => [
+                'id' => $invoice->id, 'number' => $invoice->invoice_number, 'order_id' => $invoice->purchase_order_id,
+                'receipt_id' => $invoice->goods_receipt_id, 'supplier_id' => $invoice->supplier_id,
+                'status' => $invoice->status, 'currency' => $invoice->currency, 'total' => $invoice->grand_total,
+                'paid' => $invoice->paid_total, 'due' => $invoice->balance_due,
+            ])->values()->all(),
+        ];
+    }
+
+    public function previewReturn(MobileAccessContext $session, string $branch, string $revision, array $input): array
+    {
+        abort_unless(ConnectedWindowsWritePolicy::enabled('purchase.return.v1')
+            && config('pharmacy.native_desktop_purchase_commands') === true
+            && config('pharmacy.native_purchase_return_v1') === true, 409);
+        $scope = $this->scope($session, $branch, $input['location_id'], $revision);
+        $preview = $this->returns->preview($session, [
+            ...$input, 'actor_id' => (string) $session->userId,
+            'scope_revision' => $revision, 'business_date' => $this->closing->businessDate(),
+        ]);
+
+        return [
+            ...$this->identity($scope, $branch, $input['location_id']),
+            'preview' => $preview,
+        ];
+    }
+}

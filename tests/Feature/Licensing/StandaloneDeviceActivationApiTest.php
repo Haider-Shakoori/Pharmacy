@@ -832,6 +832,24 @@ final class StandaloneDeviceActivationApiTest extends TestCase
                 'receipt_line' => $receiptLine->id, 'receipt' => $posted->id, 'batch' => $batch->id, 'day' => $day];
         });
         $source = $createPurchaseSource('RETURN');
+        $stockPath = '/api/v2/desktop/stock/workspace?branch_id='.$location->branch_id.'&stock_location_id='.$location->id;
+        $this->getJson($stockPath, $scoped)->assertStatus(409);
+        $this->getJson($stockPath.'&q=PINV-WINDOWS-RETURN', $freshHeaders)->assertOk()
+            ->assertJsonPath('data.invoices.0.id', $source['invoice'])
+            ->assertJsonPath('data.stock_location_id', $location->id)
+            ->assertJsonCount(1, 'data.invoices');
+        $this->getJson('/api/v2/desktop/stock/workspace?branch_id='.$location->branch_id.'&stock_location_id='.(string) Str::ulid(), $freshHeaders)
+            ->assertForbidden();
+        $previewInput = [
+            'branch_id' => $location->branch_id, 'location_id' => $location->id,
+            'order_id' => $source['order'], 'invoice_id' => $source['invoice'], 'supplier_id' => $source['supplier'],
+            'receipt_line_id' => $source['receipt_line'], 'batch_id' => $source['batch'],
+            'quantity' => '2', 'landed_cost_treatment' => 'non_refundable',
+        ];
+        $this->postJson('/api/v2/desktop/purchases/return/preview', $previewInput, $freshHeaders)->assertOk()
+            ->assertJsonPath('data.preview.expected_credit', '10.0000')
+            ->assertJsonPath('data.preview.revised_due', '40.0000');
+        $tenant->run(fn () => self::assertSame('10.0000', ProductBatch::query()->findOrFail($source['batch'])->available_quantity));
         $returnKey = (string) Str::uuid();
         $returnEvent = ['event_type' => 'purchase.return.v1', 'idempotency_key' => $returnKey, 'payload' => [
             'idempotency_key' => $returnKey, 'actor_id' => (string) $owner->id, 'scope_revision' => $freshScope['revision'],

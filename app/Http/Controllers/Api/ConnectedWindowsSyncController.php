@@ -10,6 +10,7 @@ use App\Services\Branches\BranchScopeService;
 use App\Services\Branches\BranchSyncGateway;
 use App\Services\Branches\ConnectedWindowsDashboard;
 use App\Services\Branches\ConnectedWindowsPosCatalog;
+use App\Services\Branches\ConnectedWindowsStockWorkspace;
 use App\Services\Branches\ConnectedWindowsWritePolicy;
 use App\Services\Licensing\StandaloneDeviceActivationService;
 use App\Services\Mobile\MobileAccessContext;
@@ -47,6 +48,32 @@ final class ConnectedWindowsSyncController extends Controller
         return $this->response($this->authorized($request, $access,
             fn (MobileAccessContext $context): array => $catalog->read($context, $input['branch_id'],
                 $input['stock_location_id'], $this->revision($request), trim($input['q']))));
+    }
+
+    public function stockWorkspace(Request $request, StandaloneDeviceActivationService $access, ConnectedWindowsStockWorkspace $workspace): JsonResponse
+    {
+        $input = $request->validate([
+            'branch_id' => ['required', 'ulid'], 'stock_location_id' => ['required', 'ulid'],
+            'q' => ['nullable', 'string', 'max:120'],
+        ]);
+
+        return $this->response($this->authorized($request, $access,
+            fn (MobileAccessContext $context): array => $workspace->read($context, $input['branch_id'],
+                $input['stock_location_id'], $this->revision($request), trim($input['q'] ?? ''))));
+    }
+
+    public function purchaseReturnPreview(Request $request, StandaloneDeviceActivationService $access, ConnectedWindowsStockWorkspace $workspace): JsonResponse
+    {
+        $input = $request->validate([
+            'branch_id' => ['required', 'ulid'], 'location_id' => ['required', 'ulid'],
+            'order_id' => ['required', 'ulid'], 'invoice_id' => ['required', 'ulid'], 'supplier_id' => ['required', 'ulid'],
+            'receipt_line_id' => ['required', 'ulid'], 'batch_id' => ['required', 'ulid'],
+            'quantity' => ['required', 'numeric', 'decimal:0,4', 'gt:0', 'max:999999999999'],
+            'landed_cost_treatment' => ['required', 'in:refundable,non_refundable'],
+        ]);
+
+        return $this->response($this->authorized($request, $access,
+            fn (MobileAccessContext $context): array => $workspace->previewReturn($context, $input['branch_id'], $this->revision($request), $input)));
     }
 
     public function status(Request $request, StandaloneDeviceActivationService $access): JsonResponse
