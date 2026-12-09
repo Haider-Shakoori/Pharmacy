@@ -12,6 +12,7 @@ use App\Models\PurchaseInvoice;
 use App\Models\PurchaseOrder;
 use App\Models\Role;
 use App\Models\Sale;
+use App\Models\SaleReturn;
 use App\Models\StockMovement;
 use App\Models\Subscription;
 use App\Models\Supplier;
@@ -1129,6 +1130,56 @@ final class StandaloneDeviceActivationApiTest extends TestCase
             self::assertSame('expired_write_off', $movement->metadata['reason_code']);
         });
         config(['license_standalone_activation.connected_windows_write_off_enabled' => false]);
+
+        RateLimiter::clear(md5('desktop-api'.'desktop-api|'.$desktopIdentity));
+        RateLimiter::clear(md5('license-activation'.'license-activation|'.request()->ip().'|'));
+        $originalSaleLine = $tenant->run(fn () => Sale::query()->findOrFail($saleId)->lines()->sole()->id);
+        $returnSaleKey = (string) Str::uuid();
+        $saleReturn = ['event_type' => 'mobile.branch.sale.return', 'idempotency_key' => $returnSaleKey, 'payload' => [
+            'idempotency_key' => $returnSaleKey, 'actor_id' => (string) $owner->id,
+            'scope_revision' => $freshScope['revision'], 'stock_location_id' => $location->id,
+            'sale_id' => $saleId, 'business_date' => $day, 'reason' => 'Fixture customer return',
+            'expected_due' => '0', 'expected_return_total' => '10',
+            'lines' => [['sale_line_id' => $originalSaleLine, 'quantity' => '1']],
+            'refunds' => [['method' => 'cash', 'amount' => '10']],
+        ]];
+        $postSale($saleReturn)->assertOk()->assertJsonPath('data.results.0.code', 'windows_sale_return_disabled');
+        config(['license_standalone_activation.connected_windows_sale_return_enabled' => true]);
+        $unsigned($saleReturn)->assertUnauthorized();
+        $staleSaleReturn = $saleReturn;
+        $staleSaleReturn['payload']['expected_return_total'] = '9';
+        $postSale($staleSaleReturn)->assertOk()->assertJsonPath('data.results.0.status', 'rejected');
+        $staleSaleReturn = $saleReturn;
+        $staleSaleReturn['payload']['refunds'][0]['method'] = 'bank';
+        $postSale($staleSaleReturn)->assertOk()->assertJsonPath('data.results.0.status', 'rejected');
+        $tenant->run(fn () => self::assertSame('4.0000', ProductBatch::query()->findOrFail($batchId)->available_quantity));
+        $saleReturnId = $postSale($saleReturn)->assertOk()->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $postSale($saleReturn)->assertOk()->assertJsonPath('data.results.0.server_id', $saleReturnId);
+        $changedSaleReturn = $saleReturn;
+        $changedSaleReturn['payload']['reason'] = 'Changed original return';
+        $postSale($changedSaleReturn)->assertOk()->assertJsonPath('data.results.0.code', 'branch_idempotency_conflict');
+        $tenant->run(function () use ($saleReturnId, $returnSaleKey, $batchId): void {
+            $return = SaleReturn::query()->where('idempotency_key', $returnSaleKey)->sole();
+            self::assertSame($saleReturnId, $return->id);
+            self::assertSame('10.0000', $return->refund_total);
+            self::assertSame('cash', $return->refunds()->sole()->method);
+            self::assertSame('5.0000', ProductBatch::query()->findOrFail($batchId)->available_quantity);
+        });
+        config(['license_standalone_activation.connected_windows_sale_return_enabled' => false]);
+
+        $transferKey = (string) Str::uuid();
+        $transferRequest = ['event_type' => 'connected.branch.transfer.request.v1', 'idempotency_key' => $transferKey, 'payload' => [
+            'idempotency_key' => $transferKey, 'actor_id' => (string) $owner->id,
+            'scope_revision' => $freshScope['revision'], 'stock_location_id' => $location->id,
+            'destination_location_id' => (string) Str::ulid(),
+            'lines' => [['source_batch_id' => $batchId, 'quantity' => '1']],
+        ]];
+        $postSale($transferRequest)->assertOk()->assertJsonPath('data.results.0.code', 'windows_transfer_request_disabled');
+        config(['license_standalone_activation.connected_windows_transfer_request_enabled' => true]);
+        $unsigned($transferRequest)->assertUnauthorized();
+        $postSale($transferRequest)->assertOk()->assertJsonPath('data.results.0.code', 'branch_operation_denied');
+        $tenant->run(fn () => self::assertSame('5.0000', ProductBatch::query()->findOrFail($batchId)->available_quantity));
+        config(['license_standalone_activation.connected_windows_transfer_request_enabled' => false]);
 
         $tenant->run(fn () => User::query()->findOrFail($owner->id)->roles()->detach());
         $postSale($saleEvent)->assertStatus(409)->assertJsonPath('code', 'branch_scope_changed');
