@@ -47,6 +47,13 @@ final readonly class LicenseEntitlementClaims
         };
 
         $policy = $published->policy->toArray();
+        $modeClaims = $published->policy->usesExplicitModes()
+            ? NativeModeSessionClaims::forPolicy($published->policy, $platform)
+            : [];
+        if ($modeClaims !== [] && in_array($platform, ['android', 'ios'], true)
+            && $modeClaims['native_mode'] !== 'hybrid') {
+            throw new InvalidArgumentException('Only hybrid mobile devices receive a hosted offline lease.');
+        }
         if ($offlineAllocation !== null) {
             if ($platform !== 'windows' || $policy['edition'] !== 'desktop_only' || $deviceKeyFingerprint === null) {
                 throw new InvalidArgumentException('Offline allocation requires a proof-bound standalone installation.');
@@ -84,6 +91,7 @@ final readonly class LicenseEntitlementClaims
             'issued_at' => $issuedAt,
             'subscription_expires_at' => $published->subscriptionExpiresAt,
             'expires_at' => $issuedAt + $ttl,
+            ...$modeClaims,
             'policy' => $policy,
             ...($offlineAllocation === null ? [] : ['offline_allocation' => $offlineAllocation]),
         ]);
