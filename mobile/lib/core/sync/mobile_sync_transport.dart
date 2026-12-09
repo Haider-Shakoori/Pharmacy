@@ -129,36 +129,20 @@ class HttpMobileSyncTransport
         )) {
       throw const MobileSyncException('Invalid scoped sale batch.');
     }
-    final data = await _request(
-      method: 'POST',
-      uri: ReleasedMobileProtocol.endpoint.uri.resolve(
-        '/api/v1/mobile/sync/push',
+    // Released device proofs authorize exactly one event per server transaction.
+    // If a later request fails, the journal retries the unchanged original keys.
+    return sendScopedSaleEvents(
+      events,
+      (event) => _request(
+        method: 'POST',
+        uri: ReleasedMobileProtocol.endpoint.uri.resolve(
+          '/api/v1/mobile/sync/push',
+        ),
+        registration: registration,
+        branchRevision: scope.revision,
+        body: {'events': [event.toApi()]},
       ),
-      registration: registration,
-      branchRevision: scope.revision,
-      body: {'events': events.map((e) => e.toApi()).toList()},
     );
-    final raw = data['results'];
-    if (raw is! List || raw.any((item) => item is! Map<String, dynamic>)) {
-      throw const MobileSyncException('Invalid branch sale acknowledgements.');
-    }
-    final results = raw
-        .cast<Map<String, dynamic>>()
-        .map(SyncPushResult.fromJson)
-        .toList();
-    final keys = events.map((e) => e.idempotencyKey).toSet();
-    if (results.length != keys.length ||
-        results.map((e) => e.idempotencyKey).toSet().length != keys.length ||
-        results.any(
-          (e) =>
-              !keys.contains(e.idempotencyKey) ||
-              (e.accepted && e.serverId == null),
-        )) {
-      throw const MobileSyncException(
-        'Incomplete or unexpected branch sale acknowledgements.',
-      );
-    }
-    return results;
   }
 
   Future<SyncPushResult> pushBranchCommand({

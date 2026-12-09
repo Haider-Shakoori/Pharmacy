@@ -3,6 +3,43 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('synchronization wire validation', () {
+    test('scoped sale batches send one event at a time with original keys', () async {
+      final events = [
+        for (final key in ['a', 'b'])
+          SyncOutboxEvent(
+            idempotencyKey: key,
+            aggregateId: key,
+            eventType: 'sale.completed',
+            payload: {'idempotency_key': key},
+          ),
+      ];
+      final sent = <String>[];
+      final results = await sendScopedSaleEvents(events, (event) async {
+        sent.add(event.idempotencyKey);
+        return {
+          'results': [
+            {
+              'idempotency_key': event.idempotencyKey,
+              'status': 'accepted',
+              'server_id': 'server-${event.idempotencyKey}',
+            },
+          ],
+        };
+      });
+      expect(sent, ['a', 'b']);
+      expect(results.map((result) => result.serverId), ['server-a', 'server-b']);
+      await expectLater(
+        sendScopedSaleEvents(events, (event) async {
+          return {
+            'results': [
+              {'idempotency_key': 'foreign', 'status': 'accepted', 'server_id': 'other'},
+            ],
+          };
+        }),
+        throwsFormatException,
+      );
+    });
+
     test('rejects empty and whitespace-only acknowledgement keys', () {
       for (final String key in <String>['', '  ']) {
         expect(

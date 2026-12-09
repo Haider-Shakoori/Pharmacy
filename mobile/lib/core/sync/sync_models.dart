@@ -51,6 +51,28 @@ class SyncOutboxEvent {
   }
 }
 
+/// Sends an ordered batch as individual, independently authorized transactions.
+Future<List<SyncPushResult>> sendScopedSaleEvents(
+  List<SyncOutboxEvent> events,
+  Future<Map<String, dynamic>> Function(SyncOutboxEvent) send,
+) async {
+  final results = <SyncPushResult>[];
+  for (final event in events) {
+    final response = await send(event);
+    final raw = response['results'];
+    if (raw is! List || raw.length != 1 || raw.single is! Map<String, dynamic>) {
+      throw const FormatException('Invalid scoped sale acknowledgement.');
+    }
+    final result = SyncPushResult.fromJson(raw.single as Map<String, dynamic>);
+    if (result.idempotencyKey != event.idempotencyKey ||
+        (result.accepted && result.serverId == null)) {
+      throw const FormatException('Unexpected scoped sale acknowledgement.');
+    }
+    results.add(result);
+  }
+  return results;
+}
+
 class SyncPushResult {
   const SyncPushResult({
     required this.idempotencyKey,

@@ -393,6 +393,11 @@ class MobileBranchPosWorkspace {
     String branch,
     OfflinePosCheckoutRequest request,
   ) => _withBranch(branch, (db, scope, grant, registration) async {
+    if (request.walkInTotal != null) {
+      throw const MobileSyncException(
+        'Branch walk-in adjustment is not yet authorized.',
+      );
+    }
     final locations = grant.scope.locationsFor(branch);
     if (request.cashierUserId != grant.scope.userId ||
         !locations.contains(request.stockLocationId) ||
