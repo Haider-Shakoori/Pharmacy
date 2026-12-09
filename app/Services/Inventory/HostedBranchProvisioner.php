@@ -5,6 +5,7 @@ namespace App\Services\Inventory;
 use App\Models\Branch;
 use App\Models\StockLocation;
 use App\Services\Subscriptions\HostedQuotaWritePath;
+use App\Services\Subscriptions\ReleasedPolicyExecutionScope;
 use App\Services\Subscriptions\TenantQuotaGuard;
 use App\Services\Subscriptions\TenantQuotaResource;
 use App\Support\Tenancy\TenantContext;
@@ -72,7 +73,7 @@ final class HostedBranchProvisioner
             fn (Connection $tenant): Branch => $this->within($tenant, fn (): Branch => $this->quotas->create(
                 $tenant, TenantQuotaResource::Branch, true,
                 function () use ($tenant, $create): Branch {
-                    $scope = app(\App\Services\Subscriptions\ReleasedPolicyExecutionScope::class);
+                    $scope = app(ReleasedPolicyExecutionScope::class);
                     $hasReleased = $scope->hasTenant($tenant, app(TenantContext::class)->id());
                     $policy = $tenant->table(TenantQuotaGuard::TABLE)->where('id', 1)->lockForUpdate()->value('active_quota_policy');
 
