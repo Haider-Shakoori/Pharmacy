@@ -18,6 +18,7 @@ use App\Services\Licensing\LicenseKeyService;
 use App\Services\Licensing\OfflineLeaseSigner;
 use App\Services\Licensing\ReleasedDeviceSupport;
 use App\Services\Licensing\SignedTokenVerifier;
+use App\Services\Licensing\StandaloneDeviceActivationService;
 use App\Services\Licensing\StandaloneInstallationAllocation;
 use App\Services\Licensing\StandaloneV2Enrollment;
 use App\Services\Subscriptions\EntitlementPolicy;
@@ -540,6 +541,35 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         self::assertLessThanOrEqual($claims['expires_at'], $access['expires_at']);
         $this->postJson($sessionLoginPath, $sessionProof)->assertUnauthorized();
         $this->getJson('/api/v1/desktop/sync/status', ['Authorization' => 'Bearer '.$session['access_token']])->assertUnauthorized();
+
+        $authority = app(StandaloneDeviceActivationService::class);
+        $this->assertDatabaseHas('license_activations', [
+            'id' => $result['activation_id'], 'current_user_id' => $owner->id,
+            'session_version' => $access['session_version'],
+        ], 'central');
+        self::assertSame((int) $owner->id, $authority->withConnectedOperationalSession(
+            $session['access_token'], fn (Tenant $tenant, LicenseActivation $activation, User $user): int => (int) $user->id,
+        ));
+        $replacement = $this->postJson($sessionLoginPath, $signForLogin($sessionChallenge()))->assertOk()->json('data');
+        $replacementAccess = app(SignedTokenVerifier::class)->verify($replacement['access_token'], 'connected_windows_session');
+        self::assertSame($access['session_version'] + 1, $replacementAccess['session_version']);
+        try {
+            $authority->withConnectedOperationalSession($session['access_token'], fn () => self::fail('Superseded session was accepted.'));
+            self::fail('Superseded session must be denied.');
+        } catch (AuthenticationException) {
+            self::assertTrue(true);
+        }
+        self::assertSame((int) $owner->id, $authority->withConnectedOperationalSession(
+            $replacement['access_token'], fn (Tenant $tenant, LicenseActivation $activation, User $user): int => (int) $user->id,
+        ));
+        $tenant->run(fn () => User::query()->whereKey($owner->id)->update(['is_active' => false]));
+        try {
+            $authority->withConnectedOperationalSession($replacement['access_token'], fn () => self::fail('Inactive user was accepted.'));
+            self::fail('Inactive user must be denied.');
+        } catch (AuthenticationException) {
+            self::assertTrue(true);
+        }
+        $tenant->run(fn () => User::query()->whereKey($owner->id)->update(['is_active' => true]));
 
         $failedCredentials = $signForLogin($sessionChallenge());
         $this->postJson($sessionLoginPath, array_replace($failedCredentials, ['password' => 'wrong']))->assertUnauthorized();
