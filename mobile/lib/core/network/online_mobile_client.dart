@@ -99,11 +99,7 @@ class OnlineMobileClient {
     final result = await _request(
       'GET',
       customers ? 'pos/customers' : 'pos/catalog',
-      query: {
-        'branch_id': branch,
-        'stock_location_id': location,
-        'q': search,
-      },
+      query: {'branch_id': branch, 'stock_location_id': location, 'q': search},
       revision: revision,
     );
     _scope(result, branch, location, revision);
