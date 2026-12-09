@@ -110,10 +110,11 @@ class _OperationalAlertsCardState extends ConsumerState<OperationalAlertsCard> {
       if (mounted) setState(() => _notificationsEnabled = true);
     } on Object catch (error) {
       reportAppFailure(FailureArea.provider, error);
-      if (mounted)
+      if (mounted) {
         setState(
           () => _error = failureMessage(context, classifyFailure(error)),
         );
+      }
     }
   }
 
