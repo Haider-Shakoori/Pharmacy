@@ -1,4 +1,7 @@
 import 'package:businessos_pharmacy/app/router.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_view.dart';
+import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
 import 'package:businessos_pharmacy/core/licensing/released_mobile_verification_worker.dart';
 import 'package:businessos_pharmacy/core/localization/app_locale.dart';
@@ -53,7 +56,8 @@ class _BusinessOsPharmacyAppState extends ConsumerState<BusinessOsPharmacyApp>
       _restoring = true;
       _localeNotifier.value = locale;
       _restoring = false;
-    } catch (_) {
+    } catch (error) {
+      reportAppFailure(FailureArea.startup, error, notify: true);
       // Device storage failure must not prevent opening the offline app.
     }
   }
@@ -65,7 +69,8 @@ class _BusinessOsPharmacyAppState extends ConsumerState<BusinessOsPharmacyApp>
     _writes = _writes.then((_) async {
       try {
         await _preferences.save(locale);
-      } catch (_) {
+      } catch (error) {
+        reportAppFailure(FailureArea.startup, error);
         // Language remains usable for this session if storage is unavailable.
       }
     });
@@ -108,7 +113,7 @@ class _BusinessOsPharmacyAppState extends ConsumerState<BusinessOsPharmacyApp>
             textDirection: appLocale.isRtl
                 ? TextDirection.rtl
                 : TextDirection.ltr,
-            child: child ?? const SizedBox.shrink(),
+            child: AppFailureNotice(child: child ?? const SizedBox.shrink()),
           ),
         );
       },
