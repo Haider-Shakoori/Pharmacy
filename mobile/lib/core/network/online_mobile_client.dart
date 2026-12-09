@@ -67,7 +67,7 @@ class OnlineMobileClient {
       body,
       timeout,
     );
-    if (response.statusCode == 401 || response.statusCode == 403) {
+    if (response.statusCode == 401) {
       await protocol.markDenied(registration);
     }
     if (response.statusCode != 200) {
@@ -203,11 +203,48 @@ class OnlineMobileClient {
         'idempotency_key': intent.key,
       },
     );
+    if (result['status'] == 'cancelled') {
+      return _cancelled(result, intent, revision);
+    }
     if (result['status'] == 'unconfirmed' &&
         result['idempotency_key'] == intent.key) {
       return result;
     }
     return _accepted(result, intent, revision);
+  }
+
+  Future<Map<String, dynamic>> cancel(
+    OnlineCheckoutIntent intent,
+    String revision,
+  ) async {
+    final result = await _request(
+      'POST',
+      'pos/cancel',
+      revision: revision,
+      body: jsonEncode({
+        'branch_id': intent.branchId,
+        'stock_location_id': intent.locationId,
+        'idempotency_key': intent.key,
+      }),
+    );
+    if (result['status'] == 'cancelled') {
+      return _cancelled(result, intent, revision);
+    }
+    return _accepted(result, intent, revision);
+  }
+
+  Map<String, dynamic> _cancelled(
+    Map<String, dynamic> result,
+    OnlineCheckoutIntent intent,
+    String revision,
+  ) {
+    _scope(result, intent.branchId, intent.locationId, revision);
+    if (result['status'] != 'cancelled' ||
+        result['activation_id'] != registration.activationId ||
+        result['idempotency_key'] != intent.key) {
+      throw const FormatException('Cancellation remains unconfirmed.');
+    }
+    return result;
   }
 
   Map<String, dynamic> _accepted(
