@@ -479,7 +479,7 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
               ] else if (_receipt != null) ...[
                 Text(t('Sale confirmed', 'فروش تأیید شد', 'پلور تایید شو')),
                 Text('${_receipt!['sale_number']} · ${_receipt!['total']} AFN'),
-                for (final line in (_receipt!['lines'] as List? ?? []))
+                for (final line in (_receipt!['lines'] as List? ?? []).whereType<Map<String, dynamic>>())
                   Text('${line['description']} × ${line['quantity']}'),
                 FilledButton(
                   onPressed: _busy ? null : _acknowledge,
