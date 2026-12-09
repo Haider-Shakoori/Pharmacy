@@ -58,6 +58,13 @@ class _StandaloneShellState extends ConsumerState<StandaloneShell> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: failureText(context, 'Diagnostics', 'عیب‌یابی', 'ستونزې موندنه'),
+            onPressed: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(builder: (_) => const AppDiagnosticsView()),
+            ),
+            icon: const Icon(Icons.bug_report_outlined),
+          ),
           PopupMenuButton<AppLocale>(
             icon: const Icon(Icons.language),
             onSelected: (locale) => widget.localeNotifier.value = locale,
