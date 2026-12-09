@@ -22,10 +22,10 @@ final class BranchSyncGateway
         private readonly DesktopBranchInventoryAdjustment $desktopAdjustments,
     ) {}
 
-    public function pull(MobileAccessContext $session, string $stream, ?string $cursor, int $limit, ?string $revision, bool $replayBoundary = false, bool $releasedMobile = false): array
+    public function pull(MobileAccessContext $session, string $stream, ?string $cursor, int $limit, ?string $revision, bool $replayBoundary = false, bool $releasedMobile = false, bool $releasedWindows = false): array
     {
-        return $this->withinTenant($session, function () use ($session, $stream, $cursor, $limit, $revision, $replayBoundary, $releasedMobile): array {
-            return $this->withinSyncTransaction($releasedMobile, function () use ($session, $stream, $cursor, $limit, $revision, $replayBoundary, $releasedMobile): array {
+        return $this->withinTenant($session, function () use ($session, $stream, $cursor, $limit, $revision, $replayBoundary, $releasedMobile, $releasedWindows): array {
+            return $this->withinSyncTransaction($releasedMobile || $releasedWindows, function () use ($session, $stream, $cursor, $limit, $revision, $replayBoundary, $releasedMobile): array {
                 $scope = $this->checkedScope($session, $revision);
                 if ($revision === null) {
                     return $this->pulls->pull($session, $stream, $cursor, $limit, replayBoundary: $replayBoundary);
@@ -46,14 +46,18 @@ final class BranchSyncGateway
         });
     }
 
-    public function push(SyncAccessContext $session, array $events, ?string $revision, bool $desktop = false, bool $releasedMobile = false): array
+    public function push(SyncAccessContext $session, array $events, ?string $revision, bool $desktop = false, bool $releasedMobile = false, bool $releasedWindows = false): array
     {
         if ($releasedMobile && ($desktop || count($events) !== 1)) {
             throw new LogicException('Released mobile synchronization requires one event per authorized transaction.');
         }
 
-        return $this->withinTenant($session, function () use ($session, $events, $revision, $desktop, $releasedMobile): array {
-            return $this->withinSyncTransaction($releasedMobile, function () use ($session, $events, $revision, $desktop, $releasedMobile): array {
+        if ($releasedWindows && (! $desktop || $releasedMobile || count($events) !== 1 || $revision === null)) {
+            throw new LogicException('Released Windows synchronization requires one scoped event per authorized transaction.');
+        }
+
+        return $this->withinTenant($session, function () use ($session, $events, $revision, $desktop, $releasedMobile, $releasedWindows): array {
+            return $this->withinSyncTransaction($releasedMobile || $releasedWindows, function () use ($session, $events, $revision, $desktop, $releasedMobile, $releasedWindows): array {
                 $scope = $this->checkedScope($session, $revision);
                 if ($revision === null) {
                     if (! $desktop || ! collect($events)->contains(fn (array $event): bool => $this->isDesktopScopedAdjustment($event))) {
@@ -73,6 +77,11 @@ final class BranchSyncGateway
                 foreach ($events as $event) {
                     $key = $event['idempotency_key'];
                     $payload = $event['payload'];
+                    if ($releasedWindows && $event['event_type'] !== 'sale.completed') {
+                        $results[] = $this->defer($key, 'branch_event_not_supported', 'This event requires explicit released Windows acceptance. Keep the original transaction.');
+
+                        continue;
+                    }
                     if (in_array($event['event_type'], ['purchase.return.v1', 'purchase.correction.v1', 'purchase.correction.complete.v1'], true)) {
                         $enabled = $desktop
                             ? config('pharmacy.native_desktop_purchase_commands') === true && config('pharmacy.branch_management.desktop_offline_grants') === true
@@ -268,18 +277,18 @@ final class BranchSyncGateway
         throw new HttpResponseException(response()->json(['code' => $code, 'message' => $message], 409));
     }
 
-    private function withinSyncTransaction(bool $releasedMobile, Closure $operation): mixed
+    private function withinSyncTransaction(bool $released, Closure $operation): mixed
     {
         $tenant = DB::connection('tenant');
-        if (! $releasedMobile) {
+        if (! $released) {
             return $tenant->transaction($operation);
         }
 
-        // ReleasedMobileAccessService owns the exact authorized transaction.
+        // Released mobile or Windows authority owns the exact authorized transaction.
         // The controller throws on a rejected result, rolling back that event.
         // Opening an extra savepoint here invalidates released quota evidence.
         if ($tenant->transactionLevel() !== 1) {
-            throw new LogicException('Released mobile synchronization requires the outer tenant transaction.');
+            throw new LogicException('Released synchronization requires the outer tenant transaction.');
         }
 
         return $operation();

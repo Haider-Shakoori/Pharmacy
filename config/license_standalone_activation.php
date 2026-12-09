@@ -7,6 +7,9 @@ return [
     // Separate release gate until connected desktop login and sync are wired and accepted.
     'connected_windows_enabled' => false,
 
+    // Dedicated operational routes require their own acceptance and rollout.
+    'connected_windows_sync_enabled' => false,
+
     // Separate opt-in for platform-issued, per-device connected grants.
     'connected_windows_grants_enabled' => false,
 ];

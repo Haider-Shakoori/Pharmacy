@@ -346,6 +346,18 @@ final readonly class StandaloneDeviceActivationService
                 return [];
             }
 
+            $sessionVersion = max(1, (int) $activation->session_version) + 1;
+            $central->table('license_activations')->where('id', $activation->id)->update([
+                'session_version' => $sessionVersion,
+                'current_user_id' => $user->id,
+                'current_user_name' => $user->name,
+                'current_user_email' => $user->email,
+                'session_issued_at' => now()->setTimestamp($now),
+                'session_expires_at' => now()->setTimestamp($expiresAt),
+                'last_session_activity_at' => now()->setTimestamp($now),
+                'last_seen_at' => now()->setTimestamp($now),
+            ]);
+
             return [
                 'access_token' => $this->signer->sign([
                     'v' => 1,
@@ -358,7 +370,7 @@ final readonly class StandaloneDeviceActivationService
                     'activation_id' => $activation->id,
                     'device_id' => $deviceId,
                     'device_key_fingerprint' => $key->fingerprint,
-                    'session_version' => max(1, (int) $activation->session_version),
+                    'session_version' => $sessionVersion,
                     'user_id' => (int) $user->id,
                     'issued_at' => $now,
                     'expires_at' => $expiresAt,
@@ -379,6 +391,85 @@ final readonly class StandaloneDeviceActivationService
         }
 
         return $result;
+    }
+
+    /**
+     * Validate a released Windows session under current policy and device locks.
+     * This is an identity boundary only: callers must separately authorize the
+     * requested branch, operation and payload before any operational access.
+     */
+    public function withConnectedOperationalSession(string $token, Closure $operation): mixed
+    {
+        $claims = $this->tokens->verify($token, purpose: self::SESSION_PURPOSE);
+        foreach (['tenant_id', 'subscription_id', 'license_id', 'activation_id', 'device_id', 'device_key_fingerprint'] as $field) {
+            if (! is_string($claims[$field] ?? null) || $claims[$field] === '') {
+                throw $this->denied();
+            }
+        }
+        foreach (['license_version', 'entitlement_version', 'session_version', 'user_id', 'issued_at', 'expires_at'] as $field) {
+            if (! is_int($claims[$field] ?? null) || $claims[$field] < 1) {
+                throw $this->denied();
+            }
+        }
+        $now = CarbonImmutable::now()->getTimestamp();
+        if ($claims['issued_at'] > $now || $claims['expires_at'] - $claims['issued_at'] > 900) {
+            throw $this->denied();
+        }
+        $tenant = Tenant::query()->find($claims['tenant_id']);
+        if (! $tenant instanceof Tenant) {
+            throw $this->denied();
+        }
+
+        $previousTenant = tenancy()->tenant;
+        try {
+            return $tenant->run(fn () => $this->authority->withCurrent(
+                $claims['tenant_id'], $claims['subscription_id'], $claims['license_id'], $claims['license_version'],
+                function (PublishedLicenseEntitlement $active, CentralDeviceQuotaRuntime $quotas, CentralDeviceQuotaSubject $subject, Connection $central) use ($claims, $tenant, $operation): mixed {
+                    $now = CarbonImmutable::now()->getTimestamp();
+                    if ($this->isStandalone($active) || ! $this->allowsWindowsEnrollment($central, $active)
+                        || $claims['entitlement_version'] !== $active->publishedVersion
+                        || $claims['issued_at'] < $active->publishedAt
+                        || $claims['expires_at'] > $active->subscriptionExpiresAt || $claims['expires_at'] <= $now) {
+                        throw $this->denied();
+                    }
+                    $this->requireCapacity($quotas, $central, $subject, $claims['device_id'], $now);
+                    $activation = LicenseActivation::query()->where('license_id', $active->licenseId)
+                        ->where('device_id', $claims['device_id'])->where('platform', 'windows')
+                        ->whereNull('revoked_at')->lockForUpdate()->find($claims['activation_id']);
+                    if ($activation === null || (int) $activation->session_version !== $claims['session_version']
+                        || (int) $activation->current_user_id !== $claims['user_id']
+                        || $activation->session_issued_at?->getTimestamp() !== $claims['issued_at']
+                        || $activation->session_expires_at?->getTimestamp() !== $claims['expires_at']) {
+                        throw $this->denied();
+                    }
+                    $record = $central->table('license_device_keys')->where('activation_id', $activation->id)->lockForUpdate()->first();
+                    if ($record === null) {
+                        throw $this->denied();
+                    }
+                    $key = DevicePublicKey::fromTransport($record->algorithm, $record->public_key);
+                    if (! hash_equals($record->fingerprint, $key->fingerprint)
+                        || ! hash_equals($key->fingerprint, $claims['device_key_fingerprint'])) {
+                        throw $this->denied();
+                    }
+                    $user = User::query()->where('is_active', true)->lockForUpdate()->find($claims['user_id']);
+                    if ($user === null) {
+                        throw $this->denied();
+                    }
+                    $user->load('roles.permissions');
+
+                    $result = $operation($tenant, $activation, $user, $active);
+                    if (CarbonImmutable::now()->getTimestamp() >= min($claims['expires_at'], $active->subscriptionExpiresAt)) {
+                        throw $this->denied();
+                    }
+
+                    return $result;
+                },
+            ));
+        } catch (LogicException|CentralDeviceQuotaUnavailable) {
+            throw $this->denied();
+        } finally {
+            $this->restoreTenant($previousTenant);
+        }
     }
 
     private function sessionProofContext(string $token, PublishedLicenseEntitlement $active, object $activation, string $deviceId, string $email): DeviceProofContext

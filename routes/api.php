@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\BranchScopeController;
+use App\Http\Controllers\Api\ConnectedWindowsSyncController;
 use App\Http\Controllers\Api\DarmaltoonLaunchOfferController;
 use App\Http\Controllers\Api\DesktopAccessManagementController;
 use App\Http\Controllers\Api\DesktopBatchImportApprovalController;
@@ -96,6 +97,15 @@ Route::middleware('api.payload')->group(function (): void {
     Route::post('/v1/mobile/trial/register', TrialDeviceRegistrationController::class)
         ->middleware('throttle:trial-register');
 });
+
+Route::prefix('/v2/desktop')
+    ->middleware(['api.payload', 'throttle:desktop-api'])
+    ->group(function (): void {
+        Route::get('/access/branch-scope', [ConnectedWindowsSyncController::class, 'scope']);
+        Route::get('/sync/status', [ConnectedWindowsSyncController::class, 'status']);
+        Route::get('/sync/pull/{stream}', [ConnectedWindowsSyncController::class, 'pull']);
+        Route::post('/sync/push', [ConnectedWindowsSyncController::class, 'push']);
+    });
 
 Route::prefix('/v1/desktop')
     ->middleware(['api.payload', 'throttle:desktop-api'])
