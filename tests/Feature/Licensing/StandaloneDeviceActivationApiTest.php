@@ -537,6 +537,9 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         self::assertSame($result['activation_id'], $access['activation_id']);
         self::assertSame($claims['device_key_fingerprint'], $access['device_key_fingerprint']);
         self::assertSame((int) $owner->id, $access['user_id']);
+        $storedSession = LicenseActivation::query()->findOrFail($result['activation_id']);
+        self::assertSame($access['issued_at'], $storedSession->session_issued_at->getTimestamp());
+        self::assertSame($access['expires_at'], $storedSession->session_expires_at->getTimestamp());
         self::assertLessThanOrEqual(900, $access['expires_at'] - $access['issued_at']);
         self::assertLessThanOrEqual($claims['expires_at'], $access['expires_at']);
         $this->postJson($sessionLoginPath, $sessionProof)->assertUnauthorized();

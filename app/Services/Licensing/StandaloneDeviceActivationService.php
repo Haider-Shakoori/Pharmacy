@@ -352,10 +352,10 @@ final readonly class StandaloneDeviceActivationService
                 'current_user_id' => $user->id,
                 'current_user_name' => $user->name,
                 'current_user_email' => $user->email,
-                'session_issued_at' => CarbonImmutable::createFromTimestamp($now),
-                'session_expires_at' => CarbonImmutable::createFromTimestamp($expiresAt),
-                'last_session_activity_at' => CarbonImmutable::createFromTimestamp($now),
-                'last_seen_at' => CarbonImmutable::createFromTimestamp($now),
+                'session_issued_at' => now()->setTimestamp($now),
+                'session_expires_at' => now()->setTimestamp($expiresAt),
+                'last_session_activity_at' => now()->setTimestamp($now),
+                'last_seen_at' => now()->setTimestamp($now),
             ]);
 
             return [
