@@ -1,5 +1,8 @@
 import 'dart:async';
 
+import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_view.dart';
+import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_branch_command_journal.dart';
@@ -57,8 +60,8 @@ class _PriorBranchGate extends ConsumerWidget {
     return prior.when(
       loading: () =>
           const Scaffold(body: Center(child: CircularProgressIndicator())),
-      error: (_, _) => const Scaffold(
-        body: Center(child: Text('Branch authority unavailable.')),
+      error: (error, _) => Scaffold(
+        body: Center(child: AppErrorView(failure: classifyFailure(error))),
       ),
       data: (hasHistory) => hasHistory
           ? BranchOperationsPanel(registration: registration)
@@ -230,7 +233,8 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
         _message = null;
         _busy = false;
       });
-    } catch (_) {
+    } catch (error) {
+      reportAppFailure(FailureArea.branches, error);
       if (mounted && g == _generation) {
         setState(() {
           _grant = null;
@@ -263,7 +267,8 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
       }
       await action(grant);
       await _grants.authorize();
-    } catch (_) {
+    } catch (error) {
+      reportAppFailure(FailureArea.branches, error);
       try {
         await _grants.authorize();
       } catch (_) {
@@ -322,7 +327,8 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
         ref.invalidate(mobileRegistrationProvider);
         await _load();
       }
-    } catch (_) {
+    } catch (error) {
+      reportAppFailure(FailureArea.branches, error);
       if (mounted) {
         _lock();
         setState(
