@@ -77,14 +77,15 @@ final class BranchSyncGateway
                 foreach ($events as $event) {
                     $key = $event['idempotency_key'];
                     $payload = $event['payload'];
-                    if ($releasedWindows && $event['event_type'] !== 'sale.completed') {
-                        $results[] = $this->defer($key, 'branch_event_not_supported', 'This event requires explicit released Windows acceptance. Keep the original transaction.');
+                    if ($releasedWindows && ! ConnectedWindowsWritePolicy::enabled($event['event_type'])) {
+                        $results[] = $this->defer($key, ConnectedWindowsWritePolicy::disabledCode($event['event_type']), 'This event requires explicit released Windows acceptance. Keep the original transaction.');
 
                         continue;
                     }
                     if (in_array($event['event_type'], ['purchase.return.v1', 'purchase.correction.v1', 'purchase.correction.complete.v1'], true)) {
                         $enabled = $desktop
-                            ? config('pharmacy.native_desktop_purchase_commands') === true && config('pharmacy.branch_management.desktop_offline_grants') === true
+                            ? config('pharmacy.native_desktop_purchase_commands') === true
+                                && ($releasedWindows || config('pharmacy.branch_management.desktop_offline_grants') === true)
                             : $releasedMobile && config('pharmacy.branch_management.mobile_extended_transactions') === true
                                 && config('pharmacy.branch_management.mobile_offline_grants') === true
                                 && config('pharmacy.branch_management.mobile_operations') === true;
@@ -111,6 +112,12 @@ final class BranchSyncGateway
                             continue;
                         }
                         $results[] = $this->pushes->push($freshSession, [$event], strictBranchScope: true)[0];
+
+                        continue;
+                    }
+                    if ($releasedWindows && $event['event_type'] === 'inventory.adjusted'
+                        && (! $this->isDesktopScopedAdjustment($event) || ($payload['protocol'] ?? null) !== DesktopBranchInventoryAdjustment::PROTOCOL)) {
+                        $results[] = $this->defer($key, 'branch_adjustment_identity_required', 'The exact versioned adjustment protocol is required.');
 
                         continue;
                     }

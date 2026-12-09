@@ -718,6 +718,46 @@ final class StandaloneDeviceActivationApiTest extends TestCase
             self::assertSame(1, Sale::query()->where('idempotency_key', $eventKey)->count());
             self::assertSame('8.0000', ProductBatch::query()->where('batch_key', 'WINDOWS-LOT')->sole()->available_quantity);
         });
+        $batchId = $tenant->run(fn () => ProductBatch::query()->where('batch_key', 'WINDOWS-LOT')->sole()->id);
+        $adjustLocal = (string) Str::uuid();
+        $adjustKey = 'inventory-adjustment:'.$adjustLocal.':posted';
+        $adjustEvent = ['event_type' => 'inventory.adjusted', 'idempotency_key' => $adjustKey, 'payload' => [
+            'protocol' => 'branch_inventory_adjustment_v1', 'tenant_id' => (string) $tenant->id,
+            'actor_user_id' => (string) $owner->id, 'branch_id' => $location->branch_id,
+            'stock_location_id' => $location->id, 'server_product_batch_id' => $batchId,
+            'local_id' => $adjustLocal, 'database_instance_id' => (string) Str::uuid(),
+            'original_payload_sha256' => str_repeat('a', 64), 'idempotency_key' => $adjustKey,
+            'quantity_delta' => '-1', 'reason_code' => 'damage', 'reason' => 'Fixture adjustment',
+        ]];
+        $unsigned = fn (array $event) => $this->postJson('/api/v2/desktop/sync/push', ['events' => [$event]], $freshHeaders);
+        $unsigned($adjustEvent)->assertOk()->assertJsonPath('data.results.0.code', 'windows_adjustment_write_disabled');
+        config(['license_standalone_activation.connected_windows_adjustment_write_enabled' => true, 'pharmacy.branch_management.desktop_adjustment_sync' => true]);
+        $unsigned($adjustEvent)->assertUnauthorized();
+        $wrongBatch = $adjustEvent;
+        $wrongBatch['payload']['server_product_batch_id'] = (string) Str::ulid();
+        $postSale($wrongBatch)->assertOk()->assertJsonPath('data.results.0.code', 'branch_adjustment_batch_mismatch');
+        $adjusted = $postSale($adjustEvent)->assertOk()->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0');
+        $receipt = app(SignedTokenVerifier::class)->verify($adjusted['acceptance_receipt'], 'desktop_branch_adjustment_acceptance');
+        self::assertSame($adjusted['server_id'], $receipt['server_id']);
+        self::assertSame($adjustKey, $receipt['idempotency_key']);
+        $postSale($adjustEvent)->assertOk()->assertJsonPath('data.results.0.server_id', $adjusted['server_id']);
+        $changedAdjustment = $adjustEvent;
+        $changedAdjustment['payload']['quantity_delta'] = '-2';
+        $postSale($changedAdjustment)->assertOk()->assertJsonPath('data.results.0.code', 'branch_idempotency_conflict');
+        $tenant->run(fn () => self::assertSame('7.0000', ProductBatch::query()->findOrFail($batchId)->available_quantity));
+        $purchaseKey = (string) Str::uuid();
+        $purchase = ['event_type' => 'purchase.return.v1', 'idempotency_key' => $purchaseKey, 'payload' => [
+            'idempotency_key' => $purchaseKey, 'actor_id' => (string) $owner->id, 'scope_revision' => $freshScope['revision'],
+            'location_id' => $location->id, 'invoice_id' => (string) Str::ulid(), 'supplier_id' => (string) Str::ulid(), 'batch_id' => $batchId,
+        ]];
+        $unsigned($purchase)->assertOk()->assertJsonPath('data.results.0.code', 'windows_purchase_write_disabled');
+        config(['license_standalone_activation.connected_windows_purchase_write_enabled' => true,
+            'pharmacy.native_desktop_purchase_commands' => true, 'pharmacy.native_purchase_return_v1' => true]);
+        $unsigned($purchase)->assertUnauthorized();
+        $postSale($purchase)->assertOk()->assertJsonPath('data.results.0.code', 'branch_reference_denied');
+        config(['license_standalone_activation.connected_windows_purchase_write_enabled' => false,
+            'license_standalone_activation.connected_windows_adjustment_write_enabled' => false]);
+
         $tenant->run(fn () => User::query()->findOrFail($owner->id)->roles()->detach());
         $postSale($saleEvent)->assertStatus(409)->assertJsonPath('code', 'branch_scope_changed');
         config(['license_standalone_activation.connected_windows_sale_write_enabled' => false]);

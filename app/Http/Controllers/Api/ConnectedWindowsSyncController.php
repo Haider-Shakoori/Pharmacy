@@ -8,6 +8,7 @@ use App\Models\Tenant;
 use App\Models\User;
 use App\Services\Branches\BranchScopeService;
 use App\Services\Branches\BranchSyncGateway;
+use App\Services\Branches\ConnectedWindowsWritePolicy;
 use App\Services\Licensing\StandaloneDeviceActivationService;
 use App\Services\Mobile\MobileAccessContext;
 use App\Services\Mobile\RejectedReleasedSyncEvent;
@@ -51,7 +52,7 @@ final class ConnectedWindowsSyncController extends Controller
     public function pushChallenge(Request $request, StandaloneDeviceActivationService $access): JsonResponse
     {
         abort_unless(config('license_standalone_activation.connected_windows_sync_enabled') === true
-            && config('license_standalone_activation.connected_windows_sale_write_enabled') === true, 404);
+            && ConnectedWindowsWritePolicy::anyEnabled(), 404);
         $input = $request->validate(['body_sha256' => ['required', 'string', 'regex:/\\A[0-9a-f]{64}\\z/']]);
         $token = $this->token($request);
 
@@ -67,21 +68,20 @@ final class ConnectedWindowsSyncController extends Controller
             'events.*.payload' => ['required', 'array'],
         ]);
         $results = [];
-        $provenSale = config('license_standalone_activation.connected_windows_sale_write_enabled') === true
-            && collect($input['events'])->contains(fn (array $event): bool => $event['event_type'] === 'sale.completed');
-        if ($provenSale && count($input['events']) !== 1) {
+        $provenWrite = collect($input['events'])->contains(fn (array $event): bool => ConnectedWindowsWritePolicy::enabled($event['event_type']));
+        if ($provenWrite && count($input['events']) !== 1) {
             abort(422, 'A device-proven Windows push requires exactly one event.');
         }
         foreach ($input['events'] as $event) {
             try {
                 $results[] = $this->authorized($request, $access, function (MobileAccessContext $context) use ($request, $sync, $event): array {
                     $revision = $this->revision($request);
-                    if ($event['event_type'] === 'sale.completed' && config('license_standalone_activation.connected_windows_sale_write_enabled') !== true) {
+                    if (isset(ConnectedWindowsWritePolicy::FLAGS[$event['event_type']]) && ! ConnectedWindowsWritePolicy::enabled($event['event_type'])) {
                         throw new RejectedReleasedSyncEvent([
                             'idempotency_key' => $event['idempotency_key'],
                             'status' => 'rejected',
-                            'code' => 'windows_sale_write_disabled',
-                            'message' => 'Keep the original sale until connected Windows writes are authorized.',
+                            'code' => ConnectedWindowsWritePolicy::disabledCode($event['event_type']),
+                            'message' => 'Keep the original transaction until connected Windows writes are authorized.',
                             'retryable' => true,
                             'requires_reconciliation' => true,
                         ]);
@@ -92,7 +92,7 @@ final class ConnectedWindowsSyncController extends Controller
                     }
 
                     return $result;
-                }, $provenSale);
+                }, $provenWrite);
             } catch (RejectedReleasedSyncEvent $exception) {
                 $results[] = $exception->result;
             }
