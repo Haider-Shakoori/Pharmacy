@@ -107,7 +107,7 @@ final class MobileBranchCommandService
                         && ($payload['scope_revision'] ?? null) === $scope['revision']
                         && array_diff(['purchases.manage', 'purchases.approve', 'inventory.manage', 'accounting.manage'], $scope['permissions']) === [], 403);
                 }
-                if ($connectedWindows && in_array($type, ['mobile.branch.sale.return', 'connected.branch.transfer.request.v1', 'connected.branch.transfer.transition.v1'], true)) {
+                if ($connectedWindows && in_array($type, ['mobile.branch.sale.return', 'connected.branch.transfer.request.v1', 'connected.branch.transfer.transition.v1', 'mobile.branch.closing.transition'], true)) {
                     abort_unless(ConnectedWindowsWritePolicy::enabled($type)
                         && ($payload['scope_revision'] ?? null) === $scope['revision'], 403);
                 }
@@ -167,7 +167,7 @@ final class MobileBranchCommandService
                     'connected.branch.transfer.transition.v1' => app(BranchTransferService::class)->transition(
                         $user->id, $transferInput['transfer_id'], $transferInput['operation'], $key, $transferInput['lines'] ?? [],
                     )->id,
-                    'mobile.branch.closing.transition' => $this->closingTransition($payload, $location, $user),
+                    'mobile.branch.closing.transition' => $this->closingTransition($payload, $location, $user, $connectedWindows),
                     'mobile.branch.payment.reverse' => $this->reversePayment($session, $payload, $location),
                 };
                 (clone $journal)->where('idempotency_key', $key)->update(['server_id' => $id, 'updated_at' => now()]);
@@ -183,13 +183,17 @@ final class MobileBranchCommandService
         }
     }
 
-    private function closingTransition(array $payload, StockLocation $location, User $user): string
+    private function closingTransition(array $payload, StockLocation $location, User $user, bool $connectedWindows = false): string
     {
         $data = Validator::make($payload, [
             'closing_id' => ['required', 'ulid'], 'operation' => ['required', Rule::in(['approve', 'reopen'])],
             'reason' => ['required_if:operation,reopen', 'nullable', 'string', 'max:500'],
         ])->validate();
         $closing = DailyClosing::query()->where('stock_location_id', $location->id)->lockForUpdate()->findOrFail($data['closing_id']);
+        if ($connectedWindows) {
+            abort_unless(($payload['business_date'] ?? null) === $closing->business_date->toDateString()
+                && ($payload['expected_status'] ?? null) === $closing->status, 409);
+        }
         $result = $data['operation'] === 'approve' ? $this->closing->approve($closing, $user)
             : $this->closing->reopen($closing, $user, $data['reason']);
 
