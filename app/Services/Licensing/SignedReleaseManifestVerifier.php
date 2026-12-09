@@ -23,15 +23,18 @@ final readonly class SignedReleaseManifestVerifier
         string $expectedPlatform,
         string $expectedChannel,
         string $expectedVersion,
+        ?string $expectedEdition = null,
     ): ReleaseManifest {
+        $domain = $expectedEdition === null ? self::DOMAIN : "darmaltoon:release-manifest:v2\0";
         if (strlen($canonicalJson) > ReleaseManifest::MAX_MANIFEST_BYTES
-            || ! $this->signatures->matches(self::DOMAIN.$canonicalJson, $detachedSignature, $this->releasePublicKey)) {
+            || ! $this->signatures->matches($domain.$canonicalJson, $detachedSignature, $this->releasePublicKey)) {
             throw new InvalidArgumentException('Release manifest signature verification failed.');
         }
 
         $manifest = ReleaseManifest::fromCanonicalJson($canonicalJson);
         if ($manifest->platform !== $expectedPlatform
-            || $manifest->channel !== $expectedChannel || $manifest->version !== $expectedVersion) {
+            || $manifest->channel !== $expectedChannel || $manifest->version !== $expectedVersion
+            || $manifest->edition !== $expectedEdition) {
             throw new InvalidArgumentException('Release manifest does not match the selected target.');
         }
 
