@@ -116,14 +116,20 @@ final class BranchSyncGateway
                         continue;
                     }
                     if ($releasedWindows && $event['event_type'] === 'inventory.adjusted'
-                        && (! $this->isDesktopScopedAdjustment($event) || ($payload['protocol'] ?? null) !== DesktopBranchInventoryAdjustment::PROTOCOL)) {
+                        && (! $this->isDesktopScopedAdjustment($event) || ! in_array($payload['protocol'] ?? null, [DesktopBranchInventoryAdjustment::PROTOCOL, DesktopBranchInventoryAdjustment::ONLINE_PROTOCOL], true))) {
                         $results[] = $this->defer($key, 'branch_adjustment_identity_required', 'The exact versioned adjustment protocol is required.');
 
                         continue;
                     }
                     if ($desktop && $event['event_type'] === 'inventory.adjusted'
                         && config('pharmacy.branch_management.desktop_adjustment_sync') === true) {
-                        $results[] = $this->desktopAdjustments->push($freshSession, $scope, $key, $payload);
+                        $online = ($payload['protocol'] ?? null) === DesktopBranchInventoryAdjustment::ONLINE_PROTOCOL;
+                        if ($online && ! $releasedWindows) {
+                            $results[] = $this->defer($key, 'branch_adjustment_identity_required', 'Online adjustments require released Windows proof.');
+
+                            continue;
+                        }
+                        $results[] = $this->desktopAdjustments->push($freshSession, $scope, $key, $payload, connectedOnline: $online);
 
                         continue;
                     }

@@ -8,6 +8,7 @@ use App\Models\LicenseActivation;
 use App\Models\ProductBatch;
 use App\Models\StockLocation;
 use App\Models\StockMovement;
+use App\Services\DailyClosing\DailyClosingService;
 use App\Services\Inventory\InventoryAdjustmentService;
 use App\Services\Licensing\OfflineLeaseSigner;
 use App\Services\Sync\SyncAccessContext;
@@ -25,6 +26,10 @@ final class DesktopBranchInventoryAdjustment
 
     public const RECEIPT_PURPOSE = 'desktop_branch_adjustment_acceptance';
 
+    public const ONLINE_PROTOCOL = 'connected_online_adjustment_v1';
+
+    public const ONLINE_RECEIPT_PURPOSE = 'connected_online_adjustment_acceptance';
+
     private const RECEIPT_TTL_SECONDS = 300;
 
     public function __construct(
@@ -33,7 +38,7 @@ final class DesktopBranchInventoryAdjustment
         private readonly OfflineLeaseSigner $signer,
     ) {}
 
-    public function push(SyncAccessContext $session, array $scope, string $key, array $payload): array
+    public function push(SyncAccessContext $session, array $scope, string $key, array $payload, bool $connectedOnline = false): array
     {
         if ($session->activation->platform !== 'windows'
             || ! in_array('inventory.adjust', $scope['permissions'], true)) {
@@ -52,11 +57,16 @@ final class DesktopBranchInventoryAdjustment
         $location = $payload['stock_location_id'] ?? null;
         $batchId = $payload['server_product_batch_id'] ?? null;
         $local = $payload['local_id'] ?? null;
-        $database = $payload['database_instance_id'] ?? null;
+        $bindingField = $connectedOnline ? 'journal_instance_id' : 'database_instance_id';
+        $database = $payload[$bindingField] ?? null;
+        $protocol = $connectedOnline ? self::ONLINE_PROTOCOL : self::PROTOCOL;
+        $purpose = $connectedOnline ? self::ONLINE_RECEIPT_PURPOSE : self::RECEIPT_PURPOSE;
+        $expectedKey = ($connectedOnline ? 'connected-adjustment:' : 'inventory-adjustment:').$local.':posted';
         $originalPayloadDigest = $payload['original_payload_sha256'] ?? null;
-        if (($payload['protocol'] ?? null) !== self::PROTOCOL || ! is_string($batchId) || ! Str::isUlid($batchId)
+        if (($payload['protocol'] ?? null) !== $protocol || ! is_string($batchId) || ! Str::isUlid($batchId)
             || ! is_string($local) || ! Str::isUuid($local) || ($payload['idempotency_key'] ?? null) !== $key
-            || $key !== 'inventory-adjustment:'.$local.':posted'
+            || $key !== $expectedKey
+            || ($connectedOnline && array_key_exists('database_instance_id', $payload))
             || ! is_string($database) || ! Str::isUuid($database) || strlen($database) !== 36
             || $database === '00000000-0000-0000-0000-000000000000'
             || ! is_string($originalPayloadDigest) || preg_match('/\A[0-9a-fA-F]{64}\z/', $originalPayloadDigest) !== 1) {
@@ -75,6 +85,15 @@ final class DesktopBranchInventoryAdjustment
             || ! is_string($reason) || trim($reason) === '' || mb_strlen($reason) > 500) {
             return $this->defer($key, 'branch_adjustment_invalid');
         }
+        $expected = null;
+        if ($connectedOnline) {
+            $expected = $payload['expected_available'] ?? null;
+            if (! is_string($expected) || preg_match('/\A[0-9]{1,12}(?:\.[0-9]{1,4})?\z/', $expected) !== 1
+                || ($payload['scope_revision'] ?? null) !== $scope['revision']) {
+                return $this->defer($key, 'branch_adjustment_invalid');
+            }
+            $expected = (string) BigDecimal::of($expected)->toScale(4);
+        }
         $quantity = (string) BigDecimal::of($quantity)->toScale(4);
         if ($quantity === '0.0000') {
             return $this->defer($key, 'branch_adjustment_invalid');
@@ -87,7 +106,7 @@ final class DesktopBranchInventoryAdjustment
         $receiptBindings = [
             'tenant_id' => $tenant, 'user_id' => $actor, 'activation_id' => $activation,
             'device_id' => $device, 'platform' => 'windows',
-            'database_instance_id' => strtolower($database),
+            $bindingField => strtolower($database),
             'branch_id' => $branch, 'stock_location_id' => $location, 'server_product_batch_id' => $batchId,
             'idempotency_key' => $key, 'local_id' => $local,
             'original_payload_sha256' => strtoupper($originalPayloadDigest),
@@ -98,12 +117,13 @@ final class DesktopBranchInventoryAdjustment
         // legacy record cannot be applied a second time by this protocol.
         $storageKey = $key;
         $digest = hash('sha256', json_encode([
-            self::PROTOCOL, $receiptBindings, $quantity, $reasonCode, $reason,
+            $protocol, $receiptBindings, $quantity, $reasonCode, $reason,
+            ...($connectedOnline ? [$expected] : []),
         ], JSON_THROW_ON_ERROR));
 
         try {
             return DB::connection('tenant')->transaction(function () use (
-                $session, $scope, $key, $branch, $location, $batchId, $quantity, $reasonCode, $reason, $storageKey, $digest, $receiptBindings
+                $session, $scope, $key, $branch, $location, $batchId, $quantity, $reasonCode, $reason, $storageKey, $digest, $receiptBindings, $connectedOnline, $expected, $purpose
             ): array {
                 $activeBranch = Branch::query()->whereKey($branch)->where('is_active', true)->lockForUpdate()->first();
                 $activeLocation = StockLocation::query()->whereKey($location)->where('branch_id', $branch)
@@ -132,9 +152,13 @@ final class DesktopBranchInventoryAdjustment
 
                     $current = $this->assertStillAuthorized($session, $scope, $branch, $location);
 
-                    return $this->accepted($adjustment, $current, $receiptBindings, $scope['revision'], $digest);
+                    return $this->accepted($adjustment, $current, $receiptBindings, $scope['revision'], $digest, $purpose);
                 }
 
+                if ($connectedOnline && (! BigDecimal::of($batch->available_quantity)->isEqualTo($expected)
+                    || app(DailyClosingService::class)->salesBlocked($activeLocation))) {
+                    return $this->defer($key, 'branch_adjustment_stock_changed');
+                }
                 $adjustment = $this->adjustments->post(
                     $batch, $quantity, $reasonCode, $reason, $session->userId, $storageKey,
                     desktopBranchRequestDigest: $digest,
@@ -149,7 +173,7 @@ final class DesktopBranchInventoryAdjustment
                 }
                 $current = $this->assertStillAuthorized($session, $scope, $branch, $location);
 
-                return $this->accepted($adjustment, $current, $receiptBindings, $scope['revision'], $digest);
+                return $this->accepted($adjustment, $current, $receiptBindings, $scope['revision'], $digest, $purpose);
             });
         } catch (UniqueConstraintViolationException) {
             // The nested transaction has rolled back, including stock and accounting.
@@ -218,7 +242,7 @@ final class DesktopBranchInventoryAdjustment
     }
 
     private function accepted(
-        InventoryAdjustment $adjustment, LicenseActivation $activation, array $bindings, string $revision, string $digest,
+        InventoryAdjustment $adjustment, LicenseActivation $activation, array $bindings, string $revision, string $digest, string $purpose,
     ): array {
         $issuedAt = now()->getTimestamp();
         $expiresAt = min($issuedAt + self::RECEIPT_TTL_SECONDS, $activation->session_expires_at->getTimestamp());
@@ -227,13 +251,13 @@ final class DesktopBranchInventoryAdjustment
         }
 
         $acceptanceId = hash('sha256', json_encode([
-            self::RECEIPT_PURPOSE, 1, $adjustment->id, $digest,
+            $purpose, 1, $adjustment->id, $digest,
         ], JSON_THROW_ON_ERROR));
         // Prepare proof only for a validated accepted document inside its
         // transaction. The controller cannot return it until commit succeeds.
         $token = $this->signer->sign([
             'v' => 1,
-            'purpose' => self::RECEIPT_PURPOSE,
+            'purpose' => $purpose,
             'schema_version' => 1,
             'acceptance_id' => $acceptanceId,
             ...$bindings,

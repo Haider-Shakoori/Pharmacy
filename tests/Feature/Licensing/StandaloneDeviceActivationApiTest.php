@@ -778,6 +778,25 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         $changedAdjustment['payload']['quantity_delta'] = '-2';
         $postSale($changedAdjustment)->assertOk()->assertJsonPath('data.results.0.code', 'branch_idempotency_conflict');
         $tenant->run(fn () => self::assertSame('7.0000', ProductBatch::query()->findOrFail($batchId)->available_quantity));
+        $onlineLocal = (string) Str::uuid();
+        $onlineKey = 'connected-adjustment:'.$onlineLocal.':posted';
+        $online = $adjustEvent;
+        $online['idempotency_key'] = $onlineKey;
+        $online['payload'] = array_replace($online['payload'], [
+            'protocol' => 'connected_online_adjustment_v1', 'idempotency_key' => $onlineKey,
+            'local_id' => $onlineLocal, 'journal_instance_id' => (string) Str::uuid(),
+            'scope_revision' => $freshScope['revision'], 'expected_available' => '7.0000',
+        ]);
+        unset($online['payload']['database_instance_id']);
+        $staleOnline = $online;
+        $staleOnline['payload']['expected_available'] = '6.0000';
+        $postSale($staleOnline)->assertOk()->assertJsonPath('data.results.0.code', 'branch_adjustment_stock_changed');
+        $acceptedOnline = $postSale($online)->assertOk()->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0');
+        $onlineReceipt = app(SignedTokenVerifier::class)->verify($acceptedOnline['acceptance_receipt'], 'connected_online_adjustment_acceptance');
+        self::assertSame($online['payload']['journal_instance_id'], $onlineReceipt['journal_instance_id']);
+        self::assertArrayNotHasKey('database_instance_id', $onlineReceipt);
+        $postSale($online)->assertOk()->assertJsonPath('data.results.0.server_id', $acceptedOnline['server_id']);
+        $tenant->run(fn () => self::assertSame('6.0000', ProductBatch::query()->findOrFail($batchId)->available_quantity));
         $purchaseKey = (string) Str::uuid();
         $purchase = ['event_type' => 'purchase.return.v1', 'idempotency_key' => $purchaseKey, 'payload' => [
             'idempotency_key' => $purchaseKey, 'actor_id' => (string) $owner->id, 'scope_revision' => $freshScope['revision'],
