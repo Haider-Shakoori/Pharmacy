@@ -201,6 +201,12 @@ class _ConnectedLoginGateState extends ConsumerState<ConnectedLoginGate> {
             'Registration changed. Please sign in again.',
           );
         }
+        if (current.releasedProtocol) {
+          // A saved password alone does not select an operational workspace.
+          await ReleasedMobileProtocol(
+            store: ref.read(secureStoreProvider),
+          ).verifyRegistration(current, requireOffline: true);
+        }
         if (mounted) {
           setState(() => unlocked = ConnectedCredentials.identity(user));
         }
