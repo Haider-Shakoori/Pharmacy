@@ -680,12 +680,27 @@ class HttpMobileSyncTransport
         );
       }
 
-      final Object? decoded = response.body.isEmpty
-          ? <String, dynamic>{}
-          : jsonDecode(response.body);
-      if (decoded is! Map<String, dynamic>) {
-        throw const MobileSyncException(
+      // Preserve authorization and server status even if a gateway returns
+      // HTML or an empty body. A malformed denial must not bypass revocation.
+      if (registration.releasedProtocol &&
+          (response.statusCode == 401 || response.statusCode == 403)) {
+        await ReleasedMobileProtocol().markDenied(registration);
+      }
+      Object? decoded;
+      try {
+        decoded = response.body.isEmpty
+            ? <String, dynamic>{}
+            : jsonDecode(response.body);
+      } on FormatException {
+        throw MobileSyncException(
           'The pharmacy server returned an invalid response.',
+          statusCode: response.statusCode,
+        );
+      }
+      if (decoded is! Map<String, dynamic>) {
+        throw MobileSyncException(
+          'The pharmacy server returned an invalid response.',
+          statusCode: response.statusCode,
         );
       }
       final Map<String, dynamic> payload = decoded;
@@ -704,10 +719,6 @@ class HttpMobileSyncTransport
         );
       }
 
-      if (registration.releasedProtocol &&
-          (response.statusCode == 401 || response.statusCode == 403)) {
-        await ReleasedMobileProtocol().markDenied(registration);
-      }
       throw MobileSyncException(
         _errorMessage(payload) ??
             'Synchronization failed with status ${response.statusCode}.',
@@ -718,6 +729,7 @@ class HttpMobileSyncTransport
     } on TimeoutException {
       throw const MobileSyncException(
         'The pharmacy server did not respond in time.',
+        statusCode: 408,
       );
     } on FormatException {
       throw const MobileSyncException(
