@@ -883,6 +883,12 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         // A different, fully untouched unpaid purchase is eligible for full reversal.
         $correctionSource = $createPurchaseSource('CORRECTION');
         config(['pharmacy.native_purchase_correction_v1' => true]);
+        $correctionPath = '/api/v2/desktop/purchases/corrections?branch_id='.$location->branch_id.'&stock_location_id='.$location->id;
+        $this->getJson($correctionPath.'&invoice_id='.$correctionSource['invoice'], $freshHeaders)->assertOk()
+            ->assertJsonPath('data.original.order_id', $correctionSource['order'])
+            ->assertJsonPath('data.original.receipt_ids.0', $correctionSource['receipt'])
+            ->assertJsonPath('data.original.total', '50.0000');
+        $this->getJson($correctionPath.'&invoice_id='.$correctionSource['invoice'], $scoped)->assertStatus(409);
         $correctionKey = (string) Str::uuid();
         $correctionEvent = ['event_type' => 'purchase.correction.v1', 'idempotency_key' => $correctionKey, 'payload' => [
             'idempotency_key' => $correctionKey, 'actor_id' => (string) $owner->id,
@@ -910,6 +916,10 @@ final class StandaloneDeviceActivationApiTest extends TestCase
 
             return $replacement->lines()->sole()->only(['id', 'medicine_id', 'ordered_quantity', 'unit_cost', 'discount_amount', 'landed_cost_allocated']);
         });
+        $this->getJson($correctionPath, $freshHeaders)->assertOk()->assertJsonPath('data.drafts.0.id', $replacementId);
+        $this->getJson($correctionPath.'&draft_id='.$replacementId, $freshHeaders)->assertOk()
+            ->assertJsonPath('data.draft.id', $replacementId)
+            ->assertJsonPath('data.draft.lines.0.id', $expectedLine['id']);
         $completeKey = (string) Str::uuid();
         $completion = ['event_type' => 'purchase.correction.complete.v1', 'idempotency_key' => $completeKey, 'payload' => [
             'idempotency_key' => $completeKey, 'actor_id' => (string) $owner->id, 'scope_revision' => $freshScope['revision'],

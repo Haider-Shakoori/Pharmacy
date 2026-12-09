@@ -4,10 +4,13 @@ namespace App\Services\Branches;
 
 use App\Models\ProductBatch;
 use App\Models\PurchaseInvoice;
+use App\Models\PurchaseOrder;
+use App\Models\StockLocation;
 use App\Models\StockMovement;
 use App\Services\DailyClosing\DailyClosingService;
 use App\Services\Mobile\MobileAccessContext;
 use App\Services\Mobile\NativePurchaseReturnService;
+use Brick\Math\BigDecimal;
 use Illuminate\Http\Exceptions\HttpResponseException;
 
 final class ConnectedWindowsStockWorkspace
@@ -117,6 +120,62 @@ final class ConnectedWindowsStockWorkspace
             'invoice_id' => $invoice->id, 'order_id' => $order->id, 'supplier_id' => $invoice->supplier_id,
             'sources' => $sources,
         ];
+    }
+
+    public function corrections(MobileAccessContext $session, string $branch, string $location, string $revision, ?string $invoiceId, ?string $draftId): array
+    {
+        abort_unless(ConnectedWindowsWritePolicy::enabled('purchase.correction.v1')
+            && config('pharmacy.native_desktop_purchase_commands') === true
+            && config('pharmacy.native_purchase_correction_v1') === true, 409);
+        $scope = $this->scope($session, $branch, $location, $revision);
+        abort_unless(array_diff(['inventory.adjust', 'purchases.manage', 'accounting.manage'], $scope['permissions']) === [], 403);
+        $identity = $this->identity($scope, $branch, $location);
+        $stockLocation = StockLocation::query()->where('branch_id', $branch)->where('is_active', true)->findOrFail($location);
+        abort_if($this->closing->salesBlocked($stockLocation, $identity['business_date']), 409);
+        if ($invoiceId !== null) {
+            $invoice = PurchaseInvoice::query()->whereKey($invoiceId)->where('currency', 'AFN')
+                ->whereHas('purchaseOrder', fn ($query) => $query->where('stock_location_id', $location))
+                ->with('purchaseOrder')->firstOrFail();
+            $order = $invoice->purchaseOrder;
+            $receipts = $order->receipts()->orderBy('id')->limit(251)->get();
+            abort_unless($order->status === 'received' && $invoice->status === 'open' && $order->currency === 'AFN'
+                && $invoice->supplier_id === $order->supplier_id && BigDecimal::of($invoice->paid_total)->isZero()
+                && BigDecimal::of($invoice->grand_total)->isEqualTo($order->grand_total)
+                && $receipts->count() > 0 && $receipts->count() <= 250
+                && $receipts->every(fn ($receipt) => $receipt->stock_location_id === $location
+                    && $receipt->supplier_id === $invoice->supplier_id && $receipt->status === 'posted')
+                && $receipts->contains('id', $invoice->goods_receipt_id), 409);
+
+            return [...$identity, 'original' => [
+                'invoice_id' => $invoice->id, 'order_id' => $order->id, 'supplier_id' => $invoice->supplier_id,
+                'total' => $invoice->grand_total, 'receipt_ids' => $receipts->pluck('id')->all(),
+            ]];
+        }
+        abort_unless(array_diff(['purchases.approve', 'inventory.manage'], $scope['permissions']) === [], 403);
+        $drafts = PurchaseOrder::query()->where('stock_location_id', $location)->where('status', 'draft')
+            ->where('currency', 'AFN')->where('number', 'like', 'PO-COR-%')
+            ->whereDoesntHave('receipts')->whereDoesntHave('invoices');
+        $validDraft = static fn (PurchaseOrder $order): bool => StockMovement::query()->where('stock_location_id', $location)
+            ->where('movement_type', 'purchase_return')->where('metadata->replacement_order_id', $order->id)
+            ->where('metadata->native_correction_key', strtolower(substr($order->number, 7)))->exists();
+        if ($draftId === null) {
+            $rows = $drafts->orderByDesc('created_at')->orderByDesc('id')->limit(50)->get()->filter($validDraft);
+
+            return [...$identity, 'drafts' => $rows->map(fn (PurchaseOrder $order) => [
+                'id' => $order->id, 'number' => $order->number, 'total' => $order->grand_total,
+            ])->values()->all()];
+        }
+        $order = $drafts->findOrFail($draftId);
+        abort_unless($validDraft($order), 409);
+        $lines = $order->lines()->orderBy('id')->limit(251)->get();
+        abort_unless($lines->count() > 0 && $lines->count() <= 250
+            && $lines->every(fn ($line) => BigDecimal::of($line->received_quantity)->isZero()), 409);
+
+        return [...$identity, 'draft' => [
+            'id' => $order->id, 'number' => $order->number, 'total' => $order->grand_total,
+            'lines' => $lines->map(fn ($line) => $line->only(['id', 'medicine_id', 'description', 'ordered_quantity',
+                'unit_cost', 'discount_amount', 'landed_cost_allocated']))->all(),
+        ]];
     }
 
     public function previewReturn(MobileAccessContext $session, string $branch, string $revision, array $input): array
