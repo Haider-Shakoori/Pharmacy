@@ -127,6 +127,14 @@ class OfflineLeaseVerifier {
         );
       }
 
+      // A legacy verifier must never reinterpret a newly signed mode
+      // credential as unrestricted offline authority.
+      if (decoded.containsKey('native_mode') ||
+          decoded.containsKey('native_policy') ||
+          decoded.containsKey('policy_schema_version') ||
+          decoded['purpose'] == 'license_entitlements') {
+        throw const FormatException('Mode-aware enrollment required.');
+      }
       if (decoded['v'] != 1 ||
           decoded['tenant_id']?.toString() != registration.tenantId ||
           decoded['activation_id']?.toString() != registration.activationId ||
