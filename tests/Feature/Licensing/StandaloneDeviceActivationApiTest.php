@@ -1149,6 +1149,19 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         $postSale($saleReturn)->assertOk()->assertJsonPath('data.results.0.code', 'windows_sale_return_disabled');
         config(['license_standalone_activation.connected_windows_sale_return_enabled' => true]);
         $unsigned($saleReturn)->assertUnauthorized();
+        $originalSaleNumber = $tenant->run(fn () => Sale::query()->findOrFail($saleId)->sale_number);
+        $returnSourcesPath = '/api/v2/desktop/sales/returns/sources?branch_id='.$location->branch_id.'&stock_location_id='.$location->id.'&sale_number='.urlencode($originalSaleNumber);
+        $this->getJson($returnSourcesPath, $scoped)->assertStatus(409);
+        $this->getJson($returnSourcesPath, $freshHeaders)->assertOk()
+            ->assertJsonPath('data.sale_id', $saleId)->assertJsonPath('data.lines.0.id', $originalSaleLine);
+        $returnQuote = ['branch_id' => $location->branch_id, 'stock_location_id' => $location->id,
+            'sale_id' => $saleId, 'lines' => [['sale_line_id' => $originalSaleLine, 'quantity' => '1']]];
+        $this->postJson('/api/v2/desktop/sales/returns/quote', $returnQuote, $freshHeaders)->assertOk()
+            ->assertJsonPath('data.total', '10.0000')->assertJsonPath('data.refunds.0.method', 'cash')
+            ->assertJsonPath('data.refunds.0.amount', '10.0000');
+        $tooMuch = $returnQuote;
+        $tooMuch['lines'][0]['quantity'] = '100';
+        $this->postJson('/api/v2/desktop/sales/returns/quote', $tooMuch, $freshHeaders)->assertUnprocessable();
         $staleSaleReturn = $saleReturn;
         $staleSaleReturn['payload']['expected_return_total'] = '9';
         $postSale($staleSaleReturn)->assertOk()->assertJsonPath('data.results.0.status', 'rejected');
@@ -1214,6 +1227,12 @@ final class StandaloneDeviceActivationApiTest extends TestCase
         $transferId = $postTransfer($transferRequest)->assertOk()->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
         $postTransfer($transferRequest)->assertOk()->assertJsonPath('data.results.0.server_id', $transferId);
         $transferLine = $tenant->run(fn () => BranchStockTransfer::query()->findOrFail($transferId)->lines()->sole()->id);
+        $transferWorkspacePath = '/api/v2/desktop/transfers/workspace?branch_id='.$location->branch_id.'&stock_location_id='.$location->id;
+        $this->getJson($transferWorkspacePath, $freshHeaders)->assertStatus(409);
+        $this->getJson($transferWorkspacePath, $transferHeaders)->assertOk()
+            ->assertJsonPath('data.can_request', true)->assertJsonPath('data.items.0.id', $transferId)
+            ->assertJsonPath('data.items.0.lines.0.id', $transferLine)
+            ->assertJsonPath('data.items.0.actions', []);
         $transition = function (string $operation, string $endpoint, array $lines = []) use ($transferId, $transferScope, $owner): array {
             $key = (string) Str::uuid();
 
