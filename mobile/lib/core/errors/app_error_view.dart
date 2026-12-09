@@ -78,7 +78,9 @@ class AppErrorView extends StatelessWidget {
           if (onRetry != null)
             TextButton(
               onPressed: onRetry,
-              child: Text(failureText(context, 'Retry', 'تلاش دوباره', 'بیا هڅه')),
+              child: Text(
+                failureText(context, 'Retry', 'تلاش دوباره', 'بیا هڅه'),
+              ),
             ),
         ],
       ),
@@ -120,20 +122,20 @@ class AppFailureNotice extends StatelessWidget {
           children: [
             if (record != null)
               Material(
-              color: Theme.of(context).colorScheme.errorContainer,
-              child: SafeArea(
-                bottom: false,
-                child: ListTile(
-                  title: Text(failureMessage(context, record.kind)),
-                  subtitle: Text(record.code),
-                  trailing: IconButton(
-                    tooltip: failureText(context, 'Dismiss', 'بستن', 'بندول'),
-                    onPressed: () => AppFailures.instance.dismiss(record),
-                    icon: const Icon(Icons.close),
+                color: Theme.of(context).colorScheme.errorContainer,
+                child: SafeArea(
+                  bottom: false,
+                  child: ListTile(
+                    title: Text(failureMessage(context, record.kind)),
+                    subtitle: Text(record.code),
+                    trailing: IconButton(
+                      tooltip: failureText(context, 'Dismiss', 'بستن', 'بندول'),
+                      onPressed: () => AppFailures.instance.dismiss(record),
+                      icon: const Icon(Icons.close),
+                    ),
                   ),
                 ),
               ),
-            ),
             Expanded(key: const ValueKey('app-content'), child: child),
           ],
         );
@@ -146,21 +148,45 @@ class AppDiagnosticsView extends StatelessWidget {
   const AppDiagnosticsView({super.key});
 
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder<List<FailureRecord>>(
+  Widget build(
+    BuildContext context,
+  ) => ValueListenableBuilder<List<FailureRecord>>(
     valueListenable: AppFailures.instance.history,
     builder: (context, entries, _) => Scaffold(
       appBar: AppBar(
-        title: Text(failureText(context, 'Diagnostics', 'عیب‌یابی', 'ستونزې موندنه')),
+        title: Text(
+          failureText(context, 'Diagnostics', 'عیب‌یابی', 'ستونزې موندنه'),
+        ),
         actions: [
           IconButton(
-            tooltip: failureText(context, 'Copy diagnostics', 'کاپی گزارش', 'راپور کاپي کړئ'),
-            onPressed: entries.isEmpty ? null : () async {
-              try {
-                await Clipboard.setData(ClipboardData(text: entries.map((e) => '${e.at.toIso8601String()} ${e.code} ${e.kind.name} ${e.source ?? ''}').join('\n')));
-              } on Object catch (error) {
-                AppFailures.instance.record(FailureArea.provider, error, notify: true);
-              }
-            },
+            tooltip: failureText(
+              context,
+              'Copy diagnostics',
+              'کاپی گزارش',
+              'راپور کاپي کړئ',
+            ),
+            onPressed: entries.isEmpty
+                ? null
+                : () async {
+                    try {
+                      await Clipboard.setData(
+                        ClipboardData(
+                          text: entries
+                              .map(
+                                (e) =>
+                                    '${e.at.toIso8601String()} ${e.code} ${e.kind.name} ${e.source ?? ''}',
+                              )
+                              .join('\n'),
+                        ),
+                      );
+                    } on Object catch (error) {
+                      AppFailures.instance.record(
+                        FailureArea.provider,
+                        error,
+                        notify: true,
+                      );
+                    }
+                  },
             icon: const Icon(Icons.copy),
           ),
         ],
@@ -169,15 +195,21 @@ class AppDiagnosticsView extends StatelessWidget {
         children: [
           Padding(
             padding: const EdgeInsets.all(16),
-            child: Text(failureText(context,
-              'This session only. No patient data, passwords or automatic uploads.',
-              'فقط این نشست؛ بدون اطلاعات بیمار، رمز عبور یا ارسال خودکار.',
-              'یوازې دا ناسته؛ د ناروغ معلومات، پټنوم او اتومات لېږد نشته.')),
+            child: Text(
+              failureText(
+                context,
+                'This session only. No patient data, passwords or automatic uploads.',
+                'فقط این نشست؛ بدون اطلاعات بیمار، رمز عبور یا ارسال خودکار.',
+                'یوازې دا ناسته؛ د ناروغ معلومات، پټنوم او اتومات لېږد نشته.',
+              ),
+            ),
           ),
           for (final entry in entries.reversed)
             ListTile(
               title: Text(entry.code),
-              subtitle: Text('${entry.at.toLocal()} · ${failureMessage(context, entry.kind)}'),
+              subtitle: Text(
+                '${entry.at.toLocal()} · ${failureMessage(context, entry.kind)}',
+              ),
             ),
         ],
       ),
