@@ -1,3 +1,6 @@
+import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_view.dart';
+import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
 import 'package:businessos_pharmacy/core/device/device_identity_service.dart';
@@ -39,7 +42,10 @@ class _StandaloneActivationPageState
       final identity = await ref.read(deviceIdentityServiceProvider).load();
       if (mounted) setState(() => device = identity.installationId);
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      reportAppFailure(FailureArea.authentication, e);
+      if (mounted) {
+        setState(() => error = failureMessage(context, classifyFailure(e)));
+      }
     }
   }
 
@@ -92,7 +98,10 @@ class _StandaloneActivationPageState
       ref.invalidate(mobileRegistrationProvider);
       Navigator.pop(context, true);
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      reportAppFailure(FailureArea.authentication, e);
+      if (mounted) {
+        setState(() => error = failureMessage(context, classifyFailure(e)));
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
