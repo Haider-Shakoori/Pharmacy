@@ -895,6 +895,43 @@ class MobileSyncApiTest extends TestCase
         });
     }
 
+    public function test_adjusted_sale_requires_versioned_contract_and_enabled_policy(): void
+    {
+        $refs = $this->tenant->run(function (): array {
+            $user = User::query()->where('email', 'mobile@sync.test')->sole();
+            $roles = app(RbacProvisioner::class)->ensureForTenant($this->tenant);
+            $user->roles()->sync([$roles['owner']->id]);
+
+            return ['user' => (string) $user->id, 'medicine' => Medicine::query()->where('medicine_code', 'SYNC-001')->sole()->id,
+                'location' => StockLocation::query()->where('code', 'MAIN')->sole()->id];
+        });
+        $key = 'sale:walk-in-adjusted-test:completed';
+        $event = ['event_type' => 'sale.completed', 'idempotency_key' => $key, 'payload' => [
+            'idempotency_key' => $key, 'cashier_user_id' => $refs['user'], 'stock_location_id' => $refs['location'],
+            'lines' => [['medicine_id' => $refs['medicine'], 'quantity' => '2', 'original_line_total' => '20', 'adjusted_line_total' => '25']],
+            'payments' => [['method' => 'cash', 'amount' => '25']],
+            'walk_in_adjustment_v1' => ['original_total' => '20', 'target_total' => '25'],
+        ]];
+        $this->withToken($this->accessToken);
+        $post = fn (array $event) => $this->postJson('/api/v1/mobile/sync/push', ['events' => [$event]])->assertOk();
+        $post($event)->assertJsonPath('data.results.0.code', 'adjustment_contract_mismatch');
+        $event['event_type'] = 'sale.walk_in_adjusted.v1';
+        $post($event)->assertJsonPath('data.results.0.status', 'rejected');
+        config(['pharmacy.native_walk_in_adjustment_v1' => true]);
+        $post($event)->assertJsonPath('data.results.0.status', 'rejected');
+        $this->tenant->run(fn () => app(PharmacySettings::class)->record($this->tenant)->update(['sales_policy' => ['allow_walk_in_total_override' => true]]));
+        $id = $post($event)->assertJsonPath('data.results.0.status', 'accepted')->json('data.results.0.server_id');
+        $post($event)->assertJsonPath('data.results.0.server_id', $id);
+        $event['payload']['walk_in_adjustment_v1']['target_total'] = '26';
+        $post($event)->assertJsonPath('data.results.0.status', 'rejected');
+        $this->tenant->run(function () use ($id, $key): void {
+            $sale = Sale::query()->findOrFail($id);
+            $this->assertSame('25.0000', $sale->grand_total);
+            $this->assertSame('0.0000', $sale->change_total);
+            $this->assertSame(1, Sale::query()->where('idempotency_key', $key)->count());
+        });
+    }
+
     public function test_mobile_sale_push_is_idempotent_and_returns_acknowledgement(): void
     {
         $references = $this->tenant->run(function (): array {
