@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
+import 'package:businessos_pharmacy/core/licensing/native_mode_session_guard.dart';
+import 'package:businessos_pharmacy/core/licensing/native_operating_policy.dart';
 import 'package:cryptography/cryptography.dart';
 
 /// The trust root is injected in the final signed mobile build. An activation
@@ -51,6 +53,25 @@ class StandaloneLicense {
           claims['device_id'] != deviceId ||
           !['active', 'trial'].contains(claims['subscription_status'])) {
         throw const FormatException('License is not valid for this device.');
+      }
+      if (claims.containsKey('native_policy') ||
+          claims.containsKey('native_mode') ||
+          claims.containsKey('policy_schema_version')) {
+        final policy = claims['native_policy'];
+        final platform = claims['platform'];
+        if (policy is! Map<String, dynamic> ||
+            platform is! String ||
+            !['android', 'ios'].contains(platform) ||
+            NativeOperatingPolicy.fromVerifiedClaims(policy).mobile !=
+                NativeOperatingMode.standaloneOffline) {
+          throw const FormatException('Signed standalone mode required.');
+        }
+        requireNativeOperation(
+          verifiedPolicy: policy,
+          verifiedSession: claims,
+          platform: platform,
+          operation: NativeOperation.localTransaction,
+        );
       }
       if (purpose == 'mobile_standalone_replacement' &&
           (claims['replaces_device_id'] is! String ||
