@@ -3,6 +3,9 @@ import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart
 import 'package:businessos_pharmacy/core/config/app_environment.dart';
 import 'package:businessos_pharmacy/core/database/database_providers.dart';
 import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_view.dart';
+import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/localization/app_strings.dart';
 import 'package:businessos_pharmacy/core/network/connection_profile_repository.dart';
 import 'package:businessos_pharmacy/core/network/connection_route_resolver.dart';
@@ -68,17 +71,19 @@ class _SyncStatusCardState extends ConsumerState<SyncStatusCard> {
         _loading = false;
       });
     } on Object catch (error) {
+      reportAppFailure(FailureArea.foregroundSync, error);
       if (!mounted) {
         return;
       }
       setState(() {
         _loading = false;
-        _error = error.toString();
+        _error = failureMessage(context, classifyFailure(error));
       });
     }
   }
 
   Future<void> _syncNow() async {
+    if (!mounted || _syncing || MobileSyncEngine.isRunning) return;
     final AppStrings strings = AppStrings.of(context);
     final http.Client client = http.Client();
 
@@ -119,6 +124,7 @@ class _SyncStatusCardState extends ConsumerState<SyncStatusCard> {
       );
 
       final SyncRunResult result = await engine.syncNow();
+      if (!mounted) return;
       ref.invalidate(mobileRegistrationProvider);
       ref.read(foregroundSyncFeedbackProvider.notifier).setMessage(null);
 
@@ -135,20 +141,22 @@ class _SyncStatusCardState extends ConsumerState<SyncStatusCard> {
             '${result.pulled} ${strings.syncPulled}.';
       });
     } on MobileSyncException catch (error) {
+      reportAppFailure(FailureArea.foregroundSync, error);
       if (!mounted) {
         return;
       }
       setState(() {
         _syncing = false;
-        _error = error.message;
+        _error = failureMessage(context, classifyFailure(error));
       });
     } on Object catch (error) {
+      reportAppFailure(FailureArea.foregroundSync, error);
       if (!mounted) {
         return;
       }
       setState(() {
         _syncing = false;
-        _error = error.toString();
+        _error = failureMessage(context, classifyFailure(error));
       });
     } finally {
       client.close();
@@ -217,7 +225,10 @@ class _SyncStatusCardState extends ConsumerState<SyncStatusCard> {
           .archiveRejectedRequest(request.key, user.userId);
       if (mounted) await _load();
     } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
+      reportAppFailure(FailureArea.foregroundSync, error);
+      if (mounted) {
+        setState(() => _error = failureMessage(context, classifyFailure(error)));
+      }
     }
   }
 
@@ -298,7 +309,10 @@ class _SyncStatusCardState extends ConsumerState<SyncStatusCard> {
         await _load();
       }
     } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
+      reportAppFailure(FailureArea.foregroundSync, error);
+      if (mounted) {
+        setState(() => _error = failureMessage(context, classifyFailure(error)));
+      }
     }
   }
 
@@ -315,8 +329,10 @@ class _SyncStatusCardState extends ConsumerState<SyncStatusCard> {
         padding: const EdgeInsets.all(20),
         child: registration.when(
           loading: () => const Center(child: CircularProgressIndicator()),
-          error: (Object error, StackTrace stackTrace) =>
-              Text(error.toString()),
+          error: (Object error, StackTrace stackTrace) => AppErrorView(
+            failure: classifyFailure(error),
+            onRetry: () => ref.invalidate(mobileRegistrationProvider),
+          ),
           data: (MobileRegistration? value) {
             if (value == null) {
               return Text(strings.registrationRequired);
