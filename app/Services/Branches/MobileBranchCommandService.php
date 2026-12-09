@@ -395,7 +395,7 @@ final class MobileBranchCommandService
         } catch (InvalidArgumentException $exception) {
             throw ValidationException::withMessages(['lines' => $exception->getMessage()]);
         }
-        if (! BigDecimal::of($totals['grand_total'])->isPositive()
+        if (BigDecimal::of($totals['grand_total'])->isPositive() === false
             || BigDecimal::of($totals['grand_total'])->isGreaterThan('999999999999')) {
             throw ValidationException::withMessages(['lines' => 'Corrected purchase total is outside the supported range.']);
         }
@@ -576,7 +576,7 @@ final class MobileBranchCommandService
         $batch = ProductBatch::query()->where('stock_location_id', $location->id)->where('branch_id', $location->branch_id)
             ->lockForUpdate()->findOrFail($data['batch_id']);
         $delta = BigDecimal::of($data['quantity_delta']);
-        if ($delta->isZero() || ! BigDecimal::of($batch->available_quantity)->isEqualTo($data['expected_quantity'])
+        if ($delta->isZero() || BigDecimal::of($batch->available_quantity)->isEqualTo($data['expected_quantity']) === false
             || BigDecimal::of($batch->available_quantity)->plus($delta)->isNegative()
             || ($delta->isPositive() && ($batch->isExpired() || ! in_array($batch->status, ['active', 'depleted'], true)))
             || $data['business_date'] !== $this->closing->businessDate()
@@ -610,7 +610,7 @@ final class MobileBranchCommandService
             ->lockForUpdate()->findOrFail($data['sale_id']);
         $data['expected_due'] ??= (string) $sale->due_total;
         if ($data['business_date'] !== $this->closing->businessDate() || $sale->currency !== 'AFN'
-            || ! BigDecimal::of($sale->due_total)->isEqualTo($data['expected_due'])) {
+            || BigDecimal::of($sale->due_total)->isEqualTo($data['expected_due']) === false) {
             throw ValidationException::withMessages(['sale_id' => 'Sale balance or business date changed. Refresh before returning.']);
         }
         abort_if(SaleReturn::query()->where('idempotency_key', $key)->exists(), 409);
@@ -686,6 +686,7 @@ final class MobileBranchCommandService
             }
         }
         $allocation = app(BranchRefundAllocator::class)->allocate((string) $returnTotal, (string) $sale->due_total, $available);
+
         return ['total' => (string) $returnTotal->toScale(4), 'refunds' => $allocation['refunds'], 'credit' => $allocation['credit']];
     }
 
