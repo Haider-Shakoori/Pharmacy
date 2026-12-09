@@ -4,6 +4,8 @@ namespace App\Services\Branches;
 
 use App\Models\BranchStockTransfer;
 use App\Models\CustomerSettlement;
+use App\Models\Expense;
+use App\Models\LedgerAccount;
 use App\Models\DailyClosing;
 use App\Models\GoodsReceipt;
 use App\Models\Medicine;
@@ -18,6 +20,7 @@ use App\Models\StockMovement;
 use App\Models\Supplier;
 use App\Models\SupplierPayment;
 use App\Models\User;
+use App\Services\Accounting\ExpenseService;
 use App\Services\Accounting\OperationalAccountingService;
 use App\Services\DailyClosing\DailyClosingService;
 use App\Services\Inventory\InventoryAdjustmentService;
@@ -93,7 +96,7 @@ final class MobileBranchCommandService
                         default => null,
                     },
                     'mobile.branch.closing.transition' => 'daily_closing.approve',
-                    'mobile.branch.payment.reverse' => 'accounting.manage',
+                    'mobile.branch.payment.reverse', 'connected.expense.post.v1' => 'accounting.manage',
                     default => null,
                 };
                 abort_unless($permission !== null && in_array($permission, $scope['permissions'], true), 403);
@@ -107,9 +110,12 @@ final class MobileBranchCommandService
                         && ($payload['scope_revision'] ?? null) === $scope['revision']
                         && array_diff(['purchases.manage', 'purchases.approve', 'inventory.manage', 'accounting.manage'], $scope['permissions']) === [], 403);
                 }
-                if ($connectedWindows && in_array($type, ['mobile.branch.sale.return', 'connected.branch.transfer.request.v1', 'connected.branch.transfer.transition.v1', 'mobile.branch.closing.transition'], true)) {
+                if ($connectedWindows && in_array($type, ['mobile.branch.sale.return', 'connected.branch.transfer.request.v1', 'connected.branch.transfer.transition.v1', 'mobile.branch.closing.transition', 'connected.expense.post.v1'], true)) {
                     abort_unless(ConnectedWindowsWritePolicy::enabled($type)
                         && ($payload['scope_revision'] ?? null) === $scope['revision'], 403);
+                }
+                if ($type === 'connected.expense.post.v1') {
+                    abort_unless($connectedWindows, 403);
                 }
                 if ($type === 'connected.branch.transfer.request.v1') {
                     abort_unless($connectedWindows && in_array($payload['destination_location_id'] ?? null, $scope['location_ids'], true), 403);
@@ -169,6 +175,7 @@ final class MobileBranchCommandService
                     )->id,
                     'mobile.branch.closing.transition' => $this->closingTransition($payload, $location, $user, $connectedWindows),
                     'mobile.branch.payment.reverse' => $this->reversePayment($session, $payload, $location),
+                    'connected.expense.post.v1' => $this->postConnectedExpense($payload, $location, $user, $key),
                 };
                 (clone $journal)->where('idempotency_key', $key)->update(['server_id' => $id, 'updated_at' => now()]);
 
@@ -181,6 +188,33 @@ final class MobileBranchCommandService
         } catch (HttpExceptionInterface $exception) {
             return $this->rejected($key, $exception->getStatusCode() === 409 ? 'branch_idempotency_conflict' : 'branch_operation_denied', 'Branch operation is not authorized or the original request conflicts.');
         }
+    }
+
+    private function postConnectedExpense(array $payload, StockLocation $location, User $user, string $key): string
+    {
+        $data = Validator::make($payload, [
+            'expense_account_id' => ['required', 'ulid'],
+            'payment_account_id' => ['required', 'ulid'],
+            'business_date' => ['required', 'date_format:Y-m-d'],
+            'currency' => ['required', Rule::in(['AFN'])],
+            'amount' => ['required', 'numeric', 'decimal:0,4', 'gt:0', 'max:999999999999'],
+            'payee' => ['nullable', 'string', 'max:180'],
+            'reference' => ['nullable', 'string', 'max:160'],
+            'notes' => ['nullable', 'string', 'max:2000'],
+        ])->validate();
+        if ($data['business_date'] !== $this->closing->businessDate() || $this->closing->salesBlocked($location, $data['business_date'])) {
+            throw ValidationException::withMessages(['business_date' => 'Current open business date is required.']);
+        }
+        LedgerAccount::query()->where('is_active', true)->where('currency', 'AFN')
+            ->where('type', 'expense')->lockForUpdate()->findOrFail($data['expense_account_id']);
+        LedgerAccount::query()->where('is_active', true)->where('currency', 'AFN')
+            ->where('type', 'asset')->whereIn('system_key', ['cash_on_hand', 'bank', 'mobile_money', 'hawala_clearing', 'other_clearing'])
+            ->lockForUpdate()->findOrFail($data['payment_account_id']);
+        abort_if(Expense::query()->where('idempotency_key', $key)->exists(), 409);
+
+        return app(ExpenseService::class)->post([
+            ...$data, 'stock_location_id' => $location->id, 'idempotency_key' => $key,
+        ], $user->id)->id;
     }
 
     private function closingTransition(array $payload, StockLocation $location, User $user, bool $connectedWindows = false): string
