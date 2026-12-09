@@ -116,10 +116,10 @@ class AppFailureNotice extends StatelessWidget {
     return ValueListenableBuilder<FailureRecord?>(
       valueListenable: AppFailures.instance.notice,
       builder: (context, record, _) {
-        if (record == null) return child;
         return Column(
           children: [
-            Material(
+            if (record != null)
+              Material(
               color: Theme.of(context).colorScheme.errorContainer,
               child: SafeArea(
                 bottom: false,
@@ -134,7 +134,7 @@ class AppFailureNotice extends StatelessWidget {
                 ),
               ),
             ),
-            Expanded(child: child),
+            Expanded(key: const ValueKey('app-content'), child: child),
           ],
         );
       },
