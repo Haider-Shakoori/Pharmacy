@@ -50,6 +50,9 @@ class OnlineCheckoutRecovery {
     OnlineCheckoutIntent intent,
     String revision,
   ) => NativeSyncLock.run(() async {
+    if (await store.read('darmaltoon.online.command.recovery.v1') != null) {
+      throw const FormatException('Resolve the retained online command first.');
+    }
     final existing = await load();
     if (existing != null && existing.body != intent.body) {
       throw const FormatException('Resolve the previous checkout first.');
