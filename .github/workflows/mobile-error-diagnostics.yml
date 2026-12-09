@@ -1,0 +1,32 @@
+name: Mobile error handling diagnostic
+on:
+  push:
+    branches: [ci/mobile-app-wide-error-diagnostics-20261210]
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.5'
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: dart run build_runner build --delete-conflicting-outputs
+      - name: Exact formatting patch
+        run: |
+          dart format lib test
+          git diff -- lib test
+      - name: Strict analysis
+        run: flutter analyze
+      - name: Error recovery and default receipt checkout
+        run: flutter test test/core/errors/app_failures_test.dart test/features/pos/pos_v2_widget_test.dart
+      - name: Native iOS permission declaration
+        run: python3 -m unittest discover -s tool -p 'test_ios_receipt_privacy.py'
