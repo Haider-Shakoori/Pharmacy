@@ -2,6 +2,7 @@
 
 namespace App\Services\Branches;
 
+use App\Models\BranchStockTransfer;
 use App\Models\Medicine;
 use App\Models\ProductBatch;
 use App\Models\PurchaseInvoice;
@@ -15,6 +16,7 @@ use App\Services\Mobile\MobileAccessContext;
 use App\Services\Mobile\NativePurchaseReturnService;
 use Brick\Math\BigDecimal;
 use Illuminate\Http\Exceptions\HttpResponseException;
+use Illuminate\Support\Facades\DB;
 
 final class ConnectedWindowsStockWorkspace
 {
@@ -88,6 +90,102 @@ final class ConnectedWindowsStockWorkspace
                 'status' => $invoice->status, 'currency' => $invoice->currency, 'total' => $invoice->grand_total,
                 'paid' => $invoice->paid_total, 'due' => $invoice->balance_due,
             ])->values()->all(),
+        ];
+    }
+
+    public function saleReturnSources(MobileAccessContext $session, string $branch, string $location, string $revision, string $number): array
+    {
+        $scope = $this->scope($session, $branch, $location, $revision);
+        abort_unless(ConnectedWindowsWritePolicy::enabled('mobile.branch.sale.return')
+            && in_array('returns.manage', $scope['permissions'], true), 403);
+        $sale = Sale::query()->where('stock_location_id', $location)->where('status', 'completed')
+            ->where('currency', 'AFN')->where('sale_number', $number)->firstOrFail();
+        $lines = $sale->lines()->orderBy('id')->limit(101)->get();
+        abort_if($lines->count() > 100, 422, 'Sale requires manual return review.');
+
+        return [
+            ...$this->identity($scope, $branch, $location),
+            'sale_id' => $sale->id, 'sale_number' => $sale->sale_number, 'due' => $sale->due_total,
+            'lines' => $lines->map(function ($line): array {
+                $returned = (string) $line->returnLines()->whereHas('saleReturn', fn ($q) => $q->where('status', 'completed'))->sum('quantity');
+
+                return [
+                    'id' => $line->id, 'description' => $line->description, 'sold' => $line->quantity,
+                    'remaining' => (string) BigDecimal::of($line->quantity)->minus($returned)->toScale(4),
+                    'line_total' => $line->line_total,
+                ];
+            })->values()->all(),
+        ];
+    }
+
+    public function saleReturnQuote(MobileAccessContext $session, string $branch, string $location, string $revision, string $saleId, array $lines): array
+    {
+        return DB::connection('tenant')->transaction(function () use ($session, $branch, $location, $revision, $saleId, $lines): array {
+            $scope = $this->scope($session, $branch, $location, $revision);
+            abort_unless(ConnectedWindowsWritePolicy::enabled('mobile.branch.sale.return')
+                && in_array('returns.manage', $scope['permissions'], true), 403);
+            $stock = StockLocation::query()->where('branch_id', $branch)->where('is_active', true)->lockForUpdate()->findOrFail($location);
+            $sale = Sale::query()->where('stock_location_id', $location)->where('status', 'completed')
+                ->where('currency', 'AFN')->lockForUpdate()->findOrFail($saleId);
+            $quote = app(MobileBranchCommandService::class)->quoteSaleReturn($sale, $stock, $lines);
+
+            return [
+                ...$this->identity($scope, $branch, $location),
+                'sale_id' => $sale->id, 'due' => $sale->due_total, ...$quote,
+            ];
+        });
+    }
+
+    public function transfers(MobileAccessContext $session, string $branch, string $location, string $revision): array
+    {
+        $scope = $this->scope($session, $branch, $location, $revision);
+        abort_unless(array_intersect(BranchTransferService::PERMISSIONS, $scope['permissions']) !== [], 403);
+        $canRequest = ConnectedWindowsWritePolicy::enabled('connected.branch.transfer.request.v1')
+            && in_array('transfers.request', $scope['permissions'], true);
+        $canTransition = ConnectedWindowsWritePolicy::enabled('connected.branch.transfer.transition.v1');
+        $rows = BranchStockTransfer::query()
+            ->where(fn ($q) => $q->where('source_location_id', $location)->orWhere('destination_location_id', $location))
+            ->with(['lines.sourceBatch:id,batch_number,medicine_id', 'lines.sourceBatch.medicine:id,brand_name'])
+            ->orderByDesc('change_sequence')->limit(51)->get();
+
+        return [
+            ...$this->identity($scope, $branch, $location),
+            'can_request' => $canRequest,
+            'destinations' => $canRequest ? collect($scope['locations'])->filter(fn ($row) => $row['branch_id'] !== $branch)->values()->all() : [],
+            'has_more' => $rows->count() > 50,
+            'items' => $rows->take(50)->map(function (BranchStockTransfer $transfer) use ($scope, $location, $canTransition): array {
+                $source = $transfer->source_location_id === $location;
+                $both = in_array($transfer->source_location_id, $scope['location_ids'], true)
+                    && in_array($transfer->destination_location_id, $scope['location_ids'], true);
+                $actions = [];
+                if ($canTransition) {
+                    if ($source && $both && in_array('transfers.approve', $scope['permissions'], true)) {
+                        if ($transfer->status === 'requested') {
+                            $actions[] = 'approve';
+                        }
+                        if (in_array($transfer->status, ['requested', 'approved'], true)) {
+                            $actions[] = 'cancel';
+                        }
+                    }
+                    if ($source && $transfer->status === 'approved' && in_array('transfers.dispatch', $scope['permissions'], true)) {
+                        $actions[] = 'dispatch';
+                    }
+                    if (! $source && in_array($transfer->status, ['in_transit', 'partially_received'], true) && in_array('transfers.receive', $scope['permissions'], true)) {
+                        $actions[] = 'receive';
+                    }
+                }
+
+                return [
+                    'id' => $transfer->id, 'status' => $transfer->status,
+                    'source_location_id' => $transfer->source_location_id, 'destination_location_id' => $transfer->destination_location_id,
+                    'actions' => $actions,
+                    'lines' => $transfer->lines->map(fn ($line) => [
+                        'id' => $line->id, 'batch_number' => $line->sourceBatch?->batch_number,
+                        'medicine' => $line->sourceBatch?->medicine?->brand_name,
+                        'quantity' => $line->quantity, 'received' => $line->received_quantity,
+                    ])->values()->all(),
+                ];
+            })->values()->all(),
         ];
     }
 
