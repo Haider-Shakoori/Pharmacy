@@ -591,6 +591,15 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
         title: Text(
           t('Branch workspace', 'محیط کاری شعبه', 'د څانګې کاري ځای'),
         ),
+        actions: [
+          IconButton(
+            tooltip: failureText(context, 'Diagnostics', 'عیب‌یابی', 'ستونزې موندنه'),
+            onPressed: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(builder: (_) => const AppDiagnosticsView()),
+            ),
+            icon: const Icon(Icons.bug_report_outlined),
+          ),
+        ],
       ),
       body: SafeArea(
         child: ListView(
