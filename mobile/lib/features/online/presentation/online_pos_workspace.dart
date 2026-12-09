@@ -32,6 +32,16 @@ class OnlinePosWorkspace extends ConsumerStatefulWidget {
 class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
   final _search = TextEditingController();
   final _total = TextEditingController();
+  final _credit = TextEditingController();
+  final _customerSearch = TextEditingController();
+  final _prescription = TextEditingController();
+  final _prescriber = TextEditingController();
+  final _prescriptionDate = TextEditingController();
+  List<Map<String, dynamic>> _customers = [];
+  Map<String, dynamic>? _customer;
+  bool _creditEnabled = false;
+  bool _prescriptionAllowed = false;
+  bool _reviewed = false;
   final _cart = <String, Map<String, dynamic>>{};
   final _http = http.Client();
   Map<String, dynamic>? _scope;
@@ -56,6 +66,11 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
     _http.close();
     _search.dispose();
     _total.dispose();
+    _credit.dispose();
+    _customerSearch.dispose();
+    _prescription.dispose();
+    _prescriber.dispose();
+    _prescriptionDate.dispose();
     super.dispose();
   }
 
@@ -151,8 +166,29 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
     if (!mounted) return;
     setState(() {
       _items = (result['items'] as List).cast<Map<String, dynamic>>();
+      _prescriptionAllowed = result['prescription_review_allowed'] == true;
     });
   });
+
+  Future<void> _findCustomers() => _run(() async {
+    final location = _location!;
+    final client = await _client();
+    final result = await client.catalog(
+      branch: location['branch_id'] as String,
+      location: location['id'] as String,
+      revision: _revision,
+      search: _customerSearch.text.trim(),
+      customers: true,
+    );
+    if (!mounted) return;
+    setState(() {
+      _customers = (result['customers'] as List).cast<Map<String, dynamic>>();
+      _creditEnabled = result['credit_enabled'] == true;
+    });
+  });
+
+  bool get _hasPrescription =>
+      _cart.values.any((item) => item['prescription_required'] == true);
 
   void _add(Map<String, dynamic> item) {
     final id = item['id'] as String;
@@ -162,6 +198,7 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
     setState(() {
       _cart[id] = {...item, 'quantity': quantity.compact};
       _total.clear();
+      _reviewed = false;
     });
   }
 
@@ -171,6 +208,23 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
     }
     final total = FixedDecimal.parse(_total.text);
     if (!total.isPositive) throw const FormatException('Invalid total.');
+    final credit = _credit.text.trim().isEmpty
+        ? FixedDecimal.zero
+        : FixedDecimal.parse(_credit.text);
+    final cash = total - credit;
+    if (credit.isNegative ||
+        cash.isNegative ||
+        (credit.isPositive && (!_creditEnabled || _customer == null))) {
+      throw const FormatException('Invalid credit or customer.');
+    }
+    if (_hasPrescription &&
+        (!_prescriptionAllowed ||
+            !_reviewed ||
+            _prescription.text.trim().isEmpty ||
+            _prescriber.text.trim().isEmpty ||
+            !RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(_prescriptionDate.text.trim()))) {
+      throw const FormatException('Prescription review required.');
+    }
     final client = await _client();
     if (!mounted) return;
     final intent = OnlineCheckoutIntent({
@@ -178,12 +232,20 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
       'stock_location_id': _location!['id'],
       'idempotency_key': const Uuid().v4(),
       'expected_checkout_total': total.toString(),
+      if (_customer != null) 'customer_id': _customer!['id'],
+      if (_hasPrescription) ...{
+        'prescription_reference': _prescription.text.trim(),
+        'prescriber_name': _prescriber.text.trim(),
+        'prescription_date': _prescriptionDate.text.trim(),
+        'prescription_reviewed': true,
+      },
       'lines': [
         for (final item in _cart.values)
           {'medicine_id': item['id'], 'quantity': item['quantity']},
       ],
       'payments': [
-        {'method': 'cash', 'amount': total.toString()},
+        if (cash.isPositive) {'method': 'cash', 'amount': cash.toString()},
+        if (credit.isPositive) {'method': 'credit', 'amount': credit.toString()},
       ],
     });
     setState(() => _pending = intent);
@@ -228,6 +290,14 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
       _items.clear();
       _total.clear();
       _search.clear();
+      _credit.clear();
+      _customerSearch.clear();
+      _customer = null;
+      _customers.clear();
+      _prescription.clear();
+      _prescriber.clear();
+      _prescriptionDate.clear();
+      _reviewed = false;
     });
   });
 
@@ -302,6 +372,11 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
                       : (_) => setState(() {
                           _location = location;
                           _items.clear();
+                          _customers.clear();
+                          _customer = null;
+                          _creditEnabled = false;
+                          _credit.clear();
+                          _prescriptionAllowed = false;
                         }),
                 ),
               TextField(
@@ -323,7 +398,7 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
                   title: Text(item['name'].toString()),
                   subtitle: Text('${item['price_min']}–${item['price_max']} AFN'),
                   trailing: IconButton(
-                    onPressed: locked || item['prescription_required'] == true
+                    onPressed: locked || (item['prescription_required'] == true && !_prescriptionAllowed)
                         ? null
                         : () => _add(item),
                     icon: const Icon(Icons.add),
@@ -340,16 +415,52 @@ class _OnlinePosWorkspaceState extends ConsumerState<OnlinePosWorkspace> {
                         : () => setState(() {
                             _cart.remove(item['id']);
                             _total.clear();
+                            _reviewed = false;
                           }),
                     icon: const Icon(Icons.delete_outline),
                   ),
                 ),
               TextField(
+                controller: _customerSearch,
+                enabled: !locked && _location != null,
+                decoration: InputDecoration(labelText: t('Search customer', 'جستجوی مشتری', 'پېرودونکی ولټوئ')),
+              ),
+              OutlinedButton(
+                onPressed: locked || _location == null ? null : _findCustomers,
+                child: Text(t('Find customer', 'یافتن مشتری', 'پېرودونکی پیدا کړئ')),
+              ),
+              for (final customer in _customers)
+                ChoiceChip(
+                  label: Text(customer['name'].toString()),
+                  selected: _customer?['id'] == customer['id'],
+                  onSelected: locked ? null : (selected) => setState(() {
+                    _customer = selected ? customer : null;
+                    _credit.clear();
+                  }),
+                ),
+              if (_creditEnabled && _customer != null)
+                TextField(
+                  controller: _credit,
+                  enabled: !locked,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: InputDecoration(labelText: t('Credit amount (AFN)', 'مبلغ قرض (افغانی)', 'د پور اندازه (افغانۍ)')),
+                ),
+              if (_hasPrescription) ...[
+                TextField(controller: _prescription, enabled: !locked, decoration: InputDecoration(labelText: t('Prescription reference', 'شماره نسخه', 'د نسخې شمېره'))),
+                TextField(controller: _prescriber, enabled: !locked, decoration: InputDecoration(labelText: t('Prescriber', 'نام پزشک', 'د ډاکټر نوم'))),
+                TextField(controller: _prescriptionDate, enabled: !locked, decoration: const InputDecoration(labelText: 'YYYY-MM-DD')),
+                CheckboxListTile(
+                  value: _reviewed,
+                  onChanged: locked || !_prescriptionAllowed ? null : (value) => setState(() => _reviewed = value == true),
+                  title: Text(t('I reviewed the prescription', 'نسخه را بررسی کردم', 'نسخه مې وکتله')),
+                ),
+              ],
+              TextField(
                 controller: _total,
                 enabled: !locked && _cart.isNotEmpty,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 decoration: InputDecoration(
-                  labelText: t('Confirmed cash total (AFN)', 'مبلغ نقدی تأییدشده (افغانی)', 'تایید شوې نغدې (افغانۍ)'),
+                  labelText: t('Confirmed total (AFN)', 'مبلغ کل تأییدشده (افغانی)', 'تایید شوی ټول مبلغ (افغانۍ)'),
                 ),
               ),
               FilledButton(
