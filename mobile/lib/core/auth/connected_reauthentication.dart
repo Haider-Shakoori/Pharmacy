@@ -191,6 +191,12 @@ final releasedConnectedSignInProvider = Provider<ReleasedConnectedSignIn>((
         );
       }
       if (previous != null) {
+        if (await protocol.isOnlineOnlyCredential(previous) !=
+            await protocol.isOnlineOnlyCredential(fresh)) {
+          throw const MobileRegistrationException(
+            'Operating mode changed. Retained transactions require reconciliation before switching.',
+          );
+        }
         // Keep original device/activation binding: pending branch namespaces
         // must remain recoverable, even when a license is renewed.
         if (previous.releasedProtocol &&
