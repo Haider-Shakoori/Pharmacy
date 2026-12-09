@@ -19,6 +19,7 @@ use App\Services\DailyClosing\DailyClosingService;
 use App\Services\Mobile\MobileAccessContext;
 use App\Services\Mobile\NativePurchaseReturnService;
 use Brick\Math\BigDecimal;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Facades\DB;
 
@@ -94,6 +95,27 @@ final class ConnectedWindowsStockWorkspace
                 'status' => $invoice->status, 'currency' => $invoice->currency, 'total' => $invoice->grand_total,
                 'paid' => $invoice->paid_total, 'due' => $invoice->balance_due,
             ])->values()->all(),
+        ];
+    }
+
+    public function historicalFinance(MobileAccessContext $session, string $branch, string $location, string $revision, string $from, string $to): array
+    {
+        $scope = $this->scope($session, $branch, $location, $revision);
+        abort_unless(in_array('reports.view', $scope['permissions'], true), 403);
+        $start = CarbonImmutable::createFromFormat('!Y-m-d', $from);
+        $end = CarbonImmutable::createFromFormat('!Y-m-d', $to);
+        abort_unless($start <= $end && $start->diffInDays($end) <= 366 && $to <= $this->closing->businessDate(), 422);
+        $report = app(BranchFinancialReport::class)->report($session->userId, $from, $to, $branch, [$location]);
+        $row = collect($report['rows'])->sole();
+
+        return [
+            ...$this->identity($scope, $branch, $location),
+            'from' => $from, 'to' => $to, 'currency' => 'AFN',
+            'metrics' => collect(BranchFinancialReport::METRICS)->mapWithKeys(fn ($key) => [$key => $row[$key]])->all(),
+            'unposted_sales' => $row['unposted_sales'], 'non_afn_lines' => $row['non_afn_lines'],
+            'unvalued_transfer_lines' => $row['unvalued_transfer_lines'],
+            'stock_and_receivables_basis' => 'current_snapshot',
+            'cash_balance_basis' => 'through_period_end',
         ];
     }
 
