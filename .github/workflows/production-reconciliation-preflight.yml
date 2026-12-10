@@ -18,7 +18,7 @@ jobs:
         run: |
           set -euo pipefail
           BASE=b202e253fab651ee77fdb4d74a8125e6219f1ec8
-          CANDIDATE=bcdf87fa2d61a001929fb40242f1870a06eac921
+          CANDIDATE=4ed1d5cc6b3815dc2771da176f001a2fb31ed9fd
           git cat-file -e "$BASE^{commit}"
           git cat-file -e "$CANDIDATE^{commit}"
           mkdir -p reconciliation-report
@@ -39,7 +39,7 @@ jobs:
         run: |
           set -euo pipefail
           BASE=b202e253fab651ee77fdb4d74a8125e6219f1ec8
-          CANDIDATE=bcdf87fa2d61a001929fb40242f1870a06eac921
+          CANDIDATE=4ed1d5cc6b3815dc2771da176f001a2fb31ed9fd
           report="$PWD/reconciliation-report"
           git config user.name "Darmaltoon integration review"
           git config user.email "integration-review@users.noreply.github.com"
@@ -505,6 +505,13 @@ jobs:
                   return ours
               raise RuntimeError('Unexpected route conflict')
           s = re.sub(pattern, routes, s)
+          if 'use App\\Http\\Middleware\\EnforceFirstPasswordChange;' not in s:
+              s = once(s, 'use App\\Http\\Middleware\\EnforceWebBranchScope;', 'use App\\Http\\Middleware\\EnforceFirstPasswordChange;\nuse App\\Http\\Middleware\\EnforceWebBranchScope;')
+          if 'use App\\Http\\Controllers\\Pharmacy\\Auth\\FirstPasswordController;' not in s:
+              s = once(s, 'use App\\Http\\Controllers\\Pharmacy\\Auth\\LoginController as PharmacyLoginController;', 'use App\\Http\\Controllers\\Pharmacy\\Auth\\FirstPasswordController;\nuse App\\Http\\Controllers\\Pharmacy\\Auth\\LoginController as PharmacyLoginController;')
+          assert s.count("->name('password.change')") == 1
+          assert s.count("->name('password.change.update')") == 1
+          assert s.count('EnforceFirstPasswordChange::class') == 1
           for name in ['purchase-orders.reverse-unpaid','purchase-orders.return-line','purchase-orders.apply-supplier-credit','inventory.export','inventory.opening-stock.template','labels.index','suppliers.returns.store','branches.workspace']:
               assert s.count("->name('"+name+"')") == 1, name
           assert s.count('use App\\Http\\Controllers\\Platform\\PharmacyAccessSetupController;') == 1
@@ -1058,7 +1065,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: bcdf87fa2d61a001929fb40242f1870a06eac921
+          ref: 4ed1d5cc6b3815dc2771da176f001a2fb31ed9fd
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
