@@ -1,0 +1,54 @@
+name: Production conflict review
+on:
+  push:
+    branches: [ci/production-reconciliation-20261210]
+    paths: ['.github/workflows/production-conflict-review.yml']
+permissions:
+  contents: read
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build isolated three-way reconciliation draft
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE=ebd929b28f86514f0ba69a04d49c445f69021ade
+          CANDIDATE=0ced0d5d7e2f72ad454e32917773007d59b0e102
+          report="$RUNNER_TEMP/reconciliation"
+          mkdir -p "$report"
+          git switch --detach "$BASE"
+          set +e
+          git -c user.name=CI -c user.email=ci@example.invalid merge --no-commit --no-ff "$CANDIDATE"
+          result=$?
+          set -e
+          test "$result" = 1
+          git diff --name-only --diff-filter=U > "$report/initial-conflicts.txt"
+          for locale in en fa ps; do
+            for name in inventory_import settings; do
+              file="lang/$locale/$name.php"
+              git show "$BASE:$file" > "$RUNNER_TEMP/base-translation.php"
+              git show "$CANDIDATE:$file" > "$RUNNER_TEMP/candidate-translation.php"
+              php -r '$a=require $argv[1];$b=require $argv[2];foreach($a as $k=>$v){if(!array_key_exists($k,$b)||$b[$k]!==$v)exit(1);}' "$RUNNER_TEMP/base-translation.php" "$RUNNER_TEMP/candidate-translation.php"
+              git checkout "$CANDIDATE" -- "$file"
+              git add "$file"
+              echo "$file" >> "$report/resolved-translation-files.txt"
+            done
+          done
+          git diff --name-only --diff-filter=U > "$report/remaining-conflicts.txt"
+          git diff --cached --binary "$BASE" > "$report/staged-draft-not-for-deployment.patch"
+          git diff --cc > "$report/remaining-conflict-hunks.diff"
+          printf 'Initial conflicts: %s\nResolved translations: %s\nRemaining: %s\n' "$(wc -l < "$report/initial-conflicts.txt")" "$(wc -l < "$report/resolved-translation-files.txt")" "$(wc -l < "$report/remaining-conflicts.txt")" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Unreviewed draft only; no deployment or repository merge." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: production-conflict-review-not-deployable
+          path: ${{ runner.temp }}/reconciliation/
+          retention-days: 7
+          if-no-files-found: error
+      - name: Enforce unresolved conflict gate
+        run: test ! -s "$RUNNER_TEMP/reconciliation/remaining-conflicts.txt"
