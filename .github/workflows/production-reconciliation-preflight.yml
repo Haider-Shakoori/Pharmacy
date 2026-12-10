@@ -217,6 +217,61 @@ jobs:
           PY
           git add app/Http/Controllers/Pharmacy/InventoryLocationController.php resources/views/pharmacy/inventory/locations.blade.php
           php -l app/Http/Controllers/Pharmacy/InventoryLocationController.php
+          resolve_candidate app/Http/Controllers/Pharmacy/CustomerController.php "Preserve completed sales, settlement and balance queries with selected-branch filtering."
+          resolve_candidate app/Http/Controllers/Pharmacy/AccountStatementController.php "Use branch-scoped journal, receipts, allocation and reversal validation."
+          resolve_candidate app/Http/Controllers/Pharmacy/SaleReturnController.php "Validate selected stock location on return creation and posting, and scope return and sale history."
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          def replace_once(s, old, new):
+              assert s.count(old) == 1, old
+              return s.replace(old, new)
+          # Keep production customer contact actions and credit estimate for unscoped users.
+          p = Path('resources/views/pharmacy/customers/show.blade.php')
+          s = p.read_text()
+          pattern = r'(?ms)^<<<<<<< HEAD\n(.*?)^\|\|\|\|\|\|\| [^\n]*\n(.*?)^=======\n(.*?)^>>>>>>> [^\n]*\n'
+          matches = list(re.finditer(pattern, s))
+          assert len(matches) == 1
+          assert 'Available credit:' in matches[0].group(1) and 'Call customer' in matches[0].group(1)
+          s = re.sub(pattern, lambda m: m.group(1).replace('!auth()->user()->branch_access_restricted', '! $scoped'), s)
+          s = replace_once(s, "@if(!auth()->user()->branch_access_restricted)<a class=\"inline-block rounded-xl border px-4 py-2 font-semibold\"", "<a class=\"inline-block rounded-xl border px-4 py-2 font-semibold\"")
+          s = replace_once(s, "{{ __('accounts.print') }}</a>@endif", "{{ __('accounts.print') }}</a>")
+          p.write_text(s)
+          # Retain the production supplier context without exposing other branches.
+          p = Path('app/Http/Controllers/Pharmacy/AccountStatementController.php')
+          s = p.read_text()
+          s = replace_once(s, 'use App\\Models\\JournalLine;', 'use App\\Models\\JournalLine;\nuse App\\Models\\ProductBatch;\nuse App\\Models\\PurchaseInvoice;')
+          s = replace_once(s, "return $this->statement($request, $supplier, 'accounts_payable', true, $this->customerLocations($request, $branch));", """$locations = $this->customerLocations($request, $branch);
+                  $batches = ProductBatch::query()->with('medicine')->where('supplier_id', $supplier->id)->where('available_quantity', '>', 0)
+                      ->when($locations !== null, fn ($q) => $q->whereIn('stock_location_id', $locations))
+                      ->orderBy('expires_at')->get();
+                  $invoices = PurchaseInvoice::query()->where('supplier_id', $supplier->id)
+                      ->when($locations !== null, fn ($q) => $q->whereHas('goodsReceipt', fn ($r) => $r->whereIn('stock_location_id', $locations)))
+                      ->latest('invoice_date')->get(['id', 'invoice_number']);
+
+                  return $this->statement($request, $supplier, 'accounts_payable', true, $locations, compact('batches', 'invoices'));""")
+          s = replace_once(s, 'bool $payable, ?array $locations = null): View', 'bool $payable, ?array $locations = null, array $extra = []): View')
+          s = replace_once(s, "compact('party', 'rows', 'opening', 'balance', 'filters', 'scoped')", "array_merge(compact('party', 'rows', 'opening', 'balance', 'filters', 'scoped'), $extra)")
+          p.write_text(s)
+          # Preserve return search and recent completed sale selection using the new scope.
+          p = Path('app/Http/Controllers/Pharmacy/SaleReturnController.php')
+          s = p.read_text()
+          s = replace_once(s, "$returns = SaleReturn::query()->with('sale:id,sale_number')", """$search = trim((string) $request->query('search'));
+                  $returns = SaleReturn::query()->with(['sale:id,sale_number,customer_id', 'sale.customer:id,name'])""")
+          s = replace_once(s, "->latest('completed_at')->paginate(25);", """->when($search !== '', fn ($q) => $q->where(fn ($query) => $query
+                      ->where('return_number', 'like', "%{$search}%")
+                      ->orWhereHas('sale', fn ($sales) => $sales->where('sale_number', 'like', "%{$search}%"))))
+                  ->latest('completed_at')->paginate(25)->withQueryString();
+                  $sales = Sale::query()->where('status', 'completed')
+                      ->when($branch->scoped($request), fn ($q) => $q->whereIn('stock_location_id', $branch->locations($request)->select('id')))
+                      ->when($search !== '', fn ($q) => $q->where('sale_number', 'like', "%{$search}%"))
+                      ->latest('completed_at')->limit(15)->get(['id', 'sale_number', 'grand_total', 'completed_at']);""")
+          s = replace_once(s, "compact('returns')", "compact('returns', 'search', 'sales')")
+          p.write_text(s)
+          PY
+          git add app/Http/Controllers/Pharmacy/{CustomerController,AccountStatementController,SaleReturnController}.php resources/views/pharmacy/customers/show.blade.php
+          for file in app/Http/Controllers/Pharmacy/{CustomerController,AccountStatementController,SaleReturnController}.php; do php -l "$file"; done
+          printf '%s\n' 'Customer account view | Preserve contact and credit actions, hide pharmacy-wide credit estimate when scoped.' 'Account statements | Preserve supplier batch and invoice context filtered by authorized locations.' 'Sales returns | Preserve search and recent completed sales with selected-branch constraints.' >> "$report/reviewed-resolutions.txt"
           git diff --name-only --diff-filter=U > "$report/remaining-conflicts.txt"
           mkdir -p "$report/conflict-hunks"
           while IFS= read -r path; do
@@ -225,7 +280,7 @@ jobs:
             git diff --cc -- "$path" > "$report/conflict-hunks/$path.diff"
           done < "$report/remaining-conflicts.txt"
           count="$(wc -l < "$report/remaining-conflicts.txt")"
-          echo "Reviewed resolutions applied: 7; remaining conflicts: $count" >> "$GITHUB_STEP_SUMMARY"
+          echo "Reviewed resolutions applied: 11; remaining conflicts: $count" >> "$GITHUB_STEP_SUMMARY"
           printf '%s\n' "$count" > "$report/remaining-count.txt"
           if [ "$count" -eq 0 ]; then
             git diff --cached --check
