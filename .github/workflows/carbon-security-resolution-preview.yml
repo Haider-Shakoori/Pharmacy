@@ -1,0 +1,32 @@
+name: Carbon security resolution preview
+on:
+  push:
+    branches:
+      - ci/carbon-security-resolution-20261210
+permissions:
+  contents: read
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo_sqlite, sodium
+          tools: composer
+      - name: Resolve targeted security update
+        run: composer update 'nesbot/carbon:>3.15.1' --no-install --no-scripts --no-plugins --no-interaction
+      - name: Validate resolved lockfile
+        run: |
+          composer validate --no-check-publish
+          composer audit --locked --no-interaction
+      - name: Review exact lockfile patch
+        run: git diff -- composer.lock
+      - uses: actions/upload-artifact@v4
+        with:
+          name: carbon-resolved-lock
+          path: composer.lock
+          retention-days: 3
