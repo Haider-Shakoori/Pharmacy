@@ -80,7 +80,9 @@ class ReleasedMobileVerificationWorker {
     _busy = true;
     try {
       final registration = await repository.load();
-      if (registration == null || !registration.releasedProtocol) {
+      if (registration == null ||
+          registration.standalone ||
+          !registration.releasedProtocol) {
         _lastIdentity = null;
         _lastAttempt = null;
         return;

@@ -58,6 +58,45 @@ class _Protocol extends ReleasedMobileProtocol {
 }
 
 void main() {
+  test('standalone registrations never enter online verification', () async {
+    final store = _Store();
+    final protocol = _Protocol(store);
+    final repository = MobileRegistrationRepository(store);
+    final now = DateTime.now().toUtc();
+    await repository.save(
+      MobileRegistration(
+        tenantId: 'synthetic-standalone',
+        tenantName: 'Synthetic pharmacy',
+        activationId: 'activation',
+        accessToken: 'test-access',
+        accessExpiresAt: now.add(const Duration(minutes: 15)),
+        leaseToken: 'test-lease',
+        leaseExpiresAt: now.add(const Duration(hours: 1)),
+        userId: 'synthetic-owner',
+        userName: 'Test owner',
+        userEmail: 'owner@example.test',
+        permissions: const [],
+        deviceId: 'synthetic-device',
+        standalone: true,
+        // Inconsistent saved flags must not opt into connected verification.
+        releasedProtocol: true,
+      ),
+    );
+    var changes = 0;
+    final worker = ReleasedMobileVerificationWorker(
+      repository,
+      store,
+      () => changes++,
+      protocol: protocol,
+    );
+    addTearDown(worker.dispose);
+
+    await worker.check(forceOnline: true);
+    expect(protocol.refreshes, 0);
+    expect(changes, 0);
+    expect((await repository.load())?.leaseToken, 'test-lease');
+  });
+
   for (final pauseBeforeCompletion in [false, true]) {
     test(
       'resume during a check is coalesced; pause=$pauseBeforeCompletion',
