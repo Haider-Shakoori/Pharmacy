@@ -312,6 +312,71 @@ jobs:
           git add app/Http/Controllers/Pharmacy/DailyClosingController.php app/Services/DailyClosing/DailyClosingService.php
           for file in app/Http/Controllers/Pharmacy/{DailyClosingController,SafeController}.php app/Services/Purchasing/{ApplySupplierCredit,RecordPurchaseReturn}.php app/Services/DailyClosing/DailyClosingService.php; do php -l "$file"; done
           printf '%s\n' 'Daily closing controller | Preserve historical read-only reports, date validation and closed_at checks while using selected-branch authorization.' 'Daily closing service | Include supplier cash refunds and expenses together in snapshot and shift totals.' >> "$report/reviewed-resolutions.txt"
+          resolve_candidate app/Http/Controllers/Pharmacy/PosController.php "Keep deployed POS features, enforce selected-branch scope, conceal restricted costs, and protect checkout replay."
+          resolve_candidate app/Services/Sales/PosSaleService.php "Preserve native event replay, credit-limit validation and locked sales; restore deployed shift requirement below."
+          resolve_candidate app/Http/Controllers/Pharmacy/InventoryController.php "Use bounded authorized CSV snapshot, filtered export and safe spreadsheet escaping."
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          def once(s, old, new):
+              assert s.count(old) == 1, old
+              return s.replace(old, new)
+          p = Path('app/Services/Sales/PosSaleService.php')
+          s = p.read_text()
+          s = once(s, 'use App\\Models\\Customer;', 'use App\\Models\\CashierShift;\nuse App\\Models\\Customer;')
+          s = once(s, '            $customer = null;', """            if (! $allowInactiveReferences && $this->dailyClosing->shiftsEnabled()
+                          && ! CashierShift::query()
+                              ->where('stock_location_id', $location->id)
+                              ->where('user_id', $user->id)
+                              ->whereDate('business_date', $businessDate)
+                              ->where('status', 'open')
+                              ->whereNull('closed_at')
+                              ->exists()) {
+                          throw ValidationException::withMessages(['shift' => __('pharmacy_closing.shift_required_pos')]);
+                      }
+
+                      $customer = null;""")
+          # Refresh the user under lock before enforcing branch authorization.
+          s = once(s, 'User::query()->lockForUpdate()->findOrFail($user->id);', "$user = User::query()->where('is_active', true)->lockForUpdate()->findOrFail($user->id);")
+          p.write_text(s)
+          p = Path('app/Http/Controllers/Pharmacy/InventoryController.php')
+          s = p.read_text()
+          s = once(s, "'medicine:id,medicine_code,brand_name,generic_name,strength,reorder_level'", "'medicine:id,medicine_code,brand_name,generic_name,strength,dosage_form,reorder_level'")
+          s = once(s, "->where('available_quantity', '>', 0)\n                ->selectRaw('COALESCE(SUM(available_quantity * purchase_cost), 0) AS stock_cost, COALESCE(SUM(available_quantity), 0) AS quantity')", """->selectRaw(
+                              "COALESCE(SUM(CASE WHEN available_quantity > 0 THEN available_quantity * purchase_cost ELSE 0 END), 0) AS stock_cost, "
+                              ."COALESCE(SUM(CASE WHEN status = 'active' AND available_quantity > 0 AND sale_price IS NOT NULL AND (expires_at IS NULL OR expires_at >= ?) THEN available_quantity * purchase_cost ELSE 0 END), 0) AS sellable_cost, "
+                              ."COALESCE(SUM(CASE WHEN status = 'active' AND available_quantity > 0 AND sale_price IS NOT NULL AND (expires_at IS NULL OR expires_at >= ?) THEN available_quantity * sale_price ELSE 0 END), 0) AS sellable_value, "
+                              ."COALESCE(SUM(CASE WHEN available_quantity > 0 THEN available_quantity ELSE 0 END), 0) AS quantity, "
+                              ."SUM(CASE WHEN available_quantity > 0 THEN 1 ELSE 0 END) AS on_hand_batches, "
+                              ."SUM(CASE WHEN status = 'active' AND available_quantity > 0 AND sale_price IS NOT NULL AND (expires_at IS NULL OR expires_at >= ?) THEN 1 ELSE 0 END) AS sellable_batches",
+                              [today()->toDateString(), today()->toDateString(), today()->toDateString()],
+                          )""")
+          s = once(s, "'totals' => $totals,", """'totals' => $totals,
+                      'medicines' => $request->user()->branch_access_mode === 'all' && $request->user()->hasPermission('inventory.adjust')
+                          ? Medicine::query()->where('is_active', true)->orderBy('brand_name')->get(['id', 'medicine_code', 'brand_name'])
+                          : collect(),""")
+          p.write_text(s)
+          p = Path('resources/views/pharmacy/inventory/index.blade.php')
+          s = p.read_text()
+          pattern = r'(?ms)^<<<<<<< HEAD\n(.*?)^\|\|\|\|\|\|\| [^\n]*\n(.*?)^=======\n(.*?)^>>>>>>> [^\n]*\n'
+          matches = list(re.finditer(pattern, s))
+          assert len(matches) == 2, len(matches)
+          assert 'inv-locations-link' in matches[0].group(1) and 'inventory.import-template' in matches[1].group(1)
+          # Production's localized desktop layout is authoritative; retain its existing import form.
+          s = re.sub(pattern, lambda m: m.group(1), s)
+          s = once(s, "!auth()->user()->branch_access_restricted", "auth()->user()->branch_access_mode === 'all'")
+          s = once(s, '        <a href="{{ route(\'pharmacy.inventory.locations\') }}" class="inv-locations-link"', "        @if(auth()->user()->branch_access_mode === 'all')\n        <a href=\"{{ route('pharmacy.inventory.locations') }}\" class=\"inv-locations-link\"")
+          s = once(s, '        </a>\n    </header>', '        </a>\n        @endif\n    </header>')
+          s = once(s, '    <section class="inv-kpis"', '    @if($totals !== null)\n    <section class="inv-kpis"')
+          s = once(s, '    </section>\n\n    @if(auth()->user()->hasPermission(\'inventory.adjust\')', '    </section>\n    @endif\n\n    @if(auth()->user()->hasPermission(\'inventory.adjust\')')
+          s = once(s, '{{ number_format((float) $batch->purchase_cost, 4) }}', "{{ auth()->user()->hasPermission('accounting.manage') ? number_format((float) $batch->purchase_cost, 4) : '—' }}")
+          for t in ('low_stock', 'expired', 'filtered'):
+              s = once(s, "route('pharmacy.inventory.export', ['type' => '"+t+"'])", "route('pharmacy.inventory.export', array_merge(request()->only(['search','status','expiry','location','eligibility']), ['type' => '"+t+"']))")
+          p.write_text(s)
+          PY
+          git add app/Services/Sales/PosSaleService.php app/Http/Controllers/Pharmacy/InventoryController.php resources/views/pharmacy/inventory/index.blade.php
+          for file in app/Services/Sales/PosSaleService.php app/Http/Controllers/Pharmacy/{PosController,InventoryController}.php; do php -l "$file"; done
+          printf '%s\n' 'POS checkout | Restore production open shift check while retaining locked replay and branch validation.' 'Inventory page | Preserve existing localized desktop layout, opening stock controls, inventory totals and filtered exports; restrict financial display.' >> "$report/reviewed-resolutions.txt"
           git diff --name-only --diff-filter=U > "$report/remaining-conflicts.txt"
           mkdir -p "$report/conflict-hunks"
           while IFS= read -r path; do
@@ -320,7 +385,7 @@ jobs:
             git diff --cc -- "$path" > "$report/conflict-hunks/$path.diff"
           done < "$report/remaining-conflicts.txt"
           count="$(wc -l < "$report/remaining-conflicts.txt")"
-          echo "Reviewed resolutions applied: 16; remaining conflicts: $count" >> "$GITHUB_STEP_SUMMARY"
+          echo "Reviewed resolutions applied: 20; remaining conflicts: $count" >> "$GITHUB_STEP_SUMMARY"
           printf '%s\n' "$count" > "$report/remaining-count.txt"
           if [ "$count" -eq 0 ]; then
             git diff --cached --check
