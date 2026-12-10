@@ -478,6 +478,136 @@ jobs:
           git add app/Http/Middleware/EnforceWebBranchScope.php resources/views/pharmacy/partials/{mobile-nav,sidebar,sidebar-screenshot}.blade.php
           php -l app/Http/Middleware/EnforceWebBranchScope.php
           printf '%s\n' 'Branch middleware | Keep exact candidate route allowlist and locking, restore navigation compatibility, deny inconsistent legacy restriction.' 'Navigation | Preserve branded live desktop sidebar and mobile language/logout controls while adding authorized branch menus.' >> "$report/reviewed-resolutions.txt"
+          resolve_candidate app/Http/Controllers/Pharmacy/UserController.php "Use quota writer and preserve legacy user branch assignment via explicit guarded compatibility path."
+          resolve_candidate tests/Feature/Desktop/DesktopSyncApiTest.php "Retain new scope protocol regression tests and restore legacy unrestricted fallback coverage."
+          resolve_candidate tests/Feature/Mobile/MobileSyncApiTest.php "Retain new scope protocol regression tests and restore legacy unrestricted fallback coverage."
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          def once(s, old, new):
+              assert s.count(old) == 1, old
+              return s.replace(old, new)
+          p = Path('routes/tenant.php')
+          s = p.read_text()
+          pattern = r'(?ms)^<<<<<<< HEAD\n(.*?)^\|\|\|\|\|\|\| [^\n]*\n(.*?)^=======\n(.*?)^>>>>>>> [^\n]*\n'
+          matches = list(re.finditer(pattern, s))
+          assert len(matches) == 4, len(matches)
+          def routes(m):
+              ours, theirs = m.group(1), m.group(3)
+              if 'use App\\Http\\Middleware\\EnforceWebBranchScope;' in ours:
+                  return ours + 'use App\\Http\\Middleware\\RequirePharmacyWebChannel;\n'
+              if 'subscription.operational' in ours:
+                  assert 'branches.workspace' in theirs
+                  return theirs
+              if 'purchase-orders.edit' in ours:
+                  return ours
+              if 'inventory.opening-stock.template' in ours:
+                  return ours
+              raise RuntimeError('Unexpected route conflict')
+          s = re.sub(pattern, routes, s)
+          for name in ['purchase-orders.reverse-unpaid','purchase-orders.return-line','purchase-orders.apply-supplier-credit','inventory.export','inventory.opening-stock.template','labels.index','suppliers.returns.store','branches.workspace']:
+              assert s.count("->name('"+name+"')") == 1, name
+          assert s.count('use App\\Http\\Controllers\\Platform\\PharmacyAccessSetupController;') == 1
+          p.write_text(s)
+          # Preserve existing user management form and guards while delegating quota writes.
+          p = Path('app/Http/Controllers/Pharmacy/UserController.php')
+          s = p.read_text()
+          s = once(s, 'use App\\Models\\User;', 'use App\\Models\\User;\nuse App\\Services\\Branches\\BranchAssignmentService;')
+          for signature in ['public function index(): View','public function create(): View','public function edit(User $user): View']:
+              anchor = signature+'\n    {\n'
+              s = once(s, anchor, anchor+"        abort_unless(auth()->user()->branch_access_mode === 'all' && ! auth()->user()->branch_access_restricted, 403);\n\n")
+          s = once(s, "'roles' => Role::query()->orderBy('name')->get(),\n        ]);\n    }\n\n    public function store", "'roles' => Role::query()->orderBy('name')->get(),\n            'branches' => Branch::query()->where('is_active', true)->orderBy('name')->get(),\n        ]);\n    }\n\n    public function store")
+          s = once(s, "'user' => $user->load('roles'),", "'user' => $user->load('roles', 'branches'),\n            'branches' => Branch::query()->where('is_active', true)->orderBy('name')->get(),")
+          for sig in ['StoreUserRequest $request, HostedUserQuotaWriter $users','UpdateUserRequest $request, User $user, HostedUserQuotaWriter $users']:
+              s = once(s, sig, sig+', BranchAssignmentService $assignments')
+          s = s.replace("        unset($validated['role_ids']);", """        abort_unless($request->user()->branch_access_mode === 'all' && ! $request->user()->branch_access_restricted, 403);
+                  $restricted = array_key_exists('branch_access_restricted', $validated) ? (bool) $validated['branch_access_restricted'] : null;
+                  $branchIds = $validated['branch_ids'] ?? [];
+                  unset($validated['role_ids'], $validated['branch_access_restricted'], $validated['branch_ids']);""")
+          assert s.count('$restricted = array_key_exists') == 2
+          s = once(s, '        $user = $users->create($validated, $roleIds);', """        $user = $users->create($validated, $roleIds);
+                  if ($restricted !== null && config('branch_access.assignment_enabled') === true && config('pharmacy.branch_management.live_assignment_publication') !== true) {
+                      $assignments->applyExistingWebAssignment($request->user(), $user, $restricted ? 'assigned' : 'all', $restricted ? $branchIds : []);
+                  }""")
+          s = once(s, '        $users->update($user, $validated, $roleIds);', """        $users->update($user, $validated, $roleIds);
+                  if ($restricted !== null && config('branch_access.assignment_enabled') === true && config('pharmacy.branch_management.live_assignment_publication') !== true) {
+                      $assignments->applyExistingWebAssignment($request->user(), $user, $restricted ? 'assigned' : 'all', $restricted ? $branchIds : []);
+                  }""")
+          p.write_text(s)
+          # Existing form is preserved, but the new reviewed publication UI takes precedence if enabled.
+          p = Path('resources/views/pharmacy/users/_form.blade.php')
+          s = p.read_text()
+          assert "config('branch_access.assignment_enabled')" in s
+          s = once(s, "@if(config('branch_access.assignment_enabled'))", "@if(config('branch_access.assignment_enabled') === true && config('pharmacy.branch_management.live_assignment_publication') !== true)")
+          p.write_text(s)
+          for name in ['StoreUserRequest','UpdateUserRequest']:
+              p = Path('app/Http/Requests/Pharmacy/'+name+'.php')
+              s = p.read_text()
+              assert "'branch_access_restricted' =>" in s and "'branch_ids.*' =>" in s
+              s = once(s, "! $this->user()->branch_access_restricted;", "$this->user()->branch_access_mode === 'all' && ! $this->user()->branch_access_restricted;")
+              p.write_text(s)
+          # Legacy assignment path is explicit, guarded by the pre-existing flag and records the same audit history.
+          p = Path('app/Services/Branches/BranchAssignmentService.php')
+          s = p.read_text()
+          method = """    public function applyExistingWebAssignment(User $administrator, User $target, string $mode, array $branchIds): void
+              {
+                  abort_unless(config('branch_access.assignment_enabled') === true
+                      && config('pharmacy.branch_management.live_assignment_publication') !== true, 403);
+                  $this->context->tenant();
+                  // The outer web authorization transaction owns both quota and assignment changes.
+                  abort_unless(DB::connection('tenant')->transactionLevel() === 1, 403);
+                  [$actor, $user] = $this->lockUsers($administrator, $target);
+                  abort_if((bool) $actor->branch_access_restricted, 403);
+                  $ids = $this->validateAssignment($actor, $user, $mode, $branchIds);
+                  $beforeIds = $user->branches()->orderBy('branches.id')->pluck('branches.id')->all();
+                  $beforeMode = $user->branch_access_mode;
+                  if ($beforeMode === $mode && $beforeIds === $ids && (bool) $user->branch_access_restricted === ($mode === 'assigned')) {
+                      return;
+                  }
+                  $user->forceFill(['branch_access_mode' => $mode, 'branch_access_restricted' => $mode === 'assigned'])->save();
+                  $user->branches()->sync($ids);
+                  DB::table('branch_assignment_publications')->insert([
+                      'user_id' => $user->id,
+                      'published_by' => $actor->id,
+                      'prepared_by' => $actor->id,
+                      'before_mode' => $beforeMode,
+                      'before_branch_ids' => json_encode($beforeIds, JSON_THROW_ON_ERROR),
+                      'after_mode' => $mode,
+                      'after_branch_ids' => json_encode($ids, JSON_THROW_ON_ERROR),
+                      'draft_digest' => hash('sha256', json_encode(['legacy-web', (string) $user->id, $mode, $ids, (string) $actor->id], JSON_THROW_ON_ERROR)),
+                      'created_at' => now(),
+                  ]);
+                  DB::table('branch_assignment_drafts')->where('user_id', $user->id)->delete();
+              }
+          
+          """
+          s = once(s, '    private function lockUsers(', method+'    private function lockUsers(')
+          p.write_text(s)
+          # Both native protocols now fail closed for legacy migrated restrictions.
+          for channel in ['desktop','mobile']:
+              klass = channel.title()
+              p = Path(f'tests/Feature/{klass}/{klass}SyncApiTest.php')
+              s = p.read_text()
+              assert 'test_legacy_restricted_user_cannot_use_unscoped_sync' not in s
+              query = "User::query()->whereKey($this->userId)" if channel == 'desktop' else "User::query()->where('email', 'mobile@sync.test')"
+              method = f"""    public function test_legacy_restricted_user_cannot_use_unscoped_sync(): void
+              {{
+                  $pull = '/api/v1/{channel}/sync/pull/medicines?limit=1';
+                  $this->withToken($this->accessToken)->getJson($pull)->assertOk();
+                  $this->tenant->run(fn () => {query}->update(['branch_access_restricted' => true, 'branch_access_mode' => 'assigned']));
+                  $this->getJson($pull)->assertStatus(409)->assertJsonPath('code', 'branch_protocol_required');
+                  $this->postJson('/api/v1/{channel}/sync/push', ['events' => [['idempotency_key' => 'restricted-denied-test', 'event_type' => 'sale.completed', 'payload' => ['v' => 1]]]])->assertStatus(409);
+              }}
+          
+          """
+              anchor = '    public function test_'
+              idx = s.index(anchor)
+              s = s[:idx]+method+s[idx:]
+              p.write_text(s)
+          PY
+          git add routes/tenant.php app/Http/Controllers/Pharmacy/UserController.php app/Services/Branches/BranchAssignmentService.php app/Http/Requests/Pharmacy/{StoreUserRequest,UpdateUserRequest}.php resources/views/pharmacy/users/_form.blade.php tests/Feature/{Desktop/DesktopSyncApiTest,Mobile/MobileSyncApiTest}.php
+          for file in routes/tenant.php app/Http/Controllers/Pharmacy/UserController.php app/Services/Branches/BranchAssignmentService.php app/Http/Requests/Pharmacy/{StoreUserRequest,UpdateUserRequest}.php tests/Feature/{Desktop/DesktopSyncApiTest,Mobile/MobileSyncApiTest}.php; do php -l "$file"; done
+          printf '%s\n' 'Tenant routes | Preserve production labels, opening stock and supplier returns; retain new entitlement and branch middleware.' 'User management | Preserve existing assignment feature flag, quota writer and dual-schema audit trail; do not enable new publication.' 'Native sync | Test denial of unscoped legacy restricted sessions.' >> "$report/reviewed-resolutions.txt"
           git diff --name-only --diff-filter=U > "$report/remaining-conflicts.txt"
           mkdir -p "$report/conflict-hunks"
           while IFS= read -r path; do
@@ -486,7 +616,7 @@ jobs:
             git diff --cc -- "$path" > "$report/conflict-hunks/$path.diff"
           done < "$report/remaining-conflicts.txt"
           count="$(wc -l < "$report/remaining-conflicts.txt")"
-          echo "Reviewed resolutions applied: 26; remaining conflicts: $count" >> "$GITHUB_STEP_SUMMARY"
+          echo "Reviewed resolutions applied: 30; remaining conflicts: $count" >> "$GITHUB_STEP_SUMMARY"
           printf '%s\n' "$count" > "$report/remaining-count.txt"
           if [ "$count" -eq 0 ]; then
             git diff --cached --check
