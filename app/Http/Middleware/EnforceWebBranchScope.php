@@ -34,6 +34,8 @@ final class EnforceWebBranchScope
                 'pharmacy.pos.held.index', 'pharmacy.pos.held.store', 'pharmacy.pos.held.resume', 'pharmacy.pos.held.checkout',
                 'pharmacy.inventory.index', 'pharmacy.inventory.show', 'pharmacy.inventory.export',
                 'pharmacy.inventory.import-template', 'pharmacy.inventory.import',
+                'pharmacy.daily-closing.index', 'pharmacy.daily-closing.shifts.open', 'pharmacy.daily-closing.shifts.close',
+                'pharmacy.daily-closing.finalize', 'pharmacy.daily-closing.approve', 'pharmacy.daily-closing.reopen',
             ), 403, 'This module is not available to branch-restricted users until its branch policy is verified.');
 
             return $next($request);

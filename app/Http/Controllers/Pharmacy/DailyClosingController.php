@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\CashierShift;
 use App\Models\DailyClosing;
 use App\Models\StockLocation;
+use App\Services\Branches\WebBranchContext;
 use App\Services\DailyClosing\DailyClosingService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -13,9 +14,12 @@ use Illuminate\View\View;
 
 class DailyClosingController extends Controller
 {
-    public function index(Request $request, DailyClosingService $service): View
+    public function index(Request $request, DailyClosingService $service, WebBranchContext $branch): View
     {
-        $locations = StockLocation::query()->with('branch:id,name')->where('is_active', true)->orderByDesc('is_default')->orderBy('name')->get();
+        if ($request->filled('location')) {
+            $branch->assertLocation($request, (string) $request->query('location'));
+        }
+        $locations = $branch->locations($request)->with('branch:id,name')->orderByDesc('is_default')->orderBy('name')->get();
         $location = $locations->firstWhere('id', $request->query('location')) ?? $locations->first();
         $date = $service->businessDate();
 
@@ -31,31 +35,33 @@ class DailyClosingController extends Controller
         ]);
     }
 
-    public function openShift(Request $request, DailyClosingService $service): RedirectResponse
+    public function openShift(Request $request, DailyClosingService $service, WebBranchContext $branch): RedirectResponse
     {
         $validated = $request->validate([
             'stock_location_id' => ['required', 'exists:stock_locations,id'],
             'opening_cash' => ['required', 'numeric', 'min:0'],
         ]);
 
+        abort_unless($branch->locations($request)->whereKey($validated['stock_location_id'])->exists(), 403);
         $service->openShift($request->user(), StockLocation::query()->findOrFail($validated['stock_location_id']), (string) $validated['opening_cash']);
 
         return back()->with('success', 'Cashier shift opened.');
     }
 
-    public function closeShift(Request $request, CashierShift $cashierShift, DailyClosingService $service): RedirectResponse
+    public function closeShift(Request $request, CashierShift $cashierShift, DailyClosingService $service, WebBranchContext $branch): RedirectResponse
     {
         $validated = $request->validate([
             'counted_cash' => ['required', 'numeric', 'min:0'],
             'notes' => ['nullable', 'string', 'max:1000'],
         ]);
 
+        abort_unless($branch->locations($request)->whereKey($cashierShift->stock_location_id)->exists(), 403);
         $service->closeShift($cashierShift, $request->user(), (string) $validated['counted_cash'], $validated['notes'] ?? null);
 
         return back()->with('success', 'Cashier shift closed.');
     }
 
-    public function finalize(Request $request, DailyClosingService $service): RedirectResponse
+    public function finalize(Request $request, DailyClosingService $service, WebBranchContext $branch): RedirectResponse
     {
         $validated = $request->validate([
             'stock_location_id' => ['required', 'exists:stock_locations,id'],
@@ -63,6 +69,7 @@ class DailyClosingController extends Controller
             'notes' => ['nullable', 'string', 'max:2000'],
         ]);
 
+        abort_unless($branch->locations($request)->whereKey($validated['stock_location_id'])->exists(), 403);
         $service->finalize(
             StockLocation::query()->findOrFail($validated['stock_location_id']),
             $request->user(),
@@ -73,16 +80,18 @@ class DailyClosingController extends Controller
         return back()->with('success', 'Daily Closing finalized.');
     }
 
-    public function approve(DailyClosing $dailyClosing, Request $request, DailyClosingService $service): RedirectResponse
+    public function approve(DailyClosing $dailyClosing, Request $request, DailyClosingService $service, WebBranchContext $branch): RedirectResponse
     {
+        abort_unless($branch->locations($request)->whereKey($dailyClosing->stock_location_id)->exists(), 403);
         $service->approve($dailyClosing, $request->user());
 
         return back()->with('success', 'Daily Closing approved.');
     }
 
-    public function reopen(DailyClosing $dailyClosing, Request $request, DailyClosingService $service): RedirectResponse
+    public function reopen(DailyClosing $dailyClosing, Request $request, DailyClosingService $service, WebBranchContext $branch): RedirectResponse
     {
         $validated = $request->validate(['reason' => ['required', 'string', 'max:2000']]);
+        abort_unless($branch->locations($request)->whereKey($dailyClosing->stock_location_id)->exists(), 403);
         $service->reopen($dailyClosing, $request->user(), $validated['reason']);
 
         return back()->with('success', 'Daily Closing reopened with audit history preserved.');

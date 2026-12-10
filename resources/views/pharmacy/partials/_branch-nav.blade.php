@@ -8,3 +8,7 @@
 @endif
 
 @if(auth()->user()->hasPermission('reports.view'))<a class="rounded-xl border px-4 py-2" href="{{ route('pharmacy.branches.reports.index') }}">{{ __('branches.financial_reports') }}</a>@endif
+
+@if(auth()->user()->hasPermission('daily_closing.perform'))
+    <a href="{{ route('pharmacy.daily-closing.index') }}" class="block rounded-lg px-3 py-2.5 text-sm font-semibold">{{ __('branches.daily_closing') }}</a>
+@endif

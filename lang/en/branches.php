@@ -59,4 +59,5 @@ return [
     'report_total' => 'Total',
     'financial_basis' => 'Profit and expenses use the selected business-date period and include reversal journals. Cash and payables are ledger balances through period end, not cash counts. Inventory and unpaid sales are current snapshots, not historical values. In-transit stock belongs to the sending branch until receipt. Supplier liabilities remain pharmacy-wide.',
     'valuation_warning' => 'Some transfer lines have no recorded cost. Reconcile before relying on the valuation.',
+    'daily_closing' => 'Daily Closing',
 ];

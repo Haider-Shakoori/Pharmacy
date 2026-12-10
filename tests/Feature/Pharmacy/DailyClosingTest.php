@@ -20,6 +20,38 @@ class DailyClosingTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_assigned_closing_user_cannot_view_or_mutate_another_branch(): void
+    {
+        $this->withoutVite();
+        $tenant = $this->createTenant();
+        app(TrialProvisioner::class)->provision($tenant);
+        $owner = app(RbacProvisioner::class)->provisionOwner($tenant, 'Owner', 'owner@example.test', 'password123');
+        [$main, $other] = $tenant->run(function () use ($owner): array {
+            $make = function (string $code): StockLocation {
+                $branch = Branch::query()->create(['code' => $code, 'name' => $code, 'is_active' => true]);
+
+                return $branch->locations()->create(['code' => 'MAIN', 'name' => $code.' stock', 'kind' => 'store', 'is_active' => true]);
+            };
+            $main = $make('ASSIGNED');
+            $other = $make('FORBIDDEN');
+            $user = User::query()->findOrFail($owner->id);
+            $user->forceFill(['branch_access_mode' => 'assigned'])->save();
+            $user->branches()->sync([$main->branch_id]);
+
+            return [$main, $other];
+        });
+        $this->onTenantDomain($tenant)->actingAs($owner);
+        $this->get('/daily-closing?location='.$main->id)->assertOk()->assertDontSee('FORBIDDEN stock');
+        $this->get('/daily-closing?location='.$other->id)->assertForbidden();
+        $this->post('/daily-closing/shifts/open', ['stock_location_id' => $other->id, 'opening_cash' => 0])->assertForbidden();
+        $this->post('/daily-closing/finalize', ['stock_location_id' => $other->id, 'counted_cash' => 0])->assertForbidden();
+        $this->post('/daily-closing/finalize', ['stock_location_id' => $main->id, 'counted_cash' => 0])->assertRedirect()->assertSessionHasNoErrors();
+        $closing = $tenant->run(fn () => DailyClosing::query()->where('stock_location_id', $main->id)->sole());
+        $tenant->run(fn () => User::query()->findOrFail($owner->id)->branches()->sync([$other->branch_id]));
+        $this->post('/daily-closing/'.$closing->id.'/approve')->assertForbidden();
+        $this->post('/daily-closing/'.$closing->id.'/reopen', ['reason' => 'No access'])->assertForbidden();
+    }
+
     public function test_finalized_daily_closing_is_audited_and_can_be_approved_and_reopened(): void
     {
         $tenant = $this->createTenant(['slug' => 'closing-test']);
