@@ -896,8 +896,9 @@ class _ReportsBodyState extends State<_ReportsBody> {
             if (snapshot.connectionState != ConnectionState.done) {
               return const LinearProgressIndicator();
             }
-            if (snapshot.hasError)
+            if (snapshot.hasError) {
               return AppErrorView(failure: classifyFailure(snapshot.error!));
+            }
             final data = snapshot.data!;
             if (kind == null) {
               return Column(

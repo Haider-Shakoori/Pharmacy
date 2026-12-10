@@ -92,11 +92,7 @@ void main() {
     expect(failures.notice.value, same(first));
     expect(failures.history.value, hasLength(1));
     failures.dismiss(first);
-    failures.record(
-      FailureArea.checkout,
-      StateError('PRIVATE'),
-      notify: true,
-    );
+    failures.record(FailureArea.checkout, StateError('PRIVATE'), notify: true);
     expect(failures.notice.value, isNull);
     expect(failures.history.value, hasLength(1));
   });
