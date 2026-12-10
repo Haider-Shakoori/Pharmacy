@@ -630,6 +630,133 @@ jobs:
           if-no-files-found: error
       - name: Enforce merge compatibility gate
         run: test "$(cat reconciliation-report/remaining-count.txt)" = 0
+      - name: Seal exact reconciled source tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$(git ls-files -u)"
+          test -z "$(git diff --name-only)"
+          git diff --cached --check
+          tree="$(git write-tree)"
+          git commit --no-verify --no-gpg-sign -m "Reconcile deployed web application with licensing and native release"
+          test "$(git rev-parse HEAD^{tree})" = "$tree"
+          mkdir -p "$RUNNER_TEMP/reconciled-source"
+          git archive HEAD | gzip -n > "$RUNNER_TEMP/reconciled-source/source.tar.gz"
+          git diff --binary b202e253fab651ee77fdb4d74a8125e6219f1ec8 HEAD > "$RUNNER_TEMP/reconciled-source/production-base.patch"
+          git rev-parse HEAD > "$RUNNER_TEMP/reconciled-source/SOURCE_COMMIT"
+          printf '%s\n' "$tree" > "$RUNNER_TEMP/reconciled-source/SOURCE_TREE"
+          git rev-list --parents -n 1 HEAD > "$RUNNER_TEMP/reconciled-source/SOURCE_PARENTS"
+          (cd "$RUNNER_TEMP/reconciled-source" && sha256sum source.tar.gz production-base.patch SOURCE_COMMIT SOURCE_TREE SOURCE_PARENTS > SHA256SUMS)
+          echo "Reconciled tree: $tree" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reconciled-source
+          path: ${{ runner.temp }}/reconciled-source/
+          if-no-files-found: error
+          retention-days: 7
+  combined-regression:
+    needs: [compare, branch-migration-fixture]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: reconciled-source
+          path: source-input
+      - name: Verify and extract exact reconciled source
+        run: |
+          set -euo pipefail
+          (cd source-input && sha256sum -c SHA256SUMS)
+          mkdir merged
+          tar -xzf source-input/source.tar.gz -C merged
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo_sqlite, pdo_mysql, sodium
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies and prepare isolated app
+        working-directory: merged
+        run: |
+          set -euo pipefail
+          composer install --no-interaction --prefer-dist --no-progress
+          cp .env.example .env
+          php artisan key:generate
+          npm ci --no-audit --no-fund
+          npm run build
+      - name: Compile routes and all Blade views
+        working-directory: merged
+        run: |
+          set -euo pipefail
+          php artisan route:cache
+          php artisan route:clear
+          php artisan view:cache
+          find storage/framework/views -type f -name '*.php' -print0 | xargs -0 -r -n 1 php -l
+          php artisan view:clear
+      - name: Full Laravel regression
+        working-directory: merged
+        run: php artisan test --log-junit "$RUNNER_TEMP/combined-regression.xml"
+      - name: Apex platform path verification
+        working-directory: merged
+        env:
+          PHARMACY_DEPLOYMENT_HOST: pharmacy.darmaltoon.com
+          PHARMACY_PLATFORM_DOMAIN: darmaltoon.com
+          PHARMACY_PLATFORM_PATH_PREFIX: platform
+        run: php artisan test --filter=SubdomainRoutingTest
+      - name: Composer audit
+        working-directory: merged
+        run: composer audit --no-interaction
+      - name: PHP style diagnostics
+        working-directory: merged
+        run: vendor/bin/pint --test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: combined-regression-results
+          path: ${{ runner.temp }}/combined-regression.xml
+          if-no-files-found: warn
+          retention-days: 7
+  package:
+    needs: combined-regression
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: reconciled-source
+          path: source-input
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo_mysql, pdo_sqlite, sodium
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build production candidate from verified source
+        run: |
+          set -euo pipefail
+          (cd source-input && sha256sum -c SHA256SUMS)
+          mkdir merged package output
+          tar -xzf source-input/source.tar.gz -C merged
+          cd merged
+          composer install --no-dev --no-interaction --prefer-dist --no-progress --optimize-autoloader --no-scripts
+          npm ci --no-audit --no-fund
+          npm run build
+          cp -a app bootstrap config database lang public resources routes artisan composer.json composer.lock vendor ../package/
+          cd ..
+          cp source-input/SOURCE_{COMMIT,TREE,PARENTS} package/
+          mkdir -p package/storage/framework/{cache,sessions,views} package/storage/logs package/bootstrap/cache
+          test -s package/public/build/manifest.json
+          test -s package/vendor/autoload.php
+          tar --exclude='.env' --exclude='*.sqlite' --exclude='*.sqlite-*' --exclude='*.log' --exclude='public/storage' -czf output/darmaltoon-reconciled.tar.gz -C package .
+          (cd output && sha256sum darmaltoon-reconciled.tar.gz > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-reconciled-platform-and-tenant
+          path: output/
+          if-no-files-found: error
+          retention-days: 7
   branch-migration-fixture:
     needs: compare
     if: always()
