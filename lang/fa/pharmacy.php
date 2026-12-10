@@ -23,6 +23,11 @@ return [
         'invalid' => 'ایمیل یا رمز عبور درست نیست.',
     ],
     'nav' => [
+        'pos_invoices' => 'فاکتورهای فروش',
+        'purchasing' => 'خریداری',
+        'supplier_list' => 'تأمین‌کنندگان',
+        'daily_closing' => 'بستن روزانه',
+        'roles_permissions' => 'نقش‌ها و صلاحیت‌ها',
         'alerts' => 'هشدارها',
         'dashboard' => 'داشبورد',
         'medicines' => 'ادویه',
