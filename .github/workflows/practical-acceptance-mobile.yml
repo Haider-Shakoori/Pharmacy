@@ -1,0 +1,113 @@
+name: Practical acceptance mobile packages
+on:
+  push:
+    branches: [ci/practical-acceptance-packages-20261210]
+    paths:
+      - '.github/workflows/practical-acceptance-mobile.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compile:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: android
+            runner: ubuntu-latest
+          - target: ios
+            runner: macos-26
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: mobile
+        shell: bash
+    env:
+      DARMALTOON_CANDIDATE_VERSION: '2.0.5'
+      DARMALTOON_LICENSE_PUBLIC_KEY: ${{ vars.DARMALTOON_LICENSE_PUBLIC_KEY }}
+      DARMALTOON_RELEASE_PUBLIC_KEY_B64: ${{ vars.DARMALTOON_RELEASE_PUBLIC_KEY_B64 }}
+      DARMALTOON_RELEASE_MINIMUM_VERSION: '2.0.5'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        if: matrix.target == 'android'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.5'
+          channel: stable
+          cache: true
+      - name: Validate approved public verification pins
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64, os
+          known = {'d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a', '3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c'}
+          for name in ('DARMALTOON_LICENSE_PUBLIC_KEY', 'DARMALTOON_RELEASE_PUBLIC_KEY_B64'):
+              value = os.environ.get(name, '')
+              if not value or base64.b64decode(value, validate=True).hex() in known:
+                  raise SystemExit('Configure approved non-rehearsal public pin: ' + name)
+          PY
+          if (export DARMALTOON_RELEASE_PUBLIC_KEY_B64="$DARMALTOON_LICENSE_PUBLIC_KEY"; source tool/licensing_v2_candidate_args.sh); then
+            echo "Identical trust pins were accepted."
+            exit 1
+          fi
+          source tool/licensing_v2_candidate_args.sh
+          python3 -m unittest discover -s tool -p 'test_release_trust_pins.py'
+          python3 -m unittest discover -s tool -p 'test_ios_receipt_privacy.py'
+      - name: Bootstrap Android host
+        if: matrix.target == 'android'
+        run: bash tool/bootstrap_android.sh
+      - name: Resolve and generate
+        run: |
+          flutter pub get
+          dart run build_runner build --delete-conflicting-outputs
+      - name: Build Android acceptance APK with approved pins
+        if: matrix.target == 'android'
+        run: |
+          source tool/licensing_v2_candidate_args.sh
+          flutter build apk --debug "${licensing_v2_args[@]}"
+          test -s build/app/outputs/flutter-apk/app-debug.apk
+          sha256sum build/app/outputs/flutter-apk/app-debug.apk
+      - name: Verify iOS SDK supports continued processing tasks
+        if: matrix.target == 'ios'
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          test "$(xcrun --sdk iphoneos --show-sdk-version | cut -d. -f1)" -ge 26
+      - name: Build unsigned iOS candidate with approved pins
+        if: matrix.target == 'ios'
+        run: |
+          source tool/licensing_v2_candidate_args.sh
+          flutter build ios --release --no-codesign "${licensing_v2_args[@]}"
+          test -s build/ios/iphoneos/Runner.app/Runner
+          shasum -a 256 build/ios/iphoneos/Runner.app/Runner
+      - name: Collect Android debug acceptance artifact
+        if: matrix.target == 'android'
+        run: |
+          mkdir -p ../acceptance-output
+          cp build/app/outputs/flutter-apk/app-debug.apk ../acceptance-output/Darmaltoon-2.0.5-acceptance-debug.apk
+          cd ../acceptance-output
+          sha256sum *.apk > SHA256SUMS
+          printf '%s\n' "$GITHUB_SHA" > SOURCE_COMMIT
+      - name: Collect unsigned iOS archive (not installable)
+        if: matrix.target == 'ios'
+        run: |
+          mkdir -p ../acceptance-output
+          ditto -c -k --keepParent build/ios/iphoneos/Runner.app ../acceptance-output/Darmaltoon-2.0.5-unsigned-ios.zip
+          cd ../acceptance-output
+          shasum -a 256 *.zip > SHA256SUMS
+          printf '%s\n' "$GITHUB_SHA" > SOURCE_COMMIT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: darmaltoon-acceptance-${{ matrix.target }}-${{ github.sha }}
+          path: acceptance-output/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Record acceptance boundary
+        run: echo "Private CI artifacts only. Android debug install on disposable device; iOS requires approved signing. No live tenant use before explicit deployment acceptance." >> "$GITHUB_STEP_SUMMARY"
