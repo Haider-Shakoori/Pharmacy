@@ -842,7 +842,9 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
     } catch (error) {
       reportAppFailure(FailureArea.checkout, error);
       if (mounted) {
-        setState(() => _error = failureMessage(context, classifyFailure(error)));
+        setState(
+          () => _error = failureMessage(context, classifyFailure(error)),
+        );
       }
     } finally {
       if (mounted) setState(() => _working = false);

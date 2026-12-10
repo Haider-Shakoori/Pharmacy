@@ -1,9 +1,9 @@
-import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
-import 'package:businessos_pharmacy/core/errors/app_error_view.dart';
-import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
 import 'package:businessos_pharmacy/core/database/database_providers.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_view.dart';
+import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/licensing/offline_lease_authorizer.dart';
 import 'package:businessos_pharmacy/core/localization/app_locale.dart';
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
@@ -131,7 +131,9 @@ class _StandaloneGateState extends ConsumerState<StandaloneGate>
       return Scaffold(
         body: Center(
           child: AppErrorView(
-            failure: classifyFailure(state.error ?? StateError('Registration unavailable')),
+            failure: classifyFailure(
+              state.error ?? StateError('Registration unavailable'),
+            ),
             onRetry: () => ref.invalidate(mobileRegistrationProvider),
           ),
         ),

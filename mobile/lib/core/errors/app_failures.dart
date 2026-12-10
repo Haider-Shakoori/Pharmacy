@@ -95,7 +95,9 @@ class AppFailures {
 
   static String? sourceOf(StackTrace? stack) {
     if (stack == null) return null;
-    final pattern = RegExp(r'package:businessos_pharmacy/([a-zA-Z0-9_/-]+\.dart):([0-9]{1,7})');
+    final pattern = RegExp(
+      r'package:businessos_pharmacy/([a-zA-Z0-9_/-]+\.dart):([0-9]{1,7})',
+    );
     for (final match in pattern.allMatches(stack.toString())) {
       final path = match.group(1)!;
       if (path.startsWith('core/errors/')) continue;
@@ -116,8 +118,11 @@ class AppFailures {
     final now = DateTime.now().toUtc();
     // Avoid repeated failing renders causing a notification/rebuild loop.
     final prior = history.value.lastOrNull;
-    if (prior != null && prior.area == area && prior.kind == category &&
-        prior.source == source && now.difference(prior.at) < const Duration(seconds: 2)) {
+    if (prior != null &&
+        prior.area == area &&
+        prior.kind == category &&
+        prior.source == source &&
+        now.difference(prior.at) < const Duration(seconds: 2)) {
       return prior;
     }
     final record = FailureRecord(

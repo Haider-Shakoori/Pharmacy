@@ -21,10 +21,20 @@ void reportAppFailure(
 
 void installAppErrorHandlers() {
   FlutterError.onError = (details) {
-    reportAppFailure(FailureArea.framework, details.exception, stack: details.stack, notify: true);
+    reportAppFailure(
+      FailureArea.framework,
+      details.exception,
+      stack: details.stack,
+      notify: true,
+    );
   };
   PlatformDispatcher.instance.onError = (error, stack) {
-    reportAppFailure(FailureArea.asynchronous, error, stack: stack, notify: true);
+    reportAppFailure(
+      FailureArea.asynchronous,
+      error,
+      stack: stack,
+      notify: true,
+    );
     return true;
   };
   ErrorWidget.builder = (_) => const SafeRenderFailure();

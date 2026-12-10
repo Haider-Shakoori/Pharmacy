@@ -1,11 +1,11 @@
-import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
-import 'package:businessos_pharmacy/core/errors/app_error_view.dart';
-import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
 import 'package:businessos_pharmacy/core/database/database_providers.dart';
 import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
 import 'package:businessos_pharmacy/core/decimal/fixed_decimal.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_view.dart';
+import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/localization/app_strings.dart';
 import 'package:businessos_pharmacy/core/localization/module_strings.dart';
 import 'package:businessos_pharmacy/core/theme/app_theme.dart';
@@ -31,7 +31,10 @@ class ReportsWorkspace extends ConsumerWidget {
         .watch(mobileRegistrationProvider)
         .when(
           loading: () => const LinearProgressIndicator(),
-          error: (error, _) => AppErrorView(failure: classifyFailure(error), onRetry: () => ref.invalidate(mobileRegistrationProvider)),
+          error: (error, _) => AppErrorView(
+            failure: classifyFailure(error),
+            onRetry: () => ref.invalidate(mobileRegistrationProvider),
+          ),
           data: (user) {
             if (user == null) return Text(s.registerToViewReports);
             if (!user.permissions.contains('reports.view')) {
@@ -41,7 +44,8 @@ class ReportsWorkspace extends ConsumerWidget {
                 .watch(pharmacyDatabaseProvider)
                 .when(
                   loading: () => const LinearProgressIndicator(),
-                  error: (error, _) => AppErrorView(failure: classifyFailure(error)),
+                  error: (error, _) =>
+                      AppErrorView(failure: classifyFailure(error)),
                   data: (db) => _ReportsBody(
                     key: ValueKey((db, user.userId)),
                     db: db,
@@ -892,7 +896,8 @@ class _ReportsBodyState extends State<_ReportsBody> {
             if (snapshot.connectionState != ConnectionState.done) {
               return const LinearProgressIndicator();
             }
-            if (snapshot.hasError) return AppErrorView(failure: classifyFailure(snapshot.error!));
+            if (snapshot.hasError)
+              return AppErrorView(failure: classifyFailure(snapshot.error!));
             final data = snapshot.data!;
             if (kind == null) {
               return Column(

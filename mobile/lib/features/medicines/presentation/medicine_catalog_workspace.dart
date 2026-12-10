@@ -1,13 +1,13 @@
 import 'dart:async';
 
-import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
-import 'package:businessos_pharmacy/core/errors/app_error_view.dart';
-import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
 import 'package:businessos_pharmacy/core/config/app_environment.dart';
 import 'package:businessos_pharmacy/core/database/database_providers.dart';
 import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_view.dart';
+import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/licensing/offline_lease_authorizer.dart';
 import 'package:businessos_pharmacy/core/localization/app_strings.dart';
 import 'package:businessos_pharmacy/core/localization/module_strings.dart';
@@ -739,13 +739,17 @@ class _MedicineAddPageState extends ConsumerState<_MedicineAddPage> {
       } catch (error) {
         reportAppFailure(FailureArea.medicines, error);
         if (mounted) {
-          setState(() => _error = failureMessage(context, classifyFailure(error)));
+          setState(
+            () => _error = failureMessage(context, classifyFailure(error)),
+          );
         }
       }
     } catch (error) {
       reportAppFailure(FailureArea.medicines, error);
       if (mounted) {
-        setState(() => _error = failureMessage(context, classifyFailure(error)));
+        setState(
+          () => _error = failureMessage(context, classifyFailure(error)),
+        );
       }
     } finally {
       if (mounted) setState(() => _busy = false);

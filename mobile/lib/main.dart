@@ -16,8 +16,10 @@ Future<void> main() async {
     reportAppFailure(FailureArea.startup, error);
     // Foreground sync stays available; resume retries scheduling.
   }
-  runApp(const ProviderScope(
-    observers: [AppFailureObserver()],
-    child: BusinessOsPharmacyApp(),
-  ));
+  runApp(
+    const ProviderScope(
+      observers: [AppFailureObserver()],
+      child: BusinessOsPharmacyApp(),
+    ),
+  );
 }

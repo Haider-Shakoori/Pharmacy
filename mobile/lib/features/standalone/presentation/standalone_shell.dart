@@ -1,11 +1,11 @@
-import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
-import 'package:businessos_pharmacy/core/errors/app_error_view.dart';
-import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
 import 'package:businessos_pharmacy/core/database/database_providers.dart';
 import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
 import 'package:businessos_pharmacy/core/decimal/fixed_decimal.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_view.dart';
+import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/licensing/offline_lease_authorizer.dart';
 import 'package:businessos_pharmacy/core/localization/app_locale.dart';
 import 'package:businessos_pharmacy/core/localization/app_strings.dart';
@@ -59,7 +59,12 @@ class _StandaloneShellState extends ConsumerState<StandaloneShell> {
         ),
         actions: [
           IconButton(
-            tooltip: failureText(context, 'Diagnostics', 'عیب‌یابی', 'ستونزې موندنه'),
+            tooltip: failureText(
+              context,
+              'Diagnostics',
+              'عیب‌یابی',
+              'ستونزې موندنه',
+            ),
             onPressed: () => Navigator.of(context).push<void>(
               MaterialPageRoute(builder: (_) => const AppDiagnosticsView()),
             ),
@@ -478,15 +483,22 @@ class _OperationsPanelState extends ConsumerState<_OperationsPanel> {
                                                 });
                                               }
                                             } catch (e) {
-                                              reportAppFailure(FailureArea.finance, e);
+                                              reportAppFailure(
+                                                FailureArea.finance,
+                                                e,
+                                              );
                                               if (dialog.mounted) {
-                                                ScaffoldMessenger.of(
-                                                  dialog,
-                                                ).showSnackBar(
-                                                  SnackBar(
-                                                    content: Text(failureMessage(dialog, classifyFailure(e))),
-                                                  ),
-                                                );
+                                                ScaffoldMessenger.of(dialog)
+                                                    .showSnackBar(
+                                                      SnackBar(
+                                                        content: Text(
+                                                          failureMessage(
+                                                            dialog,
+                                                            classifyFailure(e),
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    );
                                               }
                                             }
                                           },

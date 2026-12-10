@@ -1,8 +1,5 @@
 import 'dart:async';
 
-import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
-import 'package:businessos_pharmacy/core/errors/app_error_view.dart';
-import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_branch_command_journal.dart';
@@ -12,6 +9,9 @@ import 'package:businessos_pharmacy/core/branches/mobile_branch_read_workspace.d
 import 'package:businessos_pharmacy/core/branches/mobile_branch_transfer_journal.dart';
 import 'package:businessos_pharmacy/core/branches/mobile_offline_branch_grant.dart';
 import 'package:businessos_pharmacy/core/decimal/fixed_decimal.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_view.dart';
+import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/licensing/released_mobile_protocol.dart';
 import 'package:businessos_pharmacy/core/storage/secure_store.dart';
 import 'package:businessos_pharmacy/core/sync/mobile_sync_transport.dart';
@@ -593,7 +593,12 @@ class _BranchOperationsPanelState extends ConsumerState<BranchOperationsPanel>
         ),
         actions: [
           IconButton(
-            tooltip: failureText(context, 'Diagnostics', 'عیب‌یابی', 'ستونزې موندنه'),
+            tooltip: failureText(
+              context,
+              'Diagnostics',
+              'عیب‌یابی',
+              'ستونزې موندنه',
+            ),
             onPressed: () => Navigator.of(context).push<void>(
               MaterialPageRoute(builder: (_) => const AppDiagnosticsView()),
             ),

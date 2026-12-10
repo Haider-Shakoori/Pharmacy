@@ -1,12 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
-import 'package:businessos_pharmacy/core/errors/app_error_view.dart';
-import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/auth/mobile_registration_providers.dart';
 import 'package:businessos_pharmacy/core/database/database_providers.dart';
 import 'package:businessos_pharmacy/core/database/pharmacy_database.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_boundary.dart';
+import 'package:businessos_pharmacy/core/errors/app_error_view.dart';
+import 'package:businessos_pharmacy/core/errors/app_failures.dart';
 import 'package:businessos_pharmacy/core/licensing/offline_lease_authorizer.dart';
 import 'package:businessos_pharmacy/core/localization/module_strings.dart';
 import 'package:businessos_pharmacy/core/theme/darmaltoon_widgets.dart';
@@ -225,7 +225,9 @@ class _PurchasingBrowserState extends State<_PurchasingBrowser> {
       reportAppFailure(FailureArea.purchasing, error);
       if (mounted) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(content: Text(failureMessage(context, classifyFailure(error)))),
+          SnackBar(
+            content: Text(failureMessage(context, classifyFailure(error))),
+          ),
         );
       }
     } finally {
@@ -347,7 +349,9 @@ class _PurchasingBrowserState extends State<_PurchasingBrowser> {
       reportAppFailure(FailureArea.purchasing, error);
       if (mounted) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(content: Text(failureMessage(context, classifyFailure(error)))),
+          SnackBar(
+            content: Text(failureMessage(context, classifyFailure(error))),
+          ),
         );
       }
     }

@@ -93,7 +93,12 @@ class _AppShellState extends ConsumerState<AppShell> {
             icon: const Icon(Icons.notifications_none_rounded),
           ),
           IconButton(
-            tooltip: failureText(context, 'Diagnostics', 'عیب‌یابی', 'ستونزې موندنه'),
+            tooltip: failureText(
+              context,
+              'Diagnostics',
+              'عیب‌یابی',
+              'ستونزې موندنه',
+            ),
             onPressed: () => Navigator.of(context).push<void>(
               MaterialPageRoute(builder: (_) => const AppDiagnosticsView()),
             ),
