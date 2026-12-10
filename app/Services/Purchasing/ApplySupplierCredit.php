@@ -80,6 +80,8 @@ class ApplySupplierCredit
             // that existing debit between the supplier credit and the target invoice.
             $payable = $this->accounts->account('accounts_payable');
             $party = ['counterparty_type' => Supplier::class, 'counterparty_id' => $source->supplier_id];
+            $targetLocation = $invoice->goodsReceipt?->stock_location_id;
+            $creditLocation = $credit->stock_location_id;
             $this->ledger->post([
                 'business_date' => $this->closing->businessDate(), 'currency' => 'AFN',
                 'source_type' => PurchaseInvoice::class, 'source_id' => $invoice->id,
@@ -88,8 +90,8 @@ class ApplySupplierCredit
                 'reference' => $credit->id, 'description' => 'Supplier credit applied to invoice',
                 'posted_by' => $actor,
             ], [
-                ['account' => $payable, 'debit' => (string) $amount, 'memo' => 'Settle target invoice with supplier credit', ...$party],
-                ['account' => $payable, 'credit' => (string) $amount, 'memo' => 'Consume previously recorded supplier credit', ...$party],
+                ['account' => $payable, 'debit' => (string) $amount, 'memo' => 'Settle target invoice with supplier credit', 'stock_location_id' => $targetLocation, ...$party],
+                ['account' => $payable, 'credit' => (string) $amount, 'memo' => 'Consume previously recorded supplier credit', 'stock_location_id' => $creditLocation, ...$party],
             ]);
 
             $netDue = $due->minus($amount);

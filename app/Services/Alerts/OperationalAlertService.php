@@ -18,9 +18,9 @@ class OperationalAlertService
         private readonly BusinessDateResolver $businessDates,
     ) {}
 
-    public function snapshot(Tenant $tenant): array
+    public function snapshot(Tenant $tenant, ?array $locations = null): array
     {
-        return $this->inside($tenant, function () use ($tenant): array {
+        return $this->inside($tenant, function () use ($tenant, $locations): array {
             $policy = $this->settings->inventory($tenant);
             $timezone = $this->settings->timezone($tenant);
             $today = CarbonImmutable::now($timezone)->startOfDay();
@@ -29,8 +29,9 @@ class OperationalAlertService
             $medicines = Medicine::query()
                 ->where('is_active', true)
                 ->withSum([
-                    'batches as sellable_quantity' => function ($query) use ($today): void {
+                    'batches as sellable_quantity' => function ($query) use ($today, $locations): void {
                         $query
+                            ->when($locations !== null, fn ($q) => $q->whereIn('stock_location_id', $locations))
                             ->where('status', 'active')
                             ->where('available_quantity', '>', 0)
                             ->where(function ($query) use ($today): void {
@@ -75,6 +76,7 @@ class OperationalAlertService
                 ->values();
 
             $nearExpiry = ProductBatch::query()
+                ->when($locations !== null, fn ($q) => $q->whereIn('stock_location_id', $locations))
                 ->with(['medicine:id,brand_name,medicine_code', 'location:id,name'])
                 ->where('status', 'active')
                 ->where('available_quantity', '>', 0)
@@ -87,6 +89,7 @@ class OperationalAlertService
                 ->values();
 
             $expired = ProductBatch::query()
+                ->when($locations !== null, fn ($q) => $q->whereIn('stock_location_id', $locations))
                 ->with(['medicine:id,brand_name,medicine_code', 'location:id,name'])
                 ->where('status', 'active')
                 ->where('available_quantity', '>', 0)
@@ -99,6 +102,7 @@ class OperationalAlertService
 
             $businessDate = $this->businessDates->resolve($tenant);
             $todaySales = (string) (Sale::query()
+                ->when($locations !== null, fn ($q) => $q->whereIn('stock_location_id', $locations))
                 ->where('status', 'completed')
                 ->whereDate('business_date', $businessDate)
                 ->sum('grand_total') ?? '0');

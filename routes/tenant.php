@@ -199,6 +199,7 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
             });
 
             Route::middleware('permission:returns.manage')->group(function (): void {
+                Route::get('/pos/returns', [SaleReturnController::class, 'index'])->name('returns.index');
                 Route::get('/pos/sales/{sale}/returns/create', [SaleReturnController::class, 'create'])->name('returns.create');
                 Route::post('/pos/sales/{sale}/returns', [SaleReturnController::class, 'store'])->name('returns.store');
             });

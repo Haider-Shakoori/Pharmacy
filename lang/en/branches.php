@@ -61,4 +61,5 @@ return [
     'valuation_warning' => 'Some transfer lines have no recorded cost. Reconcile before relying on the valuation.',
     'daily_closing' => 'Daily Closing',
     'post_expense' => 'Post expense',
+    'return_history' => 'Sales return history',
 ];

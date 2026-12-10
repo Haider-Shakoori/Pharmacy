@@ -64,6 +64,9 @@ class PurchasingTest extends TestCase
         $this->get('/purchase-orders/'.$foreign->purchase_order_id)->assertForbidden();
         $this->get('/purchase-orders/'.$local->purchase_order_id)->assertOk();
         $this->post('/purchase-orders/'.$foreign->purchase_order_id.'/cancel')->assertForbidden();
+        $this->post('/purchase-orders/'.$foreign->purchase_order_id.'/reverse-unpaid', ['reason' => 'Forbidden'])->assertForbidden();
+        $this->post('/purchase-orders/'.$foreign->purchase_order_id.'/return-line')->assertForbidden();
+        $this->post('/purchase-orders/'.$foreign->purchase_order_id.'/apply-supplier-credit')->assertForbidden();
         $this->post('/goods-receipts/'.$foreign->goods_receipt_id.'/post-inventory', ['stock_location_id' => $main->id])->assertForbidden();
         $data = ['stock_location_id' => $main->id, 'amount' => 10, 'currency' => 'AFN', 'method' => 'cash', 'paid_at' => today()->toDateString(), 'idempotency_key' => 'scope-pay', 'print' => 1];
         $this->post('/purchase-invoices/'.$foreign->id.'/payments', $data)->assertForbidden();

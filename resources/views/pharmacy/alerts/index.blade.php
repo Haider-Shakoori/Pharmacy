@@ -74,6 +74,7 @@
         </section>
     @endforeach
 
+    @if(!$scoped)
     <section class="rounded-2xl border border-slate-200 bg-white" aria-labelledby="notification-history-title">
         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
             <div>
@@ -122,6 +123,7 @@
             @endforelse
         </div>
     </section>
+    @endif
 
 </div>
 @endsection

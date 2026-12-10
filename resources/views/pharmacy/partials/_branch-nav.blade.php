@@ -31,3 +31,10 @@
 @if(auth()->user()->hasPermission('purchases.manage'))
     <a href="{{ route('pharmacy.purchase-orders.index') }}" class="block rounded-lg px-3 py-2.5 text-sm font-semibold">{{ __('pharmacy.nav.purchases') }}</a>
 @endif
+
+@if(auth()->user()->hasPermission('dashboard.view'))
+    <a href="{{ route('pharmacy.alerts.index') }}" class="block rounded-lg px-3 py-2.5 text-sm font-semibold">{{ __('pharmacy.alerts.title') }}</a>
+@endif
+@if(auth()->user()->hasPermission('returns.manage'))
+    <a href="{{ route('pharmacy.returns.index') }}" class="block rounded-lg px-3 py-2.5 text-sm font-semibold">{{ __('branches.return_history') }}</a>
+@endif

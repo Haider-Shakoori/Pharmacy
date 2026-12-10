@@ -21,7 +21,7 @@
         </div>
     </div>
 
-    @if (!$scoped && $order->status === 'received' && $order->invoices->count() === 1 && $order->invoices->first()->status === 'open' && (float) $order->invoices->first()->paid_total === 0.0 && auth()->user()->hasPermission('purchases.manage') && auth()->user()->hasPermission('inventory.adjust') && auth()->user()->hasPermission('accounting.manage'))
+    @if ($order->status === 'received' && $order->invoices->count() === 1 && $order->invoices->first()->status === 'open' && (float) $order->invoices->first()->paid_total === 0.0 && auth()->user()->hasPermission('purchases.manage') && auth()->user()->hasPermission('inventory.adjust') && auth()->user()->hasPermission('accounting.manage'))
         <details class="rounded-2xl border border-amber-200 bg-white p-4">
             <summary class="cursor-pointer font-bold text-amber-900">{{ __('purchase_returns.return_entire') }}</summary>
             <p class="mt-2 text-sm text-slate-600">{{ __('purchase_returns.reverse_help') }}</p>
@@ -97,7 +97,7 @@
                         </div>
                         @if ($receipt->inventory_posted_at)
                             <span class="rounded-lg bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800">Posted {{ $receipt->inventory_posted_at->format('Y-m-d H:i') }}</span>
-                            @if (!$scoped && $order->status === 'received' && $order->invoices->count() === 1 && in_array($order->invoices->first()->status, ['open','partially_paid','paid'], true) && auth()->user()->hasPermission('purchases.manage') && auth()->user()->hasPermission('inventory.adjust') && auth()->user()->hasPermission('accounting.manage') && auth()->user()->hasPermission('purchases.pay'))
+                            @if ($order->status === 'received' && $order->invoices->count() === 1 && in_array($order->invoices->first()->status, ['open','partially_paid','paid'], true) && auth()->user()->hasPermission('purchases.manage') && auth()->user()->hasPermission('inventory.adjust') && auth()->user()->hasPermission('accounting.manage') && auth()->user()->hasPermission('purchases.pay'))
                                 <details class="w-full rounded-xl border border-slate-200 p-3">
                                     <summary class="cursor-pointer font-bold">{{ __('purchase_returns.return_selected') }}</summary>
                                     <p class="my-2 text-xs text-slate-600">{{ __('purchase_returns.return_help') }}</p>

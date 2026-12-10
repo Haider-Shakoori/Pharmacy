@@ -65,6 +65,7 @@ class WebBranchWorkspaceTest extends TestCase
         $this->assertStringNotContainsString('LOT-B', $export);
         $this->getJson('/inventory/batches/'.$secondBatch->id)->assertForbidden();
         $this->get('/inventory/batches/'.$firstBatch->id)->assertOk();
+        $this->get('/alerts')->assertOk()->assertDontSee('Other stock')->assertDontSee('LOT-B');
         $this->getJson('/pos/search?q=Sample&location='.$second->id)->assertForbidden();
         $this->getJson('/pos/search?q=Sample&location='.$main->id)->assertOk()->assertJsonPath('data.0.available', '10.0000');
         $payload = ['stock_location_id' => $second->id, 'idempotency_key' => 'branch-web-test', 'lines' => [['medicine_id' => $medicine->id, 'quantity' => 1]], 'payments' => [['method' => 'cash', 'amount' => 5]]];

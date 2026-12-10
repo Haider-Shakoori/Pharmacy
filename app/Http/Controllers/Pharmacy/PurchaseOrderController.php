@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Pharmacy;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Pharmacy\StorePurchaseOrderRequest;
 use App\Models\GoodsReceipt;
+use App\Models\GoodsReceiptLine;
 use App\Models\Medicine;
 use App\Models\PurchaseInvoice;
 use App\Models\PurchaseOrder;
@@ -202,7 +203,8 @@ class PurchaseOrderController extends Controller
             'returnHistory' => $returnHistory,
             'availableCredits' => $availableCredits,
             'scoped' => $scoped,
-            'creditTargets' => $scoped || $availableCredits->isEmpty() ? collect() : PurchaseInvoice::query()
+            'creditTargets' => $availableCredits->isEmpty() ? collect() : PurchaseInvoice::query()
+                ->when($scoped, fn ($q) => $q->whereHas('purchaseOrder', fn ($o) => $o->where('stock_location_id', $purchaseOrder->stock_location_id))->whereHas('goodsReceipt', fn ($r) => $r->where('stock_location_id', $purchaseOrder->stock_location_id)))
                 ->where('supplier_id', $purchaseOrder->supplier_id)->where('currency', 'AFN')
                 ->whereIn('status', ['open', 'partially_paid'])->where('balance_due', '>', 0)
                 ->where('purchase_order_id', '!=', $purchaseOrder->id)->orderBy('invoice_date')->get(['id', 'invoice_number', 'balance_due']),
@@ -249,8 +251,14 @@ class PurchaseOrderController extends Controller
         }
     }
 
-    public function returnLine(Request $request, PurchaseOrder $purchaseOrder, RecordPurchaseReturn $returns): RedirectResponse
+    private function assertInvoiceScope(PurchaseOrder $order): void
     {
+        abort_if($order->invoices()->whereDoesntHave('goodsReceipt', fn ($q) => $q->where('stock_location_id', $order->stock_location_id))->exists(), 403);
+    }
+
+    public function returnLine(Request $request, PurchaseOrder $purchaseOrder, RecordPurchaseReturn $returns, WebBranchContext $branch): RedirectResponse
+    {
+        $this->assertOrder($request, $purchaseOrder, $branch);
         abort_unless($request->user()->hasPermission('purchases.manage')
             && $request->user()->hasPermission('inventory.adjust')
             && $request->user()->hasPermission('accounting.manage')
@@ -264,13 +272,18 @@ class PurchaseOrderController extends Controller
             'refund_reference' => ['nullable', 'string', 'max:120'],
             'idempotency_key' => ['required', 'uuid'],
         ]);
+        if ($branch->scoped($request)) {
+            abort_unless(GoodsReceiptLine::query()->whereKey($data['receipt_line_id'])->whereHas('receipt', fn ($q) => $q->where('purchase_order_id', $purchaseOrder->id)->where('stock_location_id', $purchaseOrder->stock_location_id))->exists(), 403);
+            $this->assertInvoiceScope($purchaseOrder);
+        }
         $returns->record($purchaseOrder, $data, $request->user()->id);
 
         return back()->with('success', 'Supplier return recorded.');
     }
 
-    public function applySupplierCredit(Request $request, PurchaseOrder $purchaseOrder, ApplySupplierCredit $credits): RedirectResponse
+    public function applySupplierCredit(Request $request, PurchaseOrder $purchaseOrder, ApplySupplierCredit $credits, WebBranchContext $branch): RedirectResponse
     {
+        $this->assertOrder($request, $purchaseOrder, $branch);
         abort_unless($request->user()->hasPermission('purchases.manage')
             && $request->user()->hasPermission('purchases.pay')
             && $request->user()->hasPermission('accounting.manage'), 403);
@@ -281,18 +294,27 @@ class PurchaseOrderController extends Controller
             'amount' => ['required', 'numeric', 'gt:0', 'decimal:0,4', 'max:999999999'],
             'idempotency_key' => ['required', 'uuid'],
         ]);
+        if ($branch->scoped($request)) {
+            $this->assertInvoiceScope($purchaseOrder);
+            abort_unless(StockMovement::query()->whereKey($data['credit_id'])->where('stock_location_id', $purchaseOrder->stock_location_id)->where('source_type', GoodsReceipt::class)->whereIn('source_id', $purchaseOrder->receipts()->select('id'))->exists(), 403);
+            abort_unless(PurchaseInvoice::query()->whereKey($data['invoice_id'])->whereHas('purchaseOrder', fn ($q) => $q->where('stock_location_id', $purchaseOrder->stock_location_id))->whereHas('goodsReceipt', fn ($q) => $q->where('stock_location_id', $purchaseOrder->stock_location_id))->exists(), 403);
+        }
         $credits->apply($purchaseOrder, $data, $request->user()->id);
 
         return back()->with('success', 'Supplier credit applied.');
     }
 
-    public function reverseUnpaid(Request $request, PurchaseOrder $purchaseOrder, ReverseUnpaidPurchase $reversal): RedirectResponse
+    public function reverseUnpaid(Request $request, PurchaseOrder $purchaseOrder, ReverseUnpaidPurchase $reversal, WebBranchContext $branch): RedirectResponse
     {
+        $this->assertOrder($request, $purchaseOrder, $branch);
         abort_unless($request->user()->hasPermission('purchases.manage')
             && $request->user()->hasPermission('inventory.adjust')
             && $request->user()->hasPermission('accounting.manage'), 403);
 
         $data = $request->validate(['reason' => ['required', 'string', 'max:1000']]);
+        if ($branch->scoped($request)) {
+            $this->assertInvoiceScope($purchaseOrder);
+        }
         $reversal->reverse($purchaseOrder, $data['reason'], $request->user()->id);
 
         return back()->with('success', 'Purchase reversed and supplier liability cancelled.');
