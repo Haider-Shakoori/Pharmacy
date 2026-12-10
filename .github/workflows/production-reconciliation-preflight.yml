@@ -1054,6 +1054,19 @@ jobs:
           composer install --no-dev --no-interaction --prefer-dist --no-progress --optimize-autoloader --no-scripts
           npm ci --no-audit --no-fund
           npm run build
+          # A regression pass is insufficient if known production presentation assets are absent.
+          missing=0
+          for name in dashboard-premium dashboard-reference inventory-desktop kpi-vivid operations-review pos-desktop qa screenshot-20261023 screenshot-exact workspace-glass workspace-reference; do
+            file="public/css/pharmacy-${name}.css"
+            if [ ! -s "$file" ]; then
+              echo "::error file=$file::Known production stylesheet missing from reconciled source"
+              missing=$((missing + 1))
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "Release blocked: $missing known production stylesheet(s) missing." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
           cp -a app bootstrap config database lang public resources routes artisan composer.json composer.lock vendor ../package/
           cd ..
           cp source-input/SOURCE_{COMMIT,TREE,PARENTS} package/
