@@ -23,6 +23,11 @@ return [
         'invalid' => 'برېښنالیک یا پټنوم سم نه دی.',
     ],
     'nav' => [
+        'pos_invoices' => 'د خرڅلاو بلونه',
+        'purchasing' => 'پېرود',
+        'supplier_list' => 'عرضه کوونکي',
+        'daily_closing' => 'ورځنی تړل',
+        'roles_permissions' => 'رولونه او اجازې',
         'alerts' => 'خبرتیاوې',
         'dashboard' => 'ډشبورډ',
         'medicines' => 'درمل',
