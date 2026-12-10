@@ -144,6 +144,11 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
                 Route::get('/purchase-orders/create', [PurchaseOrderController::class, 'create'])->name('purchase-orders.create');
                 Route::post('/purchase-orders', [PurchaseOrderController::class, 'store'])->name('purchase-orders.store');
                 Route::get('/purchase-orders/{purchaseOrder}', [PurchaseOrderController::class, 'show'])->name('purchase-orders.show');
+                Route::get('/purchase-orders/{purchaseOrder}/edit', [PurchaseOrderController::class, 'edit'])->name('purchase-orders.edit');
+                Route::put('/purchase-orders/{purchaseOrder}', [PurchaseOrderController::class, 'update'])->name('purchase-orders.update');
+                Route::post('/purchase-orders/{purchaseOrder}/reverse-unpaid', [PurchaseOrderController::class, 'reverseUnpaid'])->name('purchase-orders.reverse-unpaid');
+                Route::post('/purchase-orders/{purchaseOrder}/return-line', [PurchaseOrderController::class, 'returnLine'])->name('purchase-orders.return-line');
+                Route::post('/purchase-orders/{purchaseOrder}/apply-supplier-credit', [PurchaseOrderController::class, 'applySupplierCredit'])->name('purchase-orders.apply-supplier-credit');
                 Route::post('/purchase-orders/{purchaseOrder}/submit', [PurchaseOrderController::class, 'submit'])->name('purchase-orders.submit');
                 Route::post('/purchase-orders/{purchaseOrder}/cancel', [PurchaseOrderController::class, 'cancel'])->name('purchase-orders.cancel');
 

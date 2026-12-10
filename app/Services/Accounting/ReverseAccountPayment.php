@@ -33,6 +33,9 @@ class ReverseAccountPayment
             if (! $customer && $payment->stock_location_id && $this->closing->salesBlocked(StockLocation::findOrFail($payment->stock_location_id), $date)) {
                 throw ValidationException::withMessages(['reason' => 'Daily closing has already been finalized.']);
             }
+            if (! $customer && JournalEntry::query()->where('source_type', PurchaseInvoice::class)->where('source_id', $invoice->id)->where('source_event', 'like', 'return:%')->exists()) {
+                throw ValidationException::withMessages(['reason' => 'This invoice has supplier returns; reconcile the return before reversing payments.']);
+            }
             if (! $customer && $invoice->status === 'cancelled') {
                 throw ValidationException::withMessages(['reason' => 'Cancelled invoice cannot be adjusted.']);
             }
