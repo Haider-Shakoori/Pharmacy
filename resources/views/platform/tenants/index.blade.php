@@ -36,6 +36,7 @@
                         <th class="px-4 py-3 text-start">Locale</th>
                         <th class="px-4 py-3 text-start">Last login</th>
                         <th class="px-4 py-3 text-start">Access email</th>
+                        <th class="px-4 py-3 text-start">WhatsApp</th>
                         <th class="px-4 py-3 text-end">Actions</th>
                     </tr>
                 </thead>
@@ -76,9 +77,37 @@
                                         @endforeach
                                     </details>
                                 @endif
+                                <a href="https://cpanel.darmaltoon.com/" target="_blank" rel="noopener noreferrer" class="mt-1 inline-block text-teal-700 underline">Check delivery in cPanel</a>
+                                <p class="text-slate-500">Email → Track Delivery. SMTP submission is not delivery confirmation.</p>
+                            </td>
+                            <td class="px-4 py-3 text-xs">
+                                @php($waAttempts = $whatsappAttempts[$tenant->id] ?? collect())
+                                @if ($waAttempts->isEmpty())
+                                    <span class="text-slate-500">No attempt</span>
+                                @else
+                                    <p class="font-semibold">{{ ucfirst($waAttempts->first()->status) }}</p>
+                                    <p class="text-slate-500">{{ $waAttempts->first()->created_at }}</p>
+                                    <details><summary>History ({{ $waAttempts->count() }})</summary>
+                                        @foreach ($waAttempts as $attempt)
+                                            <p>{{ $attempt->created_at }} — {{ $attempt->status }}</p>
+                                        @endforeach
+                                    </details>
+                                @endif
                             </td>
                             <td class="px-4 py-3">
-                                <div class="flex justify-end gap-2">
+                                <div class="flex flex-wrap justify-end gap-2">
+                                    @if ($tenant->provisioning_status === 'application_ready')
+                                        <form method="POST" action="{{ route('platform.tenants.send-access-email', $tenant) }}" onsubmit="return confirm('Send secure password setup link to the registered owner?');">
+                                            @csrf
+                                            <button type="submit" class="rounded-lg bg-teal-700 px-2.5 py-1.5 text-xs font-semibold text-white">Send login email</button>
+                                        </form>
+                                    @endif
+                                    @if ($tenant->provisioning_status === 'application_ready' && config('relaywa-integration.invitation_enabled', false))
+                                        <form method="POST" action="{{ route('platform.tenants.send-access-whatsapp', $tenant) }}" onsubmit="return confirm('Send WhatsApp invitation to the registered owner?');">
+                                            @csrf
+                                            <button type="submit" class="rounded-lg bg-emerald-700 px-2.5 py-1.5 text-xs font-semibold text-white">Send WhatsApp</button>
+                                        </form>
+                                    @endif
                                     <a href="{{ route('platform.tenants.logins', $tenant) }}" class="rounded-lg border border-teal-300 px-2.5 py-1.5 text-xs font-semibold text-teal-800">User logins</a>
                                     <a href="{{ route('platform.tenants.edit', $tenant) }}" class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold">Edit</a>
                                     @foreach (['active', 'suspended', 'archived'] as $nextStatus)
@@ -94,7 +123,7 @@
                             </td>
                         </tr>
                     @empty
-                        <tr><td colspan="8" class="px-4 py-10 text-center text-slate-500">No pharmacies match this filter.</td></tr>
+                        <tr><td colspan="9" class="px-4 py-10 text-center text-slate-500">No pharmacies match this filter.</td></tr>
                     @endforelse
                 </tbody>
             </table>
