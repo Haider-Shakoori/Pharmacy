@@ -290,6 +290,71 @@ void main() {
     await expectLater(open().authorize(), throwsFormatException);
   });
 
+  test('refreshed assignment rejects old grant and retains pending work', () async {
+    final secure = MemoryStore();
+    final registrations = MobileRegistrationRepository(secure);
+    await secure.write('installation_id', 'device');
+    await registrations.save(registration);
+    var time = now;
+    final grants = MobileBranchGrantStore(
+      store: secure,
+      registrations: registrations,
+      clock: () => time,
+    );
+    final oldToken = await sign(claims);
+    await grants.installOnline(token: oldToken, previewScope: preview);
+    final oldGrant = await grants.authorize();
+    final oldDatabase = await oldGrant.databaseScope('a');
+    final digest = await Sha256().hash(
+      utf8.encode(jsonEncode(['branch-pending-v1', 'tenant', '1'])),
+    );
+    final pendingKey =
+        'pharmacy.branch.pending.${base64UrlEncode(digest.bytes)}';
+    const pending = '[{"branch":"b","idempotency_key":"pending-sale"}]';
+    await secure.write(pendingKey, pending);
+    time = now.add(const Duration(seconds: 32));
+    final nextRevision = List.filled(64, 'b').join();
+    final narrower = {
+      ...preview,
+      'revision': nextRevision,
+      'branch_ids': ['a'],
+      'location_ids': ['la'],
+      'branches': [
+        {'id': 'a', 'name': 'A'},
+      ],
+      'locations': [
+        {'id': 'la', 'branch_id': 'a', 'name': 'A stock'},
+      ],
+    };
+    final nextToken = await sign({
+      ...claims,
+      'revision': nextRevision,
+      'branch_ids': ['a'],
+      'location_ids': ['la'],
+      'locations': [
+        {'id': 'la', 'branch_id': 'a'},
+      ],
+      'issued_at': epoch + 32,
+    });
+    await grants.installOnline(token: nextToken, previewScope: narrower);
+    final current = await grants.authorize();
+    expect(current.scope.revision, nextRevision);
+    await expectLater(current.databaseScope('b'), throwsFormatException);
+    expect(
+      (await current.databaseScope('a')).databaseName,
+      isNot(oldDatabase.databaseName),
+    );
+    await expectLater(
+      grants.installOnline(token: oldToken, previewScope: preview),
+      throwsFormatException,
+    );
+    expect((await grants.authorize()).scope.revision, nextRevision);
+    expect(await secure.read(pendingKey), pending);
+    await grants.invalidate();
+    await expectLater(grants.authorize(), throwsFormatException);
+    expect(await secure.read(pendingKey), pending);
+  });
+
   test(
     'missing or corrupt protected record and expired grant fail closed',
     () async {
