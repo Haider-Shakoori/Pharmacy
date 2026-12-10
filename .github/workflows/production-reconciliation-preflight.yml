@@ -78,9 +78,19 @@ jobs:
               assert len(matches) == expected, (path, len(matches))
               p.write_text(re.sub(pattern, lambda m: pick(m.group(1), m.group(3)), data))
           def model(ours, theirs):
-              assert 'belongsToMany(Branch::class)' in ours and '->withTimestamps()' in theirs
-              return theirs
-          resolve('app/Models/User.php', model, 1)
+              if 'belongsToMany(Branch::class)' in ours and '->withTimestamps()' in theirs:
+                  return theirs
+              if "'branch_access_restricted' => 'boolean'," in ours and "'must_change_password' => 'boolean'," in theirs:
+                  assert ours.strip() == "'branch_access_restricted' => 'boolean',"
+                  assert theirs.strip() == "'must_change_password' => 'boolean',"
+                  return ours + theirs
+              raise RuntimeError('Unexpected User model conflict')
+          resolve('app/Models/User.php', model, 2)
+          user_model = Path('app/Models/User.php').read_text()
+          assert user_model.count("'branch_access_restricted' => 'boolean',") == 1
+          assert user_model.count("'must_change_password' => 'boolean',") == 1
+          assert "'last_login_at', 'branch_access_restricted'" in user_model
+          assert 'belongsToMany(Branch::class)->withTimestamps()' in user_model
           def customer_index(ours, theirs):
               assert 'History</a>' in ours and 'branch_access_restricted' in ours and '! $scoped' in theirs
               result = ours.replace('!auth()->user()->branch_access_restricted', '! $scoped', 1)
