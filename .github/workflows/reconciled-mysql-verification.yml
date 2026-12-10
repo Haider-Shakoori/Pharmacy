@@ -1,0 +1,72 @@
+name: Reconciled release MySQL concurrency verification
+on:
+  push:
+    branches: [ci/production-reconciliation-20261210]
+    paths: ['.github/workflows/reconciled-mysql-verification.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  concurrency:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - test: DesktopRecoveryMysqlConcurrencyTest
+            database: darmaltoon_recovery_test
+            user: darmaltoon_recovery_runner
+            password: disposable-recovery-fixture-only
+          - test: TenantQuotaMysqlConcurrencyTest
+            database: darmaltoon_quota_test
+            user: darmaltoon_quota_runner
+            password: disposable-quota-fixture-only
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: disposable-ci-root-fixture-only
+          MYSQL_DATABASE: ${{ matrix.database }}
+          MYSQL_USER: ${{ matrix.user }}
+          MYSQL_PASSWORD: ${{ matrix.password }}
+        ports:
+          - 33306:3306
+        options: >-
+          --health-cmd="mysqladmin ping --silent"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: reconciled-source
+          path: source-input
+          run-id: 48597974786
+          github-token: ${{ github.token }}
+      - name: Verify exact previously packaged source
+        run: |
+          set -euo pipefail
+          (cd source-input && sha256sum -c SHA256SUMS)
+          test "$(cat source-input/SOURCE_TREE)" = ad1e9afe6a2b6e3ba37317ce771556ca1426b9b2
+          test "$(cat source-input/SOURCE_COMMIT)" = 6bfabcdacde7cda9bb0365f114992ab88743a586
+          mkdir merged
+          tar -xzf source-input/source.tar.gz -C merged
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo_sqlite, pdo_mysql, sodium, pcntl
+          coverage: none
+      - name: Install verified dependencies
+        working-directory: merged
+        run: |
+          set -euo pipefail
+          composer install --no-interaction --prefer-dist --no-progress
+          cp .env.example .env
+          php artisan key:generate
+      - name: Execute dedicated concurrency fixture
+        working-directory: merged
+        env:
+          DARMALTOON_MYSQL_RECOVERY_TEST: '1'
+          DARMALTOON_MYSQL_QUOTA_TEST: '1'
+        run: vendor/bin/phpunit --filter="${{ matrix.test }}" --fail-on-skipped --fail-on-empty-test-suite
