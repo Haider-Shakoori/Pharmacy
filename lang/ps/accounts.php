@@ -37,4 +37,5 @@ return [
     'reverse_confirm' => 'تادیه بېرته وګرځول شي؟',
     'save_print' => 'ثبت او چاپ',
     'location' => 'د تادیې ځای',
+    'branch_statement' => 'یوازې د اوسنۍ مجازې څانګې حساب.',
 ];

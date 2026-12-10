@@ -16,11 +16,12 @@ class AllocateAccountPayment
 {
     public function __construct(private RecordCustomerSettlement $customers, private RecordSupplierPayment $suppliers) {}
 
-    public function record(Customer|Supplier $party, array $data, int $userId): array
+    public function record(Customer|Supplier $party, array $data, int $userId, ?array $customerLocations = null): array
     {
-        return DB::transaction(function () use ($party, $data, $userId) {
+        return DB::transaction(function () use ($party, $data, $userId, $customerLocations) {
             $party = $party->newQuery()->lockForUpdate()->findOrFail($party->id);
             $customer = $party instanceof Customer;
+            abort_if(! $customer && $customerLocations !== null, 403);
             $key = $data['idempotency_key'];
             $model = $customer ? CustomerSettlement::class : SupplierPayment::class;
             $firstKey = $this->allocationKey($key, 0);
@@ -33,13 +34,27 @@ class AllocateAccountPayment
                     if (! $item) {
                         break;
                     }
+                    if ($customer) {
+                        abort_unless((int) $item->created_by === $userId && $party->sales()->whereKey($item->sale_id)
+                            ->when($customerLocations !== null, fn ($q) => $q->whereIn('stock_location_id', $customerLocations))->exists(), 409);
+                        abort_unless($item->currency === $data['currency'] && $item->method === $data['method']
+                            && $item->reference === ($data['reference'] ?? null), 409);
+                    }
                     $payments[] = $item;
+                }
+
+                if ($customer) {
+                    $sum = collect($payments)->reduce(fn (BigDecimal $total, $payment) => $total->plus($payment->amount), BigDecimal::zero());
+                    abort_unless($sum->isEqualTo((string) $data['amount']), 409);
                 }
 
                 return $payments;
             }
             $column = $customer ? 'due_total' : 'balance_due';
             $query = $customer ? $party->sales()->where('status', 'completed') : $party->invoices()->whereNotIn('status', ['cancelled', 'paid']);
+            if ($customer && $customerLocations !== null) {
+                $query->whereIn('stock_location_id', $customerLocations);
+            }
             $invoices = $query->where('currency', $data['currency'])->where($column, '>', 0)->orderBy($customer ? 'business_date' : 'invoice_date')->orderBy('id')->lockForUpdate()->get();
             $remaining = BigDecimal::of((string) $data['amount'])->toScale(4);
             $total = $invoices->reduce(fn ($sum, $invoice) => $sum->plus($invoice->$column), BigDecimal::zero());

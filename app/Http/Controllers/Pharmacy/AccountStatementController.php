@@ -18,9 +18,9 @@ use Illuminate\View\View;
 
 class AccountStatementController extends Controller
 {
-    public function customer(Request $request, Customer $customer): View
+    public function customer(Request $request, Customer $customer, WebBranchContext $branch): View
     {
-        return $this->statement($request, $customer, 'accounts_receivable', false);
+        return $this->statement($request, $customer, 'accounts_receivable', false, $this->customerLocations($request, $branch));
     }
 
     public function supplier(Request $request, Supplier $supplier): View
@@ -43,11 +43,11 @@ class AccountStatementController extends Controller
         return view('pharmacy.accounts.receipt', ['party' => $supplier, 'payment' => $payment, 'supplier' => true]);
     }
 
-    public function customerBulk(Request $request, Customer $customer, AllocateAccountPayment $allocator): RedirectResponse
+    public function customerBulk(Request $request, Customer $customer, AllocateAccountPayment $allocator, WebBranchContext $branch): RedirectResponse
     {
         abort_unless($request->user()->hasPermission('pos.sell'), 403);
 
-        return $this->bulk($request, $customer, $allocator, true);
+        return $this->bulk($request, $customer, $allocator, true, $this->customerLocations($request, $branch));
     }
 
     public function supplierBulk(Request $request, Supplier $supplier, AllocateAccountPayment $allocator): RedirectResponse
@@ -55,7 +55,7 @@ class AccountStatementController extends Controller
         return $this->bulk($request, $supplier, $allocator, false);
     }
 
-    private function bulk(Request $request, Customer|Supplier $party, AllocateAccountPayment $allocator, bool $customer): RedirectResponse
+    private function bulk(Request $request, Customer|Supplier $party, AllocateAccountPayment $allocator, bool $customer, ?array $locations = null): RedirectResponse
     {
         $data = $request->validate([
             'stock_location_id' => ['nullable', 'exists:stock_locations,id'],
@@ -66,7 +66,10 @@ class AccountStatementController extends Controller
             'idempotency_key' => ['required', 'uuid'],
         ]);
         $data['currency'] = strtoupper($data['currency']);
-        $payments = $allocator->record($party, $data, $request->user()->id);
+        if ($customer) {
+            unset($data['stock_location_id']);
+        }
+        $payments = $allocator->record($party, $data, $request->user()->id, $locations);
         if ($request->boolean('print')) {
             return redirect()->route('pharmacy.'.($customer ? 'customers' : 'suppliers').'.combined-receipt', [$party, 'payments' => implode(',', array_map(fn ($p) => $p->id, $payments))]);
         }
@@ -90,9 +93,9 @@ class AccountStatementController extends Controller
         return back();
     }
 
-    public function customerCombined(Request $request, Customer $customer): View
+    public function customerCombined(Request $request, Customer $customer, WebBranchContext $branch): View
     {
-        return $this->combined($request, $customer, true);
+        return $this->combined($request, $customer, true, $this->customerLocations($request, $branch));
     }
 
     public function supplierCombined(Request $request, Supplier $supplier): View
@@ -100,17 +103,22 @@ class AccountStatementController extends Controller
         return $this->combined($request, $supplier, false);
     }
 
-    private function combined(Request $request, Customer|Supplier $party, bool $customer): View
+    private function combined(Request $request, Customer|Supplier $party, bool $customer, ?array $locations = null): View
     {
         $ids = array_unique(explode(',', $request->validate(['payments' => 'required|string|max:20000'])['payments']));
-        $query = $customer ? CustomerSettlement::whereIn('sale_id', $party->sales()->select('id')) : SupplierPayment::where('supplier_id', $party->id);
+        $query = $customer ? CustomerSettlement::whereIn('sale_id', $party->sales()->when($locations !== null, fn ($q) => $q->whereIn('stock_location_id', $locations))->select('id')) : SupplierPayment::where('supplier_id', $party->id);
         $payments = $query->whereIn('id', $ids)->with('paymentJournal')->get();
         abort_unless($payments->count() === count($ids) && $payments->pluck('currency')->unique()->count() === 1, 404);
 
         return view('pharmacy.accounts.combined', compact('party', 'payments', 'customer'));
     }
 
-    private function statement(Request $request, Customer|Supplier $party, string $key, bool $payable): View
+    private function customerLocations(Request $request, WebBranchContext $branch): ?array
+    {
+        return $branch->scoped($request) ? $branch->locations($request)->pluck('id')->all() : null;
+    }
+
+    private function statement(Request $request, Customer|Supplier $party, string $key, bool $payable, ?array $locations = null): View
     {
         $filters = $request->validate([
             'from' => ['nullable', 'date_format:Y-m-d'],
@@ -119,6 +127,7 @@ class AccountStatementController extends Controller
         $lines = JournalLine::query()->with('entry')
             ->where('counterparty_type', $party::class)
             ->where('counterparty_id', $party->id)
+            ->when($locations !== null, fn ($q) => $q->whereIn('stock_location_id', $locations))
             ->whereHas('account', fn ($q) => $q->where('system_key', $key))
             ->whereHas('entry', fn ($q) => $q->whereIn('status', ['posted', 'reversed'])->where('currency', 'AFN'))
             ->get()->sortBy(fn ($line) => $line->entry->business_date->toDateString().' '.$line->entry->occurred_at.' '.$line->id);
@@ -143,6 +152,8 @@ class AccountStatementController extends Controller
             $rows[] = ['line' => $line, 'balance' => (string) $balance];
         }
 
-        return view('pharmacy.accounts.statement', compact('party', 'rows', 'opening', 'balance', 'filters'));
+        $scoped = $locations !== null;
+
+        return view('pharmacy.accounts.statement', compact('party', 'rows', 'opening', 'balance', 'filters', 'scoped'));
     }
 }

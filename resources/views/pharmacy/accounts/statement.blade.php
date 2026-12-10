@@ -7,6 +7,7 @@
 <form class="controls" method="get"><label>{{ __('accounts.from') }} <input type="date" name="from" value="{{ $filters['from'] ?? '' }}"></label>
 <label>{{ __('accounts.to') }} <input type="date" name="to" value="{{ $filters['to'] ?? '' }}"></label>
 <button>{{ __('accounts.filter') }}</button><button type="button" onclick="window.print()">{{ __('accounts.print') }}</button></form>
+@if($scoped)<p>{{ __('accounts.branch_statement') }}</p>@endif
 <p>{{ __('accounts.opening') }}: {{ $opening }} AFN</p>
 <table><thead><tr>@foreach(['date','reference','description','debit','credit','balance'] as $label)<th>{{ __('accounts.'.$label) }}</th>@endforeach</tr></thead><tbody>
 @foreach($rows as $row)<tr><td>{{ $row['line']->entry->business_date->toDateString() }}</td><td>{{ $row['line']->entry->source_number }}</td><td>{{ $row['line']->entry->description }}</td><td>{{ $row['line']->debit }}</td><td>{{ $row['line']->credit }}</td><td>{{ $row['balance'] }}</td></tr>@endforeach

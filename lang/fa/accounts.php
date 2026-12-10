@@ -37,4 +37,5 @@ return [
     'reverse_confirm' => 'آیا پرداخت برگشت داده شود؟',
     'save_print' => 'ثبت و چاپ',
     'location' => 'محل پرداخت',
+    'branch_statement' => 'صورت حساب فقط برای شعبه مجاز فعلی.',
 ];

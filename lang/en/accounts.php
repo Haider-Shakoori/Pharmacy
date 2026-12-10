@@ -37,4 +37,5 @@ return [
     'reverse_confirm' => 'Reverse this payment?',
     'save_print' => 'Save & Print',
     'location' => 'Payment location',
+    'branch_statement' => 'Statement for the current authorized branch only.',
 ];
