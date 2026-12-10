@@ -118,7 +118,12 @@ class SafeService
     public function receiveFromShift(CashSafe $safe, CashierShift $shift, User $user, string $amount, string $idempotencyKey): SafeMovement
     {
         return DB::transaction(function () use ($safe, $shift, $user, $amount, $idempotencyKey): SafeMovement {
+            $safe = CashSafe::query()->lockForUpdate()->findOrFail($safe->id);
             if ($existing = SafeMovement::query()->where('idempotency_key', $idempotencyKey)->first()) {
+                abort_unless($existing->cash_safe_id === $safe->id && $existing->source_type === CashierShift::class
+                    && $existing->source_id === $shift->id && (int) $existing->created_by === $user->id
+                    && BigDecimal::of($existing->amount)->isEqualTo($amount), 409);
+
                 return $existing;
             }
 
@@ -173,7 +178,13 @@ class SafeService
     public function postManual(CashSafe $safe, User $user, array $data): SafeMovement
     {
         return DB::transaction(function () use ($safe, $user, $data): SafeMovement {
+            $safe = CashSafe::query()->lockForUpdate()->findOrFail($safe->id);
             if ($existing = SafeMovement::query()->where('idempotency_key', $data['idempotency_key'])->first()) {
+                abort_unless($existing->cash_safe_id === $safe->id && (int) $existing->created_by === $user->id
+                    && $existing->movement_type === $data['movement_type'] && $existing->reason === $data['reason']
+                    && $existing->reference === ($data['reference'] ?? null)
+                    && BigDecimal::of($existing->amount)->isEqualTo((string) $data['amount']), 409);
+
                 return $existing;
             }
 
@@ -214,6 +225,7 @@ class SafeService
     public function finalize(CashSafe $safe, User $user, string $countedBalance, ?string $notes): SafeClosing
     {
         return DB::transaction(function () use ($safe, $user, $countedBalance, $notes): SafeClosing {
+            $safe = CashSafe::query()->lockForUpdate()->findOrFail($safe->id);
             $date = $this->businessDate();
             $existing = SafeClosing::query()->where('cash_safe_id', $safe->id)->whereDate('business_date', $date)->lockForUpdate()->first();
             if ($existing && in_array($existing->status, ['finalized', 'approved'], true)) {

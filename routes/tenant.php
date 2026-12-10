@@ -247,6 +247,7 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
             Route::middleware('permission:accounting.manage')->group(function (): void {
                 Route::get('/accounting', [AccountingController::class, 'index'])->name('accounting.index');
                 Route::post('/accounting/accounts', [AccountingController::class, 'storeAccount'])->name('accounting.accounts.store');
+                Route::get('/accounting/expenses', [ExpenseController::class, 'index'])->name('accounting.expenses.index');
                 Route::post('/accounting/expenses', [ExpenseController::class, 'store'])->name('accounting.expenses.store');
                 Route::post('/accounting/expenses/{expense}/reverse', [ExpenseController::class, 'reverse'])->name('accounting.expenses.reverse');
                 Route::post('/accounting/adjustments', [AccountingAdjustmentController::class, 'store'])->name('accounting.adjustments.store');

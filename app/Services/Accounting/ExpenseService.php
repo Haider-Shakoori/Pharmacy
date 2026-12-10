@@ -20,6 +20,11 @@ class ExpenseService
         return DB::transaction(function () use ($data, $userId): Expense {
             $existing = Expense::query()->where('idempotency_key', $data['idempotency_key'])->first();
             if ($existing) {
+                abort_unless((int) $existing->created_by === $userId && $existing->stock_location_id === ($data['stock_location_id'] ?? null)
+                    && $existing->expense_account_id === $data['expense_account_id'] && $existing->payment_account_id === $data['payment_account_id']
+                    && $existing->currency === strtoupper($data['currency'] ?? 'AFN')
+                    && BigDecimal::of($existing->amount)->isEqualTo((string) $data['amount']), 409);
+
                 return $existing;
             }
 

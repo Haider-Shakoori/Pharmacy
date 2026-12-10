@@ -8,6 +8,7 @@ use App\Models\CashSafe;
 use App\Models\SafeClosing;
 use App\Models\StockLocation;
 use App\Services\Safe\SafeService;
+use App\Services\Branches\WebBranchContext;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -16,17 +17,22 @@ use Illuminate\View\View;
 
 class SafeController extends Controller
 {
-    public function index(Request $request, SafeService $service): View
+    public function index(Request $request, SafeService $service, WebBranchContext $branch): View
     {
-        $service->ensureDefaultSafe();
-        $safes = CashSafe::query()->with('location.branch:id,name')->where('is_active', true)->orderByDesc('is_default')->orderBy('name')->get();
+        if (! $branch->scoped($request)) {
+            $service->ensureDefaultSafe();
+        }
+        $safes = CashSafe::query()->when($branch->scoped($request), fn ($q) => $q->whereIn('stock_location_id', $branch->locations($request)->select('id')))->with('location.branch:id,name')->where('is_active', true)->orderByDesc('is_default')->orderBy('name')->get();
+        if ($request->filled('safe')) {
+            abort_unless($safes->contains('id', $request->query('safe')), 403);
+        }
         $safe = $safes->firstWhere('id', $request->query('safe')) ?? $safes->first();
         $date = $service->businessDate();
 
         return view('pharmacy.safe.index', [
             'safes' => $safes,
             'safe' => $safe,
-            'locations' => StockLocation::query()->with('branch:id,name')->where('is_active', true)->orderByDesc('is_default')->orderBy('name')->get(),
+            'locations' => $branch->locations($request)->with('branch:id,name')->orderByDesc('is_default')->orderBy('name')->get(),
             'businessDate' => $date,
             'balance' => $safe ? $service->balance($safe) : '0.0000',
             'snapshot' => $safe ? $service->snapshot($safe, $date) : null,
@@ -37,7 +43,7 @@ class SafeController extends Controller
         ]);
     }
 
-    public function storeSafe(Request $request): RedirectResponse
+    public function storeSafe(Request $request, WebBranchContext $branch): RedirectResponse
     {
         $request->merge(['code' => Str::upper(trim((string) $request->input('code')))]);
         $validated = $request->validate([
@@ -47,6 +53,7 @@ class SafeController extends Controller
             'notes' => ['nullable', 'string', 'max:1000'],
         ]);
 
+        $branch->assertLocation($request, $validated['stock_location_id']);
         $safe = CashSafe::query()->create([
             ...$validated,
             'code' => Str::upper($validated['code']),
@@ -57,7 +64,7 @@ class SafeController extends Controller
         return redirect()->route('pharmacy.safe.index', ['safe' => $safe->id])->with('success', __('safe.messages.created'));
     }
 
-    public function movement(CashSafe $cashSafe, Request $request, SafeService $service): RedirectResponse
+    public function movement(CashSafe $cashSafe, Request $request, SafeService $service, WebBranchContext $branch): RedirectResponse
     {
         $validated = $request->validate([
             'movement_type' => ['required', Rule::in(SafeService::MANUAL_TYPES)],
@@ -67,45 +74,51 @@ class SafeController extends Controller
             'idempotency_key' => ['required', 'string', 'max:191'],
         ]);
 
+        $branch->assertLocation($request, (string) $cashSafe->stock_location_id);
         $service->postManual($cashSafe, $request->user(), $validated);
 
         return redirect()->route('pharmacy.safe.index', ['safe' => $cashSafe->id])->with('success', __('safe.messages.movement_posted'));
     }
 
-    public function receiveShift(CashSafe $cashSafe, CashierShift $cashierShift, Request $request, SafeService $service): RedirectResponse
+    public function receiveShift(CashSafe $cashSafe, CashierShift $cashierShift, Request $request, SafeService $service, WebBranchContext $branch): RedirectResponse
     {
         $validated = $request->validate([
             'amount' => ['required', 'numeric', 'gt:0'],
             'idempotency_key' => ['required', 'string', 'max:191'],
         ]);
 
+        $branch->assertLocation($request, (string) $cashSafe->stock_location_id);
+        $branch->assertLocation($request, (string) $cashierShift->stock_location_id);
         $service->receiveFromShift($cashSafe, $cashierShift, $request->user(), (string) $validated['amount'], $validated['idempotency_key']);
 
         return redirect()->route('pharmacy.safe.index', ['safe' => $cashSafe->id])->with('success', __('safe.messages.pos_received'));
     }
 
-    public function finalize(CashSafe $cashSafe, Request $request, SafeService $service): RedirectResponse
+    public function finalize(CashSafe $cashSafe, Request $request, SafeService $service, WebBranchContext $branch): RedirectResponse
     {
         $validated = $request->validate([
             'counted_balance' => ['required', 'numeric', 'min:0'],
             'notes' => ['nullable', 'string', 'max:2000'],
         ]);
 
+        $branch->assertLocation($request, (string) $cashSafe->stock_location_id);
         $service->finalize($cashSafe, $request->user(), (string) $validated['counted_balance'], $validated['notes'] ?? null);
 
         return redirect()->route('pharmacy.safe.index', ['safe' => $cashSafe->id])->with('success', __('safe.messages.closed'));
     }
 
-    public function approve(SafeClosing $safeClosing, Request $request, SafeService $service): RedirectResponse
+    public function approve(SafeClosing $safeClosing, Request $request, SafeService $service, WebBranchContext $branch): RedirectResponse
     {
+        $branch->assertLocation($request, (string) $safeClosing->safe()->firstOrFail()->stock_location_id);
         $service->approve($safeClosing, $request->user());
 
         return redirect()->route('pharmacy.safe.index', ['safe' => $safeClosing->cash_safe_id])->with('success', __('safe.messages.approved'));
     }
 
-    public function reopen(SafeClosing $safeClosing, Request $request, SafeService $service): RedirectResponse
+    public function reopen(SafeClosing $safeClosing, Request $request, SafeService $service, WebBranchContext $branch): RedirectResponse
     {
         $validated = $request->validate(['reason' => ['required', 'string', 'max:2000']]);
+        $branch->assertLocation($request, (string) $safeClosing->safe()->firstOrFail()->stock_location_id);
         $service->reopen($safeClosing, $request->user(), $validated['reason']);
 
         return redirect()->route('pharmacy.safe.index', ['safe' => $safeClosing->cash_safe_id])->with('success', __('safe.messages.reopened'));

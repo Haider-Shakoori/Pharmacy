@@ -20,3 +20,10 @@
 @if(auth()->user()->hasPermission('purchases.manage'))
     <a href="{{ route('pharmacy.suppliers.index') }}" class="block rounded-lg px-3 py-2.5 text-sm font-semibold">{{ __('accounts.suppliers') }}</a>
 @endif
+
+@if(auth()->user()->hasPermission('safe.view'))
+    <a href="{{ route('pharmacy.safe.index') }}" class="block rounded-lg px-3 py-2.5 text-sm font-semibold">{{ __('safe.nav') }}</a>
+@endif
+@if(auth()->user()->hasPermission('accounting.manage'))
+    <a href="{{ route('pharmacy.accounting.expenses.index') }}" class="block rounded-lg px-3 py-2.5 text-sm font-semibold">{{ __('branches.expenses') }}</a>
+@endif
