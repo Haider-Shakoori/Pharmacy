@@ -3,14 +3,17 @@
 namespace Tests\Feature\Pharmacy;
 
 use App\Models\Branch;
+use App\Models\LicenseActivation;
 use App\Models\Plan;
 use App\Models\StockLocation;
 use App\Models\User;
 use App\Services\Access\RbacProvisioner;
 use App\Services\Branches\BranchAccessPolicy;
 use App\Services\Branches\BranchAssignmentService;
+use App\Services\Branches\BranchScopeService;
 use App\Services\Inventory\InventoryProvisioner;
 use App\Services\Subscriptions\TrialProvisioner;
+use App\Services\Sync\SyncAccessContext;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -139,7 +142,12 @@ class MultiBranchFoundationTest extends TestCase
         $this->post('/users/'.$cashier->id.'/branch-draft', ['mode' => 'assigned', 'branch_ids' => [$main->branch_id]])->assertRedirect();
         $digest = $tenant->run(fn () => BranchAssignmentService::draftDigest(DB::table('branch_assignment_drafts')->where('user_id', $cashier->id)->sole()));
         $url = '/users/'.$cashier->id.'/branch-publish';
+        $scope = app(BranchScopeService::class);
+        $session = new SyncAccessContext($tenant, new LicenseActivation, $cashier->id, [], []);
+        $before = $scope->forSession($session);
+        $this->assertSame('all', $before['mode']);
         $this->post($url, ['draft_digest' => $digest, 'confirm' => 1])->assertForbidden();
+        $this->assertSame($before['revision'], $scope->forSession($session)['revision']);
         config(['pharmacy.branch_management.live_assignment_publication' => true]);
         $this->post($url, ['draft_digest' => str_repeat('0', 64), 'confirm' => 1])->assertConflict();
         $this->post($url, ['draft_digest' => $digest, 'confirm' => 1])->assertRedirect()->assertSessionHasNoErrors();
@@ -148,6 +156,23 @@ class MultiBranchFoundationTest extends TestCase
             $this->assertSame('assigned', $cashier->fresh()->branch_access_mode);
             $this->assertSame([$main->branch_id], $cashier->fresh()->branches()->pluck('branches.id')->all());
             $this->assertSame(1, DB::table('branch_assignment_publications')->count());
+        });
+        $restricted = $scope->forSession($session);
+        $this->assertNotSame($before['revision'], $restricted['revision']);
+        $this->assertSame('assigned', $restricted['mode']);
+        $this->assertSame([$main->id], $restricted['location_ids']);
+        $this->post('/users/'.$cashier->id.'/branch-draft', ['mode' => 'all'])->assertRedirect();
+        $nextDigest = $tenant->run(fn () => BranchAssignmentService::draftDigest(DB::table('branch_assignment_drafts')->where('user_id', $cashier->id)->sole()));
+        $this->post($url, ['draft_digest' => $nextDigest, 'confirm' => 1])->assertRedirect()->assertSessionHasNoErrors();
+        $restored = $scope->forSession($session);
+        $this->assertSame($before['mode'], $restored['mode']);
+        $this->assertSame($before['location_ids'], $restored['location_ids']);
+        $this->assertNotSame($before['revision'], $restored['revision']);
+        $this->assertNotSame($restricted['revision'], $restored['revision']);
+        $tenant->run(function () use ($scope, $cashier, $main, $before, $restored): void {
+            $scope->assertCurrentLocation($cashier->id, $restored['revision'], $main->id);
+            $this->expectException(AuthorizationException::class);
+            $scope->assertCurrentLocation($cashier->id, $before['revision'], $main->id);
         });
     }
 }

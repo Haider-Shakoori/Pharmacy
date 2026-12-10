@@ -54,9 +54,15 @@ final class BranchScopeService
                 'permissions' => $permissions,
             ];
 
+            // A published assignment must invalidate older scopes even if a later
+            // publication restores exactly the same branches and permissions.
+            // Keep the original digest for users with no publication history.
+            $publication = DB::table('branch_assignment_publications')->where('user_id', $user->id)->max('id');
+            $revisionInput = $publication === null ? $scope : [...$scope, 'assignment_publication_id' => (string) $publication];
+
             return [
                 ...$scope,
-                'revision' => hash('sha256', json_encode($scope, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)),
+                'revision' => hash('sha256', json_encode($revisionInput, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)),
                 'branches' => $branches->toArray(),
                 'locations' => $locations->toArray(),
                 'enforcement' => 'preview_only',
