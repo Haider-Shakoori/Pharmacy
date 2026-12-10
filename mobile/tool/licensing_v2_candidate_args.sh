@@ -3,7 +3,7 @@
 # No credentials are generated, no production network calls or publication.
 set -euo pipefail
 
-python3 - <<'PY'
+python3 - <<'PY' || { return 1 2>/dev/null || exit 1; }
 import base64
 import os
 import re
