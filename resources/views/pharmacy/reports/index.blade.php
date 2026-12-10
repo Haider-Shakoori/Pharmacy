@@ -16,6 +16,7 @@
     </div>
 
     <div class="flex flex-wrap gap-2">
+        <a href="{{ route('pharmacy.branches.reports.index', ['from' => $from, 'to' => $to]) }}" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold">{{ __('branches.financial_reports') }}</a>
         @foreach (['sales'=>'Sales CSV','returns'=>'Returns CSV','purchases'=>'Purchases CSV','movements'=>'Stock Movements CSV'] as $type=>$label)
             <a href="{{ route('pharmacy.reports.export', ['type'=>$type,'from'=>$from,'to'=>$to]) }}" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold">{{ $label }}</a>
         @endforeach

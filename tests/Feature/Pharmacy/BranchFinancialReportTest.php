@@ -91,6 +91,11 @@ class BranchFinancialReportTest extends TestCase
         $this->getJson($url.'/export?branch_id='.$other->id)->assertForbidden();
         $this->get($url.'/export')->assertOk()->assertHeader('content-type', 'text/csv; charset=UTF-8')->assertDontSee('Hidden Branch');
         $this->getJson('/reports')->assertForbidden();
+        $this->getJson('/reports/export?type=sales')->assertForbidden();
+        $this->getJson('/accounting')->assertForbidden();
+        $this->actingAs($owner)->get($url.'?branch_id='.$main->branch_id)->assertOk()->assertDontSee('163.0000')->assertSee('50.0000');
+        $this->get($url.'/export?branch_id='.$main->branch_id)->assertOk()->assertDontSee('Hidden Branch');
+        $this->actingAs($reader);
         $tenant->run(fn () => $reader->branches()->detach());
         $this->get($url)->assertOk()->assertDontSee('Hidden Branch')->assertDontSee('50.0000');
     }

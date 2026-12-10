@@ -4,6 +4,8 @@ namespace Tests\Feature\Pharmacy;
 
 use App\Models\Branch;
 use App\Models\CashSafe;
+use App\Models\Expense;
+use App\Models\LedgerAccount;
 use App\Models\User;
 use App\Services\Access\RbacProvisioner;
 use App\Services\Accounting\AccountingProvisioner;
@@ -32,7 +34,7 @@ class WebCashBranchCompatibilityTest extends TestCase
             $user->forceFill(['branch_access_mode' => 'assigned'])->save();
             $user->branches()->sync([$main->branch_id]);
             app(AccountingProvisioner::class)->ensureDefaults();
-            $expenseAccount = \App\Models\LedgerAccount::query()->where('type', 'expense')->firstOrFail();
+            $expenseAccount = LedgerAccount::query()->where('type', 'expense')->firstOrFail();
             $paymentAccount = app(AccountingProvisioner::class)->account('cash_on_hand');
 
             return [$local, $foreign, $other, $expenseAccount, $paymentAccount];
@@ -48,7 +50,7 @@ class WebCashBranchCompatibilityTest extends TestCase
         $data = ['expense_account_id' => $expenseAccount->id, 'payment_account_id' => $paymentAccount->id, 'stock_location_id' => $other->id, 'business_date' => today()->toDateString(), 'currency' => 'AFN', 'amount' => 5, 'idempotency_key' => 'branch-expense-key'];
         $this->post('/accounting/expenses', $data)->assertForbidden();
         $this->post('/accounting/expenses', [...$data, 'stock_location_id' => $main->id])->assertRedirect()->assertSessionHasNoErrors();
-        $expense = $tenant->run(fn () => \App\Models\Expense::query()->where('idempotency_key', 'branch-expense-key')->sole());
+        $expense = $tenant->run(fn () => Expense::query()->where('idempotency_key', 'branch-expense-key')->sole());
         $tenant->run(fn () => User::query()->findOrFail($owner->id)->branches()->sync([$other->branch_id]));
         $this->post('/accounting/expenses/'.$expense->id.'/reverse', ['reason' => 'Not authorized'])->assertForbidden();
     }

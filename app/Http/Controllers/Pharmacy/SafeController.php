@@ -6,9 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Models\CashierShift;
 use App\Models\CashSafe;
 use App\Models\SafeClosing;
-use App\Models\StockLocation;
-use App\Services\Safe\SafeService;
 use App\Services\Branches\WebBranchContext;
+use App\Services\Safe\SafeService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -19,7 +18,7 @@ class SafeController extends Controller
 {
     public function index(Request $request, SafeService $service, WebBranchContext $branch): View
     {
-        if (! $branch->scoped($request)) {
+        if ($branch->scoped($request) === false) {
             $service->ensureDefaultSafe();
         }
         $safes = CashSafe::query()->when($branch->scoped($request), fn ($q) => $q->whereIn('stock_location_id', $branch->locations($request)->select('id')))->with('location.branch:id,name')->where('is_active', true)->orderByDesc('is_default')->orderBy('name')->get();

@@ -8,12 +8,12 @@ use App\Http\Requests\Pharmacy\StoreExpenseRequest;
 use App\Models\Expense;
 use App\Models\LedgerAccount;
 use App\Models\StockLocation;
+use App\Services\Accounting\ExpenseService;
 use App\Services\Branches\WebBranchContext;
 use App\Services\DailyClosing\DailyClosingService;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
-use App\Services\Accounting\ExpenseService;
-use Illuminate\Http\RedirectResponse;
 
 class ExpenseController extends Controller
 {

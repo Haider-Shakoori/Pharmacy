@@ -21,6 +21,7 @@ use App\Services\Subscriptions\TrialProvisioner;
 use App\Support\Tenancy\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
@@ -61,7 +62,7 @@ class PurchasingTest extends TestCase
         $this->post('/purchase-invoices/'.$local->id.'/payments', [...$data, 'stock_location_id' => null])->assertForbidden();
         $receipt = $this->post('/purchase-invoices/'.$local->id.'/payments', $data)->assertRedirect()->assertSessionHasNoErrors()->headers->get('Location');
         $this->get($receipt)->assertOk();
-        $bulk = ['amount' => 91, 'currency' => 'AFN', 'method' => 'cash', 'stock_location_id' => $main->id, 'idempotency_key' => (string) \Illuminate\Support\Str::uuid(), 'print' => 1];
+        $bulk = ['amount' => 91, 'currency' => 'AFN', 'method' => 'cash', 'stock_location_id' => $main->id, 'idempotency_key' => (string) Str::uuid(), 'print' => 1];
         $url = '/suppliers/'.$supplier->id.'/bulk-payment';
         $this->post($url, $bulk)->assertSessionHasErrors('amount');
         $this->post($url, [...$bulk, 'stock_location_id' => $other->id])->assertForbidden();

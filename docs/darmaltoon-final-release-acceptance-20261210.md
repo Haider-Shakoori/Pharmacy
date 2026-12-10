@@ -8,9 +8,9 @@ Decision: **NOT approved for production.** Evidence refers to exact revisions, n
 | --- | --- | --- |
 | Unified backend/mobile | ae39be40f5a3a4f54c77bfd2fa2b56ea93c1e69c | All seven triggered workflows passed |
 | Integrated release trust preflight | 89c2f199bc096d781975aaa6c7bd68397fe3e879 | Desktop contract 48478491254 and MySQL quota 48478491223 passed; other exact-head workflows pending at check |
-| Windows runtime | 902384b4b3866ff024c07e03bb92c38f4c12dad2 | CI 48474356959 passed |
+| Windows runtime | 902384b4b3866ff024c07e03bb92c38f4c12dad2 | Runtime baseline; see verified successor workflow below. |
 | Windows compile-only workflow | 4ac8f85db595c625c50259058b7114b5fd717585 | CI 48475637453 and three-installer unsigned rehearsal 48475637433 passed; no runtime code changes from the pinned Windows runtime |
-| Native mobile compile-only branch | d3a7e30cb7476f212f3e0701b03d9166b9634cc3 | Run 48477811903: Android job succeeded; iOS job in final cleanup, not yet certified. This branch has an older application baseline and must be repeated on final unified source. |
+| Native mobile compile-only branch | d3a7e30cb7476f212f3e0701b03d9166b9634cc3 | Historical isolated rehearsal; superseded by unified compilation rehearsal. See GitHub Actions for exact-head evidence. |
 | Accounting and pinned cross-platform interoperability | 574faeb19a3920c854461a5cb7950dacb7daebac | All five triggered workflows passed, including 48475505153 |
 
 ## Subscription channels (central platform contract)
@@ -44,3 +44,9 @@ These are entitlement channels, not a promise that every device package or mode 
 - [ ] Approve deployment, limited rollout, monitoring and rollback. No deployment, publication or production migration has occurred.
 
 Refer to the native parity tracker and upgrade/data preservation gates for detailed test scope. Passing automated fixtures do not substitute for installed-device acceptance.
+
+## Web compatibility review checkpoint
+
+At `4815f93e9d91b473c9c4a92c81a911e8d1a66136`, CI 48496592480 and UAT 48496592464 reported 622 passed, 2 skipped, 4644 assertions; both workflows failed the PHP formatting gate (four files). Cross-platform contract, desktop fixture and MySQL quota workflows passed. Correct formatting and rerun before declaring the candidate green.
+
+Assigned users have explicitly scoped routes for POS, held invoices, sales returns, inventory reads/import/export, transfers, closing, customer and supplier settlements, safe operations, expense workspace and branch reports. The financial report distinguishes current stock/receivables from period ledger totals and excludes unallocated journals for assigned users. Pharmacy-wide liabilities are not inferred from incomplete branch attribution. The legacy global accounting/report exports and administrative routes remain blocked. In addition, assigned-user purchasing (orders, receiving, invoice creation, correction/return), inventory adjustment and batch-status writes, alerts, shared master data changes and the standalone returns history page are not yet fully reconciled. Do not equate the allowlist with complete compatibility; verify required workflows or obtain an explicit release scope decision before deployment.
