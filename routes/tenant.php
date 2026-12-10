@@ -106,6 +106,8 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
                 ->except(['show', 'destroy'])
                 ->middleware('permission:roles.manage');
 
+            Route::get('/medicines/import-template', [PharmacyMedicineController::class, 'template'])->middleware('permission:medicines.manage')->name('medicines.import-template');
+            Route::post('/medicines/import', [PharmacyMedicineController::class, 'import'])->middleware('permission:medicines.manage')->name('medicines.import');
             Route::resource('medicines', PharmacyMedicineController::class)
                 ->except(['show', 'destroy'])
                 ->middleware('permission:medicines.manage');
