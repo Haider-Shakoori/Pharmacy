@@ -18,7 +18,7 @@ return new class extends Migration
             $table->char('plan_digest', 64);
             $table->char('review_digest', 64);
             $table->text('quota_document');
-            $table->unique(['subscription_id', 'revision']);
+            $table->unique(['subscription_id', 'revision'], 'tesr_subscription_revision_unique');
         });
     }
 
