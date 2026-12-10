@@ -781,6 +781,28 @@ jobs:
           if-no-files-found: error
       - name: Enforce merge compatibility gate
         run: test "$(cat reconciliation-report/remaining-count.txt)" = 0
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo_sqlite, sodium
+          coverage: none
+      - name: Format reconciled PHP before sealing
+        shell: bash
+        run: |
+          set -euo pipefail
+          composer install --no-interaction --prefer-dist --no-progress --no-scripts
+          vendor/bin/pint
+          git diff --name-only > reconciliation-report/formatter-files.txt
+          while IFS= read -r file; do
+            [ -n "$file" ] || continue
+            case "$file" in
+              *.php) php -l "$file"; git add -- "$file" ;;
+              *) echo "Unexpected formatter modification: $file"; exit 1 ;;
+            esac
+          done < reconciliation-report/formatter-files.txt
+          git diff --cached --check
+          test -z "$(git diff --name-only)"
+          vendor/bin/pint --test
       - name: Seal exact reconciled source tree
         shell: bash
         run: |
