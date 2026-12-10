@@ -377,6 +377,57 @@ jobs:
           git add app/Services/Sales/PosSaleService.php app/Http/Controllers/Pharmacy/InventoryController.php resources/views/pharmacy/inventory/index.blade.php
           for file in app/Services/Sales/PosSaleService.php app/Http/Controllers/Pharmacy/{PosController,InventoryController}.php; do php -l "$file"; done
           printf '%s\n' 'POS checkout | Restore production open shift check while retaining locked replay and branch validation.' 'Inventory page | Preserve existing localized desktop layout, opening stock controls, inventory totals and filtered exports; restrict financial display.' >> "$report/reviewed-resolutions.txt"
+          resolve_candidate app/Http/Controllers/Pharmacy/PurchaseOrderController.php "Preserve correction, return, credit and unpaid reversal flows; enforce order and invoice location scope."
+          resolve_candidate tests/Feature/Pharmacy/WebPrescriptionReviewTest.php "Use direct prescription checkout coverage; restore held invoice coverage as separate assertions below."
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          p = Path('resources/views/pharmacy/purchasing/orders/create.blade.php')
+          s = p.read_text()
+          pattern = r'(?ms)^<<<<<<< HEAD\n(.*?)^\|\|\|\|\|\|\| [^\n]*\n(.*?)^=======\n(.*?)^>>>>>>> [^\n]*\n'
+          matches = list(re.finditer(pattern, s))
+          assert len(matches) == 1, len(matches)
+          # The production template has no location selector; preserve its other markup.
+          m = matches[0]
+          ours, base, theirs = m.group(1), m.group(2), m.group(3)
+          assert 'name="stock_location_id"' in theirs
+          selector = re.search(r"(?ms)^\s*@if \(! isset\(\$order\)\).*?^\s*@endif\s*\n(?=\s*<label|\s*<div|\s*</)", theirs)
+          # The selector has a nested scoped option; extract by the closing label.
+          start = theirs.index('@if (! isset($order))')
+          end = theirs.index('</label>', start) + len('</label>')
+          end = theirs.index('@endif', end) + len('@endif')
+          block = theirs[start:end]
+          assert 'name="stock_location_id"' in block and '@required($scoped)' in block
+          assert 'name="stock_location_id"' not in ours
+          # Insert before the existing field group, within the same form.
+          replacement = '            ' + block + '\n' + ours
+          s = s[:m.start()] + replacement + s[m.end():]
+          p.write_text(s)
+          p = Path('tests/Feature/Pharmacy/WebPrescriptionReviewTest.php')
+          s = p.read_text()
+          s = s.replace('use Illuminate\\Foundation\\Testing\\RefreshDatabase;', 'use Illuminate\\Foundation\\Testing\\RefreshDatabase;\nuse Illuminate\\Support\\Str;', 1)
+          anchor = "        app(TenantContext::class)->run($tenant, function () use ($saleId, $pharmacist): void {"
+          assert s.count(anchor) == 1
+          block = """        $id = (string) Str::uuid();
+                  $draft = ['id' => $id, 'version' => 0, 'stock_location_id' => $location->id, 'lines' => $payload['lines'], 'estimated_total' => 40];
+                  $this->onTenantDomain($tenant)->postJson('/pos/held', $draft)->assertOk();
+                  $this->onTenantDomain($tenant)->getJson('/pos/held/'.$id)->assertOk()->assertJsonPath('cart.0.prescription_required', true);
+                  $heldCheckout = [...$payload, 'idempotency_key' => 'held:'.$id, 'held_version' => 1];
+                  $this->onTenantDomain($tenant)->postJson('/pos/held/'.$id.'/checkout', $heldCheckout)->assertUnprocessable()->assertJsonValidationErrors('prescription_reviewed');
+                  $heldSaleId = $this->onTenantDomain($tenant)->postJson('/pos/held/'.$id.'/checkout', [...$heldCheckout, ...$review])->assertCreated()->json('sale_id');
+                  $this->onTenantDomain($tenant)->postJson('/pos/held/'.$id.'/checkout', [...$heldCheckout, ...$review])->assertCreated()->assertJsonPath('sale_id', $heldSaleId);
+                  $this->assertNotSame($saleId, $heldSaleId);
+          """
+          s = s.replace(anchor, block + '\n' + anchor.replace('$saleId, $pharmacist', '$saleId, $heldSaleId, $pharmacist'))
+          assert s.count("$this->assertSame(1, Sale::query()->count());") == 1
+          s = s.replace("$this->assertSame(1, Sale::query()->count());", "$this->assertSame(2, Sale::query()->count());\n            $this->assertSame((string) $pharmacist->id, (string) Sale::query()->findOrFail($heldSaleId)->prescription_reviewed_by);")
+          s = s.replace("$this->assertSame('8.0000', ProductBatch::query()->firstOrFail()->available_quantity);", "$this->assertSame('6.0000', ProductBatch::query()->firstOrFail()->available_quantity);")
+          p.write_text(s)
+          PY
+          git add resources/views/pharmacy/purchasing/orders/create.blade.php tests/Feature/Pharmacy/WebPrescriptionReviewTest.php
+          php -l app/Http/Controllers/Pharmacy/PurchaseOrderController.php
+          php -l tests/Feature/Pharmacy/WebPrescriptionReviewTest.php
+          printf '%s\n' 'Purchase order form | Preserve live markup and add authorized location selector.' 'Prescription regression | Exercise both direct and held checkout and exact retry without duplicate stock reduction.' >> "$report/reviewed-resolutions.txt"
           git diff --name-only --diff-filter=U > "$report/remaining-conflicts.txt"
           mkdir -p "$report/conflict-hunks"
           while IFS= read -r path; do
@@ -385,7 +436,7 @@ jobs:
             git diff --cc -- "$path" > "$report/conflict-hunks/$path.diff"
           done < "$report/remaining-conflicts.txt"
           count="$(wc -l < "$report/remaining-conflicts.txt")"
-          echo "Reviewed resolutions applied: 20; remaining conflicts: $count" >> "$GITHUB_STEP_SUMMARY"
+          echo "Reviewed resolutions applied: 23; remaining conflicts: $count" >> "$GITHUB_STEP_SUMMARY"
           printf '%s\n' "$count" > "$report/remaining-count.txt"
           if [ "$count" -eq 0 ]; then
             git diff --cached --check
