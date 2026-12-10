@@ -17,7 +17,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          BASE=ebd929b28f86514f0ba69a04d49c445f69021ade
+          BASE=b202e253fab651ee77fdb4d74a8125e6219f1ec8
           CANDIDATE=0ced0d5d7e2f72ad454e32917773007d59b0e102
           git cat-file -e "$BASE^{commit}"
           git cat-file -e "$CANDIDATE^{commit}"
