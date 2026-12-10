@@ -13,7 +13,7 @@ jobs:
           - target: android
             runner: ubuntu-latest
           - target: ios
-            runner: macos-15
+            runner: macos-26
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     defaults:
@@ -73,6 +73,12 @@ jobs:
           flutter build apk --debug "${licensing_v2_args[@]}"
           test -s build/app/outputs/flutter-apk/app-debug.apk
           sha256sum build/app/outputs/flutter-apk/app-debug.apk
+      - name: Verify iOS SDK supports continued processing tasks
+        if: matrix.target == 'ios'
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          test "$(xcrun --sdk iphoneos --show-sdk-version | cut -d. -f1)" -ge 26
       - name: Compile unsigned iOS device app with synthetic pins
         if: matrix.target == 'ios'
         run: |
