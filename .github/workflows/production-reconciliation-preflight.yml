@@ -786,6 +786,16 @@ jobs:
           php-version: '8.4'
           extensions: mbstring, pdo_sqlite, sodium
           coverage: none
+      - name: Resolve targeted Composer security advisories before sealing
+        shell: bash
+        run: |
+          set -euo pipefail
+          composer update laravel/framework:13.46.0 guzzlehttp/guzzle:8.6.5 --with-all-dependencies --minimal-changes --no-interaction --prefer-dist --no-progress --no-scripts
+          php -r '$lock = json_decode(file_get_contents("composer.lock"), true, 512, JSON_THROW_ON_ERROR); $expected = ["laravel/framework" => "13.46.0", "guzzlehttp/guzzle" => "8.6.5"]; foreach ($lock["packages"] as $package) { if (isset($expected[$package["name"]])) { if (ltrim($package["version"], "v") !== $expected[$package["name"]]) { throw new RuntimeException("Unexpected version for ".$package["name"]); } echo $package["name"]." ".$package["version"].PHP_EOL; unset($expected[$package["name"]]); } } if ($expected) { throw new RuntimeException("Missing security dependency"); }'
+          test -z "$(git diff --name-only -- . ':!composer.lock')"
+          git add -- composer.lock
+          git diff --cached --check
+          composer audit --no-interaction
       - name: Format reconciled PHP before sealing
         shell: bash
         run: |
