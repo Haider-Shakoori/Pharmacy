@@ -65,7 +65,11 @@ class TenantController extends Controller
             ->whereIn('tenant_id', $tenants->getCollection()->pluck('id'))
             ->orderByDesc('created_at')->get()->groupBy('tenant_id');
 
-        return view('platform.tenants.index', compact('tenants', 'search', 'status', 'lastLogins', 'emailAttempts'));
+        $whatsappAttempts = DB::connection('central')->table('pharmacy_access_whatsapp_attempts')
+            ->whereIn('tenant_id', $tenants->getCollection()->pluck('id'))
+            ->orderByDesc('created_at')->get()->groupBy('tenant_id');
+
+        return view('platform.tenants.index', compact('tenants', 'search', 'status', 'lastLogins', 'emailAttempts', 'whatsappAttempts'));
     }
 
     public function logins(Tenant $tenant): View
