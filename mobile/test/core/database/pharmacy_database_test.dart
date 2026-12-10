@@ -89,6 +89,23 @@ void main() {
         );
         INSERT INTO local_inventory_batches(id,medicine_id,stock_location_id,batch_number,available_quantity,sale_price)
           VALUES ('batch','rx','main','LOT','18.0000','25');
+        INSERT INTO sync_outbox_entries(idempotency_key,aggregate_type,aggregate_id,event_type,payload_json,status,attempt_count,next_attempt_at,created_at,updated_at)
+          VALUES ('sale:pending-sale:completed','sale','pending-sale','sale.completed','{"local_id":"pending-sale"}','pending',3,123456,1,2);
+        CREATE TABLE sync_checkpoints (
+          stream TEXT PRIMARY KEY NOT NULL, cursor TEXT, last_synced_at INTEGER
+        );
+        INSERT INTO sync_checkpoints(stream,cursor,last_synced_at)
+          VALUES ('inventory','retained-cursor',123);
+        CREATE TABLE local_standalone_journal (
+          entry_id TEXT NOT NULL, line_no INTEGER NOT NULL, source_type TEXT NOT NULL,
+          business_date TEXT NOT NULL, location_id TEXT NOT NULL, actor_id TEXT NOT NULL,
+          account TEXT NOT NULL, debit TEXT NOT NULL, credit TEXT NOT NULL,
+          counterparty_id TEXT, created_at INTEGER NOT NULL, reason TEXT,
+          PRIMARY KEY(entry_id,line_no)
+        );
+        INSERT INTO local_standalone_journal(entry_id,line_no,source_type,business_date,location_id,actor_id,account,debit,credit,created_at)
+          VALUES ('original-journal',1,'sale','2026-12-01','main','owner','cash','25.0000','0.0000',1),
+                 ('original-journal',2,'sale','2026-12-01','main','owner','revenue','0.0000','25.0000',1);
         PRAGMA user_version=12;
       """);
         },
@@ -104,7 +121,26 @@ void main() {
     expect(sale.syncState, 'rejected');
     expect(sale.total, '25.0000');
     expect(sale.prescriptionReference, isNull);
-    final event = await database.select(database.syncOutboxEntries).getSingle();
+    final events = await database.select(database.syncOutboxEntries).get();
+    expect(events, hasLength(2));
+    final event = events.singleWhere((row) => row.status == 'rejected');
+    final pending = events.singleWhere((row) => row.status == 'pending');
+    expect(pending.idempotencyKey, 'sale:pending-sale:completed');
+    expect(pending.payloadJson, '{"local_id":"pending-sale"}');
+    expect(pending.attemptCount, 3);
+    expect(pending.nextAttemptAt, isNotNull);
+    final checkpoint = await database
+        .select(database.syncCheckpoints)
+        .getSingle();
+    expect(checkpoint.stream, 'inventory');
+    expect(checkpoint.cursor, 'retained-cursor');
+    final journal = await database.customSelect('''
+      SELECT debit, credit FROM local_standalone_journal
+      WHERE entry_id = 'original-journal' ORDER BY line_no
+      ''').get();
+    expect(journal, hasLength(2));
+    expect(journal.first.read<String>('debit'), '25.0000');
+    expect(journal.last.read<String>('credit'), '25.0000');
     expect(event.idempotencyKey, 'sale:existing-sale:completed');
     expect(event.payloadJson, '{"local_id":"existing-sale"}');
     expect(event.status, 'rejected');
