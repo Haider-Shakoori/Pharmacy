@@ -17,6 +17,7 @@ use App\Http\Controllers\Platform\StandaloneAllocationController;
 use App\Http\Controllers\Platform\SubscriptionController;
 use App\Http\Controllers\Platform\SubscriptionMonitoringController;
 use App\Http\Controllers\Platform\TenantAccessEmailController;
+use App\Http\Controllers\Platform\TenantAccessWhatsAppController;
 use App\Http\Controllers\Platform\TenantController;
 use App\Http\Controllers\Platform\TenantProvisioningRetryController;
 use App\Http\Controllers\Platform\TenantStatusController;
@@ -58,6 +59,8 @@ $platformRoutes = static function (): void {
 
         Route::post('/tenants/{tenant}/send-access-email', TenantAccessEmailController::class)
             ->middleware('throttle:5,1')->name('tenants.send-access-email');
+        Route::post('/tenants/{tenant}/send-access-whatsapp', TenantAccessWhatsAppController::class)
+            ->middleware('throttle:3,1')->name('tenants.send-access-whatsapp');
 
         Route::post('/tenants/{tenant}/retry-provisioning', TenantProvisioningRetryController::class)
             ->name('tenants.retry-provisioning');
