@@ -274,6 +274,52 @@ void main() {
     expect((line['batch_allocations'] as List<dynamic>).length, 1);
   });
 
+  test('late outbox failure rolls back sale and allows safe retry', () async {
+    const request = OfflinePosCheckoutRequest(
+      stockLocationId: 'main-location',
+      cashierUserId: '7',
+      permissions: {'pos.sell'},
+      lines: [
+        OfflinePosLineInput(
+          medicineId: 'medicine-1',
+          quantity: '2',
+          unitPrice: '12.5',
+        ),
+      ],
+      payments: [OfflinePosPaymentInput(method: 'cash', amount: '25')],
+    );
+    await database.customStatement('''
+      CREATE TRIGGER fail_outbox BEFORE INSERT ON sync_outbox_entries
+      BEGIN SELECT RAISE(ABORT, 'synthetic outbox failure'); END
+      ''');
+    await expectLater(service.checkout(request), throwsA(anything));
+    expect(await database.select(database.localSales).get(), isEmpty);
+    expect(await database.select(database.localSaleLines).get(), isEmpty);
+    expect(await database.select(database.localSalePayments).get(), isEmpty);
+    expect(
+      await database.select(database.localSaleBatchAllocations).get(),
+      isEmpty,
+    );
+    expect(await database.select(database.syncOutboxEntries).get(), isEmpty);
+    expect(
+      (await database.select(database.localInventoryBatches).getSingle())
+          .availableQuantity,
+      '20.0000',
+    );
+
+    await database.customStatement('DROP TRIGGER fail_outbox');
+    final result = await service.checkout(request);
+    final sale = await database.select(database.localSales).getSingle();
+    final event = await database.select(database.syncOutboxEntries).getSingle();
+    expect(sale.localId, result.saleLocalId);
+    expect(event.idempotencyKey, result.idempotencyKey);
+    expect(
+      (await database.select(database.localInventoryBatches).getSingle())
+          .availableQuantity,
+      '18.0000',
+    );
+  });
+
   test(
     'checkout trims stock location and cashier identifiers consistently',
     () async {

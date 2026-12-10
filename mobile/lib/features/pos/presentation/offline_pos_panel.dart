@@ -871,9 +871,11 @@ class _OfflinePosBodyState extends State<_OfflinePosBody> {
           current.standalone != widget.registration.standalone ||
           current.tenantId != widget.registration.tenantId ||
           current.userId != widget.registration.userId ||
-          current.activationId != widget.registration.activationId) {
+          current.activationId != widget.registration.activationId ||
+          current.deviceId != widget.registration.deviceId) {
         throw const OfflinePosException("Registration changed. Reopen POS.");
       }
+      if (!mounted) return;
       result = await _checkout.checkout(
         OfflinePosCheckoutRequest(
           stockLocationId: location,
