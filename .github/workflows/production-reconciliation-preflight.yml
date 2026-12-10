@@ -66,6 +66,40 @@ jobs:
           }
           resolve_candidate app/Http/Controllers/Pharmacy/BatchStatusController.php "Preserve existing audit and notifier; use new selected-branch authorization."
           resolve_candidate app/Http/Controllers/Pharmacy/HeldPosInvoiceController.php "Preserve held invoice CRUD and prescription review; require selected location, immutable location, completed-sale scoped replay and conceal restricted costs."
+          # Reviewed hunk-level merges preserve automatically merged production edits.
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          def resolve(path, pick, expected):
+              p = Path(path)
+              data = p.read_text()
+              pattern = r'(?ms)^<<<<<<< HEAD\n(.*?)^\|\|\|\|\|\|\| [^\n]*\n(.*?)^=======\n(.*?)^>>>>>>> [^\n]*\n'
+              matches = list(re.finditer(pattern, data))
+              assert len(matches) == expected, (path, len(matches))
+              p.write_text(re.sub(pattern, lambda m: pick(m.group(1), m.group(3)), data))
+          def model(ours, theirs):
+              assert 'belongsToMany(Branch::class)' in ours and '->withTimestamps()' in theirs
+              return theirs
+          resolve('app/Models/User.php', model, 1)
+          def customer_index(ours, theirs):
+              assert 'History</a>' in ours and 'branch_access_restricted' in ours and '! $scoped' in theirs
+              result = ours.replace('!auth()->user()->branch_access_restricted', '! $scoped', 1)
+              result = result.replace('@if(!auth()->user()->branch_access_restricted)', '', 1)
+              result = result.replace("{{ __('accounts.statement') }}</a>@endif", "{{ __('accounts.statement') }}</a>", 1)
+              assert 'branch_access_restricted' not in result
+              return result
+          resolve('resources/views/pharmacy/customers/index.blade.php', customer_index, 1)
+          def history(ours, theirs):
+              assert 'branch_access_restricted' in ours and 'disableReversal' in theirs
+              # Retain branch-restricted reversal UI guard until end-to-end acceptance.
+              return theirs.replace("&& auth()->user()->hasPermission", "&& !auth()->user()->branch_access_restricted && auth()->user()->hasPermission")
+          resolve('resources/views/pharmacy/accounts/history.blade.php', history, 1)
+          PY
+          for path in app/Models/User.php resources/views/pharmacy/customers/index.blade.php resources/views/pharmacy/accounts/history.blade.php; do
+            git add -- "$path"
+            test -z "$(git ls-files -u -- "$path")"
+          done
+          printf '%s\n' 'app/Models/User.php | Preserve existing legacy attributes and add timestamped pivot relation.' 'resources/views/pharmacy/customers/index.blade.php | Preserve customer count, styled history/action links, scoped editing and branch statements.' 'resources/views/pharmacy/accounts/history.blade.php | Combine reversal visibility restrictions with disableReversal policy.' >> "$report/reviewed-resolutions.txt"
           git diff --name-only --diff-filter=U > "$report/remaining-conflicts.txt"
           mkdir -p "$report/conflict-hunks"
           while IFS= read -r path; do
@@ -74,7 +108,7 @@ jobs:
             git diff --cc -- "$path" > "$report/conflict-hunks/$path.diff"
           done < "$report/remaining-conflicts.txt"
           count="$(wc -l < "$report/remaining-conflicts.txt")"
-          echo "Reviewed resolutions applied: 2; remaining conflicts: $count" >> "$GITHUB_STEP_SUMMARY"
+          echo "Reviewed resolutions applied: 5; remaining conflicts: $count" >> "$GITHUB_STEP_SUMMARY"
           printf '%s\n' "$count" > "$report/remaining-count.txt"
           if [ "$count" -eq 0 ]; then
             git diff --cached --check
