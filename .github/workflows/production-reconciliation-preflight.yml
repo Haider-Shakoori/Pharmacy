@@ -428,6 +428,56 @@ jobs:
           php -l app/Http/Controllers/Pharmacy/PurchaseOrderController.php
           php -l tests/Feature/Pharmacy/WebPrescriptionReviewTest.php
           printf '%s\n' 'Purchase order form | Preserve live markup and add authorized location selector.' 'Prescription regression | Exercise both direct and held checkout and exact retry without duplicate stock reduction.' >> "$report/reviewed-resolutions.txt"
+          resolve_candidate app/Http/Middleware/EnforceWebBranchScope.php "Retain locked user authorization and exact released-policy transaction scope; restore static route helper used by deployed navigation."
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          def once(s, old, new):
+              assert s.count(old) == 1, old
+              return s.replace(old, new)
+          p = Path('app/Http/Middleware/EnforceWebBranchScope.php')
+          s = p.read_text()
+          pattern = r"\$request->routeIs\(\n(\s*'pharmacy\.branches\.workspace'.*?)\n\s*\), 403,"
+          matches = list(re.finditer(pattern, s, re.S))
+          assert len(matches) == 1
+          m = matches[0]
+          routes = m.group(1)
+          assert 'pharmacy.returns.index' in routes
+          s = s[:m.start()] + "self::allowsRoute($request->route()?->getName()), 403," + s[m.end():]
+          declaration = "    private const SCOPED_ROUTES = [\n" + '\n'.join(line.strip().rjust(len(line.strip())+8) for line in routes.splitlines()) + "\n    ];\n\n    public static function allowsRoute(?string $name): bool\n    {\n        return in_array($name, self::SCOPED_ROUTES, true);\n    }\n\n"
+          s = once(s, '    public function handle(', declaration+'    public function handle(')
+          s = once(s, "if ($user->branch_access_mode === 'all') {", "if ($user->branch_access_mode === 'all') {\n                abort_if((bool) $user->branch_access_restricted, 403, 'Branch access requires reconciliation.');")
+          p.write_text(s)
+          pattern = r'(?ms)^<<<<<<< HEAD\n(.*?)^\|\|\|\|\|\|\| [^\n]*\n(.*?)^=======\n(.*?)^>>>>>>> [^\n]*\n'
+          p = Path('resources/views/pharmacy/partials/mobile-nav.blade.php')
+          s = p.read_text()
+          matches = list(re.finditer(pattern, s))
+          assert len(matches) == 1
+          assert 'pharmacy-mobile-language' in matches[0].group(1)
+          assert "@include('pharmacy.partials._branch-nav')" in s
+          s = re.sub(pattern, lambda m: '    @endif\n'+m.group(1), s)
+          s = s.replace('!auth()->user()->branch_access_restricted', "auth()->user()->branch_access_mode === 'all'")
+          p.write_text(s)
+          p = Path('resources/views/pharmacy/partials/sidebar.blade.php')
+          s = p.read_text()
+          matches = list(re.finditer(pattern, s))
+          assert len(matches) == 1
+          assert "sidebar-screenshot" in matches[0].group(1)
+          s = re.sub(pattern, lambda m: m.group(1), s)
+          p.write_text(s)
+          p = Path('resources/views/pharmacy/partials/sidebar-screenshot.blade.php')
+          s = p.read_text()
+          s = once(s, "    ['pharmacy.dashboard', __('pharmacy.nav.dashboard'), 'dashboard', 'blue', 'dashboard.view'],", """    [auth()->user()->branch_access_mode === 'all' ? 'pharmacy.dashboard' : 'pharmacy.branches.workspace', auth()->user()->branch_access_mode === 'all' ? __('pharmacy.nav.dashboard') : __('branches.workspace'), 'dashboard', 'blue', 'dashboard.view'],
+              ['pharmacy.branches.reports.index', __('branches.financial_reports'), 'reports', 'blue', 'reports.view'],
+              ['pharmacy.accounting.expenses.index', __('branches.expenses'), 'accounting', 'red', 'accounting.manage'],""")
+          s = once(s, "!auth()->user()->branch_access_restricted ||", "auth()->user()->branch_access_mode === 'all' ||")
+          # Workspace must remain accessible to restricted users without dashboard permission.
+          s = once(s, "auth()->user()->hasPermission($permission) ||", "($route === 'pharmacy.branches.workspace' && auth()->user()->branch_access_mode === 'assigned') || auth()->user()->hasPermission($permission) ||")
+          p.write_text(s)
+          PY
+          git add app/Http/Middleware/EnforceWebBranchScope.php resources/views/pharmacy/partials/{mobile-nav,sidebar,sidebar-screenshot}.blade.php
+          php -l app/Http/Middleware/EnforceWebBranchScope.php
+          printf '%s\n' 'Branch middleware | Keep exact candidate route allowlist and locking, restore navigation compatibility, deny inconsistent legacy restriction.' 'Navigation | Preserve branded live desktop sidebar and mobile language/logout controls while adding authorized branch menus.' >> "$report/reviewed-resolutions.txt"
           git diff --name-only --diff-filter=U > "$report/remaining-conflicts.txt"
           mkdir -p "$report/conflict-hunks"
           while IFS= read -r path; do
@@ -436,7 +486,7 @@ jobs:
             git diff --cc -- "$path" > "$report/conflict-hunks/$path.diff"
           done < "$report/remaining-conflicts.txt"
           count="$(wc -l < "$report/remaining-conflicts.txt")"
-          echo "Reviewed resolutions applied: 23; remaining conflicts: $count" >> "$GITHUB_STEP_SUMMARY"
+          echo "Reviewed resolutions applied: 26; remaining conflicts: $count" >> "$GITHUB_STEP_SUMMARY"
           printf '%s\n' "$count" > "$report/remaining-count.txt"
           if [ "$count" -eq 0 ]; then
             git diff --cached --check
