@@ -1,4 +1,6 @@
-@php($editing = isset($medicine))
+@php
+    $editing = isset($medicine);
+@endphp
 
 <form method="POST" action="{{ $editing ? route('pharmacy.medicines.update', $medicine) : route('pharmacy.medicines.store') }}" class="space-y-6">
     @csrf
