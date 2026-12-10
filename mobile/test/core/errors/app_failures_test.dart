@@ -77,6 +77,30 @@ void main() {
     expect(failures.notice.value, isNull);
   });
 
+  test('silent duplicate escalates once without reopening dismissed notice', () {
+    final failures = AppFailures();
+    addTearDown(failures.history.dispose);
+    addTearDown(failures.notice.dispose);
+    final first = failures.record(FailureArea.checkout, StateError('PRIVATE'));
+    expect(failures.notice.value, isNull);
+    final duplicate = failures.record(
+      FailureArea.checkout,
+      StateError('PRIVATE'),
+      notify: true,
+    );
+    expect(duplicate, same(first));
+    expect(failures.notice.value, same(first));
+    expect(failures.history.value, hasLength(1));
+    failures.dismiss(first);
+    failures.record(
+      FailureArea.checkout,
+      StateError('PRIVATE'),
+      notify: true,
+    );
+    expect(failures.notice.value, isNull);
+    expect(failures.history.value, hasLength(1));
+  });
+
   testWidgets(
     'read retry is explicit and error does not expose exception text',
     (tester) async {

@@ -92,6 +92,7 @@ class AppFailures {
   final ValueNotifier<List<FailureRecord>> history = ValueNotifier(const []);
   final ValueNotifier<FailureRecord?> notice = ValueNotifier(null);
   int _sequence = 0;
+  FailureRecord? _lastNotified;
 
   static String? sourceOf(StackTrace? stack) {
     if (stack == null) return null;
@@ -123,6 +124,7 @@ class AppFailures {
         prior.kind == category &&
         prior.source == source &&
         now.difference(prior.at) < const Duration(seconds: 2)) {
+      if (notify) _publishNotice(prior);
       return prior;
     }
     final record = FailureRecord(
@@ -137,8 +139,14 @@ class AppFailures {
       entries.skip(entries.length > capacity ? entries.length - capacity : 0),
     );
     debugPrint('Darmaltoon ${record.code} ${record.kind.name}');
-    if (notify) notice.value = record;
+    if (notify) _publishNotice(record);
     return record;
+  }
+
+  void _publishNotice(FailureRecord record) {
+    if (identical(_lastNotified, record)) return;
+    _lastNotified = record;
+    notice.value = record;
   }
 
   void dismiss(FailureRecord record) {
