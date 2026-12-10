@@ -1,0 +1,130 @@
+/* Shared screenshot-style workspace design for every tenant page */
+.ref-workspace-page .dt-main{max-width:none}
+.ref-workspace-page .dt-main>div:not(.dt-notice),.ref-workspace-page .dt-main>section{min-width:0}
+.ref-workspace-page .dt-main :is(h1,h2,h3){letter-spacing:-.025em}
+.ref-workspace-page .dt-main h1{font-size:clamp(20px,1.65vw,26px);font-weight:800;color:#10243f}
+.ref-workspace-page .dt-main h2{font-weight:800;color:#132a49}
+.ref-workspace-page .dt-main :is(section,article,form).rounded-2xl.bg-white,.ref-workspace-page .dt-main :is(section,article,form).rounded-xl.bg-white,.ref-workspace-page .dt-main .rounded-2xl.border.bg-white,.ref-workspace-page .dt-main .rounded-xl.border.bg-white{border:1px solid #dce6f0!important;border-radius:8px!important;background:#fff!important;box-shadow:0 1px 3px rgba(17,42,73,.04)!important}
+.ref-workspace-page .dt-main :is(table){border-collapse:collapse;max-width:100%}
+.ref-workspace-page .dt-main thead{background:#f1f6fc;color:#315070}
+.ref-workspace-page .dt-main th{font-size:11px;font-weight:750;padding-block:10px}
+.ref-workspace-page .dt-main td{font-size:12px;border-color:#e7edf5}
+.ref-workspace-page .dt-main tbody tr:hover{background:#f6faff}
+.ref-workspace-page .dt-main :is(input,select,textarea){border:1px solid #dce6f0!important;border-radius:6px!important;background:#fff;color:#132a49;min-height:35px}
+.ref-workspace-page .dt-main :is(input,select,textarea):focus-visible{outline:2px solid #72b0ff!important;outline-offset:1px;border-color:#1b77fa!important}
+.ref-workspace-page .dt-main :is(button,a).rounded-xl,.ref-workspace-page .dt-main :is(button,a).rounded-2xl{border-radius:6px!important}
+.ref-workspace-page .dt-main :is(button,a).bg-blue-600,.ref-workspace-page .dt-main :is(button,a).bg-sky-600{background:#0e73f8!important;color:#fff!important}
+.ref-workspace-page .dt-main :is(button,a).bg-emerald-600{background:#03aa7b!important;color:#fff!important}
+.ref-workspace-page .dt-main .dt-action{border:1px solid #dce6f0;border-radius:6px;background:#fff;padding:8px 12px;color:#214161;font-size:11px;font-weight:700}
+.ref-workspace-page .dt-main .dt-action-primary{background:#0e73f8;color:#fff;border-color:#0e73f8}
+.ref-workspace-page .dt-main :is(.overflow-x-auto,.overflow-auto){scrollbar-color:#b9cde5 transparent;scrollbar-width:thin}
+.ref-workspace-page .dt-main :is(.text-slate-500,.text-slate-600){color:#617893}
+.ref-workspace-page .dt-main .dt-notice{border-radius:7px}
+.ref-workspace-page .dt-main :is(.grid,.flex)>*{min-width:0}
+.ref-workspace-page .dt-main :is(.rounded-3xl){border-radius:10px!important}
+.ref-page .dt-sidebar-compact .ref-brand{justify-content:center;padding-inline:0}
+.ref-page .dt-sidebar-compact .ref-brand-logo{margin:0}
+.ref-page .dt-sidebar-compact .ref-side-links .dt-nav-item{justify-content:center;padding-inline:4px!important}
+.ref-page .dt-sidebar-compact .ref-side-links .dt-nav-text{display:none}
+.ref-page .dt-sidebar-compact .ref-side-footer{display:none}
+.ref-page .dt-sidebar-compact .ref-side-links .dt-nav-icon{display:grid;place-items:center}
+.ref-page .ref-topbar-inner .ref-locale a:hover{background:#eaf3ff}
+[dir=rtl] .ref-page .ref-brand,[dir=rtl] .ref-page .ref-side-links .dt-nav-item{direction:rtl}
+[dir=rtl] .ref-page .ref-topbar-end{flex-direction:row-reverse}
+[dir=rtl] .ref-page .ref-global-search svg{transform:scaleX(-1)}
+@media(max-width:1023px){.ref-page .dt-sidebar{display:none!important}}
+@media(max-width:640px){.ref-workspace-page .dt-main{padding:12px!important}.ref-workspace-page .dt-main :is(table){font-size:11px}}
+html[data-ap-theme=dark] .ref-workspace-page .dt-main h1,html[data-ap-theme=dark] .ref-workspace-page .dt-main h2{color:#eaf3ff}
+html[data-ap-theme=dark] .ref-workspace-page .dt-main :is(section,article,form).rounded-2xl.bg-white,html[data-ap-theme=dark] .ref-workspace-page .dt-main :is(section,article,form).rounded-xl.bg-white{background:#10223b!important;border-color:#30425b!important;color:#eaf3ff}
+html[data-ap-theme=dark] .ref-workspace-page .dt-main :is(input,select,textarea){background:#142b48!important;color:#eaf3ff;border-color:#385273!important}
+html[data-ap-theme=dark] .ref-workspace-page .dt-main thead{background:#1b3554;color:#eaf3ff}
+html[data-ap-theme=dark] .ref-workspace-page .dt-main tbody tr:hover{background:#1b3554}
+html[data-ap-theme=dark] .ref-workspace-page .dt-main .dt-action{background:#1b3554;color:#eaf3ff;border-color:#385273}
+html[data-ap-theme=dark] .ref-workspace-page .dt-main .dt-action-primary{background:#0e73f8;color:#fff}
+
+/* Sidebar screenshot fidelity, scoped to the shared reference shell. */
+.ref-page .dt-sidebar{background:#0b1c32!important;border-inline-end:1px solid #17334e!important}
+.ref-page .ref-sidebar-inner{padding:0 9px!important}
+.ref-page .ref-brand{height:65px;min-height:65px;padding:0 9px;gap:9px;border-bottom:1px solid #1d354f;margin-bottom:0}
+.ref-page .ref-brand-logo{width:26px;height:26px;background:transparent;border-radius:50%;overflow:hidden}
+.ref-page .ref-brand-logo svg{width:26px;height:26px;display:block}
+.ref-page .ref-brand strong{font-size:15px;font-weight:750;line-height:1.1;letter-spacing:-.035em}
+.ref-page .ref-brand small{font-size:9px;letter-spacing:-.01em;color:#b5c8de}
+.ref-page .ref-side-links{padding-top:0!important;padding-bottom:4px!important}
+.ref-page .ref-side-links .dt-nav-item{height:35px!important;min-height:35px!important;margin:0!important;padding:0 10px!important;gap:11px!important;font-size:11px!important;line-height:1!important;border-radius:5px!important}
+.ref-page .ref-side-links .dt-nav-icon{width:19px!important;min-width:19px!important;height:19px!important;flex-basis:19px!important}
+.ref-page .ref-side-links .dt-nav-icon svg{width:17px!important;height:17px!important;stroke-width:1.8!important;fill:none!important}
+.ref-page .ref-side-links .dt-nav-item[aria-current=page]{background:#184b7f!important}
+.ref-page .ref-side-links .dt-nav-item:hover:not([aria-current=page]){background:#173b60!important}
+.ref-page .ref-side-links .dt-nav-text{font-size:11px!important;line-height:1.1!important;font-weight:500!important;white-space:nowrap}
+.ref-page .ref-side-footer{height:87px;min-height:87px;margin:8px 0 9px;padding:8px;gap:7px;border-radius:7px;border:1px solid #294b6d;background:#142d49}
+.ref-page .ref-side-footer-icon{width:42px;height:46px;min-width:42px;background:transparent;border-radius:5px;overflow:hidden}
+.ref-page .ref-side-footer-icon svg{width:42px;height:46px}
+.ref-page .ref-side-footer div{align-self:center}
+.ref-page .ref-side-footer .ref-footer-kicker{color:#a4c0d9;font-size:8px;margin:0 0 4px}
+.ref-page .ref-side-footer strong{font-size:9px;font-weight:750}
+.ref-page .ref-side-footer small{font-size:8px;color:#b5c8de;margin-top:3px}
+.ref-page .ref-side-footer .ref-open-indicator{display:inline-block;background:#00a779;color:#fff;font-size:8px;font-weight:700;padding:2px 6px;border-radius:3px;margin-top:6px}
+.ref-page .ref-side-footer .ref-footer-caret{align-self:start;color:#6685a5;font-size:11px}
+@media(max-height:700px){.ref-page .ref-side-footer{height:65px;min-height:65px}.ref-page .ref-side-footer .ref-open-indicator{display:none}}
+
+/* Sidebar v4: professional grouped navigation, fixed light appearance */
+.ref-page .ref-brand{height:72px;min-height:72px;margin-bottom:4px}
+.ref-page .ref-brand-logo,.ref-page .ref-brand-logo svg{width:30px;height:30px}
+.ref-page .ref-brand strong{font-size:15px;letter-spacing:-.02em}
+.ref-page .ref-side-links{padding:2px 0 12px!important;scrollbar-width:thin}
+.ref-page .ref-side-section{padding-top:8px}
+.ref-page .ref-side-section+.ref-side-section{margin-top:6px;border-top:1px solid rgba(190,213,237,.1)}
+.ref-page .ref-side-heading{font-size:9px;line-height:1.4;letter-spacing:.07em;text-transform:uppercase;color:#7394b7;font-weight:800;padding:8px 11px 7px}
+.ref-page .ref-side-links .dt-nav-item{height:37px!important;min-height:37px!important;margin:2px 0!important;padding:0 10px!important;border-radius:6px!important;position:relative;transition:background .15s ease,color .15s ease,transform .15s ease}
+.ref-page .ref-side-links .dt-nav-item[aria-current=page]{background:linear-gradient(90deg,#174f83,#153c67)!important;color:#fff!important;box-shadow:inset 3px 0 #54b9ff!important;font-weight:750!important}
+.ref-page .ref-side-links .dt-nav-item[aria-current=page] .dt-nav-text{font-weight:750!important}
+.ref-page .ref-side-links .dt-nav-item:hover:not([aria-current=page]){background:#193a5d!important;color:#fff!important;transform:translateX(2px)}
+.ref-page .ref-side-links .dt-nav-icon{color:#93b0ce!important}
+.ref-page .ref-side-links .dt-nav-item[aria-current=page] .dt-nav-icon{color:#fff!important}
+.ref-page .ref-side-footer{height:68px;min-height:68px;margin-top:7px}
+.ref-page .ref-side-footer .ref-open-indicator{display:none!important}
+.ref-page .dt-sidebar-compact .ref-side-section{padding-top:10px}
+.ref-page .dt-sidebar-compact .ref-side-heading{display:none}
+.ref-page .dt-sidebar-compact .ref-side-links .dt-nav-item:hover:not([aria-current=page]){transform:none}
+[dir=rtl] .ref-page .ref-side-links .dt-nav-item[aria-current=page]{box-shadow:inset -3px 0 #54b9ff!important}
+[dir=rtl] .ref-page .ref-side-links .dt-nav-item:hover:not([aria-current=page]){transform:translateX(-2px)}
+@media(prefers-reduced-motion:reduce){.ref-page .ref-side-links .dt-nav-item{transition:none!important}.ref-page .ref-side-links .dt-nav-item:hover{transform:none!important}}
+/* Sidebar v5 — deep slate teal: calm, clinical and coordinated with blue/green KPIs. */
+.ref-page .dt-sidebar{background:#17343b!important;border-inline-end:1px solid #244b50!important}
+.ref-page .ref-brand{border-bottom-color:#30545a!important}
+.ref-page .ref-brand small{color:#b3cfd0!important}
+.ref-page .ref-side-section+.ref-side-section{border-top-color:rgba(184,224,217,.13)!important}
+.ref-page .ref-side-heading{color:#9bbebd!important}
+.ref-page .ref-side-links .dt-nav-item{color:#d0e1df!important}
+.ref-page .ref-side-links .dt-nav-icon{color:#a2c3c0!important}
+.ref-page .ref-side-links .dt-nav-item[aria-current=page]{background:#236e70!important;color:#fff!important;box-shadow:inset 3px 0 #64e3c5!important}
+.ref-page .ref-side-links .dt-nav-item:hover:not([aria-current=page]){background:#244b52!important;color:#fff!important}
+.ref-page .ref-side-footer{background:#20454b!important;border-color:#356167!important}
+.ref-page .ref-side-footer .ref-footer-kicker{color:#a7d0c9!important}
+.ref-page .ref-side-footer small{color:#bdd6d2!important}
+.ref-page .ref-side-footer .ref-footer-caret{color:#a2c9c4!important}
+[dir=rtl] .ref-page .ref-side-links .dt-nav-item[aria-current=page]{box-shadow:inset -3px 0 #64e3c5!important}
+
+/* Sidebar interaction performance — 2026-10-24.
+   Animating width forces the entire dashboard grid and its charts to reflow on
+   every frame. Change width once; animate only compositor-friendly SVG transforms. */
+@media (min-width: 1024px) {
+    body.ref-page .dt-sidebar {
+        transition: none !important;
+    }
+    body.ref-page .dt-sidebar .phx-side-icon svg,
+    body.ref-page .dt-sidebar .ref-side-links .dt-nav-icon svg {
+        transition: transform 120ms ease-out;
+    }
+    body.ref-page .dt-sidebar.dt-sidebar-compact .phx-side-icon svg,
+    body.ref-page .dt-sidebar.dt-sidebar-compact .ref-side-links .dt-nav-icon svg {
+        transform: scale(.94);
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    body.ref-page .dt-sidebar .phx-side-icon svg,
+    body.ref-page .dt-sidebar .ref-side-links .dt-nav-icon svg {
+        transition: none !important;
+    }
+}

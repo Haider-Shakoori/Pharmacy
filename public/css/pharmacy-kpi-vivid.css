@@ -1,0 +1,61 @@
+/* Darmaltoon KPI icon saturation fix — independent of the glass card treatment.
+   Loaded after screenshot-exact.css to ensure older pale overrides cannot win.
+   The desktop app's five vivid icon fills and visible colored badge surrounds. */
+body.ref-dashboard-page .phx-kpi.phx-green,
+body.ref-dashboard-page .phx-kpi.phx-blue,
+body.ref-dashboard-page .phx-kpi.phx-amber,
+body.ref-dashboard-page .phx-kpi.phx-pink,
+body.ref-dashboard-page .phx-kpi.phx-violet {
+    background-blend-mode: normal !important;
+}
+body.ref-dashboard-page .phx-kpi.phx-green  { background-image: url('/images/darmaltoon/kpi/sales.webp') !important; }
+body.ref-dashboard-page .phx-kpi.phx-blue   { background-image: url('/images/darmaltoon/kpi/purchases.webp') !important; }
+body.ref-dashboard-page .phx-kpi.phx-amber  { background-image: url('/images/darmaltoon/kpi/inventory.webp') !important; }
+body.ref-dashboard-page .phx-kpi.phx-pink   { background-image: url('/images/darmaltoon/kpi/expiring.webp') !important; }
+body.ref-dashboard-page .phx-kpi.phx-violet { background-image: url('/images/darmaltoon/kpi/cash.webp') !important; }
+body.ref-dashboard-page .phx-kpi .phx-kpi-art {
+    opacity: 1 !important;
+    filter: none !important;
+    -webkit-filter: none !important;
+    background-image: none !important;
+    background-blend-mode: normal !important;
+    color: #fff !important;
+    box-shadow: none !important;
+    isolation: isolate;
+    position: relative;
+    z-index: 1;
+    background: transparent !important;
+}
+body.ref-dashboard-page .phx-kpi .phx-kpi-art::before {
+    opacity: 1 !important;
+    filter: none !important;
+    background-image: linear-gradient(145deg, var(--kpi-halo-top), var(--kpi-halo-bottom)) !important;
+    z-index: 0 !important;
+}
+body.ref-dashboard-page .phx-kpi .phx-kpi-art::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 10px;
+    z-index: 1;
+    background: var(--kpi-icon-color) !important;
+    pointer-events: none;
+}
+body.ref-dashboard-page .phx-kpi .phx-kpi-art svg {
+    stroke: #fff !important;
+    opacity: 1 !important;
+    filter: none !important;
+    stroke-width: 2.15 !important;
+    position: relative;
+    z-index: 2;
+}
+body.ref-dashboard-page .phx-kpi.phx-green  { --kpi-halo-top: #d9f7e5; --kpi-halo-bottom: #83dca6; }
+body.ref-dashboard-page .phx-kpi.phx-blue   { --kpi-halo-top: #d9f1ff; --kpi-halo-bottom: #81ceff; }
+body.ref-dashboard-page .phx-kpi.phx-amber  { --kpi-halo-top: #fff2d2; --kpi-halo-bottom: #ffd076; }
+body.ref-dashboard-page .phx-kpi.phx-pink   { --kpi-halo-top: #ffe2ed; --kpi-halo-bottom: #ff8fb3; }
+body.ref-dashboard-page .phx-kpi.phx-violet { --kpi-halo-top: #eee4ff; --kpi-halo-bottom: #bda4ff; }
+body.ref-dashboard-page .phx-kpi.phx-green  .phx-kpi-art { --kpi-icon-color: #31c867; background: transparent !important; }
+body.ref-dashboard-page .phx-kpi.phx-blue   .phx-kpi-art { --kpi-icon-color: #119ff4; background: transparent !important; }
+body.ref-dashboard-page .phx-kpi.phx-amber  .phx-kpi-art { --kpi-icon-color: #ffb315; background: transparent !important; }
+body.ref-dashboard-page .phx-kpi.phx-pink   .phx-kpi-art { --kpi-icon-color: #fa3970; background: transparent !important; }
+body.ref-dashboard-page .phx-kpi.phx-violet .phx-kpi-art { --kpi-icon-color: #5e33f1; background: transparent !important; }

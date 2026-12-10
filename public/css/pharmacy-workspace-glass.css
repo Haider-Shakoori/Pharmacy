@@ -1,0 +1,155 @@
+/* Darmaltoon desktop wallpaper + pre-blurred glass sidebar, applied to every
+   standard tenant page. Keep page content/forms untouched. Loaded AFTER older
+   workspace styles, so the old dark sidebar/background cannot override it. */
+body.ref-page.ref-workspace-page {
+    background: #eaf2ff url('/images/darmaltoon/dashboard-desktop-wallpaper.webp') center center / cover no-repeat fixed !important;
+    color: #15223c !important;
+    font-family: Inter, "Segoe UI", Arial, sans-serif !important;
+}
+body.ref-workspace-page .dt-shell {
+    background: transparent !important;
+    gap: 0 !important;
+    align-items: stretch !important;
+    min-height: 100vh;
+}
+body.ref-workspace-page .dt-shell > .min-w-0 {
+    background: transparent !important;
+}
+body.ref-workspace-page .dt-sidebar {
+    position: sticky !important;
+    top: 0 !important;
+    height: 100vh !important;
+    width: 278px !important;
+    min-width: 278px !important;
+    margin: 0 !important;
+    overflow: hidden !important;
+    border: 0 !important;
+    border-inline-end: 1px solid rgba(255,255,255,.68) !important;
+    border-radius: 0 !important;
+    background-color: rgba(244,249,255,.46) !important;
+    background-image: linear-gradient(180deg,rgba(246,250,255,.64) 0%,rgba(250,252,255,.45) 44%,rgba(240,247,255,.46) 100%),url('/images/darmaltoon/dashboard-sidebar-glass.webp') !important;
+    background-position: center center, center center !important;
+    background-size: 100% 100%, cover !important;
+    background-repeat: no-repeat, no-repeat !important;
+    background-attachment: scroll, fixed !important;
+    box-shadow: inset -1px 0 0 rgba(255,255,255,.28) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    transition: none !important;
+    z-index: 35;
+}
+body.ref-workspace-page .dt-sidebar::before,
+body.ref-workspace-page .phx-sidebar-inner::before,
+body.ref-workspace-page .phx-sidebar-inner::after {
+    display: none !important;
+}
+body.ref-workspace-page .phx-sidebar-inner {
+    height: 100vh;
+    background: transparent !important;
+}
+body.ref-workspace-page .phx-brand {
+    height: 119px;
+    padding-top: 19px;
+}
+body.ref-workspace-page .phx-tagline {
+    margin-top: 9px;
+}
+body.ref-workspace-page .phx-collapse {
+    top: 96px;
+}
+/* More existing modules are available in the web edition; fit them without
+   sacrificing the desktop-style navigation or hiding Settings below the fold. */
+body.ref-workspace-page .phx-side-item {
+    height: 34px !important;
+    min-height: 34px !important;
+    font-size: 12px !important;
+}
+body.ref-workspace-page .dt-sidebar.dt-sidebar-compact {
+    width: 76px !important;
+    min-width: 76px !important;
+}
+body.ref-workspace-page .dt-sidebar-compact :is(.dt-sidebar-copy,.phx-side-text,.phx-tagline,.phx-side-bottom) {
+    display: none !important;
+}
+body.ref-workspace-page .dt-sidebar-compact .phx-brand > a {
+    width: 48px !important;
+    overflow: hidden;
+}
+body.ref-workspace-page .dt-sidebar-compact .phx-brand img {
+    width: 235px !important;
+    max-width: none !important;
+}
+body.ref-workspace-page .dt-sidebar-compact .phx-collapse {
+    inset-inline-end: 18px;
+}
+body.ref-workspace-page .dt-sidebar-compact .phx-side-item {
+    justify-content: center !important;
+    padding: 0 !important;
+}
+body.ref-workspace-page .phx-side-item:focus-visible,
+body.ref-workspace-page .phx-collapse:focus-visible {
+    outline: 2px solid #2466ed !important;
+    outline-offset: 2px;
+}
+body.ref-workspace-page .dt-topbar {
+    position: sticky !important;
+    top: 0 !important;
+    margin: 0 !important;
+    background: rgba(249,251,255,.93) !important;
+    border: 0 !important;
+    border-bottom: 1px solid rgba(222,233,249,.88) !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}
+body.ref-workspace-page .dt-main {
+    position: relative !important;
+    min-height: calc(100vh - 55px) !important;
+    max-width: none !important;
+    margin: 0 !important;
+    background: rgba(246,250,255,.70) !important;
+    background-image: none !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}
+body.ref-workspace-page .dt-main > :is(section,article,div) {
+    position: relative;
+}
+/* On mobile, preserve the existing accessible drawer while matching its palette. */
+body.ref-workspace-page #mobilePharmacyNav {
+    background: rgba(245,249,255,.97) !important;
+    border-color: #d9e7fa !important;
+}
+body.ref-workspace-page #mobilePharmacyNav a[aria-current="page"] {
+    background: #316aff !important;
+    color: white !important;
+}
+@media (max-width: 1300px) and (min-width: 1024px) {
+    body.ref-workspace-page .dt-sidebar {
+        width: 238px !important;
+        min-width: 238px !important;
+    }
+    body.ref-workspace-page .dt-sidebar.dt-sidebar-compact {
+        width: 76px !important;
+        min-width: 76px !important;
+    }
+    body.ref-workspace-page .phx-brand img { width: 208px; }
+}
+@media (max-width: 1023px) {
+    body.ref-workspace-page .dt-sidebar { display: none !important; }
+    body.ref-page.ref-workspace-page { background-attachment: scroll !important; }
+}
+@media print {
+    body.ref-page.ref-workspace-page { background: white !important; }
+    body.ref-workspace-page .dt-sidebar,
+    body.ref-workspace-page .dt-topbar { display: none !important; }
+    body.ref-workspace-page .dt-main { padding: 0 !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+    body.ref-workspace-page .dt-sidebar,
+    body.ref-workspace-page .phx-side-item { transition: none !important; }
+}

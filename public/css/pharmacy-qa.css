@@ -1,0 +1,69 @@
+/* Batch 10: shared responsive, bidi and theme fixes */
+html,body{max-width:100%}
+.dt-shell,.dt-main,.dt-shell>.min-w-0{min-width:0}
+.dt-main :is(.overflow-x-auto,.overflow-auto){max-width:100%;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
+.dt-main :is(th,td){overflow-wrap:anywhere}
+.dt-main :is(.dt-action,.dt-action-primary){white-space:normal;text-align:center}
+.dt-mobile-panel{max-height:calc(100dvh - 76px);overflow-y:auto;overscroll-behavior:contain;box-shadow:0 12px 22px #0f172a16}
+.dt-mobile-panel nav a{min-height:43px;display:flex;align-items:center}
+.dt-mobile-panel nav a[aria-current=page]{font-weight:800;background:#e9f1ff;color:#134e93}
+.dt-mobile-panel nav a:focus-visible{outline:2px solid #4da3ff;outline-offset:1px}
+[dir=rtl] .dt-main :is(input,textarea,select){text-align:start}
+[dir=rtl] .dt-main input:is([type=number],[type=date],[type=time],[type=email],[type=tel]){direction:ltr;text-align:start}
+[dir=rtl] .dt-main .tabular-nums{unicode-bidi:isolate}
+:root[data-ap-theme=dark] .dt-topbar{background:#0b1428!important}
+:root[data-ap-theme=dark] .dt-mobile-panel{background:#0e1830!important;border-color:#273d60!important}
+:root[data-ap-theme=dark] .dt-mobile-panel nav a{color:#d8e6fc!important}
+:root[data-ap-theme=dark] .dt-mobile-panel nav a[aria-current=page]{background:#213b63!important;color:#fff!important}
+:root[data-ap-theme=dark] .dt-main :is(.bg-amber-50,.bg-yellow-50){background:#382b14!important}
+:root[data-ap-theme=dark] .dt-main :is(.bg-emerald-50,.bg-green-50,.bg-teal-50){background:#143a33!important}
+:root[data-ap-theme=dark] .dt-main :is(.bg-red-50,.bg-rose-50){background:#3e202a!important}
+:root[data-ap-theme=dark] .dt-main :is(.bg-indigo-50,.bg-purple-50){background:#242449!important}
+:root[data-ap-theme=dark] .dt-main :is(.text-amber-900,.text-amber-800,.text-amber-700,.text-yellow-800){color:#fbd38d!important}
+:root[data-ap-theme=dark] .dt-main :is(.text-green-900,.text-green-800,.text-green-700,.text-emerald-900,.text-emerald-800,.text-emerald-700,.text-teal-900,.text-teal-800,.text-teal-700){color:#6ee7c3!important}
+:root[data-ap-theme=dark] .dt-main :is(.text-red-900,.text-red-800,.text-red-700,.text-red-600,.text-rose-700){color:#fda4af!important}
+:root[data-ap-theme=dark] .dt-main :is(.text-indigo-900,.text-indigo-800,.text-indigo-700){color:#c4b5fd!important}
+:root[data-ap-theme=dark] .dt-main :is(.border-amber-200,.border-green-200,.border-emerald-200,.border-red-200,.border-blue-200,.border-indigo-200){border-color:#334762!important}
+:root[data-ap-theme=dark] .dt-main :is(button.dt-action,a.dt-action){background:#101e38!important;color:#e8effc!important;border-color:#314466!important}
+:root[data-ap-theme=dark] .dt-main .dt-action-primary{background:#155db9!important;color:#fff!important}
+:root[data-ap-theme=dark] .dt-main :is(input,select,textarea):disabled{background:#17243a!important;color:#a1b2c8!important}
+:root[data-ap-theme=dark] .dt-profile-menu{background:#0e1830!important;border-color:#314466!important}
+:root[data-ap-theme=dark] .dt-profile-menu :is(a,button){color:#dbe6f9}
+:root[data-ap-theme=dark] .dt-profile-menu :is(a,button):hover{background:#1c3050}
+:root[data-ap-theme=dark] .dt-main thead{background:#16223a!important}
+:root[data-ap-theme=dark] .dt-main :is(.text-slate-950,.text-slate-900,.text-slate-800){color:#e8effc!important}
+/* Fullscreen POS is outside the usual sidebar shell */
+.dt-pos-root{height:100dvh;min-height:0}
+:root[data-ap-theme=dark] .dt-pos-body{background:#070d1a;color:#e8effc}
+:root[data-ap-theme=dark] .dt-pos-body :is(.bg-white,.bg-slate-50,.bg-slate-100){background:#0e1830!important}
+:root[data-ap-theme=dark] .dt-pos-body :is(.border-slate-100,.border-slate-200,.border-slate-300){border-color:#314466!important}
+:root[data-ap-theme=dark] .dt-pos-body :is(.text-slate-900,.text-slate-700,.text-slate-800){color:#e8effc!important}
+:root[data-ap-theme=dark] .dt-pos-body :is(.text-slate-500,.text-slate-600){color:#a2b2cf!important}
+:root[data-ap-theme=dark] .dt-pos-body :is(input,select,textarea){background:#101e38;color:#e8effc;border-color:#314466}
+:root[data-ap-theme=dark] .dt-pos-body input::placeholder{color:#8fa2c4}
+:root[data-ap-theme=dark] .dt-pos-body .bg-amber-50{background:#382b14!important}
+:root[data-ap-theme=dark] .dt-pos-body :is(.text-amber-900,.text-amber-800,.text-amber-700){color:#fbd38d!important}
+:root[data-ap-theme=dark] .dt-pos-body .bg-red-50{background:#3e202a!important}
+:root[data-ap-theme=dark] .dt-pos-body .text-teal-700{color:#6ee7c3!important}
+@media(max-width:767px){
+ .dt-topbar>div:first-child{padding-inline:12px!important;gap:8px!important}
+ .dt-topbar .dt-theme-switch{padding:8px;min-width:40px}
+ .dt-topbar #dt-theme-label{display:none!important}
+ .dt-main{padding-inline:12px!important}
+ .dt-main :is(table){min-width:540px}
+ .dt-main :is(.overflow-x-auto,.overflow-auto){touch-action:pan-x pan-y}
+ .dt-pos-root>header{gap:6px}
+ .dt-pos-root>header .flex.items-center.gap-2{gap:5px}
+ .dt-pos-root>header .flex.items-center.gap-2 :is(button,a){padding-inline:8px;font-size:12px}
+}
+@media(max-width:360px){.dt-topbar .dt-icon-button{width:36px;height:36px}.dt-topbar .dt-theme-switch{padding:6px;min-width:36px}}
+@media(prefers-reduced-motion:reduce){.dt-main>div,.dt-main>section{animation:none!important}.dt-main *,.dt-topbar *{scroll-behavior:auto!important;transition-duration:.01ms!important}}
+@media print{
+ html,body,.dt-shell,.dt-main{background:#fff!important;color:#000!important;box-shadow:none!important}
+ .dt-topbar,.dt-sidebar,.dt-mobile-panel,.dt-main nav[aria-label="Report sections"]{display:none!important}
+ .dt-main{margin:0!important;padding:0!important;max-width:none!important;border:0!important}
+ .dt-main :is(.overflow-x-auto,.overflow-auto){overflow:visible!important}
+ .dt-main table{min-width:0!important}
+ .dt-main :is(section,article){break-inside:avoid;box-shadow:none!important}
+}
+@media print{html[data-ap-theme=dark] body,html[data-ap-theme=dark] .dt-shell,html[data-ap-theme=dark] .dt-main{background:#fff!important;color:#000!important}}

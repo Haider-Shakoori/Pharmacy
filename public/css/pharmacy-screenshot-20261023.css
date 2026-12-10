@@ -1,0 +1,41 @@
+/* Darmaltoon screenshot alignment — isolated dashboard skin, 2026-10-23 */
+body.ref-dashboard-page{background:#e8f0ff!important;color:#16233b!important;font-family:"Segoe UI",Inter,Arial,sans-serif!important}
+.ref-dashboard-page .dt-shell{background:linear-gradient(140deg,#e2edff,#f5f9ff 45%,#e9e5ff)!important;min-height:100vh}
+.ref-dashboard-page .dt-sidebar{width:278px!important;min-width:278px!important;background:linear-gradient(165deg,rgba(228,239,255,.95),rgba(249,252,255,.94) 50%,rgba(218,231,255,.92))!important;border-right:1px solid #d6e5fa!important;box-shadow:none!important}
+.ref-dashboard-page .dt-sidebar .ref-side-brand,.ref-dashboard-page .dt-sidebar .ref-brand{background:transparent!important;border:0!important}
+.ref-dashboard-page .dt-sidebar .ref-brand strong{color:#145dc6!important;font-size:24px!important;letter-spacing:-1px!important}
+.ref-dashboard-page .dt-sidebar .ref-brand small{color:#546c90!important}
+.ref-dashboard-page .dt-sidebar .dt-nav-item{min-height:38px!important;border-radius:10px!important;font-size:13px!important;color:#314767!important;margin:1px 9px!important;box-shadow:none!important}
+.ref-dashboard-page .dt-sidebar .dt-nav-item svg{width:20px!important;height:20px!important}
+.ref-dashboard-page .dt-sidebar .dt-nav-item[aria-current="page"],.ref-dashboard-page .dt-sidebar .dt-nav-item.active{background:#316aff!important;color:#fff!important;font-weight:600!important}
+.ref-dashboard-page .dt-sidebar .dt-nav-item[aria-current="page"] svg,.ref-dashboard-page .dt-sidebar .dt-nav-item.active svg{color:#fff!important}
+.ref-dashboard-page .dt-sidebar .dt-nav-item:not(.active):hover{background:#d9e9ff!important}
+.ref-dashboard-page .dt-topbar{background:rgba(246,250,255,.92)!important;border-bottom:1px solid #dce8fa!important;box-shadow:none!important;min-height:70px!important}
+.ref-dashboard-page .ref-topbar-inner{gap:12px!important}
+.ref-dashboard-page .ref-global-search{background:rgba(255,255,255,.88)!important;border:1px solid #fff!important;border-radius:11px!important;box-shadow:none!important}
+.ref-dashboard-page .dt-main{background:radial-gradient(ellipse at 22% 12%,#d7e7ff,transparent 52%),radial-gradient(ellipse at 90% 90%,#e5e1ff,transparent 55%),#eff5ff!important}
+.ref-dashboard-page .ref-dashboard{padding:16px 20px 28px!important;max-width:none!important}
+.ref-dashboard-page .ref-intro{margin:0 0 10px!important}
+.ref-dashboard-page .ref-intro h1{font-size:25px!important;font-weight:700!important;line-height:1.25!important}
+.ref-dashboard-page .ref-intro p{font-size:13px!important;color:#526782!important}
+.ref-dashboard-page .ref-date{background:rgba(255,255,255,.7)!important;border:1px solid #fff!important}
+.ref-dashboard-page .ref-kpis{display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important;gap:10px!important}
+.ref-dashboard-page .ref-kpi{min-height:116px!important;padding:14px!important;border-radius:17px!important;border:1px solid #fff!important;background:rgba(255,255,255,.79)!important;box-shadow:0 6px 16px rgba(57,91,158,.11)!important;overflow:hidden!important}
+.ref-dashboard-page .ref-kpi-icon{width:58px!important;height:58px!important;border-radius:14px!important;box-shadow:0 0 0 12px rgba(89,160,235,.09)!important}
+.ref-dashboard-page .ref-kpi-content span{font-size:13px!important;color:#425676!important}
+.ref-dashboard-page .ref-kpi-content strong{font-size:22px!important;color:#17233a!important;white-space:nowrap!important}
+.ref-dashboard-page .ref-kpi-content small{font-size:11px!important;color:#7485a0!important}
+.ref-dashboard-page .ref-main-layout{gap:12px!important}
+.ref-dashboard-page .ref-panel,.ref-dashboard-page .ref-small-card{background:rgba(255,255,255,.74)!important;border:1px solid #fff!important;border-radius:17px!important;box-shadow:0 5px 16px rgba(51,88,154,.10)!important}
+.ref-dashboard-page .ref-panel-header h2{color:#17233a!important;font-size:16px!important;font-weight:700!important}
+.ref-dashboard-page .ref-panel-header a{border-radius:9px!important;background:rgba(232,240,255,.8)!important}
+.ref-dashboard-page .ref-table thead{background:rgba(238,244,252,.86)!important}
+.ref-dashboard-page .ref-table th,.ref-dashboard-page .ref-table td{font-size:12px!important}
+.ref-dashboard-page .ref-chart-day i{background:#3377ef!important}
+.ref-dashboard-page .ref-quick-actions .ref-action{border-radius:9px!important;font-size:13px!important}
+.ref-dashboard-page .ref-quick-actions .ref-action.green{background:#099c75!important;color:white!important}
+.ref-dashboard-page .ref-quick-actions .ref-action.blue{background:#187bf3!important;color:white!important}
+.ref-dashboard-page .ref-modules,.ref-dashboard-page .ref-previews{display:none!important}
+@media(max-width:1200px){.ref-dashboard-page .dt-sidebar{width:250px!important;min-width:250px!important}.ref-dashboard-page .ref-kpis{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
+@media(max-width:1023px){.ref-dashboard-page .dt-sidebar{display:none!important}.ref-dashboard-page .ref-dashboard{padding:14px!important}}
+@media(max-width:600px){.ref-dashboard-page .ref-kpis{grid-template-columns:1fr!important}}
