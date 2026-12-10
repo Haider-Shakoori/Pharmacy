@@ -13,4 +13,10 @@ return [
     'expiry_required' => 'An expiry date is required for this medicine.',
     'changed_row' => 'This row has already been imported with different values. Use an authorized stock adjustment.',
     'success' => 'Imported :created stock batches; skipped :skipped previously imported rows.',
+    'stock_cost' => 'Stock cost (authorized locations)',
+    'stock_quantity' => 'Stock quantity (authorized locations)',
+    'export_filtered' => 'Export filtered inventory',
+    'export_expired' => 'Export expired stock',
+    'export_low_stock' => 'Export low stock',
+    'page_size' => 'Rows per page',
 ];
