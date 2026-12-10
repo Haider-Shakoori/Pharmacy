@@ -23,6 +23,8 @@ return [
     'marketing_leads' => [
         'import_token' => env('DARMALTOON_LEAD_IMPORT_TOKEN', ''),
     ],
+    'gsc_credentials_path' => env('GSC_SERVICE_ACCOUNT_JSON', ''),
+    'gsc_site_url' => env('GSC_SITE_URL', 'https://darmaltoon.com/'),
     'marketing_analytics_db_path' => env('DARMALTOON_MARKETING_ANALYTICS_DB', dirname(base_path()).'/.darmaltoon-analytics/metrics.sqlite'),
     'deployment_host' => env('PHARMACY_DEPLOYMENT_HOST', 'darmaltoon.com'),
     'tenant_domain' => env('PHARMACY_TENANT_DOMAIN', 'darmaltoon.com'),
