@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Stancl\Tenancy\Database\Concerns\CentralConnection;
 
 #[Fillable([
+    'website_lead_id',
     'pharmacy_name',
     'requested_slug',
     'owner_name',
