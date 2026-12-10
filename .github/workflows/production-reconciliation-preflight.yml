@@ -272,6 +272,46 @@ jobs:
           git add app/Http/Controllers/Pharmacy/{CustomerController,AccountStatementController,SaleReturnController}.php resources/views/pharmacy/customers/show.blade.php
           for file in app/Http/Controllers/Pharmacy/{CustomerController,AccountStatementController,SaleReturnController}.php; do php -l "$file"; done
           printf '%s\n' 'Customer account view | Preserve contact and credit actions, hide pharmacy-wide credit estimate when scoped.' 'Account statements | Preserve supplier batch and invoice context filtered by authorized locations.' 'Sales returns | Preserve search and recent completed sales with selected-branch constraints.' >> "$report/reviewed-resolutions.txt"
+          resolve_candidate app/Http/Controllers/Pharmacy/SafeController.php "Retain safe workflows with selected-location validation for all actions."
+          resolve_candidate app/Services/Purchasing/ApplySupplierCredit.php "Preserve existing credit application checks and attach source and target location to ledger lines."
+          resolve_candidate app/Services/Purchasing/RecordPurchaseReturn.php "Retain existing stock and valuation safeguards, add native preview and replay protection."
+          resolve_candidate app/Services/DailyClosing/DailyClosingService.php "Preserve new shift locks and disabled-shift checks while restoring supplier refund cash accounting below."
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          p = Path('app/Http/Controllers/Pharmacy/DailyClosingController.php')
+          s = p.read_text()
+          pattern = r'(?ms)^<<<<<<< HEAD\n(.*?)^\|\|\|\|\|\|\| [^\n]*\n(.*?)^=======\n(.*?)^>>>>>>> [^\n]*\n'
+          matches = list(re.finditer(pattern, s))
+          assert len(matches) == 8, len(matches)
+          def pick(m):
+              ours, theirs = m.group(1), m.group(3)
+              if "'currentBusinessDate' =>" in ours:
+                  assert "'shiftsEnabled' =>" in theirs
+                  return ours
+              assert 'BranchAccess' in ours and ('WebBranchContext' in theirs or '$branch->' in theirs)
+              return theirs
+          s = re.sub(pattern, pick, s)
+          assert 'BranchAccess' not in s and '$validReportDate' in s and "whereNull('closed_at')" in s
+          p.write_text(s)
+          p = Path('app/Services/DailyClosing/DailyClosingService.php')
+          s = p.read_text()
+          def once(old, new):
+              global s
+              assert s.count(old) == 1, old
+              s = s.replace(old, new)
+          once('use App\\Models\\JournalLine;', 'use App\\Models\\JournalLine;\nuse App\\Models\\PurchaseInvoice;')
+          once("->whereIn('journal_entries.source_type', [SupplierPayment::class, Expense::class])\n", """->where(fn ($q) => $q->whereIn('journal_entries.source_type', [SupplierPayment::class, Expense::class])
+                          ->orWhere(fn ($q) => $q->where('journal_entries.source_type', PurchaseInvoice::class)->where('journal_entries.source_event', 'like', 'return:%')))
+          """.rstrip() + '\n')
+          once("->where(fn ($q) => $q->whereIn('journal_entries.source_type', [SupplierPayment::class, Expense::class])->orWhere(fn ($q) => $q->where('journal_entries.source_type', CustomerSettlement::class)->where('journal_entries.source_event', 'reversal')))", """->where(fn ($q) => $q->whereIn('journal_entries.source_type', [SupplierPayment::class, Expense::class])
+                          ->orWhere(fn ($q) => $q->where('journal_entries.source_type', CustomerSettlement::class)->where('journal_entries.source_event', 'reversal'))
+                          ->orWhere(fn ($q) => $q->where('journal_entries.source_type', PurchaseInvoice::class)->where('journal_entries.source_event', 'like', 'return:%')))""")
+          p.write_text(s)
+          PY
+          git add app/Http/Controllers/Pharmacy/DailyClosingController.php app/Services/DailyClosing/DailyClosingService.php
+          for file in app/Http/Controllers/Pharmacy/{DailyClosingController,SafeController}.php app/Services/Purchasing/{ApplySupplierCredit,RecordPurchaseReturn}.php app/Services/DailyClosing/DailyClosingService.php; do php -l "$file"; done
+          printf '%s\n' 'Daily closing controller | Preserve historical read-only reports, date validation and closed_at checks while using selected-branch authorization.' 'Daily closing service | Include supplier cash refunds and expenses together in snapshot and shift totals.' >> "$report/reviewed-resolutions.txt"
           git diff --name-only --diff-filter=U > "$report/remaining-conflicts.txt"
           mkdir -p "$report/conflict-hunks"
           while IFS= read -r path; do
@@ -280,7 +320,7 @@ jobs:
             git diff --cc -- "$path" > "$report/conflict-hunks/$path.diff"
           done < "$report/remaining-conflicts.txt"
           count="$(wc -l < "$report/remaining-conflicts.txt")"
-          echo "Reviewed resolutions applied: 11; remaining conflicts: $count" >> "$GITHUB_STEP_SUMMARY"
+          echo "Reviewed resolutions applied: 16; remaining conflicts: $count" >> "$GITHUB_STEP_SUMMARY"
           printf '%s\n' "$count" > "$report/remaining-count.txt"
           if [ "$count" -eq 0 ]; then
             git diff --cached --check
