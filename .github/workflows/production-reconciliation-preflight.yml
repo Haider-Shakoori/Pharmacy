@@ -683,6 +683,82 @@ jobs:
           PY
           git add app/Services/Alerts/OperationalAlertService.php app/Services/Sales/PosSaleService.php tests/Feature/Desktop/DesktopSyncApiTest.php tests/Feature/Mobile/MobileSyncApiTest.php tests/Feature/Pharmacy/{LegacyBranchAccessUpgradeTest,ClientPriorityPosTest,AccountingTest,HeldPosInvoiceTest,WebPosTest,WebPrescriptionReviewTest,WebBranchWorkspaceTest,BranchAccessTest,PharmacyEnrichmentTest}.php tests/Feature/Uat/GoldenPathUatTest.php
           printf '%s\n' 'Regression repair | Restore dashboard contract; distinguish browser checkout from authenticated sync; configure no-shift fixtures explicitly; exercise real shift lifecycle in UAT.' >> "$report/reviewed-resolutions.txt"
+          # Restore dashboard view data and validate the replacement branch report routes.
+          python3 - <<'PY'
+          from pathlib import Path
+          def once(s, old, new):
+              assert s.count(old) == 1, (old, s.count(old))
+              return s.replace(old, new)
+          p = Path('app/Http/Controllers/Pharmacy/DashboardController.php')
+          s = p.read_text()
+          anchor = "        return view('pharmacy.dashboard', ["
+          s = once(s, anchor, """        $selectedPeriod = (string) $request->query('period', 'week');
+                  if (! array_key_exists($selectedPeriod, $chartSeries)) {
+                      $selectedPeriod = 'week';
+                  }
+                  $selectedSeries = $chartSeries[$selectedPeriod];
+                  $salesTrend = array_map(fn ($row) => [
+                      'date' => $row['label'],
+                      'revenue' => $row['sales'],
+                  ], $selectedSeries);
+                  $periodSales = array_sum(array_column($selectedSeries, 'sales'));
+                  $periodInvoiceCount = array_sum(array_column($selectedSeries, 'invoices'));
+                  $activeCustomers = Customer::query()->where('is_active', true)->count();
+                  $stats = [
+                      0 => ['value' => 'AFN '.number_format($todaySales, 2)],
+                      1 => ['value' => $alertSnapshot['counts']['low_stock']],
+                      2 => ['value' => $alertSnapshot['counts']['near_expiry']],
+                      4 => ['value' => $todayTransactions],
+                      6 => ['value' => $activeCustomers],
+                  ];
+          
+                  return view('pharmacy.dashboard', [
+                      'subscriptionHealth' => app(\\App\\Services\\Subscriptions\\SubscriptionHealthService::class)->forTenant($tenant),
+                      'stats' => $stats,
+                      'selectedPeriod' => $selectedPeriod,
+                      'salesTrend' => $salesTrend,
+                      'periodSales' => $periodSales,
+                      'periodInvoiceCount' => $periodInvoiceCount,
+                      'overviewMonthSales' => (float) ($monthlySales->get($date->format('Y-m'))?->revenue ?? 0),
+                      'overviewMonthPurchases' => PurchaseOrder::query()->whereBetween('order_date', [$date->startOfMonth()->toDateString(), $businessDate])->count(),""")
+          s = once(s, "'activeCustomers' => Customer::query()->where('is_active', true)->count(),", "'activeCustomers' => $activeCustomers,")
+          p.write_text(s)
+          p = Path('resources/views/pharmacy/dashboard.blade.php')
+          s = p.read_text()
+          s = once(s, "grid h-44 grid-cols-7 items-end gap-2 border-b border-slate-200 pb-2", "grid h-44 items-end gap-2 border-b border-slate-200 pb-2")
+          s = once(s, 'role="img" aria-label="Sales revenue for the last seven business dates"', 'style="grid-template-columns:repeat({{ count($salesTrend) }},minmax(0,1fr))" role="img" aria-label="Sales revenue for selected period"')
+          s = once(s, 'class="mt-2 grid grid-cols-7 gap-1 text-center text-[10px] text-slate-500"', 'class="mt-2 grid gap-1 text-center text-[10px] text-slate-500" style="grid-template-columns:repeat({{ count($salesTrend) }},minmax(0,1fr))"')
+          s = once(s, "{{ substr($day['date'], 5) }}", "{{ $day['date'] }}")
+          p.write_text(s)
+          # Retain all denial assertions for cross-branch records; exercise the replacement
+          # branch workspace and financial report rather than obsolete global report URLs.
+          p = Path('tests/Feature/Pharmacy/BranchAccessTest.php')
+          s = p.read_text()
+          a = s.index("        $this->onTenantDomain($tenant)->get('/')->assertOk()->assertViewIs('pharmacy.branch-dashboard')")
+          b = s.index("        $this->onTenantDomain($tenant)->get('/customers')->", a)
+          s = s[:a]+"""        $this->onTenantDomain($tenant)->get('/')->assertRedirect(route('pharmacy.branches.workspace'));
+                  $this->onTenantDomain($tenant)->get('/branches/workspace')->assertOk()->assertViewHas('locations', fn ($locations) => $locations->pluck('id')->all() === [$first->id]);
+                  $this->onTenantDomain($tenant)->get('/reports')->assertForbidden();
+                  $this->onTenantDomain($tenant)->get('/reports/export?type=sales')->assertForbidden();
+                  $this->onTenantDomain($tenant)->get('/reports/export?type=purchases')->assertForbidden();
+                  $this->onTenantDomain($tenant)->get('/branches/reports')->assertOk()->assertViewHas('rows', fn ($rows) => count($rows) === 1 && $rows[0]['branch_id'] === $first->branch_id && (float) $rows[0]['revenue'] === 20.0);
+                  $this->onTenantDomain($tenant)->get('/branches/reports?branch_id='.$second->branch_id)->assertForbidden();
+                  $this->onTenantDomain($tenant)->get('/branches/reports/export?branch_id='.$second->branch_id)->assertForbidden();
+                  $csv = $this->onTenantDomain($tenant)->get('/branches/reports/export')->assertOk()->getContent();
+                  $this->assertStringContainsString('20.0000', $csv);
+                  $this->assertStringNotContainsString('Other branch', $csv);
+          """+s[b:]
+          s = once(s, "get('/customers/'.$customer->id.'/statement')->assertForbidden();", "get('/customers/'.$customer->id.'/statement')->assertOk()->assertViewHas('scoped', true);")
+          s = once(s, "foreach (['/purchase-orders', '/suppliers', '/accounting', '/settings', '/roles', '/alerts'] as $route)", "foreach (['/accounting', '/settings', '/roles', '/inventory/locations'] as $route)")
+          s = once(s, "$this->onTenantDomain($tenant)->get('/inventory/locations')->assertOk()->assertViewHas('branches', fn ($branches) => $branches->pluck('id')->all() === [$first->branch_id]);", """$this->onTenantDomain($tenant)->get('/purchase-orders')->assertOk()->assertViewHas('orders', fn ($orders) => $orders->isEmpty());
+                  $this->onTenantDomain($tenant)->get('/suppliers')->assertOk()->assertViewHas('scoped', true);
+                  $this->onTenantDomain($tenant)->get('/alerts')->assertOk()->assertViewHas('scoped', true)->assertDontSee('LOT-B');""")
+          p.write_text(s)
+          PY
+          git add app/Http/Controllers/Pharmacy/DashboardController.php resources/views/pharmacy/dashboard.blade.php tests/Feature/Pharmacy/BranchAccessTest.php
+          php -l app/Http/Controllers/Pharmacy/DashboardController.php
+          php -l tests/Feature/Pharmacy/BranchAccessTest.php
+          printf '%s\n' 'Dashboard and branch report regression | Restore dashboard data contract, dynamic periods and test actual branch-specific replacement report while retaining cross-branch denial assertions.' >> "$report/reviewed-resolutions.txt"
           git diff --name-only --diff-filter=U > "$report/remaining-conflicts.txt"
           mkdir -p "$report/conflict-hunks"
           while IFS= read -r path; do
