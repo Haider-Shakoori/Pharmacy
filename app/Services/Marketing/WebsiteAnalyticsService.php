@@ -50,6 +50,8 @@ class WebsiteAnalyticsService
             'mentions' => [], 'mention_totals' => [], 'countries' => [], 'country_sessions' => [], 'devices' => [], 'languages' => [], 'actions' => [],
             'daily' => [], 'landing_pages' => [], 'campaign_terms' => [],
             'search_queries' => [], 'search_period' => null,
+            'gsc_sync' => app(GoogleSearchConsoleSyncService::class)->status(),
+            'filtered_traffic' => [], 'filtered_traffic_total' => 0,
             'coverage' => ['visitors' => false, 'countries' => false, 'sessions' => false],
         ];
 
@@ -126,6 +128,13 @@ class WebsiteAnalyticsService
                 $stmt->execute([$since]);
                 $countries = $stmt->fetchAll();
             }
+            $filteredTraffic = [];
+            if ($tableExists('filtered_traffic')) {
+                $stmt = $db->prepare('SELECT reason AS label, SUM(count) AS total FROM filtered_traffic
+                    WHERE day >= ? GROUP BY reason ORDER BY total DESC');
+                $stmt->execute([$since]);
+                $filteredTraffic = $stmt->fetchAll();
+            }
             $dailyStmt = $db->prepare("SELECT day AS label, SUM(count) AS total FROM daily_metrics
                 WHERE day >= ? AND event='page_view' GROUP BY day ORDER BY day ASC");
             $dailyStmt->execute([$since]);
@@ -137,11 +146,23 @@ class WebsiteAnalyticsService
                 $stmt->execute([$since]);
                 $terms = $stmt->fetchAll();
             }
+            $gscStatus = app(GoogleSearchConsoleSyncService::class)->status();
             $searchQueries = [];
             $searchPeriod = null;
             if ($tableExists('search_console_queries')) {
-                $searchPeriod = $db->query('SELECT period_start,period_end,imported_at FROM search_console_queries
-                    ORDER BY imported_at DESC LIMIT 1')->fetch() ?: null;
+                // Prefer the latest API-settled 28-day window, even if historical
+                // backfill was imported after it. Manual CSV remains a fallback.
+                if (!empty($gscStatus['last_success_at'])
+                    && !empty($gscStatus['latest_start']) && !empty($gscStatus['latest_end'])) {
+                    $searchPeriod = [
+                        'period_start' => $gscStatus['latest_start'],
+                        'period_end' => $gscStatus['latest_end'],
+                        'imported_at' => $gscStatus['last_success_at'],
+                    ];
+                } else {
+                    $searchPeriod = $db->query('SELECT period_start,period_end,imported_at FROM search_console_queries
+                        ORDER BY imported_at DESC LIMIT 1')->fetch() ?: null;
+                }
                 if ($searchPeriod) {
                     $stmt = $db->prepare('SELECT query, clicks, impressions, ctr, position FROM search_console_queries
                         WHERE period_start=? AND period_end=? ORDER BY impressions DESC LIMIT 70');
@@ -172,6 +193,9 @@ class WebsiteAnalyticsService
                 'daily' => $daily,
                 'landing_pages' => $landing, 'campaign_terms' => $terms,
                 'search_queries' => $searchQueries, 'search_period' => $searchPeriod,
+                'gsc_sync' => $gscStatus,
+                'filtered_traffic' => $filteredTraffic,
+                'filtered_traffic_total' => array_sum(array_map(static fn (array $row): int => (int) $row['total'], $filteredTraffic)),
                 'coverage' => ['visitors' => $hasVisitors, 'countries' => $hasCountry, 'sessions' => $hasSessions],
             ];
         } catch (PDOException $e) {
