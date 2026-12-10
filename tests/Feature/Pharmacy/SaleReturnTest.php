@@ -3,6 +3,7 @@
 namespace Tests\Feature\Pharmacy;
 
 use App\Models\Branch;
+use App\Models\Customer;
 use App\Models\Medicine;
 use App\Models\ProductBatch;
 use App\Models\Sale;
@@ -79,6 +80,20 @@ class SaleReturnTest extends TestCase
 
             $this->actingAs($user)->withHeader('Host', $host)->post('/pos/sales/'.$sale->id.'/returns', $payload)->assertRedirect();
             $this->assertSame(1, StockMovement::query()->where('movement_type', 'sale_return')->count());
+            $this->actingAs($user)->withHeader('Host', $host)->post('/pos/sales/'.$sale->id.'/returns', [...$payload, 'reason' => 'Different return'])->assertConflict();
+            $customer = Customer::query()->create(['name' => 'Credit customer', 'is_active' => true]);
+            // The first refund was cash against the paid portion. The remaining
+            // ten AFN is outstanding credit, not another cash refund.
+            $sale->update(['customer_id' => $customer->id, 'paid_total' => 10, 'due_total' => 10, 'payment_status' => 'partial']);
+            $credit = [...$payload, 'idempotency_key' => 'return-002'];
+            $this->actingAs($user)->withHeader('Host', $host)->post('/pos/sales/'.$sale->id.'/returns', $credit)->assertSessionHasErrors('refunds');
+            $this->assertSame('10.0000', $sale->fresh()->due_total);
+            $credit['refunds'] = [['method' => 'credit', 'amount' => 10]];
+            $this->actingAs($user)->withHeader('Host', $host)->post('/pos/sales/'.$sale->id.'/returns', $credit)->assertRedirect()->assertSessionHasNoErrors();
+            $this->assertSame('0.0000', $sale->fresh()->due_total);
+            $this->assertSame('20.0000', $sale->fresh()->grand_total);
+            $this->assertSame('10.0000', $sale->fresh()->paid_total);
+            $this->assertSame(2, StockMovement::query()->where('movement_type', 'sale_return')->count());
         });
     }
 }

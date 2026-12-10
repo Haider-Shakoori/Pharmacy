@@ -60,6 +60,7 @@ class WebCustomerBranchCompatibilityTest extends TestCase
         $this->post($url.'/bulk-payment', [...$bulk, 'amount' => 21])->assertConflict();
         $tenant->run(fn () => User::query()->findOrFail($owner->id)->branches()->sync([$other->branch_id]));
         $this->get($receipt)->assertForbidden();
+        $this->post(str_replace('/receipt', '/reverse', parse_url($receipt, PHP_URL_PATH)), ['reason' => 'No access'])->assertForbidden();
         $this->get($combined)->assertNotFound();
         $this->post($url.'/bulk-payment', $bulk)->assertConflict();
         $tenant->run(function () use ($local, $foreign): void {

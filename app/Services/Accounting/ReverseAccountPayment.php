@@ -6,6 +6,7 @@ use App\Models\CustomerSettlement;
 use App\Models\JournalEntry;
 use App\Models\PurchaseInvoice;
 use App\Models\Sale;
+use App\Models\SaleReturn;
 use App\Models\StockLocation;
 use App\Models\SupplierPayment;
 use App\Services\DailyClosing\DailyClosingService;
@@ -29,6 +30,9 @@ class ReverseAccountPayment
             $date = $this->closing->businessDate();
             if ($customer && ($invoice->status !== 'completed' || $this->closing->salesBlocked($invoice->location, $date))) {
                 throw ValidationException::withMessages(['reason' => 'Sale unavailable or business day closed.']);
+            }
+            if ($customer && SaleReturn::query()->where('sale_id', $invoice->id)->where('status', 'completed')->exists()) {
+                throw ValidationException::withMessages(['reason' => 'Reconcile completed sale returns before reversing customer payments.']);
             }
             if (! $customer && $payment->stock_location_id && $this->closing->salesBlocked(StockLocation::findOrFail($payment->stock_location_id), $date)) {
                 throw ValidationException::withMessages(['reason' => 'Daily closing has already been finalized.']);

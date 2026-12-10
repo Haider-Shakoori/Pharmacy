@@ -30,10 +30,22 @@ class SaleReturnService
     public function process(Sale $sale, User $user, array $data): SaleReturn
     {
         return DB::transaction(function () use ($sale, $user, $data): SaleReturn {
+            $sale = Sale::query()->lockForUpdate()->findOrFail($sale->id);
             $existing = SaleReturn::query()->where('idempotency_key', $data['idempotency_key'])->first();
 
             if ($existing) {
-                return $existing->load(['lines.allocations', 'refunds']);
+                abort_unless($existing->sale_id === $sale->id && $existing->stock_location_id === $sale->stock_location_id
+                    && (int) $existing->created_by === $user->id && $existing->status === 'completed'
+                    && $existing->reason === $data['reason'], 409);
+                $existing->load(['lines.allocations', 'refunds']);
+                $requested = collect($data['lines'])->filter(fn ($line) => BigDecimal::of((string) $line['quantity'])->isPositive())
+                    ->map(fn ($line) => [$line['sale_line_id'], $this->decimal(BigDecimal::of((string) $line['quantity']))])->sort()->values()->all();
+                $posted = $existing->lines->map(fn ($line) => [$line->sale_line_id, $line->quantity])->sort()->values()->all();
+                $requestedRefunds = collect($data['refunds'])->map(fn ($refund) => [$refund['method'], $this->decimal(BigDecimal::of((string) $refund['amount'])), $refund['reference'] ?? null])->sort()->values()->all();
+                $postedRefunds = $existing->refunds->map(fn ($refund) => [$refund->method, $refund->amount, $refund->reference])->sort()->values()->all();
+                abort_unless($requested === $posted && $requestedRefunds === $postedRefunds, 409);
+
+                return $existing;
             }
 
             if ($sale->status !== 'completed') {
@@ -170,10 +182,14 @@ class SaleReturnService
             }
 
             $submittedRefund = BigDecimal::zero();
+            $creditRefund = BigDecimal::zero();
 
             foreach ($data['refunds'] as $refund) {
                 $amount = BigDecimal::of((string) $refund['amount']);
                 $submittedRefund = $submittedRefund->plus($amount);
+                if ($refund['method'] === 'credit') {
+                    $creditRefund = $creditRefund->plus($amount);
+                }
 
                 SaleReturnRefund::query()->create([
                     'sale_return_id' => $saleReturn->id,
@@ -187,6 +203,26 @@ class SaleReturnService
             if (! $submittedRefund->isEqualTo($refundTotal)) {
                 throw ValidationException::withMessages([
                     'refunds' => 'Refund settlement must equal the calculated return amount.',
+                ]);
+            }
+
+            $due = BigDecimal::of($sale->due_total);
+            $paid = BigDecimal::of($sale->paid_total);
+            $priorCredit = BigDecimal::of((string) SaleReturnRefund::query()
+                ->whereIn('sale_return_id', SaleReturn::query()->where('sale_id', $sale->id)->where('status', 'completed')->select('id'))
+                ->where('method', 'credit')->sum('amount'));
+            if (! BigDecimal::of($sale->grand_total)->minus($paid)->minus($priorCredit)->isEqualTo($due)) {
+                throw ValidationException::withMessages(['refunds' => 'Existing sale credit requires reconciliation before another return.']);
+            }
+            $requiredCredit = $refundTotal->isLessThan($due) ? $refundTotal : $due;
+            if (! $creditRefund->isEqualTo($requiredCredit) || ($creditRefund->isPositive() && ! $sale->customer_id)) {
+                throw ValidationException::withMessages(['refunds' => 'Reduce outstanding customer credit first, then refund any remaining paid amount.']);
+            }
+            if ($creditRefund->isPositive()) {
+                $remainingDue = $due->minus($creditRefund);
+                $sale->update([
+                    'due_total' => $this->decimal($remainingDue),
+                    'payment_status' => $remainingDue->isZero() ? 'paid' : ($paid->isZero() ? 'credit' : 'partial'),
                 ]);
             }
 

@@ -77,9 +77,10 @@ class AccountStatementController extends Controller
         return back()->with('success', __('accounts.payment_recorded'));
     }
 
-    public function reverseCustomer(Request $request, Customer $customer, CustomerSettlement $payment, ReverseAccountPayment $service): RedirectResponse
+    public function reverseCustomer(Request $request, Customer $customer, CustomerSettlement $payment, ReverseAccountPayment $service, WebBranchContext $branch): RedirectResponse
     {
-        abort_unless($customer->sales()->whereKey($payment->sale_id)->exists(), 404);
+        $sale = $customer->sales()->whereKey($payment->sale_id)->firstOrFail();
+        $branch->assertLocation($request, (string) $sale->stock_location_id);
         $service->reverse($payment, $request->validate(['reason' => 'required|string|max:500'])['reason'], $request->user()->id);
 
         return back();
