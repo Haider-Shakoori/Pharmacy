@@ -18,7 +18,7 @@ jobs:
         run: |
           set -euo pipefail
           BASE=b202e253fab651ee77fdb4d74a8125e6219f1ec8
-          CANDIDATE=0ced0d5d7e2f72ad454e32917773007d59b0e102
+          CANDIDATE=507a3ba44a966b233353e802ef7a8f58593f508b
           git cat-file -e "$BASE^{commit}"
           git cat-file -e "$CANDIDATE^{commit}"
           mkdir -p reconciliation-report
@@ -39,7 +39,7 @@ jobs:
         run: |
           set -euo pipefail
           BASE=b202e253fab651ee77fdb4d74a8125e6219f1ec8
-          CANDIDATE=0ced0d5d7e2f72ad454e32917773007d59b0e102
+          CANDIDATE=507a3ba44a966b233353e802ef7a8f58593f508b
           report="$PWD/reconciliation-report"
           git config user.name "Darmaltoon integration review"
           git config user.email "integration-review@users.noreply.github.com"
@@ -900,8 +900,119 @@ jobs:
           path: ${{ runner.temp }}/combined-regression.xml
           if-no-files-found: warn
           retention-days: 7
+  mysql-schema-compatibility:
+    needs: compare
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [central-fresh, central-resume, tenant-fresh]
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: disposable-ci-root-fixture-only
+          MYSQL_DATABASE: darmaltoon_migration_test
+          MYSQL_USER: darmaltoon_migration_runner
+          MYSQL_PASSWORD: disposable-migration-fixture-only
+        ports:
+          - 33306:3306
+        options: >-
+          --health-cmd="mysqladmin ping --silent"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: reconciled-source
+          path: source-input
+      - name: Verify and extract exact sealed source
+        run: |
+          set -euo pipefail
+          (cd source-input && sha256sum -c SHA256SUMS)
+          mkdir merged
+          tar -xzf source-input/source.tar.gz -C merged
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo_sqlite, pdo_mysql, sodium
+          coverage: none
+      - name: Install dependencies
+        working-directory: merged
+        run: |
+          set -euo pipefail
+          composer install --no-interaction --prefer-dist --no-progress
+          cp .env.example .env
+          php artisan key:generate
+      - name: Execute actual MySQL migrations and recovery fixture
+        working-directory: merged
+        env:
+          APP_ENV: testing
+        run: php tests/Support/mysql-release-migration-fixture.php "${{ matrix.mode }}"
+  mysql-concurrency:
+    needs: compare
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - test: DesktopRecoveryMysqlConcurrencyTest
+            database: darmaltoon_recovery_test
+            user: darmaltoon_recovery_runner
+            password: disposable-recovery-fixture-only
+          - test: TenantQuotaMysqlConcurrencyTest
+            database: darmaltoon_quota_test
+            user: darmaltoon_quota_runner
+            password: disposable-quota-fixture-only
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: disposable-ci-root-fixture-only
+          MYSQL_DATABASE: ${{ matrix.database }}
+          MYSQL_USER: ${{ matrix.user }}
+          MYSQL_PASSWORD: ${{ matrix.password }}
+        ports:
+          - 33306:3306
+        options: >-
+          --health-cmd="mysqladmin ping --silent"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: reconciled-source
+          path: source-input
+      - name: Verify and extract exact sealed source
+        run: |
+          set -euo pipefail
+          (cd source-input && sha256sum -c SHA256SUMS)
+          mkdir merged
+          tar -xzf source-input/source.tar.gz -C merged
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo_sqlite, pdo_mysql, sodium, pcntl
+          coverage: none
+      - name: Install dependencies
+        working-directory: merged
+        run: |
+          set -euo pipefail
+          composer install --no-interaction --prefer-dist --no-progress
+          cp .env.example .env
+          php artisan key:generate
+      - name: Execute dedicated concurrency fixture
+        working-directory: merged
+        env:
+          DARMALTOON_MYSQL_RECOVERY_TEST: '1'
+          DARMALTOON_MYSQL_QUOTA_TEST: '1'
+        run: vendor/bin/phpunit --filter="${{ matrix.test }}" --fail-on-skipped --fail-on-empty-test-suite
   package:
-    needs: combined-regression
+    needs: [combined-regression, mysql-schema-compatibility, mysql-concurrency]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -947,7 +1058,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 0ced0d5d7e2f72ad454e32917773007d59b0e102
+          ref: 507a3ba44a966b233353e802ef7a8f58593f508b
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
