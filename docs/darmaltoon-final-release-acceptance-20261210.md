@@ -56,3 +56,25 @@ Assigned users have explicitly scoped routes for POS, held invoices, sales retur
 At `315c4df15c472a21ce3aa66c476349bebafb29cb`, UAT 48504536758 recorded 621 passed, 1 failed, 2 skipped (4637 assertions). The failing purchase order view contained adjacent Blade directives. The stabilization commit separates the directives, adds a compile-and-PHP-lint gate for all Blade views, and expands purchase form regression coverage. Await exact-head CI before closing this gate. No production change is authorized.
 
 Branch purchasing and stock mutation routes, scoped return/credit endpoints, live operational alerts and return history have now been implemented on the candidate, not yet fully verified. Historical unscoped notifications and shared master-data administration remain restricted. Do not grant legacy unallocated purchase access automatically. A final parity review and explicit acceptance of remaining restrictions are required. Practical testing and release signing are independent gates.
+
+## Verified automated baseline and release handoff
+
+The exact candidate `ab63e2df85536a6bd1120f185ea1380788d3dcfa` passed CI 48504988427, UAT 48504988711, integrated contracts 48504988470, desktop fixtures 48504991405, and MySQL quota 48504988333. CI recorded 622 passed, 2 skipped, 4667 assertions; apex-domain routing additionally passed 4 tests/11 assertions. All compiled Blade views, Pint, Composer audit (no advisories reported) and frontend build passed. A comparison from `a1c7cafd14f1310db9d0958761ebe82ff31b9e73` showed 17 descendant commits and no mobile source or mobile packaging workflow changes. At that earlier exact revision all nine workflows passed, including Android/iOS compile-only run 48479524191. Native packages are still synthetic-key compilation rehearsals, not signed deliverables. Do not mislabel previous build evidence as a run at the latest backend SHA.
+
+### Outstanding release blockers (not optional)
+
+- The previous deployed web revision supports live branch assignments via its own flag. The candidate web controller only persists drafts; migration retains legacy restrictions. The service named BranchAssignmentService::saveDraft actually writes live access and is not the web draft controller. Audit all callers and reconcile live assignment publication, audit trail, legacy flag compatibility, revision invalidation, and native grant revocation before offering activation. Do not enable the live assignment path or the default-off native feature flags simply because CI passed. Separate multi-branch desktop work must be reconciled with its owner, not overwritten.
+- Confirm the two skipped test cases and their applicability. Automated tests and compile rehearsals do not demonstrate real iPhone checkout stability, Windows installer/SQLite upgrade, LAN authorization, or production migration compatibility.
+- Explicitly accept or reconcile remaining legacy unallocated purchase access, historical notifications, shared master-data administration, and pharmacy-wide reports for restricted users.
+
+### Practical acceptance sequence (disposable data only)
+
+1. Record exact backend/mobile/desktop revisions and test package digests. Use a disposable tenant and local database, approved test signing identities, and synthetic customer/medicine records. Never use production keys in compile rehearsals.
+2. Exercise each entitled operating mode, seven-day trial, paid expiry/renewal, wrong tenant/device, quota exhaustion, license-first enrollment and logout/restart. Verify standalone never sends pharmacy data to sync endpoints.
+3. On iPhone and Android, perform cash and credit checkout, rapid repeated taps, receipt/share failure, app restart and interrupted network. Verify one intended sale, matching stock and payment totals, no crash, and recoverable pending operations.
+4. On Windows, verify standalone, main server and LAN client install/upgrade, branch enforcement on server and terminal, offline sale, reconnection, replay and branch reassignment. Keep connected-online package acceptance separate.
+5. Rehearse branch permission migration on a populated disposable copy, preserve old assignments and test permission reduction, branch switching, rejected/pending transactions, same-location returns and supplier credits, financial totals and notification confidentiality. Check web/native behavior together before live assignment publication.
+6. Verify encrypted backup restoration, retained identity, inventory/accounting reconciliation, and upgrade without uninstalling or clearing application data. Record pass/fail evidence and stop on data loss, leakage, incorrect balances, or crash.
+7. Only after all applicable gates pass, obtain release approval, independently verify signing pins and final package signatures/digests, and obtain separate deployment approval with migration/backup/rollback plan.
+
+No production authorization has been granted. The release acceptance checklist remains open for installed-device and rollout gates.
