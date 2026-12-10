@@ -56,7 +56,14 @@
             <input name="supplier_invoice_number" placeholder="Supplier invoice #" class="rounded-xl border border-slate-300 px-3 py-2.5">
             <input type="date" name="invoice_date" value="{{ now()->toDateString() }}" required class="rounded-xl border border-slate-300 px-3 py-2.5">
             <input type="date" name="due_date" class="rounded-xl border border-slate-300 px-3 py-2.5">
-            <select name="goods_receipt_id" @if($scoped) required @endif class="rounded-xl border border-slate-300 px-3 py-2.5">@if(!$scoped)<option value="">No linked GRN</option>@endif@foreach ($order->receipts as $receipt)<option value="{{ $receipt->id }}">{{ $receipt->receipt_number }}</option>@endforeach</select>
+            <select name="goods_receipt_id" @required($scoped) class="rounded-xl border border-slate-300 px-3 py-2.5">
+                @if (! $scoped)
+                    <option value="">No linked GRN</option>
+                @endif
+                @foreach ($order->receipts as $receipt)
+                    <option value="{{ $receipt->id }}">{{ $receipt->receipt_number }}</option>
+                @endforeach
+            </select>
             <input name="notes" placeholder="Notes" class="rounded-xl border border-slate-300 px-3 py-2.5 md:col-span-3">
             <button class="rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white">Record invoice</button>
         </form>

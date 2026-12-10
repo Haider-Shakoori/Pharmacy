@@ -63,6 +63,7 @@ class PurchasingTest extends TestCase
         $this->get('/purchase-orders')->assertOk()->assertSee('PO-LOCAL')->assertDontSee('PO-FOREIGN');
         $this->get('/purchase-orders/'.$foreign->purchase_order_id)->assertForbidden();
         $this->get('/purchase-orders/'.$local->purchase_order_id)->assertOk();
+        $this->get('/purchase-orders/create')->assertOk()->assertSee($main->id)->assertDontSee($other->id);
         $this->post('/purchase-orders/'.$foreign->purchase_order_id.'/cancel')->assertForbidden();
         $this->post('/purchase-orders/'.$foreign->purchase_order_id.'/reverse-unpaid', ['reason' => 'Forbidden'])->assertForbidden();
         $this->post('/purchase-orders/'.$foreign->purchase_order_id.'/return-line')->assertForbidden();

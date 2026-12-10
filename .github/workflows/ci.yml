@@ -59,6 +59,13 @@ jobs:
           php artisan route:cache
           php artisan route:list --json | jq -e "$exact"
 
+      - name: Compile and lint Blade views
+        run: |
+          set -euo pipefail
+          trap 'php artisan view:clear >/dev/null' EXIT
+          php artisan view:cache
+          find storage/framework/views -type f -name '*.php' -print0 | xargs -0 -r -n 1 php -l
+
       - name: Run Laravel tests
         run: php artisan test
 
