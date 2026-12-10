@@ -12,3 +12,7 @@
 @if(auth()->user()->hasPermission('daily_closing.perform'))
     <a href="{{ route('pharmacy.daily-closing.index') }}" class="block rounded-lg px-3 py-2.5 text-sm font-semibold">{{ __('branches.daily_closing') }}</a>
 @endif
+
+@if(auth()->user()->hasPermission('customers.manage'))
+    <a href="{{ route('pharmacy.customers.index') }}" class="block rounded-lg px-3 py-2.5 text-sm font-semibold">{{ __('pharmacy.nav.customers') }}</a>
+@endif

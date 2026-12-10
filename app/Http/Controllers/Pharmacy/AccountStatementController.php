@@ -10,6 +10,7 @@ use App\Models\Supplier;
 use App\Models\SupplierPayment;
 use App\Services\Accounting\AllocateAccountPayment;
 use App\Services\Accounting\ReverseAccountPayment;
+use App\Services\Branches\WebBranchContext;
 use Brick\Math\BigDecimal;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -27,9 +28,10 @@ class AccountStatementController extends Controller
         return $this->statement($request, $supplier, 'accounts_payable', true);
     }
 
-    public function customerReceipt(Customer $customer, CustomerSettlement $payment): View
+    public function customerReceipt(Customer $customer, CustomerSettlement $payment, Request $request, WebBranchContext $branch): View
     {
-        abort_unless($customer->sales()->whereKey($payment->sale_id)->exists(), 404);
+        $sale = $customer->sales()->whereKey($payment->sale_id)->firstOrFail();
+        $branch->assertLocation($request, (string) $sale->stock_location_id);
 
         return view('pharmacy.accounts.receipt', ['party' => $customer, 'payment' => $payment, 'supplier' => false]);
     }

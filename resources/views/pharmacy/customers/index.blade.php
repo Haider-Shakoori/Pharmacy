@@ -4,7 +4,7 @@
 <div class="mx-auto max-w-7xl space-y-5">
     <div class="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
         <div><p class="text-sm font-semibold text-blue-700">Customer accounts</p><h1 class="text-3xl font-bold">Customers</h1><p class="mt-1 text-sm text-slate-500">Credit limits, outstanding balances and sales history.</p></div>
-        <a href="{{ route('pharmacy.customers.create') }}" class="rounded-xl bg-blue-700 px-4 py-2.5 text-sm font-bold text-white">Add customer</a>
+        @if(! $scoped)<a href="{{ route('pharmacy.customers.create') }}" class="rounded-xl bg-blue-700 px-4 py-2.5 text-sm font-bold text-white">Add customer</a>@endif
     </div>
     <form method="GET" class="flex gap-2 rounded-2xl border border-slate-200 bg-white p-4">
         <input name="search" value="{{ $search }}" aria-label="Search customers" placeholder="Search name, phone or email..." class="min-w-0 flex-1 rounded-xl border border-slate-300 px-3 py-2.5">
@@ -21,7 +21,7 @@
                         <td class="px-4 py-3">{{ $customer->sales_count }}</td>
                         <td class="px-4 py-3 text-end">{{ number_format((float) $customer->credit_limit, 2) }} AFN</td>
                         <td class="px-4 py-3 text-end font-semibold {{ (float) ($customer->outstanding_credit ?? 0) > 0 ? 'text-amber-700' : 'text-slate-700' }}">{{ number_format((float) ($customer->outstanding_credit ?? 0), 2) }} AFN</td>
-                        <td class="px-4 py-3 text-end"><a class="font-semibold text-blue-700" href="{{ route('pharmacy.customers.edit', $customer) }}">Edit</a> <a class="ms-2 text-teal-700" href="{{ route('pharmacy.customers.statement', $customer) }}">{{ __('accounts.statement') }}</a> @if(auth()->user()->hasPermission('pos.sell'))<a class="ms-2 text-teal-700" href="{{ route('pharmacy.customers.show', $customer) }}#account-payment">{{ __('accounts.receive_payment') }}</a>@endif</td>
+                        <td class="px-4 py-3 text-end">@if(! $scoped)<a class="font-semibold text-blue-700" href="{{ route('pharmacy.customers.edit', $customer) }}">Edit</a> <a class="ms-2 text-teal-700" href="{{ route('pharmacy.customers.statement', $customer) }}">{{ __('accounts.statement') }}</a>@endif @if(auth()->user()->hasPermission('pos.sell'))<a class="ms-2 text-teal-700" href="{{ route('pharmacy.customers.show', $customer) }}#account-payment">{{ __('accounts.receive_payment') }}</a>@endif</td>
                     </tr>
                 @empty
                     <tr><td colspan="5" class="px-4 py-10 text-center text-slate-500">No customers found.</td></tr>

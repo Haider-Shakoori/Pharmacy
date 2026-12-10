@@ -7,6 +7,8 @@ use App\Http\Requests\Pharmacy\StoreCustomerRequest;
 use App\Http\Requests\Pharmacy\UpdateCustomerRequest;
 use App\Models\Customer;
 use App\Models\CustomerSettlement;
+use App\Models\Sale;
+use App\Services\Branches\WebBranchContext;
 use App\Services\Sales\RecordCustomerSettlement;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -14,14 +16,16 @@ use Illuminate\View\View;
 
 class CustomerController extends Controller
 {
-    public function index(Request $request): View
+    public function index(Request $request, WebBranchContext $branch): View
     {
         $search = trim((string) $request->query('search'));
+        $scoped = $branch->scoped($request);
+        $locations = $scoped ? $branch->locations($request)->pluck('id')->all() : null;
 
         return view('pharmacy.customers.index', [
             'customers' => Customer::query()
-                ->withCount(['sales' => fn ($query) => $query->where('status', 'completed')])
-                ->withSum(['sales as outstanding_credit' => fn ($query) => $query->where('status', 'completed')], 'due_total')
+                ->withCount(['sales' => fn ($query) => $query->where('status', 'completed')->when($locations !== null, fn ($q) => $q->whereIn('stock_location_id', $locations))])
+                ->withSum(['sales as outstanding_credit' => fn ($query) => $query->where('status', 'completed')->when($locations !== null, fn ($q) => $q->whereIn('stock_location_id', $locations))], 'due_total')
                 ->when($search !== '', fn ($query) => $query->where(fn ($query) => $query
                     ->where('name', 'like', "%{$search}%")
                     ->orWhere('phone', 'like', "%{$search}%")
@@ -30,6 +34,7 @@ class CustomerController extends Controller
                 ->paginate(config('pharmacy.performance.default_page_size'))
                 ->withQueryString(),
             'search' => $search,
+            'scoped' => $scoped,
         ]);
     }
 
@@ -45,21 +50,25 @@ class CustomerController extends Controller
         return redirect()->route('pharmacy.customers.show', $customer)->with('success', 'Customer created.');
     }
 
-    public function show(Customer $customer): View
+    public function show(Customer $customer, Request $request, WebBranchContext $branch): View
     {
-        $sales = $customer->sales()->where('status', 'completed')->latest('completed_at')->paginate(20);
+        $scoped = $branch->scoped($request);
+        $query = $customer->sales()->where('status', 'completed')
+            ->when($scoped, fn ($q) => $q->whereIn('stock_location_id', $branch->locations($request)->select('id')));
+        $sales = (clone $query)->latest('completed_at')->paginate(20);
 
         return view('pharmacy.customers.show', [
             'customer' => $customer,
-            'settlements' => CustomerSettlement::query()->with('paymentJournal')->whereIn('sale_id', $customer->sales()->select('id'))->latest('paid_at')->paginate(20, ['*'], 'payments_page'),
-            'outstandingSales' => $customer->sales()->where('status', 'completed')->where('due_total', '>', 0)->orderBy('business_date')->get(),
+            'scoped' => $scoped,
+            'settlements' => CustomerSettlement::query()->with('paymentJournal')->whereIn('sale_id', (clone $query)->select('id'))->latest('paid_at')->paginate(20, ['*'], 'payments_page'),
+            'outstandingSales' => (clone $query)->where('due_total', '>', 0)->orderBy('business_date')->get(),
             'sales' => $sales,
-            'salesTotal' => (string) $customer->sales()->where('status', 'completed')->sum('grand_total'),
-            'outstandingCredit' => (string) $customer->sales()->where('status', 'completed')->sum('due_total'),
+            'salesTotal' => (string) (clone $query)->sum('grand_total'),
+            'outstandingCredit' => (string) (clone $query)->sum('due_total'),
         ]);
     }
 
-    public function receivePayment(Request $request, Customer $customer, RecordCustomerSettlement $recorder): RedirectResponse
+    public function receivePayment(Request $request, Customer $customer, RecordCustomerSettlement $recorder, WebBranchContext $branch): RedirectResponse
     {
         abort_unless($request->user()->hasPermission('pos.sell'), 403);
         $data = $request->validate([
@@ -70,6 +79,8 @@ class CustomerController extends Controller
             'idempotency_key' => ['required', 'uuid'],
         ]);
         $saleId = $data['sale_id'];
+        $sale = Sale::query()->where('customer_id', $customer->id)->where('status', 'completed')->findOrFail($saleId);
+        $branch->assertLocation($request, (string) $sale->stock_location_id);
         unset($data['sale_id']);
         $payment = $recorder->record($customer, $saleId, $data, $request->user()->id);
         if ($request->boolean('print')) {

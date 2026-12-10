@@ -70,7 +70,8 @@ class WebBranchWorkspaceTest extends TestCase
         $payload = ['stock_location_id' => $second->id, 'idempotency_key' => 'branch-web-test', 'lines' => [['medicine_id' => $medicine->id, 'quantity' => 1]], 'payments' => [['method' => 'cash', 'amount' => 5]]];
         $this->postJson('/pos/sales', $payload)->assertForbidden();
         $this->getJson('/reports')->assertForbidden();
-        $this->getJson('/customers')->assertForbidden();
+        $this->get('/customers')->assertOk();
+        $this->get('/customers/create')->assertForbidden();
         $this->getJson('/users')->assertForbidden();
         $tenant->run(function (): void {
             $this->assertSame(0, Sale::query()->count());
