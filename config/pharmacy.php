@@ -23,6 +23,8 @@ return [
     'marketing_leads' => [
         'import_token' => env('DARMALTOON_LEAD_IMPORT_TOKEN', ''),
     ],
+    // Enable only after production presentation assets and visual acceptance are complete.
+    'reference_dashboard_enabled' => env('PHARMACY_REFERENCE_DASHBOARD_ENABLED', false),
     'gsc_credentials_path' => env('GSC_SERVICE_ACCOUNT_JSON', ''),
     'gsc_site_url' => env('GSC_SITE_URL', 'https://darmaltoon.com/'),
     'marketing_analytics_db_path' => env('DARMALTOON_MARKETING_ANALYTICS_DB', dirname(base_path()).'/.darmaltoon-analytics/metrics.sqlite'),
