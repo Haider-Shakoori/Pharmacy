@@ -1,0 +1,44 @@
+name: Production reconciliation preflight
+on:
+  push:
+    branches: [ci/production-reconciliation-20261210]
+    paths: ['.github/workflows/production-reconciliation-preflight.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check merge compatibility without modifying either release
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE=ebd929b28f86514f0ba69a04d49c445f69021ade
+          CANDIDATE=0ced0d5d7e2f72ad454e32917773007d59b0e102
+          git cat-file -e "$BASE^{commit}"
+          git cat-file -e "$CANDIDATE^{commit}"
+          mkdir -p reconciliation-report
+          git diff --name-status "$BASE" "$CANDIDATE" > reconciliation-report/endpoint-differences.txt
+          git ls-tree -r "$BASE" app bootstrap config database lang public resources routes composer.json composer.lock artisan > reconciliation-report/production-git-baseline.txt
+          set +e
+          git merge-tree --write-tree --name-only "$BASE" "$CANDIDATE" > reconciliation-report/merge-tree.txt
+          result=$?
+          set -e
+          echo "$result" > reconciliation-report/merge-exit-code.txt
+          echo "Merge preflight exit status: $result" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$result" -gt 1 ]; then exit "$result"; fi
+          if [ "$result" = 1 ]; then
+            echo "Conflicts require explicit reconciliation. No deployment authorized by this check." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: production-reconciliation-report
+          path: reconciliation-report/
+          retention-days: 7
+          if-no-files-found: error
+      - name: Enforce merge compatibility gate
+        run: test "$(cat reconciliation-report/merge-exit-code.txt)" = 0
