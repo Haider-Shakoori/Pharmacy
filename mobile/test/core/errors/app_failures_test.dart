@@ -77,7 +77,7 @@ void main() {
     expect(failures.notice.value, isNull);
   });
 
-  test('silent duplicate escalates once without reopening dismissed notice', () {
+  test('silent duplicate notifies once and stays dismissed', () {
     final failures = AppFailures();
     addTearDown(failures.history.dispose);
     addTearDown(failures.notice.dispose);
