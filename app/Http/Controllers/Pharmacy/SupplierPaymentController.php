@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Pharmacy;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Pharmacy\StoreSupplierPaymentRequest;
 use App\Models\PurchaseInvoice;
+use App\Services\Branches\WebBranchContext;
 use App\Services\Purchasing\RecordSupplierPayment;
 use Illuminate\Http\RedirectResponse;
 
@@ -14,7 +15,13 @@ class SupplierPaymentController extends Controller
         StoreSupplierPaymentRequest $request,
         PurchaseInvoice $purchaseInvoice,
         RecordSupplierPayment $recorder,
+        WebBranchContext $branch,
     ): RedirectResponse {
+        if ($branch->scoped($request)) {
+            $location = $purchaseInvoice->goodsReceipt?->stock_location_id;
+            abort_unless($location && $request->validated('stock_location_id') === $location, 403);
+            $branch->assertLocation($request, (string) $location);
+        }
         $payment = $recorder->record(
             $purchaseInvoice,
             [

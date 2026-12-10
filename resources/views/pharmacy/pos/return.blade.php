@@ -14,7 +14,7 @@
     @endif
     <form method="POST" action="{{ route('pharmacy.returns.store', $sale) }}" class="space-y-5">
         @csrf
-        <input type="hidden" name="idempotency_key" value="{{ (string) \Illuminate\Support\Str::uuid() }}">
+        <input type="hidden" name="idempotency_key" value="{{ old('idempotency_key', (string) \Illuminate\Support\Str::uuid()) }}">
 
         <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white">
             <div class="overflow-x-auto"><table class="min-w-[680px] w-full text-sm">
@@ -38,11 +38,23 @@
 
         <section class="rounded-2xl border border-slate-200 bg-white p-5">
             <label class="block"><span class="text-sm font-semibold">Return reason</span><textarea name="reason" required rows="3" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5">{{ old('reason') }}</textarea></label>
-            <div class="mt-4 grid gap-3 sm:grid-cols-[140px_1fr]">
-                <select name="refunds[0][method]" class="rounded-xl border border-slate-300 px-3 py-2.5"><option value="cash">Cash refund</option><option value="bank">Bank refund</option><option value="mobile">Mobile refund</option><option value="credit">Reduce credit</option></select>
-                <input type="number" step="0.0001" min="0.0001" name="refunds[0][amount]" value="{{ old('refunds.0.amount') }}" required placeholder="Exact calculated refund amount" class="rounded-xl border border-slate-300 px-3 py-2.5">
+            <p class="mt-4 text-sm font-semibold">{{ __('accounts.balance') }}: {{ $sale->due_total }} AFN</p>
+            <div class="mt-3 space-y-3" x-data="{ refunds: @js(array_values(old('refunds', [['method' => (float) $sale->due_total > 0 ? 'credit' : 'cash', 'amount' => '', 'reference' => '']])))}">
+                <template x-for="(refund, index) in refunds" :key="index">
+                    <div class="grid gap-2 sm:grid-cols-[1fr_1fr_1fr_auto]">
+                        <select :name="'refunds['+index+'][method]'" x-model="refund.method" aria-label="{{ __('accounts.method') }}" class="rounded-xl border border-slate-300 px-3 py-2">
+                            @foreach(['credit','cash','bank','mobile'] as $method)
+                                <option value="{{ $method }}">{{ __('accounts.'.$method) }}</option>
+                            @endforeach
+                        </select>
+                        <input type="number" step="0.0001" min="0.0001" :name="'refunds['+index+'][amount]'" x-model="refund.amount" required aria-label="{{ __('accounts.amount') }}" class="rounded-xl border border-slate-300 px-3 py-2">
+                        <input :name="'refunds['+index+'][reference]'" x-model="refund.reference" maxlength="160" placeholder="{{ __('accounts.reference') }}" class="rounded-xl border border-slate-300 px-3 py-2">
+                        <button type="button" x-show="refunds.length > 1" @click="refunds.splice(index,1)" class="rounded-lg border px-3 py-2" aria-label="{{ __('accounts.remove_refund') }}">×</button>
+                    </div>
+                </template>
+                <button type="button" x-show="refunds.length < 4" @click="refunds.push({method:'cash',amount:'',reference:''})" class="rounded-lg border px-3 py-2">{{ __('accounts.add_refund') }}</button>
             </div>
-            <p class="mt-2 text-xs text-slate-500">The server validates the refund amount against the selected quantities and original net sale-line values.</p>
+            <p class="mt-2 text-xs text-slate-500">{{ __('accounts.debt_first_refund') }}</p>
         </section>
 
         <div class="flex gap-3"><button class="rounded-xl bg-blue-700 px-5 py-3 font-bold text-white">Complete return</button><a href="{{ route('pharmacy.pos.receipt', $sale) }}" class="px-4 py-3 text-sm font-semibold">Cancel</a></div>

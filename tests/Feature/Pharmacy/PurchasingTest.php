@@ -28,6 +28,47 @@ class PurchasingTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_assigned_supplier_payment_requires_authorized_invoice_and_cash_location(): void
+    {
+        $this->withoutVite();
+        $tenant = $this->createTenant();
+        app(TrialProvisioner::class)->provision($tenant);
+        $owner = app(RbacProvisioner::class)->provisionOwner($tenant, 'Owner', 'supplier-branch@example.test', 'password123');
+        [$supplier, $local, $foreign, $main, $other] = $tenant->run(function () use ($owner): array {
+            $supplier = Supplier::query()->create(['code' => 'SCOPE', 'name' => 'Scoped supplier']);
+            $make = function (string $code, int $total) use ($owner, $supplier): array {
+                $branch = Branch::query()->create(['code' => $code, 'name' => $code, 'is_active' => true]);
+                $location = $branch->locations()->create(['code' => 'MAIN', 'name' => $code.' stock', 'kind' => 'store', 'is_active' => true]);
+                $order = PurchaseOrder::query()->create(['supplier_id' => $supplier->id, 'number' => 'PO-'.$code, 'status' => 'received', 'order_date' => today(), 'currency' => 'AFN', 'created_by' => $owner->id]);
+                $receipt = GoodsReceipt::query()->create(['purchase_order_id' => $order->id, 'supplier_id' => $supplier->id, 'stock_location_id' => $location->id, 'receipt_number' => 'GRN-'.$code, 'status' => 'received', 'received_at' => now(), 'created_by' => $owner->id]);
+                $invoice = PurchaseInvoice::query()->create(['supplier_id' => $supplier->id, 'purchase_order_id' => $order->id, 'goods_receipt_id' => $receipt->id, 'invoice_number' => 'INV-'.$code, 'invoice_date' => today(), 'currency' => 'AFN', 'status' => 'open', 'grand_total' => $total, 'balance_due' => $total, 'created_by' => $owner->id]);
+
+                return [$invoice, $location];
+            };
+            [$local, $main] = $make('LOCAL', 100);
+            [$foreign, $other] = $make('FOREIGN', 700);
+            $user = User::query()->findOrFail($owner->id);
+            $user->forceFill(['branch_access_mode' => 'assigned'])->save();
+            $user->branches()->sync([$main->branch_id]);
+
+            return [$supplier, $local, $foreign, $main, $other];
+        });
+        $this->onTenantDomain($tenant)->actingAs($owner);
+        $this->get('/suppliers/'.$supplier->id.'/edit')->assertOk()->assertSee('INV-LOCAL')->assertDontSee('INV-FOREIGN');
+        $data = ['stock_location_id' => $main->id, 'amount' => 10, 'currency' => 'AFN', 'method' => 'cash', 'paid_at' => today()->toDateString(), 'idempotency_key' => 'scope-pay', 'print' => 1];
+        $this->post('/purchase-invoices/'.$foreign->id.'/payments', $data)->assertForbidden();
+        $this->post('/purchase-invoices/'.$local->id.'/payments', [...$data, 'stock_location_id' => $other->id])->assertForbidden();
+        $this->post('/purchase-invoices/'.$local->id.'/payments', [...$data, 'stock_location_id' => null])->assertForbidden();
+        $receipt = $this->post('/purchase-invoices/'.$local->id.'/payments', $data)->assertRedirect()->assertSessionHasNoErrors()->headers->get('Location');
+        $this->get($receipt)->assertOk();
+        $tenant->run(fn () => User::query()->findOrFail($owner->id)->branches()->sync([$other->branch_id]));
+        $this->get($receipt)->assertForbidden();
+        $tenant->run(function () use ($local, $foreign): void {
+            $this->assertSame('90.0000', $local->fresh()->balance_due);
+            $this->assertSame('700.0000', $foreign->fresh()->balance_due);
+        });
+    }
+
     public function test_supplier_records_are_isolated_by_pharmacy_database(): void
     {
         $tenantA = $this->createTenant(['name' => 'A Pharmacy', 'slug' => 'purchase-a']);

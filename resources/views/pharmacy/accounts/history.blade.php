@@ -4,7 +4,7 @@
 @forelse($settlements as $payment)<tr class="border-t"><td class="p-2">{{ $payment->paid_at }}</td><td>{{ $payment->amount }} {{ $payment->currency }}</td><td>{{ __('accounts.'.$payment->method) }}</td><td>{{ $payment->reference }}</td><td><a class="font-semibold text-teal-700" href="{{ route($receiptRoute, [$party,$payment]) }}">{{ __('accounts.print') }}</a>@if($payment->paymentJournal?->status === 'reversed')
 <span class="block font-semibold text-red-700">{{ __('accounts.reversed') }}</span>
 <span class="block text-xs">{{ $payment->paymentJournal->reversal_reason }}</span>
-@elseif($payment->paymentJournal?->status === 'posted' && auth()->user()->hasPermission('accounting.manage'))
+@elseif(! ($disableReversal ?? false) && $payment->paymentJournal?->status === 'posted' && auth()->user()->hasPermission('accounting.manage'))
 <form method="POST" action="{{ route(str_replace('.receipt','.reverse',$receiptRoute),[$party,$payment]) }}" onsubmit="return confirm(this.dataset.confirm)" data-confirm="{{ __('accounts.reverse_confirm') }}" class="mt-2 space-y-1">
 @csrf
 <input name="reason" required maxlength="500" placeholder="{{ __('accounts.reverse_reason') }}" class="block w-full rounded border p-1">

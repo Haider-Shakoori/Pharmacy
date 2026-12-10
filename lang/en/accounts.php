@@ -38,4 +38,8 @@ return [
     'save_print' => 'Save & Print',
     'location' => 'Payment location',
     'branch_statement' => 'Statement for the current authorized branch only.',
+    'suppliers' => 'Suppliers',
+    'add_refund' => 'Add refund method',
+    'remove_refund' => 'Remove refund method',
+    'debt_first_refund' => 'Reduce outstanding credit first. Enter the remainder as a cash, bank or mobile refund.',
 ];

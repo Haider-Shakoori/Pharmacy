@@ -16,3 +16,7 @@
 @if(auth()->user()->hasPermission('customers.manage'))
     <a href="{{ route('pharmacy.customers.index') }}" class="block rounded-lg px-3 py-2.5 text-sm font-semibold">{{ __('pharmacy.nav.customers') }}</a>
 @endif
+
+@if(auth()->user()->hasPermission('purchases.manage'))
+    <a href="{{ route('pharmacy.suppliers.index') }}" class="block rounded-lg px-3 py-2.5 text-sm font-semibold">{{ __('accounts.suppliers') }}</a>
+@endif

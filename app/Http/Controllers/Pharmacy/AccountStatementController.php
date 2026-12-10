@@ -23,9 +23,9 @@ class AccountStatementController extends Controller
         return $this->statement($request, $customer, 'accounts_receivable', false, $this->customerLocations($request, $branch));
     }
 
-    public function supplier(Request $request, Supplier $supplier): View
+    public function supplier(Request $request, Supplier $supplier, WebBranchContext $branch): View
     {
-        return $this->statement($request, $supplier, 'accounts_payable', true);
+        return $this->statement($request, $supplier, 'accounts_payable', true, $this->customerLocations($request, $branch));
     }
 
     public function customerReceipt(Customer $customer, CustomerSettlement $payment, Request $request, WebBranchContext $branch): View
@@ -36,9 +36,16 @@ class AccountStatementController extends Controller
         return view('pharmacy.accounts.receipt', ['party' => $customer, 'payment' => $payment, 'supplier' => false]);
     }
 
-    public function supplierReceipt(Supplier $supplier, SupplierPayment $payment): View
+    public function supplierReceipt(Supplier $supplier, SupplierPayment $payment, Request $request, WebBranchContext $branch): View
     {
         abort_unless((string) $payment->supplier_id === (string) $supplier->id, 404);
+
+        if ($branch->scoped($request)) {
+            $invoiceLocation = $payment->invoice?->goodsReceipt?->stock_location_id;
+            abort_unless($invoiceLocation && $payment->stock_location_id, 403);
+            $branch->assertLocation($request, (string) $invoiceLocation);
+            $branch->assertLocation($request, (string) $payment->stock_location_id);
+        }
 
         return view('pharmacy.accounts.receipt', ['party' => $supplier, 'payment' => $payment, 'supplier' => true]);
     }
@@ -50,8 +57,9 @@ class AccountStatementController extends Controller
         return $this->bulk($request, $customer, $allocator, true, $this->customerLocations($request, $branch));
     }
 
-    public function supplierBulk(Request $request, Supplier $supplier, AllocateAccountPayment $allocator): RedirectResponse
+    public function supplierBulk(Request $request, Supplier $supplier, AllocateAccountPayment $allocator, WebBranchContext $branch): RedirectResponse
     {
+        abort_if($branch->scoped($request), 403);
         return $this->bulk($request, $supplier, $allocator, false);
     }
 
@@ -86,8 +94,9 @@ class AccountStatementController extends Controller
         return back();
     }
 
-    public function reverseSupplier(Request $request, Supplier $supplier, SupplierPayment $payment, ReverseAccountPayment $service): RedirectResponse
+    public function reverseSupplier(Request $request, Supplier $supplier, SupplierPayment $payment, ReverseAccountPayment $service, WebBranchContext $branch): RedirectResponse
     {
+        abort_if($branch->scoped($request), 403);
         abort_unless((string) $payment->supplier_id === (string) $supplier->id, 404);
         $service->reverse($payment, $request->validate(['reason' => 'required|string|max:500'])['reason'], $request->user()->id);
 
@@ -99,8 +108,9 @@ class AccountStatementController extends Controller
         return $this->combined($request, $customer, true, $this->customerLocations($request, $branch));
     }
 
-    public function supplierCombined(Request $request, Supplier $supplier): View
+    public function supplierCombined(Request $request, Supplier $supplier, WebBranchContext $branch): View
     {
+        abort_if($branch->scoped($request), 403);
         return $this->combined($request, $supplier, false);
     }
 
