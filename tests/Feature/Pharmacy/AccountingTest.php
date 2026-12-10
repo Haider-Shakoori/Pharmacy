@@ -18,6 +18,7 @@ use App\Services\Access\RbacProvisioner;
 use App\Services\Accounting\AccountingProvisioner;
 use App\Services\Accounting\AllocateAccountPayment;
 use App\Services\Accounting\ExpenseService;
+use App\Services\Accounting\LedgerPostingService;
 use App\Services\Accounting\OperationalAccountingService;
 use App\Services\Accounting\ReverseAccountPayment;
 use App\Services\DailyClosing\DailyClosingService;
@@ -30,6 +31,7 @@ use Brick\Math\BigDecimal;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
 class AccountingTest extends TestCase
@@ -267,6 +269,34 @@ class AccountingTest extends TestCase
             $this->assertSame('reversed', $original->status);
             $this->assertSame('40.0000', $original->total_debit);
             $this->assertSame('40.0000', $reversal->total_debit);
+        });
+    }
+
+    public function test_journal_rejects_rounding_imbalance_before_persisting(): void
+    {
+        $tenant = $this->createTenant(['slug' => 'accounting-precision']);
+
+        app(TenantContext::class)->run($tenant, function (): void {
+            $accounts = app(AccountingProvisioner::class);
+            $accounts->ensureDefaults();
+            $cash = $accounts->account('cash_on_hand');
+            $revenue = $accounts->account('sales_revenue');
+            $before = JournalEntry::query()->count();
+
+            try {
+                app(LedgerPostingService::class)->post([
+                    'idempotency_key' => 'precision-imbalance',
+                ], [
+                    ['account' => $cash, 'debit' => '1.00008'],
+                    ['account' => $revenue, 'credit' => '0.50004'],
+                    ['account' => $revenue, 'credit' => '0.50004'],
+                ]);
+                $this->fail('A journal with unequal stored totals must not post.');
+            } catch (ValidationException $exception) {
+                $this->assertArrayHasKey('journal', $exception->errors());
+            }
+
+            $this->assertSame($before, JournalEntry::query()->count());
         });
     }
 

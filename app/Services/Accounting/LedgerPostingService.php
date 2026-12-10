@@ -30,6 +30,8 @@ class LedgerPostingService
             $debitTotal = BigDecimal::zero();
             $creditTotal = BigDecimal::zero();
             $normalized = [];
+            $storedDebitTotal = BigDecimal::zero();
+            $storedCreditTotal = BigDecimal::zero();
 
             foreach ($lines as $index => $line) {
                 $providedAccount = $line['account'] ?? null;
@@ -49,11 +51,18 @@ class LedgerPostingService
 
                 $debitTotal = $debitTotal->plus($debit);
                 $creditTotal = $creditTotal->plus($credit);
+                $storedDebit = $this->decimal($debit);
+                $storedCredit = $this->decimal($credit);
+                if (BigDecimal::of($storedDebit)->isZero() && BigDecimal::of($storedCredit)->isZero()) {
+                    throw ValidationException::withMessages(["journal.$index" => 'Journal line amount is below posting precision.']);
+                }
+                $storedDebitTotal = $storedDebitTotal->plus($storedDebit);
+                $storedCreditTotal = $storedCreditTotal->plus($storedCredit);
                 $normalized[] = [
                     'ledger_account_id' => $account->id,
                     'stock_location_id' => $line['stock_location_id'] ?? null,
-                    'debit' => $this->decimal($debit),
-                    'credit' => $this->decimal($credit),
+                    'debit' => $storedDebit,
+                    'credit' => $storedCredit,
                     'counterparty_type' => $line['counterparty_type'] ?? null,
                     'counterparty_id' => $line['counterparty_id'] ?? null,
                     'memo' => $line['memo'] ?? null,
@@ -66,14 +75,18 @@ class LedgerPostingService
                 ]);
             }
 
+            if (! $storedDebitTotal->isEqualTo($storedCreditTotal)) {
+                throw ValidationException::withMessages(['journal' => 'Journal entry is not balanced at posting precision.']);
+            }
+
             $entry = JournalEntry::query()->create([
                 ...$entryData,
                 'journal_number' => $entryData['journal_number'] ?? 'JE-'.now()->format('Ymd').'-'.Str::upper(substr((string) Str::ulid(), -10)),
                 'status' => 'posted',
                 'currency' => strtoupper($entryData['currency'] ?? 'AFN'),
                 'occurred_at' => $entryData['occurred_at'] ?? now(),
-                'total_debit' => $this->decimal($debitTotal),
-                'total_credit' => $this->decimal($creditTotal),
+                'total_debit' => $this->decimal($storedDebitTotal),
+                'total_credit' => $this->decimal($storedCreditTotal),
                 'posted_at' => $entryData['posted_at'] ?? now(),
             ]);
 
