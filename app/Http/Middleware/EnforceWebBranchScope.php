@@ -40,7 +40,7 @@ final class EnforceWebBranchScope
                 'pharmacy.customers.statement', 'pharmacy.customers.bulk-payment', 'pharmacy.customers.combined-receipt',
                 'pharmacy.customers.payments.reverse', 'pharmacy.returns.create', 'pharmacy.returns.store',
                 'pharmacy.suppliers.index', 'pharmacy.suppliers.edit', 'pharmacy.suppliers.statement', 'pharmacy.suppliers.payments.receipt',
-                'pharmacy.supplier-payments.store',
+                'pharmacy.supplier-payments.store', 'pharmacy.suppliers.bulk-payment', 'pharmacy.suppliers.combined-receipt', 'pharmacy.suppliers.payments.reverse',
             ), 403, 'This module is not available to branch-restricted users until its branch policy is verified.');
 
             return $next($request);

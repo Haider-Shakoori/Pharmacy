@@ -4,7 +4,7 @@
 <a class="inline-block rounded-xl border px-4 py-2 font-semibold" href="{{ route('pharmacy.suppliers.statement', $supplier) }}">{{ __('accounts.statement') }} / {{ __('accounts.print') }}</a>
 <div class="mx-auto max-w-4xl"><h1 class="mb-5 text-3xl font-bold">{{ $supplier->name }}</h1>@if(! $scoped)<div class="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">@include('pharmacy.purchasing.suppliers._form')</div>@endif</div>
 @if(auth()->user()->hasPermission('purchases.pay'))
-@if(! $scoped)@include('pharmacy.accounts.bulk', ['party'=>$supplier, 'invoices'=>$outstandingInvoices, 'isCustomer'=>false])@endif
+@include('pharmacy.accounts.bulk', ['party'=>$supplier, 'invoices'=>$outstandingInvoices, 'isCustomer'=>false, 'supplierLocationIds' => $scoped ? $outstandingInvoices->pluck('goodsReceipt.stock_location_id')->filter()->unique()->values()->all() : null])
 <section class="mx-auto mt-5 max-w-4xl space-y-4 rounded-2xl border bg-white p-5">
 <h2 id="account-payment" class="text-xl font-bold">{{ __('accounts.make_payment') }}</h2>
 @forelse($outstandingInvoices as $invoice)
@@ -25,5 +25,5 @@
 @empty<p>{{ __('accounts.no_due') }}</p>@endforelse
 </section>
 @endif
-@include('pharmacy.accounts.history', ['party' => $supplier, 'receiptRoute' => 'pharmacy.suppliers.payments.receipt', 'disableReversal' => $scoped])
+@include('pharmacy.accounts.history', ['party' => $supplier, 'receiptRoute' => 'pharmacy.suppliers.payments.receipt', 'disableReversal' => false])
 @endsection

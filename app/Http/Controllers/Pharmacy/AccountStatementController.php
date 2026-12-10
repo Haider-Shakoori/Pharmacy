@@ -59,8 +59,7 @@ class AccountStatementController extends Controller
 
     public function supplierBulk(Request $request, Supplier $supplier, AllocateAccountPayment $allocator, WebBranchContext $branch): RedirectResponse
     {
-        abort_if($branch->scoped($request), 403);
-        return $this->bulk($request, $supplier, $allocator, false);
+        return $this->bulk($request, $supplier, $allocator, false, $this->customerLocations($request, $branch));
     }
 
     private function bulk(Request $request, Customer|Supplier $party, AllocateAccountPayment $allocator, bool $customer, ?array $locations = null): RedirectResponse
@@ -96,8 +95,12 @@ class AccountStatementController extends Controller
 
     public function reverseSupplier(Request $request, Supplier $supplier, SupplierPayment $payment, ReverseAccountPayment $service, WebBranchContext $branch): RedirectResponse
     {
-        abort_if($branch->scoped($request), 403);
         abort_unless((string) $payment->supplier_id === (string) $supplier->id, 404);
+        if ($branch->scoped($request)) {
+            $location = $payment->invoice?->goodsReceipt?->stock_location_id;
+            abort_unless($location && $payment->stock_location_id === $location, 403);
+            $branch->assertLocation($request, (string) $location);
+        }
         $service->reverse($payment, $request->validate(['reason' => 'required|string|max:500'])['reason'], $request->user()->id);
 
         return back();
@@ -110,14 +113,14 @@ class AccountStatementController extends Controller
 
     public function supplierCombined(Request $request, Supplier $supplier, WebBranchContext $branch): View
     {
-        abort_if($branch->scoped($request), 403);
-        return $this->combined($request, $supplier, false);
+        return $this->combined($request, $supplier, false, $this->customerLocations($request, $branch));
     }
 
     private function combined(Request $request, Customer|Supplier $party, bool $customer, ?array $locations = null): View
     {
         $ids = array_unique(explode(',', $request->validate(['payments' => 'required|string|max:20000'])['payments']));
-        $query = $customer ? CustomerSettlement::whereIn('sale_id', $party->sales()->when($locations !== null, fn ($q) => $q->whereIn('stock_location_id', $locations))->select('id')) : SupplierPayment::where('supplier_id', $party->id);
+        $query = $customer ? CustomerSettlement::whereIn('sale_id', $party->sales()->when($locations !== null, fn ($q) => $q->whereIn('stock_location_id', $locations))->select('id')) : SupplierPayment::where('supplier_id', $party->id)
+            ->when($locations !== null, fn ($q) => $q->whereIn('stock_location_id', $locations)->whereHas('invoice.goodsReceipt', fn ($r) => $r->whereIn('stock_location_id', $locations)));
         $payments = $query->whereIn('id', $ids)->with('paymentJournal')->get();
         abort_unless($payments->count() === count($ids) && $payments->pluck('currency')->unique()->count() === 1, 404);
 

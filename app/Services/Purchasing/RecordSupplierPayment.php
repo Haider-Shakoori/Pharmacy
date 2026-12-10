@@ -26,7 +26,11 @@ class RecordSupplierPayment
             if (! empty($data['idempotency_key'])) {
                 $existing = SupplierPayment::query()->where('idempotency_key', $data['idempotency_key'])->first();
                 if ($existing) {
-                    abort_unless($existing->purchase_invoice_id === $locked->id && (int) $existing->created_by === $userId, 409);
+                    abort_unless($existing->purchase_invoice_id === $locked->id && (int) $existing->created_by === $userId
+                        && $existing->stock_location_id === ($data['stock_location_id'] ?? null)
+                        && $existing->currency === strtoupper($data['currency']) && $existing->method === $data['method']
+                        && $existing->reference === ($data['reference'] ?? null)
+                        && BigDecimal::of($existing->amount)->isEqualTo((string) $data['amount']), 409);
 
                     return $existing;
                 }

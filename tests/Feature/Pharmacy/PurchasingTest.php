@@ -61,10 +61,23 @@ class PurchasingTest extends TestCase
         $this->post('/purchase-invoices/'.$local->id.'/payments', [...$data, 'stock_location_id' => null])->assertForbidden();
         $receipt = $this->post('/purchase-invoices/'.$local->id.'/payments', $data)->assertRedirect()->assertSessionHasNoErrors()->headers->get('Location');
         $this->get($receipt)->assertOk();
+        $bulk = ['amount' => 91, 'currency' => 'AFN', 'method' => 'cash', 'stock_location_id' => $main->id, 'idempotency_key' => (string) \Illuminate\Support\Str::uuid(), 'print' => 1];
+        $url = '/suppliers/'.$supplier->id.'/bulk-payment';
+        $this->post($url, $bulk)->assertSessionHasErrors('amount');
+        $this->post($url, [...$bulk, 'stock_location_id' => $other->id])->assertForbidden();
+        $bulk['amount'] = 20;
+        $combined = $this->post($url, $bulk)->assertRedirect()->assertSessionHasNoErrors()->headers->get('Location');
+        $this->get($combined)->assertOk();
+        $this->post($url, $bulk)->assertRedirect();
+        $this->post($url, [...$bulk, 'amount' => 21])->assertConflict();
+        $this->post(str_replace('/receipt', '/reverse', parse_url($receipt, PHP_URL_PATH)), ['reason' => 'Correct payment'])->assertRedirect()->assertSessionHasNoErrors();
         $tenant->run(fn () => User::query()->findOrFail($owner->id)->branches()->sync([$other->branch_id]));
+        $this->get($combined)->assertNotFound();
+        $this->post($url, $bulk)->assertForbidden();
+        $this->post(str_replace('/receipt', '/reverse', parse_url($receipt, PHP_URL_PATH)), ['reason' => 'No access'])->assertForbidden();
         $this->get($receipt)->assertForbidden();
         $tenant->run(function () use ($local, $foreign): void {
-            $this->assertSame('90.0000', $local->fresh()->balance_due);
+            $this->assertSame('80.0000', $local->fresh()->balance_due);
             $this->assertSame('700.0000', $foreign->fresh()->balance_due);
         });
     }
