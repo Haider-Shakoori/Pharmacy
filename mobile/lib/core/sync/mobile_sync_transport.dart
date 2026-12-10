@@ -177,6 +177,7 @@ class HttpMobileSyncTransport
             !registration.supportsPurchaseCorrection) ||
         (versionedPurchase &&
             (registration.accessExpired ||
+                registration.serverBusinessDate == null ||
                 event.payload['scope_revision'] != scope.revision ||
                 event.payload['business_date'] !=
                     registration.serverBusinessDate)) ||
@@ -230,6 +231,7 @@ class HttpMobileSyncTransport
     if (!registration.releasedProtocol ||
         !registration.supportsPurchaseReturn ||
         registration.accessExpired ||
+        registration.serverBusinessDate == null ||
         !scope.matches(registration) ||
         !scope.hasCurrentPermissions(registration) ||
         !scope.locationsFor(branch).contains(location) ||
