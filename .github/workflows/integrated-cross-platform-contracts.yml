@@ -10,6 +10,11 @@ on:
       - 'database/**'
       - 'tests/**'
       - 'tools/desktop-recovery-https/**'
+      - 'composer.json'
+      - 'composer.lock'
+      - 'mobile/lib/core/licensing/**'
+      - 'mobile/test/core/licensing/**'
+      - 'mobile/lib/core/auth/mobile_registration*.dart'
   workflow_dispatch:
 
 permissions:
