@@ -100,6 +100,98 @@ jobs:
             test -z "$(git ls-files -u -- "$path")"
           done
           printf '%s\n' 'app/Models/User.php | Preserve existing legacy attributes and add timestamped pivot relation.' 'resources/views/pharmacy/customers/index.blade.php | Preserve customer count, styled history/action links, scoped editing and branch statements.' 'resources/views/pharmacy/accounts/history.blade.php | Combine reversal visibility restrictions with disableReversal policy.' >> "$report/reviewed-resolutions.txt"
+          # Preserve the two migration identities; do not drop the existing pivot.
+          legacy=database/migrations/tenant/2026_12_07_203000_create_user_branch_access.php
+          test -f "$legacy"
+          test "$(git hash-object "$legacy")" = "$(git rev-parse "$BASE:$legacy")"
+          cat > "$legacy" <<'PHP'
+          <?php
+          
+          use Illuminate\Database\Migrations\Migration;
+          use Illuminate\Database\Schema\Blueprint;
+          use Illuminate\Support\Facades\DB;
+          use Illuminate\Support\Facades\Schema;
+          
+          return new class extends Migration
+          {
+              public function up(): void
+              {
+                  if (! Schema::hasColumn('users', 'branch_access_restricted')) {
+                      Schema::table('users', function (Blueprint $table): void {
+                          $table->boolean('branch_access_restricted')->default(false);
+                      });
+                  }
+          
+                  if (! Schema::hasTable('branch_user')) {
+                      Schema::create('branch_user', function (Blueprint $table): void {
+                          $table->foreignId('user_id')->constrained()->cascadeOnDelete();
+                          $table->foreignUlid('branch_id')->constrained()->cascadeOnDelete();
+                          $table->primary(['user_id', 'branch_id']);
+                      });
+                  }
+          
+                  if (Schema::hasColumn('users', 'branch_access_mode')) {
+                      DB::table('users')->where('branch_access_mode', 'assigned')
+                          ->update(['branch_access_restricted' => true]);
+                  }
+              }
+          
+              public function down(): void
+              {
+                  if (Schema::hasColumn('users', 'branch_access_mode')) {
+                      throw new RuntimeException('Branch assignments are shared with the new policy; use an approved recovery plan.');
+                  }
+          
+                  Schema::dropIfExists('branch_user');
+                  Schema::table('users', function (Blueprint $table): void {
+                      $table->dropColumn('branch_access_restricted');
+                  });
+              }
+          };
+          PHP
+          cat > database/migrations/tenant/2026_12_10_231000_reconcile_legacy_branch_access.php <<'PHP'
+          <?php
+          
+          use Illuminate\Database\Migrations\Migration;
+          use Illuminate\Database\Schema\Blueprint;
+          use Illuminate\Support\Facades\DB;
+          use Illuminate\Support\Facades\Schema;
+          
+          return new class extends Migration
+          {
+              public function up(): void
+              {
+                  if (! Schema::hasTable('branch_user') ||
+                      ! Schema::hasColumn('users', 'branch_access_mode') ||
+                      ! Schema::hasColumn('users', 'branch_access_restricted')) {
+                      throw new RuntimeException('Both branch schema migrations must be present before reconciliation.');
+                  }
+          
+                  foreach (['created_at', 'updated_at'] as $column) {
+                      if (! Schema::hasColumn('branch_user', $column)) {
+                          Schema::table('branch_user', function (Blueprint $table) use ($column): void {
+                              $table->timestamp($column)->nullable();
+                          });
+                      }
+                  }
+          
+                  // Do not broaden access when either policy recorded a restriction.
+                  DB::table('users')->where('branch_access_restricted', true)
+                      ->where('branch_access_mode', 'all')->update(['branch_access_mode' => 'assigned']);
+                  DB::table('users')->where('branch_access_mode', 'assigned')
+                      ->update(['branch_access_restricted' => true]);
+              }
+          
+              public function down(): void
+              {
+                  throw new RuntimeException('Reconciled branch restrictions must be preserved; use an approved recovery plan.');
+              }
+          };
+          PHP
+          git add "$legacy" database/migrations/tenant/2026_12_10_231000_reconcile_legacy_branch_access.php
+          printf '%s\n' 'Legacy branch migration made idempotent; follow-up conservatively reconciles both restriction flags and preserves pivot timestamps.' >> "$report/reviewed-resolutions.txt"
+          mkdir -p "$report/migration-review"
+          cp "$legacy" database/migrations/tenant/2026_12_10_231000_reconcile_legacy_branch_access.php "$report/migration-review/"
           git diff --name-only --diff-filter=U > "$report/remaining-conflicts.txt"
           mkdir -p "$report/conflict-hunks"
           while IFS= read -r path; do
