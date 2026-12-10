@@ -214,3 +214,95 @@ jobs:
           if-no-files-found: error
       - name: Enforce merge compatibility gate
         run: test "$(cat reconciliation-report/remaining-count.txt)" = 0
+  branch-migration-fixture:
+    needs: compare
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 0ced0d5d7e2f72ad454e32917773007d59b0e102
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: production-reconciliation-report
+          path: reconciliation-report
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: pdo_sqlite, mbstring
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist --no-progress --no-scripts
+      - name: Verify both branch migration orders and conservative repair
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp -r reconciliation-report/migration-review migration-review
+          for path in migration-review/*.php; do php -l "$path"; done
+          cat > branch-migration-fixture.php <<'PHP'
+          <?php
+          require 'vendor/autoload.php';
+          
+          use Illuminate\Container\Container;
+          use Illuminate\Database\Capsule\Manager;
+          use Illuminate\Database\Schema\Blueprint;
+          use Illuminate\Support\Facades\DB;
+          use Illuminate\Support\Facades\Facade;
+          use Illuminate\Support\Facades\Schema;
+          
+          function check(bool $condition, string $label): void {
+              if (! $condition) {
+                  throw new RuntimeException($label);
+              }
+          }
+          
+          function exercise(string $scenario, string $new, string $old, string $repair): void {
+              Facade::clearResolvedInstances();
+              $container = new Container;
+              Container::setInstance($container);
+              $capsule = new Manager($container);
+              $capsule->addConnection(['driver' => 'sqlite', 'database' => ':memory:', 'foreign_key_constraints' => true]);
+              $capsule->setAsGlobal();
+              $container->instance('db', $capsule->getDatabaseManager());
+              $container->bind('db.schema', fn () => $capsule->getConnection()->getSchemaBuilder());
+              Facade::setFacadeApplication($container);
+              Schema::create('users', fn (Blueprint $t) => $t->id());
+              Schema::create('branches', fn (Blueprint $t) => $t->ulid('id')->primary());
+              DB::table('users')->insert([['id' => 1], ['id' => 2], ['id' => 3], ['id' => 4]]);
+              $branch = '01J00000000000000000000001';
+              DB::table('branches')->insert(['id' => $branch]);
+              if ($scenario === 'legacy first') {
+                  (require $old)->up();
+                  DB::table('users')->whereIn('id', [1, 3])->update(['branch_access_restricted' => true]);
+                  DB::table('branch_user')->insert(['user_id' => 1, 'branch_id' => $branch]);
+                  (require $new)->up();
+              } else {
+                  (require $new)->up();
+                  DB::table('users')->whereIn('id', [1, 3])->update(['branch_access_mode' => 'assigned']);
+                  DB::table('branch_user')->insert(['user_id' => 1, 'branch_id' => $branch]);
+                  (require $old)->up();
+              }
+              // Simulate divergent flags on already-migrated databases.
+              DB::table('users')->where('id', 1)->update(['branch_access_mode' => 'all', 'branch_access_restricted' => true]);
+              DB::table('users')->where('id', 3)->update(['branch_access_mode' => 'assigned', 'branch_access_restricted' => false]);
+              (require $repair)->up();
+              (require $old)->up();
+              (require $repair)->up();
+              check(DB::table('branch_user')->count() === 1, 'Pivot lost or duplicated');
+              check(DB::table('branch_user')->where('user_id', 1)->value('branch_id') === $branch, 'Assignment changed');
+              check(Schema::hasColumns('branch_user', ['created_at', 'updated_at']), 'Pivot timestamps missing');
+              check(DB::table('users')->whereIn('id', [1, 3])->where('branch_access_mode', 'assigned')->where('branch_access_restricted', true)->count() === 2, 'Restricted access broadened');
+              check(DB::table('users')->whereIn('id', [2, 4])->where('branch_access_mode', 'all')->where('branch_access_restricted', false)->count() === 2, 'Unrestricted access changed');
+              check(! DB::table('branch_user')->where('user_id', 3)->exists(), 'No-branch user gained assignment');
+              $blocked = false;
+              try { (require $old)->down(); } catch (RuntimeException $e) { $blocked = true; }
+              check($blocked && Schema::hasTable('branch_user'), 'Destructive legacy rollback allowed');
+              echo "PASS: $scenario\n";
+          }
+          $new = __DIR__.'/database/migrations/tenant/2026_12_06_180000_create_branch_access_assignments.php';
+          $old = __DIR__.'/migration-review/2026_12_07_203000_create_user_branch_access.php';
+          $repair = __DIR__.'/migration-review/2026_12_10_231000_reconcile_legacy_branch_access.php';
+          exercise('legacy first', $new, $old, $repair);
+          exercise('new first', $new, $old, $repair);
+          PHP
+          php branch-migration-fixture.php
