@@ -15,6 +15,7 @@ class StorePurchaseOrderRequest extends FormRequest
     public function rules(): array
     {
         return [
+            'stock_location_id' => ['nullable', Rule::exists('stock_locations', 'id')->where('is_active', true)],
             'supplier_id' => ['required', Rule::exists('suppliers', 'id')->where('is_active', true)],
             'order_date' => ['required', 'date'],
             'expected_date' => ['nullable', 'date', 'after_or_equal:order_date'],

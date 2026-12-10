@@ -21,7 +21,7 @@
         </div>
     </div>
 
-    @if ($order->status === 'received' && $order->invoices->count() === 1 && $order->invoices->first()->status === 'open' && (float) $order->invoices->first()->paid_total === 0.0 && auth()->user()->hasPermission('purchases.manage') && auth()->user()->hasPermission('inventory.adjust') && auth()->user()->hasPermission('accounting.manage'))
+    @if (!$scoped && $order->status === 'received' && $order->invoices->count() === 1 && $order->invoices->first()->status === 'open' && (float) $order->invoices->first()->paid_total === 0.0 && auth()->user()->hasPermission('purchases.manage') && auth()->user()->hasPermission('inventory.adjust') && auth()->user()->hasPermission('accounting.manage'))
         <details class="rounded-2xl border border-amber-200 bg-white p-4">
             <summary class="cursor-pointer font-bold text-amber-900">{{ __('purchase_returns.return_entire') }}</summary>
             <p class="mt-2 text-sm text-slate-600">{{ __('purchase_returns.reverse_help') }}</p>
@@ -56,7 +56,7 @@
             <input name="supplier_invoice_number" placeholder="Supplier invoice #" class="rounded-xl border border-slate-300 px-3 py-2.5">
             <input type="date" name="invoice_date" value="{{ now()->toDateString() }}" required class="rounded-xl border border-slate-300 px-3 py-2.5">
             <input type="date" name="due_date" class="rounded-xl border border-slate-300 px-3 py-2.5">
-            <select name="goods_receipt_id" class="rounded-xl border border-slate-300 px-3 py-2.5"><option value="">No linked GRN</option>@foreach ($order->receipts as $receipt)<option value="{{ $receipt->id }}">{{ $receipt->receipt_number }}</option>@endforeach</select>
+            <select name="goods_receipt_id" @if($scoped) required @endif class="rounded-xl border border-slate-300 px-3 py-2.5">@if(!$scoped)<option value="">No linked GRN</option>@endif@foreach ($order->receipts as $receipt)<option value="{{ $receipt->id }}">{{ $receipt->receipt_number }}</option>@endforeach</select>
             <input name="notes" placeholder="Notes" class="rounded-xl border border-slate-300 px-3 py-2.5 md:col-span-3">
             <button class="rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white">Record invoice</button>
         </form>
@@ -68,6 +68,7 @@
         <div class="flex flex-col justify-between gap-2 sm:flex-row"><div><h2 class="font-bold">{{ $invoice->invoice_number }}</h2><p class="text-sm text-slate-500">Supplier ref: {{ $invoice->supplier_invoice_number ?: '—' }} · {{ str($invoice->status)->headline() }}</p></div><div class="text-end"><p class="text-sm text-slate-500">Balance</p><p class="text-xl font-bold">{{ $invoice->balance_due }} {{ $invoice->currency }}</p></div></div>
         @if (auth()->user()->hasPermission('purchases.pay') && ! in_array($invoice->status, ['paid', 'cancelled'], true))
         <form method="POST" action="{{ route('pharmacy.supplier-payments.store', $invoice) }}" class="mt-4 grid gap-3 md:grid-cols-6">
+            @if($scoped)<input type="hidden" name="stock_location_id" value="{{ $order->stock_location_id }}">@endif
             @csrf
             <input type="number" step="0.0001" min="0.0001" max="{{ $invoice->balance_due }}" name="amount" placeholder="Amount" required class="rounded-xl border border-slate-300 px-3 py-2.5">
             <input name="currency" value="{{ $invoice->currency }}" readonly class="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2.5">
@@ -96,7 +97,7 @@
                         </div>
                         @if ($receipt->inventory_posted_at)
                             <span class="rounded-lg bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800">Posted {{ $receipt->inventory_posted_at->format('Y-m-d H:i') }}</span>
-                            @if ($order->status === 'received' && $order->invoices->count() === 1 && in_array($order->invoices->first()->status, ['open','partially_paid','paid'], true) && auth()->user()->hasPermission('purchases.manage') && auth()->user()->hasPermission('inventory.adjust') && auth()->user()->hasPermission('accounting.manage') && auth()->user()->hasPermission('purchases.pay'))
+                            @if (!$scoped && $order->status === 'received' && $order->invoices->count() === 1 && in_array($order->invoices->first()->status, ['open','partially_paid','paid'], true) && auth()->user()->hasPermission('purchases.manage') && auth()->user()->hasPermission('inventory.adjust') && auth()->user()->hasPermission('accounting.manage') && auth()->user()->hasPermission('purchases.pay'))
                                 <details class="w-full rounded-xl border border-slate-200 p-3">
                                     <summary class="cursor-pointer font-bold">{{ __('purchase_returns.return_selected') }}</summary>
                                     <p class="my-2 text-xs text-slate-600">{{ __('purchase_returns.return_help') }}</p>

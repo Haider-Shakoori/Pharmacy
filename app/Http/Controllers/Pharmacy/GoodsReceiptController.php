@@ -6,8 +6,10 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Pharmacy\StoreGoodsReceiptRequest;
 use App\Models\GoodsReceipt;
 use App\Models\PurchaseOrder;
+use App\Services\Branches\WebBranchContext;
 use Brick\Math\BigDecimal;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -17,8 +19,18 @@ class GoodsReceiptController extends Controller
 {
     private const RECEIVABLE_STATUSES = ['approved', 'partially_received'];
 
-    public function create(PurchaseOrder $purchaseOrder): View
+    private function assertOrder(Request $request, PurchaseOrder $order, WebBranchContext $branch): void
     {
+        if ($branch->scoped($request)) {
+            abort_unless($order->stock_location_id, 403);
+            $branch->assertLocation($request, $order->stock_location_id);
+            abort_if($order->receipts()->where(fn ($q) => $q->whereNull('stock_location_id')->orWhere('stock_location_id', '!=', $order->stock_location_id))->exists(), 403);
+        }
+    }
+
+    public function create(PurchaseOrder $purchaseOrder, Request $request, WebBranchContext $branch): View
+    {
+        $this->assertOrder($request, $purchaseOrder, $branch);
         abort_unless(in_array($purchaseOrder->status, self::RECEIVABLE_STATUSES, true), 422, 'This purchase order cannot receive more goods.');
 
         return view('pharmacy.purchasing.receipts.create', [
@@ -26,8 +38,9 @@ class GoodsReceiptController extends Controller
         ]);
     }
 
-    public function store(StoreGoodsReceiptRequest $request, PurchaseOrder $purchaseOrder): RedirectResponse
+    public function store(StoreGoodsReceiptRequest $request, PurchaseOrder $purchaseOrder, WebBranchContext $branch): RedirectResponse
     {
+        $this->assertOrder($request, $purchaseOrder, $branch);
         abort_unless(in_array($purchaseOrder->status, self::RECEIVABLE_STATUSES, true), 422, 'This purchase order cannot receive more goods.');
 
         $data = $request->validated();

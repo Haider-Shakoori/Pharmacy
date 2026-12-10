@@ -56,6 +56,15 @@ class PurchasingTest extends TestCase
         });
         $this->onTenantDomain($tenant)->actingAs($owner);
         $this->get('/suppliers/'.$supplier->id.'/edit')->assertOk()->assertSee('INV-LOCAL')->assertDontSee('INV-FOREIGN');
+        $tenant->run(function () use ($local, $foreign, $main, $other): void {
+            $local->purchaseOrder->update(['stock_location_id' => $main->id]);
+            $foreign->purchaseOrder->update(['stock_location_id' => $other->id]);
+        });
+        $this->get('/purchase-orders')->assertOk()->assertSee('PO-LOCAL')->assertDontSee('PO-FOREIGN');
+        $this->get('/purchase-orders/'.$foreign->purchase_order_id)->assertForbidden();
+        $this->get('/purchase-orders/'.$local->purchase_order_id)->assertOk();
+        $this->post('/purchase-orders/'.$foreign->purchase_order_id.'/cancel')->assertForbidden();
+        $this->post('/goods-receipts/'.$foreign->goods_receipt_id.'/post-inventory', ['stock_location_id' => $main->id])->assertForbidden();
         $data = ['stock_location_id' => $main->id, 'amount' => 10, 'currency' => 'AFN', 'method' => 'cash', 'paid_at' => today()->toDateString(), 'idempotency_key' => 'scope-pay', 'print' => 1];
         $this->post('/purchase-invoices/'.$foreign->id.'/payments', $data)->assertForbidden();
         $this->post('/purchase-invoices/'.$local->id.'/payments', [...$data, 'stock_location_id' => $other->id])->assertForbidden();

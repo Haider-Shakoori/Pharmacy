@@ -27,3 +27,7 @@
 @if(auth()->user()->hasPermission('accounting.manage'))
     <a href="{{ route('pharmacy.accounting.expenses.index') }}" class="block rounded-lg px-3 py-2.5 text-sm font-semibold">{{ __('branches.expenses') }}</a>
 @endif
+
+@if(auth()->user()->hasPermission('purchases.manage'))
+    <a href="{{ route('pharmacy.purchase-orders.index') }}" class="block rounded-lg px-3 py-2.5 text-sm font-semibold">{{ __('pharmacy.nav.purchases') }}</a>
+@endif

@@ -44,6 +44,10 @@ final class EnforceWebBranchScope
                 'pharmacy.safe.index', 'pharmacy.safe.safes.store', 'pharmacy.safe.movements.store', 'pharmacy.safe.pos-transfers.store',
                 'pharmacy.safe.closing.finalize', 'pharmacy.safe.closing.approve', 'pharmacy.safe.closing.reopen',
                 'pharmacy.accounting.expenses.index', 'pharmacy.accounting.expenses.store', 'pharmacy.accounting.expenses.reverse',
+                'pharmacy.purchase-orders.index', 'pharmacy.purchase-orders.create', 'pharmacy.purchase-orders.store', 'pharmacy.purchase-orders.show',
+                'pharmacy.purchase-orders.edit', 'pharmacy.purchase-orders.update', 'pharmacy.purchase-orders.submit', 'pharmacy.purchase-orders.approve', 'pharmacy.purchase-orders.cancel',
+                'pharmacy.purchase-receipts.create', 'pharmacy.purchase-receipts.store', 'pharmacy.purchase-invoices.store', 'pharmacy.inventory.receipts.post',
+                'pharmacy.inventory.adjustments.store', 'pharmacy.inventory.status',
             ), 403, 'This module is not available to branch-restricted users until its branch policy is verified.');
 
             return $next($request);

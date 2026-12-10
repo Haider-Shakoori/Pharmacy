@@ -7,6 +7,7 @@ use App\Http\Requests\Pharmacy\ChangeBatchStatusRequest;
 use App\Models\ProductBatch;
 use App\Notifications\InventoryActivityNotification;
 use App\Services\Alerts\InventoryActivityNotifier;
+use App\Services\Branches\WebBranchContext;
 use App\Services\Inventory\BatchStatusService;
 use Illuminate\Http\RedirectResponse;
 
@@ -17,7 +18,9 @@ class BatchStatusController extends Controller
         ProductBatch $productBatch,
         BatchStatusService $service,
         InventoryActivityNotifier $notifier,
+        WebBranchContext $branch,
     ): RedirectResponse {
+        $branch->assertLocation($request, (string) $productBatch->stock_location_id);
         $previousStatus = $productBatch->status;
         $updatedBatch = $service->change(
             $productBatch,

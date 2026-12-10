@@ -8,6 +8,7 @@ use App\Models\GoodsReceipt;
 use App\Models\PurchaseInvoice;
 use App\Models\PurchaseOrder;
 use App\Services\Accounting\OperationalAccountingService;
+use App\Services\Branches\WebBranchContext;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -20,6 +21,7 @@ class PurchaseInvoiceController extends Controller
         StorePurchaseInvoiceRequest $request,
         PurchaseOrder $purchaseOrder,
         OperationalAccountingService $accounting,
+        WebBranchContext $branch,
     ): RedirectResponse {
         abort_unless(
             in_array($purchaseOrder->status, ['approved', 'partially_received', 'received'], true),
@@ -29,6 +31,13 @@ class PurchaseInvoiceController extends Controller
         abort_if($purchaseOrder->invoices()->where('status', '!=', 'cancelled')->exists(), 422, 'This purchase order already has an active invoice.');
 
         $data = $request->validated();
+        if ($branch->scoped($request)) {
+            abort_unless($purchaseOrder->stock_location_id, 403);
+            $branch->assertLocation($request, $purchaseOrder->stock_location_id);
+            abort_unless($purchaseOrder->status === 'received' && filled($data['goods_receipt_id'] ?? null), 422);
+            abort_unless($purchaseOrder->receipts()->whereKey($data['goods_receipt_id'])->where('stock_location_id', $purchaseOrder->stock_location_id)->whereNotNull('inventory_posted_at')->exists(), 403);
+            abort_if($purchaseOrder->receipts()->where(fn ($q) => $q->whereNull('stock_location_id')->orWhere('stock_location_id', '!=', $purchaseOrder->stock_location_id))->exists(), 403);
+        }
 
         if (! empty($data['goods_receipt_id'])) {
             $receipt = GoodsReceipt::query()
