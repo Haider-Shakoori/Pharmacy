@@ -41,7 +41,7 @@ class PurchasingTest extends TestCase
                 $location = $branch->locations()->create(['code' => 'MAIN', 'name' => $code.' stock', 'kind' => 'store', 'is_active' => true]);
                 $order = PurchaseOrder::query()->create(['supplier_id' => $supplier->id, 'number' => 'PO-'.$code, 'status' => 'received', 'order_date' => today(), 'currency' => 'AFN', 'created_by' => $owner->id]);
                 $receipt = GoodsReceipt::query()->create(['purchase_order_id' => $order->id, 'supplier_id' => $supplier->id, 'stock_location_id' => $location->id, 'receipt_number' => 'GRN-'.$code, 'status' => 'received', 'received_at' => now(), 'created_by' => $owner->id]);
-                $invoice = PurchaseInvoice::query()->create(['supplier_id' => $supplier->id, 'purchase_order_id' => $order->id, 'goods_receipt_id' => $receipt->id, 'invoice_number' => 'INV-'.$code, 'invoice_date' => today(), 'currency' => 'AFN', 'status' => 'open', 'grand_total' => $total, 'balance_due' => $total, 'created_by' => $owner->id]);
+                $invoice = PurchaseInvoice::query()->create(['supplier_id' => $supplier->id, 'purchase_order_id' => $order->id, 'goods_receipt_id' => $receipt->id, 'invoice_number' => 'INV-'.$code, 'invoice_date' => today(), 'currency' => 'AFN', 'status' => 'open', 'subtotal' => $total, 'grand_total' => $total, 'paid_total' => 0, 'balance_due' => $total, 'created_by' => $owner->id]);
 
                 return [$invoice, $location];
             };
