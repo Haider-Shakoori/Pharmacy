@@ -71,15 +71,11 @@ class StandaloneBackupCodec {
     if (salt.length != 32 || nonce.length != 12 || mac.length != 16) {
       throw const FormatException('Invalid backup cryptographic parameters.');
     }
-    final key =
-        await Pbkdf2(
-          macAlgorithm: Hmac.sha256(),
-          iterations: 600000,
-          bits: 256,
-        ).deriveKey(
-          secretKey: SecretKey(utf8.encode(password)),
-          nonce: salt,
-        );
+    final key = await Pbkdf2(
+      macAlgorithm: Hmac.sha256(),
+      iterations: 600000,
+      bits: 256,
+    ).deriveKey(secretKey: SecretKey(utf8.encode(password)), nonce: salt);
     final clear = await AesGcm.with256bits().decrypt(
       SecretBox(
         base64Decode(envelope['ciphertext'] as String),

@@ -128,7 +128,7 @@ void main() {
     expect(pending.idempotencyKey, 'sale:pending-sale:completed');
     expect(pending.payloadJson, '{"local_id":"pending-sale"}');
     expect(pending.attemptCount, 3);
-    expect(pending.nextAttemptAt, isNotNull);
+    expect(pending.nextAttemptAt != null, isTrue);
     final checkpoint = await database
         .select(database.syncCheckpoints)
         .getSingle();

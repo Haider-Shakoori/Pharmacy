@@ -40,7 +40,10 @@ void main() {
       throwsA(isA<SecretBoxAuthenticationError>()),
     );
     final invalidNonce = utf8.encode(
-      jsonEncode({...envelope, 'nonce': base64Encode([1])}),
+      jsonEncode({
+        ...envelope,
+        'nonce': base64Encode([1]),
+      }),
     );
     await expectLater(
       StandaloneBackupCodec.decode(
