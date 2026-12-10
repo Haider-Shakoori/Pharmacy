@@ -12,6 +12,7 @@ use App\Models\Sale;
 use App\Models\SaleReturn;
 use App\Models\Supplier;
 use App\Models\SupplierPayment;
+use App\Models\SupplierReturn;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Illuminate\Validation\ValidationException;
@@ -184,6 +185,30 @@ class OperationalAccountingService
             'reference' => $payment->reference,
             'description' => 'Supplier payment '.$payment->payment_number,
             'posted_by' => $payment->created_by,
+        ], $lines);
+    }
+
+    public function postSupplierReturn(SupplierReturn $return): ?JournalEntry
+    {
+        $amount = BigDecimal::of($return->total_cost);
+        if ($amount->isZero()) {
+            return null;
+        }
+        $lines = [];
+        $this->appendDebit($lines, 'accounts_payable', $amount, $return->stock_location_id, 'Supplier return reduces payable', Supplier::class, $return->supplier_id);
+        $this->appendCredit($lines, 'inventory', $amount, $return->stock_location_id, 'Inventory returned to supplier');
+
+        return $this->ledger->post([
+            'business_date' => $return->return_date->toDateString(),
+            'occurred_at' => $return->created_at ?? now(),
+            'currency' => 'AFN',
+            'source_type' => SupplierReturn::class,
+            'source_id' => $return->id,
+            'source_event' => 'posted',
+            'source_number' => $return->return_number,
+            'idempotency_key' => 'accounting:supplier-return:'.$return->id,
+            'description' => 'Supplier return '.$return->return_number,
+            'posted_by' => $return->created_by,
         ], $lines);
     }
 
