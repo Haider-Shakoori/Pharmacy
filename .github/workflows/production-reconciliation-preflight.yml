@@ -18,7 +18,7 @@ jobs:
         run: |
           set -euo pipefail
           BASE=b202e253fab651ee77fdb4d74a8125e6219f1ec8
-          CANDIDATE=2830b6ee4b75fc22a946d32af932b360aca48ce6
+          CANDIDATE=c8639ed389a218c341ef650e094cfe7945840bea
           git cat-file -e "$BASE^{commit}"
           git cat-file -e "$CANDIDATE^{commit}"
           mkdir -p reconciliation-report
@@ -39,7 +39,7 @@ jobs:
         run: |
           set -euo pipefail
           BASE=b202e253fab651ee77fdb4d74a8125e6219f1ec8
-          CANDIDATE=2830b6ee4b75fc22a946d32af932b360aca48ce6
+          CANDIDATE=c8639ed389a218c341ef650e094cfe7945840bea
           report="$PWD/reconciliation-report"
           git config user.name "Darmaltoon integration review"
           git config user.email "integration-review@users.noreply.github.com"
@@ -747,6 +747,19 @@ jobs:
           s = once(s, 'class="mt-2 grid grid-cols-7 gap-1 text-center text-[10px] text-slate-500"', 'class="mt-2 grid gap-1 text-center text-[10px] text-slate-500" style="grid-template-columns:repeat({{ count($salesTrend) }},minmax(0,1fr))"')
           s = once(s, "{{ substr($day['date'], 5) }}", "{{ $day['date'] }}")
           p.write_text(s)
+          # Keep the current dashboard and branch-aware shell as the default.
+          # Enable the recovered reference view only after visual acceptance.
+          guard = "config('pharmacy.reference_dashboard_enabled') && auth()->user()->branch_access_mode === 'all' && ! auth()->user()->branch_access_restricted"
+          s = once(s, "@section('content')\n", "@section('content')\n@if ("+guard+")\n    @include('pharmacy.dashboard-screenshot')\n@else\n")
+          s = once(s, "@endsection", "@endif\n@endsection")
+          p.write_text(s)
+          p = Path('resources/views/layouts/pharmacy.blade.php')
+          s = p.read_text()
+          assets = ['pharmacy-qa', 'pharmacy-dashboard-reference', 'pharmacy-workspace-reference', 'pharmacy-screenshot-exact', 'pharmacy-kpi-vivid', 'pharmacy-operations-review']
+          links = "\n".join("        <link rel=\"stylesheet\" href=\"{{ asset('css/"+name+".css') }}\">" for name in assets)
+          anchor = "    @vite(['resources/css/app.css', 'resources/js/app.js'])"
+          s = once(s, anchor, anchor+"\n    @if(request()->routeIs('pharmacy.dashboard') && "+guard+")\n"+links+"\n    @endif")
+          p.write_text(s)
           # Retain all denial assertions for cross-branch records; exercise the replacement
           # branch workspace and financial report rather than obsolete global report URLs.
           p = Path('tests/Feature/Pharmacy/BranchAccessTest.php')
@@ -772,7 +785,7 @@ jobs:
                   $this->onTenantDomain($tenant)->get('/alerts')->assertOk()->assertViewHas('scoped', true)->assertDontSee('LOT-B');""")
           p.write_text(s)
           PY
-          git add app/Http/Controllers/Pharmacy/DashboardController.php resources/views/pharmacy/dashboard.blade.php tests/Feature/Pharmacy/BranchAccessTest.php
+          git add app/Http/Controllers/Pharmacy/DashboardController.php resources/views/pharmacy/dashboard.blade.php resources/views/layouts/pharmacy.blade.php tests/Feature/Pharmacy/BranchAccessTest.php
           php -l app/Http/Controllers/Pharmacy/DashboardController.php
           php -l tests/Feature/Pharmacy/BranchAccessTest.php
           printf '%s\n' 'Dashboard and branch report regression | Restore dashboard data contract, dynamic periods and test actual branch-specific replacement report while retaining cross-branch denial assertions.' >> "$report/reviewed-resolutions.txt"
@@ -1088,7 +1101,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 2830b6ee4b75fc22a946d32af932b360aca48ce6
+          ref: c8639ed389a218c341ef650e094cfe7945840bea
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
