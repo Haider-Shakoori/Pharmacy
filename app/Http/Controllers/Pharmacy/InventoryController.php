@@ -3,13 +3,17 @@
 namespace App\Http\Controllers\Pharmacy;
 
 use App\Http\Controllers\Controller;
+use App\Models\Medicine;
 use App\Models\ProductBatch;
 use App\Models\StockLocation;
 use App\Services\Branches\WebBranchContext;
+use App\Services\Inventory\ImportInventoryStock;
 use App\Services\Settings\PharmacySettings;
 use App\Support\Tenancy\TenantContext;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class InventoryController extends Controller
 {
@@ -69,6 +73,48 @@ class InventoryController extends Controller
             'eligibility' => $eligibility,
             'policy' => $policy,
         ]);
+    }
+
+    public function template(Request $request, ImportInventoryStock $importer, WebBranchContext $branch): StreamedResponse
+    {
+        abort_unless($request->user()->hasPermission('inventory.adjust'), 403);
+        $data = $request->validate(['stock_location_id' => ['required', 'ulid']]);
+        $branch->assertLocation($request, $data['stock_location_id']);
+        $location = StockLocation::query()->where('is_active', true)->findOrFail($data['stock_location_id']);
+        $token = $importer->token($location);
+
+        $medicines = Medicine::query()->where('is_active', true)->select(['id', 'medicine_code', 'brand_name', 'strength'])->orderBy('id')->limit(20001)->get();
+        abort_if($medicines->count() > 20000, 422, __('inventory_import.row_limit'));
+
+        return response()->streamDownload(function () use ($token, $medicines): void {
+            $output = fopen('php://output', 'wb');
+            fwrite($output, "\xEF\xBB\xBF");
+            fputcsv($output, ImportInventoryStock::HEADERS, ',', '"', '');
+            $safe = static function (?string $value): string {
+                $value = $value ?? '';
+
+                return preg_match('/^[=+@\-\t\r\n]/u', $value) ? "'".$value : $value;
+            };
+            foreach ($medicines as $medicine) {
+                fputcsv($output, [$medicine->id, $safe($medicine->medicine_code), $safe($medicine->brand_name), $safe($medicine->strength), '', '', '', '', '', $token], ',', '"', '');
+            }
+            fclose($output);
+        }, 'inventory-stock-template.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    public function import(Request $request, ImportInventoryStock $importer, WebBranchContext $branch): RedirectResponse
+    {
+        abort_unless($request->user()->hasPermission('inventory.adjust') && $request->user()->hasPermission('accounting.manage'), 403);
+        $data = $request->validate([
+            'stock_location_id' => ['required', 'ulid'],
+            'csv' => ['required', 'file', 'extensions:csv', 'max:20480'],
+            'confirm_add_stock' => ['accepted'],
+        ]);
+        $branch->assertLocation($request, $data['stock_location_id']);
+        $location = StockLocation::query()->where('is_active', true)->findOrFail($data['stock_location_id']);
+        $result = $importer->import($request->file('csv')->getRealPath(), $location, $request->user()->id);
+
+        return back()->with('success', __('inventory_import.success', $result));
     }
 
     public function show(ProductBatch $productBatch, Request $request, WebBranchContext $branch): View
