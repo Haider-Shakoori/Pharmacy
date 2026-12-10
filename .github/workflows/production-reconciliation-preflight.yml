@@ -18,7 +18,7 @@ jobs:
         run: |
           set -euo pipefail
           BASE=b202e253fab651ee77fdb4d74a8125e6219f1ec8
-          CANDIDATE=4ed1d5cc6b3815dc2771da176f001a2fb31ed9fd
+          CANDIDATE=9b231d5fa3321a3a68f5fd0152d828354795190e
           git cat-file -e "$BASE^{commit}"
           git cat-file -e "$CANDIDATE^{commit}"
           mkdir -p reconciliation-report
@@ -39,7 +39,7 @@ jobs:
         run: |
           set -euo pipefail
           BASE=b202e253fab651ee77fdb4d74a8125e6219f1ec8
-          CANDIDATE=4ed1d5cc6b3815dc2771da176f001a2fb31ed9fd
+          CANDIDATE=9b231d5fa3321a3a68f5fd0152d828354795190e
           report="$PWD/reconciliation-report"
           git config user.name "Darmaltoon integration review"
           git config user.email "integration-review@users.noreply.github.com"
@@ -1075,7 +1075,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 4ed1d5cc6b3815dc2771da176f001a2fb31ed9fd
+          ref: 9b231d5fa3321a3a68f5fd0152d828354795190e
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
