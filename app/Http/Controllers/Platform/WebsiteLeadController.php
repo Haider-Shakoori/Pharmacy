@@ -3,9 +3,13 @@
 namespace App\Http\Controllers\Platform;
 
 use App\Http\Controllers\Controller;
+use App\Models\Business;
+use App\Models\TrialRequest;
 use App\Models\WebsiteLead;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
@@ -61,13 +65,46 @@ class WebsiteLeadController extends Controller
             'follow_up_at' => ['nullable', 'date'],
         ]);
 
-        $websiteLead->forceFill([
-            'status' => $data['status'],
-            'is_test' => (bool) $data['is_test'],
-            'internal_notes' => $data['internal_notes'] ?? null,
-            'follow_up_at' => $data['follow_up_at'] ?? null,
-            'reviewed_by' => $request->user('platform')->id,
-        ])->save();
+        if ($data['status'] === 'trial' && blank($websiteLead->email)) {
+            return back()->withErrors(['status' => 'An email address is required before converting to a trial.']);
+        }
+
+        DB::connection('central')->transaction(function () use ($websiteLead, $data, $request): void {
+            $lead = WebsiteLead::query()->lockForUpdate()->findOrFail($websiteLead->id);
+            if ($data['status'] === 'trial' && ! TrialRequest::query()->where('website_lead_id', $lead->id)->exists()) {
+                $name = trim((string) ($lead->pharmacy ?: $lead->contact_name));
+                $base = Str::limit(Str::slug($name) ?: 'pharmacy', 58, '');
+                $slug = $base;
+                $i = 2;
+                $reserved = array_map('strtolower', config('pharmacy.reserved_subdomains', []));
+                while (in_array(strtolower($slug), $reserved, true)
+                    || Business::query()->where('slug', $slug)->exists()
+                    || TrialRequest::query()->where('requested_slug', $slug)->exists()) {
+                    $slug = $base.'-'.$i++;
+                }
+                TrialRequest::query()->create([
+                    'website_lead_id' => $lead->id,
+                    'pharmacy_name' => $name,
+                    'requested_slug' => $slug,
+                    'owner_name' => $lead->contact_name,
+                    'owner_email' => $lead->email,
+                    'phone_whatsapp' => (string) $lead->phone,
+                    'location' => (string) (data_get($lead->details, 'location') ?: 'Afghanistan'),
+                    'preferred_locale' => in_array($lead->language, ['en', 'fa', 'ps'], true) ? $lead->language : 'en',
+                    'notes' => $lead->message,
+                    'owner_password_ciphertext' => null,
+                    'status' => 'pending',
+                ]);
+            }
+
+            $lead->forceFill([
+                'status' => $data['status'],
+                'is_test' => (bool) $data['is_test'],
+                'internal_notes' => $data['internal_notes'] ?? null,
+                'follow_up_at' => $data['follow_up_at'] ?? null,
+                'reviewed_by' => $request->user('platform')->id,
+            ])->save();
+        });
 
         return redirect()->route('platform.demo-requests.show', $websiteLead)
             ->with('success', 'Request updated.');
