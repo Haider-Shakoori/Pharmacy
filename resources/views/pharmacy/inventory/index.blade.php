@@ -40,6 +40,20 @@
             @if($errors->has('csv'))
                 <div role="alert" class="mt-3 rounded-xl bg-red-50 p-3 text-sm text-red-800">@foreach($errors->get('csv') as $message)<p>{{ $message }}</p>@endforeach</div>
             @endif
+        </section>
+    @endif
+
+    @if($totals !== null)
+        <div class="grid gap-3 sm:grid-cols-2">
+            <div class="rounded-2xl border border-slate-200 bg-white p-4"><p class="text-sm text-slate-500">{{ __('inventory_import.stock_cost') }}</p><p class="text-xl font-bold">{{ number_format((float) $totals->stock_cost, 2) }} AFN</p></div>
+            <div class="rounded-2xl border border-slate-200 bg-white p-4"><p class="text-sm text-slate-500">{{ __('inventory_import.stock_quantity') }}</p><p class="text-xl font-bold">{{ number_format((float) $totals->quantity, 2) }}</p></div>
+        </div>
+    @endif
+    <div class="flex flex-wrap gap-2">
+        @foreach(['filtered', 'expired', 'low_stock'] as $type)
+            <a class="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold" href="{{ route('pharmacy.inventory.export', array_merge(request()->only(['search','status','expiry','location','eligibility']), ['type' => $type])) }}">{{ __('inventory_import.export_'.$type) }}</a>
+        @endforeach
+    </div>
 
     <form method="GET" class="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 lg:grid-cols-[minmax(0,1fr)_150px_150px_170px_150px_auto]">
         <input name="search" value="{{ $search }}" placeholder="Medicine, code or batch" class="rounded-xl border border-slate-300 px-3 py-2.5 text-sm">
@@ -65,6 +79,9 @@
             <option value="">All eligibility</option>
             <option value="sellable" @selected($eligibility === 'sellable')>FEFO eligible</option>
             <option value="blocked" @selected($eligibility === 'blocked')>Not sellable</option>
+        </select>
+        <select name="per_page" aria-label="{{ __('inventory_import.page_size') }}" class="rounded-xl border border-slate-300 px-3 py-2.5 text-sm">
+            @foreach([15,25,50,100] as $size)<option value="{{ $size }}" @selected($perPage === $size)>{{ $size }}</option>@endforeach
         </select>
         <button class="rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white">Filter</button>
         <a href="{{ route('pharmacy.inventory.index') }}" class="self-center text-center text-sm font-semibold text-blue-700 lg:col-span-full lg:justify-self-end">Clear filters</a>

@@ -59,6 +59,10 @@ class WebBranchWorkspaceTest extends TestCase
         $this->postJson('/branches/select', ['branch_id' => $second->branch_id])->assertForbidden();
         $this->get('/pos')->assertOk()->assertDontSee('Other stock');
         $this->get('/inventory')->assertOk()->assertSee('LOT-A')->assertDontSee('LOT-B');
+        $this->get('/inventory/export?location='.$second->id)->assertForbidden();
+        $export = $this->get('/inventory/export?type=filtered')->assertOk()->streamedContent();
+        $this->assertStringContainsString('LOT-A', $export);
+        $this->assertStringNotContainsString('LOT-B', $export);
         $this->getJson('/inventory/batches/'.$secondBatch->id)->assertForbidden();
         $this->get('/inventory/batches/'.$firstBatch->id)->assertOk();
         $this->getJson('/pos/search?q=Sample&location='.$second->id)->assertForbidden();

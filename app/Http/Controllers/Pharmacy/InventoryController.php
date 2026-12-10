@@ -10,6 +10,9 @@ use App\Services\Branches\WebBranchContext;
 use App\Services\Inventory\ImportInventoryStock;
 use App\Services\Settings\PharmacySettings;
 use App\Support\Tenancy\TenantContext;
+use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -29,14 +32,55 @@ class InventoryController extends Controller
         $location = (string) $request->query('location');
         $eligibility = (string) $request->query('eligibility');
         $policy = $settings->inventory($tenantContext->tenant());
-        $nearExpiryDate = today()->addDays((int) $policy['near_expiry_days']);
+        $perPage = (int) $request->query('per_page', 15);
+        if (! in_array($perPage, [15, 25, 50, 100], true)) {
+            $perPage = 15;
+        }
+        $batches = $this->filtered($request, $branch, $policy)
+            ->orderByRaw('CASE WHEN expires_at IS NULL THEN 1 ELSE 0 END')
+            ->orderBy('expires_at')
+            ->orderBy('id')
+            ->paginate($perPage)
+            ->withQueryString();
 
+        $totals = null;
+        if ($request->user()->hasPermission('accounting.manage')) {
+            $totals = ProductBatch::query()
+                ->when($branch->scoped($request), fn ($q) => $q->whereIn('stock_location_id', $branch->locations($request)->select('id')))
+                ->where('available_quantity', '>', 0)
+                ->selectRaw('COALESCE(SUM(available_quantity * purchase_cost), 0) AS stock_cost, COALESCE(SUM(available_quantity), 0) AS quantity')
+                ->first();
+        }
+
+        return view('pharmacy.inventory.index', [
+            'batches' => $batches,
+            'locations' => ($branch->scoped($request) ? $branch->locations($request) : StockLocation::query())->with('branch')->where('is_active', true)->orderBy('name')->get(),
+            'search' => $search,
+            'status' => $status,
+            'expiry' => $expiry,
+            'location' => $location,
+            'eligibility' => $eligibility,
+            'policy' => $policy,
+            'perPage' => $perPage,
+            'totals' => $totals,
+        ]);
+    }
+
+    private function filtered(Request $request, WebBranchContext $branch, array $policy): Builder
+    {
+        $search = trim((string) $request->query('search'));
+        $status = (string) $request->query('status');
+        $expiry = (string) $request->query('expiry');
+        $location = (string) $request->query('location');
+        $eligibility = (string) $request->query('eligibility');
+        $nearExpiryDate = today()->addDays((int) $policy['near_expiry_days']);
         if ($location !== '') {
             $branch->assertLocation($request, $location);
         }
-        $batches = ProductBatch::query()
+
+        return ProductBatch::query()
             ->when($branch->scoped($request), fn ($q) => $q->whereIn('stock_location_id', $branch->locations($request)->select('id')))
-            ->with(['medicine:id,brand_name,generic_name,strength,reorder_level', 'location.branch'])
+            ->with(['medicine:id,medicine_code,brand_name,generic_name,strength,reorder_level', 'location.branch'])
             ->when($search !== '', fn ($query) => $query->where(fn ($query) => $query
                 ->where('batch_number', 'like', "%{$search}%")
                 ->orWhereHas('medicine', fn ($medicine) => $medicine
@@ -57,22 +101,50 @@ class InventoryController extends Controller
             ->when($eligibility === 'blocked', fn ($query) => $query->where(fn ($query) => $query
                 ->where('status', '!=', 'active')
                 ->orWhere('available_quantity', '<=', 0)
-                ->orWhereDate('expires_at', '<', today())))
-            ->orderByRaw('CASE WHEN expires_at IS NULL THEN 1 ELSE 0 END')
-            ->orderBy('expires_at')
-            ->paginate(config('pharmacy.performance.default_page_size'))
-            ->withQueryString();
+                ->orWhereDate('expires_at', '<', today())));
+    }
 
-        return view('pharmacy.inventory.index', [
-            'batches' => $batches,
-            'locations' => ($branch->scoped($request) ? $branch->locations($request) : StockLocation::query())->with('branch')->where('is_active', true)->orderBy('name')->get(),
-            'search' => $search,
-            'status' => $status,
-            'expiry' => $expiry,
-            'location' => $location,
-            'eligibility' => $eligibility,
-            'policy' => $policy,
-        ]);
+    public function export(Request $request, WebBranchContext $branch, PharmacySettings $settings, TenantContext $tenantContext): StreamedResponse
+    {
+        $data = $request->validate(['type' => ['nullable', 'in:filtered,expired,low_stock']]);
+        $type = $data['type'] ?? 'filtered';
+        $query = $this->filtered($request, $branch, $settings->inventory($tenantContext->tenant()));
+        if ($type === 'expired') {
+            $query->whereDate('expires_at', '<', today())->where('available_quantity', '>', 0);
+        }
+        // Materialize a bounded authorized snapshot before the tenant context closes.
+        $rows = $query->orderBy('id')->limit(20001)->get();
+        abort_if($rows->count() > 20000, 422, __('inventory_import.row_limit'));
+        if ($type === 'low_stock') {
+            $low = $rows->groupBy('medicine_id')->filter(function ($batches): bool {
+                $quantity = $batches->reduce(fn (BigDecimal $sum, ProductBatch $batch) => $sum->plus($batch->available_quantity), BigDecimal::zero());
+
+                return $quantity->isLessThanOrEqualTo($batches->first()->medicine?->reorder_level ?? 0);
+            })->keys();
+            $rows = $rows->whereIn('medicine_id', $low);
+        }
+        $financial = $request->user()->hasPermission('accounting.manage');
+
+        return response()->streamDownload(function () use ($rows, $financial): void {
+            $output = fopen('php://output', 'wb');
+            $safe = static function ($value): string {
+                $value = (string) $value;
+
+                return preg_match('/^[=+@\\-\\t\\r\\n]/u', $value) ? "'".$value : $value;
+            };
+            fputcsv($output, ['Medicine', 'Generic name', 'Strength', 'Code', 'Batch', 'Branch', 'Location', 'Available quantity', 'Purchase cost', 'Stock value', 'Sale price', 'Expiry date', 'Status'], ',', '"', '');
+            foreach ($rows as $batch) {
+                fputcsv($output, [
+                    $safe($batch->medicine?->brand_name), $safe($batch->medicine?->generic_name),
+                    $safe($batch->medicine?->strength), $safe($batch->medicine?->medicine_code),
+                    $safe($batch->batch_number), $safe($batch->location?->branch?->name), $safe($batch->location?->name),
+                    $batch->available_quantity, $financial ? $batch->purchase_cost : '',
+                    $financial ? (string) BigDecimal::of($batch->available_quantity)->multipliedBy($batch->purchase_cost)->toScale(4, RoundingMode::HalfUp) : '',
+                    $batch->sale_price, $batch->expires_at?->toDateString(), $safe($batch->status),
+                ], ',', '"', '');
+            }
+            fclose($output);
+        }, 'inventory-'.$type.'-'.now()->format('Ymd-His').'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 
     public function template(Request $request, ImportInventoryStock $importer, WebBranchContext $branch): StreamedResponse
