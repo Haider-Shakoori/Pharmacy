@@ -65,6 +65,12 @@ class StandaloneBackupCodec {
       throw StateError('This backup belongs to another pharmacy or device.');
     }
     final header = {'format': format, 'version': version, 'identity': identity};
+    final salt = base64Decode(envelope['salt'] as String);
+    final nonce = base64Decode(envelope['nonce'] as String);
+    final mac = base64Decode(envelope['mac'] as String);
+    if (salt.length != 32 || nonce.length != 12 || mac.length != 16) {
+      throw const FormatException('Invalid backup cryptographic parameters.');
+    }
     final key =
         await Pbkdf2(
           macAlgorithm: Hmac.sha256(),
@@ -72,13 +78,13 @@ class StandaloneBackupCodec {
           bits: 256,
         ).deriveKey(
           secretKey: SecretKey(utf8.encode(password)),
-          nonce: base64Decode(envelope['salt'] as String),
+          nonce: salt,
         );
     final clear = await AesGcm.with256bits().decrypt(
       SecretBox(
         base64Decode(envelope['ciphertext'] as String),
-        nonce: base64Decode(envelope['nonce'] as String),
-        mac: Mac(base64Decode(envelope['mac'] as String)),
+        nonce: nonce,
+        mac: Mac(mac),
       ),
       secretKey: key,
       aad: utf8.encode(jsonEncode(header)),
@@ -95,11 +101,22 @@ class StandaloneBackupFiles {
     return dir;
   }
 
-  static Future<File> write(List<int> bytes) async {
-    final dir = await directory();
-    final file = File(
-      '${dir.path}/backup-${DateTime.now().toUtc().toIso8601String().replaceAll(':', '-')}.dbackup',
-    );
-    return file..writeAsBytesSync(bytes, flush: true);
+  static Future<File> write(List<int> bytes) async =>
+      writeInDirectory(await directory(), bytes);
+
+  /// Publish only a fully written backup. A process interruption may retain a
+  /// private staging directory, but never a partially written .dbackup file.
+  static Future<File> writeInDirectory(Directory dir, List<int> bytes) async {
+    final staging = await dir.createTemp('.pending-');
+    final stamp = DateTime.now().toUtc().toIso8601String().replaceAll(':', '-');
+    final suffix = staging.path.split(Platform.pathSeparator).last;
+    final file = File('${dir.path}/backup-$stamp-$suffix.dbackup');
+    try {
+      final pending = File('${staging.path}/payload.partial');
+      await pending.writeAsBytes(bytes, flush: true);
+      return await pending.rename(file.path);
+    } finally {
+      await staging.delete(recursive: true);
+    }
   }
 }
