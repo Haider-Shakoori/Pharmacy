@@ -3,7 +3,7 @@
 # No credentials are generated, no production network calls or publication.
 set -euo pipefail
 
-python3 - <<'PY'
+python3 - <<'PY' || { return 1 2>/dev/null || exit 1; }
 import base64
 import os
 import re
@@ -16,6 +16,9 @@ for name in ("DARMALTOON_LICENSE_PUBLIC_KEY", "DARMALTOON_RELEASE_PUBLIC_KEY_B64
             raise ValueError()
     except ValueError:
         raise SystemExit("Invalid canonical Ed25519 public key: " + name)
+
+if os.environ["DARMALTOON_LICENSE_PUBLIC_KEY"] == os.environ["DARMALTOON_RELEASE_PUBLIC_KEY_B64"]:
+    raise SystemExit("Licensing and release verification keys must differ.")
 
 def version(name):
     value = os.environ.get(name, "")
