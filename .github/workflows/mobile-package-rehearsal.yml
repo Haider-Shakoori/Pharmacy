@@ -1,0 +1,85 @@
+name: Mobile compile-only package rehearsal
+on:
+  push:
+    branches: [ci/mobile-package-rehearsal-20261210]
+permissions:
+  contents: read
+jobs:
+  compile:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: android
+            runner: ubuntu-latest
+          - target: ios
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: mobile
+        shell: bash
+    env:
+      DARMALTOON_CANDIDATE_VERSION: '2.0.5'
+      DARMALTOON_RELEASE_MINIMUM_VERSION: '2.0.5'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        if: matrix.target == 'android'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.5'
+          channel: stable
+          cache: true
+      - name: Prepare synthetic public verification pins
+        run: |
+          python3 - <<'PY'
+          import base64, os
+          pins = {
+              "DARMALTOON_LICENSE_PUBLIC_KEY": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+              "DARMALTOON_RELEASE_PUBLIC_KEY_B64": "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+          }
+          with open(os.environ["GITHUB_ENV"], "a") as out:
+              for name, value in pins.items():
+                  out.write(name + "=" + base64.b64encode(bytes.fromhex(value)).decode() + "\n")
+          PY
+      - name: Validate candidate preflight
+        run: |
+          set -euo pipefail
+          if (export DARMALTOON_RELEASE_PUBLIC_KEY_B64="$DARMALTOON_LICENSE_PUBLIC_KEY"; source tool/licensing_v2_candidate_args.sh); then
+            echo "Identical trust pins were accepted."
+            exit 1
+          fi
+          source tool/licensing_v2_candidate_args.sh
+          python3 -m unittest discover -s tool -p 'test_release_trust_pins.py'
+          python3 -m unittest discover -s tool -p 'test_ios_receipt_privacy.py'
+      - name: Bootstrap Android host
+        if: matrix.target == 'android'
+        run: bash tool/bootstrap_android.sh
+      - name: Resolve and generate
+        run: |
+          flutter pub get
+          dart run build_runner build --delete-conflicting-outputs
+      - name: Compile Android debug APK with synthetic pins
+        if: matrix.target == 'android'
+        run: |
+          source tool/licensing_v2_candidate_args.sh
+          flutter build apk --debug "${licensing_v2_args[@]}"
+          test -s build/app/outputs/flutter-apk/app-debug.apk
+          sha256sum build/app/outputs/flutter-apk/app-debug.apk
+      - name: Compile unsigned iOS device app with synthetic pins
+        if: matrix.target == 'ios'
+        run: |
+          source tool/licensing_v2_candidate_args.sh
+          flutter build ios --release --no-codesign "${licensing_v2_args[@]}"
+          test -s build/ios/iphoneos/Runner.app/Runner
+          shasum -a 256 build/ios/iphoneos/Runner.app/Runner
+      - name: Record compile-only boundary
+        run: |
+          echo "Compile-only synthetic trust rehearsal; no installation, signing credentials, distribution artifacts or release publication. Commit: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"

@@ -17,6 +17,9 @@ for name in ("DARMALTOON_LICENSE_PUBLIC_KEY", "DARMALTOON_RELEASE_PUBLIC_KEY_B64
     except ValueError:
         raise SystemExit("Invalid canonical Ed25519 public key: " + name)
 
+if os.environ["DARMALTOON_LICENSE_PUBLIC_KEY"] == os.environ["DARMALTOON_RELEASE_PUBLIC_KEY_B64"]:
+    raise SystemExit("Licensing and release verification keys must differ.")
+
 def version(name):
     value = os.environ.get(name, "")
     if not re.fullmatch(r"(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}", value):
