@@ -23,6 +23,11 @@ return [
         'invalid' => 'The provided credentials are invalid.',
     ],
     'nav' => [
+        'pos_invoices' => 'POS invoices',
+        'purchasing' => 'Purchasing',
+        'supplier_list' => 'Suppliers',
+        'daily_closing' => 'Daily closing',
+        'roles_permissions' => 'Roles & permissions',
         'alerts' => 'Alerts',
         'dashboard' => 'Dashboard',
         'medicines' => 'Medicines',
