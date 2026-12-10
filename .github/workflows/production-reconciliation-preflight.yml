@@ -192,6 +192,31 @@ jobs:
           printf '%s\n' 'Legacy branch migration made idempotent; follow-up conservatively reconciles both restriction flags and preserves pivot timestamps.' >> "$report/reviewed-resolutions.txt"
           mkdir -p "$report/migration-review"
           cp "$legacy" database/migrations/tenant/2026_12_10_231000_reconcile_legacy_branch_access.php "$report/migration-review/"
+          resolve_candidate app/Http/Controllers/Pharmacy/InventoryLocationController.php "Preserve subscription limits through BranchProvisioningService and quota-aware central locking."
+          resolve_candidate resources/views/pharmacy/inventory/locations.blade.php "Use authoritative branch allowance and active location selector, retain no-branches message."
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('app/Http/Controllers/Pharmacy/InventoryLocationController.php')
+          s = p.read_text()
+          for signature, guard in [
+              ('public function index(BranchProvisioningService $provisioning): View', "abort_unless(auth()->user()->branch_access_mode === 'all', 403);"),
+              ('public function storeBranch(StoreBranchRequest $request, BranchProvisioningService $provisioner): RedirectResponse', "abort_unless($request->user()->branch_access_mode === 'all', 403);"),
+              ('public function branchStatus(Request $request, Branch $branch, HostedBranchProvisioner $provisioner): RedirectResponse', "abort_unless($request->user()->branch_access_mode === 'all', 403);"),
+              ('public function storeLocation(StoreStockLocationRequest $request): RedirectResponse', "abort_unless($request->user()->branch_access_mode === 'all', 403);"),
+          ]:
+              anchor = signature + '\n    {\n'
+              assert s.count(anchor) == 1, signature
+              s = s.replace(anchor, anchor + '        ' + guard + '\n\n')
+          p.write_text(s)
+          p = Path('resources/views/pharmacy/inventory/locations.blade.php')
+          s = p.read_text()
+          anchor = ">Create branch</button>"
+          assert s.count(anchor) == 1
+          s = s.replace(anchor, ">{{ $branchAllowance['limit'] <= 0 ? 'No branches assigned' : 'Create branch' }}</button>")
+          p.write_text(s)
+          PY
+          git add app/Http/Controllers/Pharmacy/InventoryLocationController.php resources/views/pharmacy/inventory/locations.blade.php
+          php -l app/Http/Controllers/Pharmacy/InventoryLocationController.php
           git diff --name-only --diff-filter=U > "$report/remaining-conflicts.txt"
           mkdir -p "$report/conflict-hunks"
           while IFS= read -r path; do
@@ -200,7 +225,7 @@ jobs:
             git diff --cc -- "$path" > "$report/conflict-hunks/$path.diff"
           done < "$report/remaining-conflicts.txt"
           count="$(wc -l < "$report/remaining-conflicts.txt")"
-          echo "Reviewed resolutions applied: 5; remaining conflicts: $count" >> "$GITHUB_STEP_SUMMARY"
+          echo "Reviewed resolutions applied: 7; remaining conflicts: $count" >> "$GITHUB_STEP_SUMMARY"
           printf '%s\n' "$count" > "$report/remaining-count.txt"
           if [ "$count" -eq 0 ]; then
             git diff --cached --check
