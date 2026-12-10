@@ -79,6 +79,7 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
             Route::get('/branches/workspace', [BranchWorkspaceController::class, 'index'])->name('branches.workspace');
             Route::post('/branches/select', [BranchWorkspaceController::class, 'select'])->name('branches.select');
             Route::post('/users/{user}/branch-draft', [BranchWorkspaceController::class, 'draft'])->middleware('permission:users.manage')->name('branches.draft');
+            Route::post('/users/{user}/branch-publish', [BranchWorkspaceController::class, 'publish'])->middleware('permission:users.manage')->name('branches.publish');
             Route::get('/access/branch-scope', [BranchScopeController::class, 'web'])->name('access.branch-scope');
             Route::get('/subscription/edition-transition', [EditionTransitionConsentController::class, 'review'])
                 ->middleware('throttle:15,1')->name('subscription.edition-transition.review');

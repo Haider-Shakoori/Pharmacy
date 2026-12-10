@@ -78,3 +78,7 @@ The exact candidate `ab63e2df85536a6bd1120f185ea1380788d3dcfa` passed CI 4850498
 7. Only after all applicable gates pass, obtain release approval, independently verify signing pins and final package signatures/digests, and obtain separate deployment approval with migration/backup/rollback plan.
 
 No production authorization has been granted. The release acceptance checklist remains open for installed-device and rollout gates.
+
+## Gated branch assignment publication implementation
+
+The candidate now separates true draft persistence from explicit publication, adds reviewed-draft digest checking, transactionally records before/after audit evidence and retains the old boolean restriction column where present. Publication is default-off. The new tenant audit migration must be rehearsed on a disposable populated database. Live rollout still requires native grant/revision propagation, offline revocation limits, positive end-to-end acceptance and separate approval. This is not evidence that issued offline grants are instantly revoked or that the complete deployed user-administration experience has been restored.

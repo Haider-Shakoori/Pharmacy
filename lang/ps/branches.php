@@ -62,4 +62,8 @@ return [
     'daily_closing' => 'ورځنی حساب تړل',
     'post_expense' => 'لګښت ثبتول',
     'return_history' => 'د پلور بېرته ستنولو تاریخچه',
+    'publish_assignment' => 'د څانګې ټاکنه فعاله کړئ',
+    'publish_warning' => 'فعالول د کارونکي لاسرسی بدلوي. خوندي شوې مسوده وګورئ او تایید یې کړئ.',
+    'publish_confirm' => 'دا ټاکنه تاییدوم.',
+    'assignment_published' => 'د څانګې ټاکنه فعاله شوه.',
 ];

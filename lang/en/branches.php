@@ -62,4 +62,8 @@ return [
     'daily_closing' => 'Daily Closing',
     'post_expense' => 'Post expense',
     'return_history' => 'Sales return history',
+    'publish_assignment' => 'Publish branch assignment',
+    'publish_warning' => 'Publication changes live user access. Review the saved draft and confirm.',
+    'publish_confirm' => 'I confirm this assignment.',
+    'assignment_published' => 'Branch assignment published.',
 ];

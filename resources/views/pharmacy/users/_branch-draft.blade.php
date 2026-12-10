@@ -13,4 +13,14 @@
         @foreach($errors->get('branch_ids*') as $messages) @foreach($messages as $message)<p class="text-sm text-red-700">{{ $message }}</p>@endforeach @endforeach
         <button class="rounded-xl bg-blue-700 px-4 py-2 text-white">{{ __('branches.save_draft') }}</button>
     </form>
+    @if(config('pharmacy.branch_management.live_assignment_publication') === true && $branchDraft)
+        <form method="POST" action="{{ route('pharmacy.branches.publish', $user) }}" class="mt-5 space-y-3 border-t pt-4">
+            @csrf
+            <input type="hidden" name="draft_digest" value="{{ \App\Services\Branches\BranchAssignmentService::draftDigest($branchDraft) }}">
+            <p>{{ __('branches.publish_warning') }}</p>
+            <p>{{ __('branches.'.$branchDraft->mode) }} · {{ $branchChoices->whereIn('id', json_decode($branchDraft->branch_ids, true))->pluck('name')->join(', ') }}</p>
+            <label><input type="checkbox" name="confirm" value="1" required> {{ __('branches.publish_confirm') }}</label>
+            <button class="rounded-xl bg-amber-700 px-4 py-2 text-white">{{ __('branches.publish_assignment') }}</button>
+        </form>
+    @endif
 </div>

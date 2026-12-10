@@ -62,4 +62,8 @@ return [
     'daily_closing' => 'بستن حساب روزانه',
     'post_expense' => 'ثبت مصرف',
     'return_history' => 'تاریخچه برگشت فروش',
+    'publish_assignment' => 'فعال‌سازی تخصیص شعبه',
+    'publish_warning' => 'فعال‌سازی دسترسی کاربر را تغییر می‌دهد. پیش‌نویس ذخیره‌شده را بررسی و تأیید کنید.',
+    'publish_confirm' => 'این تخصیص را تأیید می‌کنم.',
+    'assignment_published' => 'تخصیص شعبه فعال شد.',
 ];
