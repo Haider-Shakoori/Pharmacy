@@ -8,6 +8,7 @@ use App\Http\Controllers\Pharmacy\AccountingController;
 use App\Http\Controllers\Pharmacy\AccountStatementController;
 use App\Http\Controllers\Pharmacy\AlertController;
 use App\Http\Controllers\Pharmacy\AlertHistoryController;
+use App\Http\Controllers\Pharmacy\Auth\FirstPasswordController;
 use App\Http\Controllers\Pharmacy\Auth\LoginController as PharmacyLoginController;
 use App\Http\Controllers\Pharmacy\BatchStatusController;
 use App\Http\Controllers\Pharmacy\BranchReportController;
@@ -38,6 +39,7 @@ use App\Http\Controllers\Pharmacy\SupplierController;
 use App\Http\Controllers\Pharmacy\SupplierPaymentController;
 use App\Http\Controllers\Pharmacy\UserController as PharmacyUserController;
 use App\Http\Controllers\Platform\PharmacyAccessSetupController;
+use App\Http\Middleware\EnforceFirstPasswordChange;
 use App\Http\Middleware\EnforceWebBranchScope;
 use App\Http\Middleware\RequirePharmacyWebChannel;
 use App\Http\Middleware\SetTenantRouteDefaults;
@@ -70,7 +72,10 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
     Route::middleware(['tenant.preferences', 'auth:web'])->group(function (): void {
         Route::post('/logout', [PharmacyLoginController::class, 'destroy'])->name('logout');
 
-        Route::middleware([RequirePharmacyWebChannel::class, 'subscription.operational', EnforceWebBranchScope::class])->group(function (): void {
+        Route::get('/password/change', [FirstPasswordController::class, 'edit'])->name('password.change');
+        Route::put('/password/change', [FirstPasswordController::class, 'update'])->middleware('throttle:5,1')->name('password.change.update');
+
+        Route::middleware([EnforceFirstPasswordChange::class, RequirePharmacyWebChannel::class, 'subscription.operational', EnforceWebBranchScope::class])->group(function (): void {
             Route::get('/branches/transfers', [BranchTransferController::class, 'index'])->name('transfers.index');
             Route::post('/branches/transfers', [BranchTransferController::class, 'store'])->name('transfers.store');
             Route::post('/branches/transfers/{transfer}/{action}', [BranchTransferController::class, 'transition'])->whereIn('action', ['approve', 'cancel', 'dispatch', 'receive'])->name('transfers.transition');
