@@ -797,6 +797,15 @@ jobs:
           php -l app/Http/Controllers/Pharmacy/DashboardController.php
           php -l tests/Feature/Pharmacy/BranchAccessTest.php
           printf '%s\n' 'Dashboard and branch report regression | Restore dashboard data contract, dynamic periods and test actual branch-specific replacement report while retaining cross-branch denial assertions.' >> "$report/reviewed-resolutions.txt"
+          # Reviewed add/add translations: preserve every baseline entry; accept only the three new keys.
+          for locale in en fa ps; do
+            path="lang/$locale/inventory_import.php"
+            git show "$BASE:$path" > "$report/inventory-import-$locale-base.php"
+            git show "$CANDIDATE:$path" > "$report/inventory-import-$locale-candidate.php"
+            php -r '$old=require $argv[1]; $new=require $argv[2]; $added=array_diff_key($new,$old); if (array_intersect_key($new,$old)!==$old || array_keys($added)!==["opening_csv","opening_csv_help","opening_location_mismatch"]) {fwrite(STDERR,"Unexpected translation differences\n"); exit(1);}' "$report/inventory-import-$locale-base.php" "$report/inventory-import-$locale-candidate.php"
+            resolve_candidate "$path" "Preserve all original inventory labels and add three reviewed opening-stock location translations."
+            php -l "$path"
+          done
           git diff --name-only --diff-filter=U > "$report/remaining-conflicts.txt"
           mkdir -p "$report/conflict-hunks"
           while IFS= read -r path; do
