@@ -229,30 +229,30 @@ class SafeService
             $date = $this->businessDate();
             $existing = SafeClosing::query()->where('cash_safe_id', $safe->id)->whereDate('business_date', $date)->lockForUpdate()->first();
             if ($existing && in_array($existing->status, ['finalized', 'approved'], true)) {
-                throw ValidationException::withMessages(['closing' => 'This safe is already closed for the business date.']);
+                throw ValidationException::withMessages(['closing' => __('safe.errors.already_closed')]);
             }
 
             if (CashierShift::query()->where('stock_location_id', $safe->stock_location_id)->whereDate('business_date', $date)->where('status', 'open')->exists()) {
-                throw ValidationException::withMessages(['closing' => 'Close all POS cashier shifts before Safe Closing.']);
+                throw ValidationException::withMessages(['closing' => __('safe.errors.open_shifts')]);
             }
 
             if ($this->pendingShiftTransfers($safe, $date)->isNotEmpty()) {
-                throw ValidationException::withMessages(['closing' => 'Transfer all closed POS cash into the safe before Safe Closing.']);
+                throw ValidationException::withMessages(['closing' => __('safe.errors.pending_transfers')]);
             }
 
             if (! DailyClosing::query()->where('stock_location_id', $safe->stock_location_id)->whereDate('business_date', $date)->whereIn('status', ['finalized', 'approved'])->exists()) {
-                throw ValidationException::withMessages(['closing' => 'Finalize Daily Closing for this location before Safe Closing.']);
+                throw ValidationException::withMessages(['closing' => __('safe.errors.daily_required')]);
             }
 
             $snapshot = $this->snapshot($safe, $date);
             $counted = BigDecimal::of($countedBalance);
             if ($counted->isNegative()) {
-                throw ValidationException::withMessages(['counted_balance' => 'Counted safe balance cannot be negative.']);
+                throw ValidationException::withMessages(['counted_balance' => __('safe.errors.negative_count')]);
             }
             $expected = BigDecimal::of($snapshot['expected_balance']);
             $variance = $counted->minus($expected);
             if (! $variance->isZero() && blank($notes)) {
-                throw ValidationException::withMessages(['notes' => 'A note is required when the safe count differs from the expected balance.']);
+                throw ValidationException::withMessages(['notes' => __('safe.errors.variance_note')]);
             }
 
             $closing = $existing ?? new SafeClosing(['cash_safe_id' => $safe->id, 'business_date' => $date]);
