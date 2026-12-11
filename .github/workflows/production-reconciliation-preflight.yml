@@ -18,7 +18,7 @@ jobs:
         run: |
           set -euo pipefail
           BASE=b202e253fab651ee77fdb4d74a8125e6219f1ec8
-          CANDIDATE=179239d8aa318b230a5c870f5a912ae0e12f96cd
+          CANDIDATE=9ba511d9bbc4b21987ce3cbabbc2ec1a9771b0e4
           git cat-file -e "$BASE^{commit}"
           git cat-file -e "$CANDIDATE^{commit}"
           mkdir -p reconciliation-report
@@ -39,7 +39,7 @@ jobs:
         run: |
           set -euo pipefail
           BASE=b202e253fab651ee77fdb4d74a8125e6219f1ec8
-          CANDIDATE=179239d8aa318b230a5c870f5a912ae0e12f96cd
+          CANDIDATE=9ba511d9bbc4b21987ce3cbabbc2ec1a9771b0e4
           report="$PWD/reconciliation-report"
           git config user.name "Darmaltoon integration review"
           git config user.email "integration-review@users.noreply.github.com"
@@ -758,7 +758,7 @@ jobs:
           # Recover original artwork for pharmacy-wide, unscoped dashboards only.
           # No global feature flag or branch permission is changed.
           guard = "auth()->user()->branch_access_mode === 'all' && ! auth()->user()->branch_access_restricted && ! app(\\App\\Services\\Branches\\WebBranchContext::class)->scoped(request())"
-          s = once(s, "@section('content')\n", "@section('content')\n@if ("+guard+")\n    @include('pharmacy.dashboard-screenshot')\n@else\n")
+          s = once(s, "@section('content')\n", "@section('content')\n@if (config('pharmacy.reference_dashboard_enabled') && "+guard+")\n    @include('pharmacy.dashboard-screenshot')\n@elseif ("+guard+")\n    @include('pharmacy.partials.dashboard-visual', ['referenceMode' => false])\n@else\n")
           s = once(s, "@endsection", "@endif\n@endsection")
           p.write_text(s)
           p = Path('resources/views/layouts/pharmacy.blade.php')
@@ -1109,7 +1109,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 179239d8aa318b230a5c870f5a912ae0e12f96cd
+          ref: 9ba511d9bbc4b21987ce3cbabbc2ec1a9771b0e4
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
