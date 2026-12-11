@@ -18,7 +18,7 @@ jobs:
         run: |
           set -euo pipefail
           BASE=b202e253fab651ee77fdb4d74a8125e6219f1ec8
-          CANDIDATE=2c8247d7b218d51931c7bfc558721d82e7a9a601
+          CANDIDATE=315c4fe541073d9719123042258069772ff5c185
           git cat-file -e "$BASE^{commit}"
           git cat-file -e "$CANDIDATE^{commit}"
           mkdir -p reconciliation-report
@@ -39,7 +39,7 @@ jobs:
         run: |
           set -euo pipefail
           BASE=b202e253fab651ee77fdb4d74a8125e6219f1ec8
-          CANDIDATE=2c8247d7b218d51931c7bfc558721d82e7a9a601
+          CANDIDATE=315c4fe541073d9719123042258069772ff5c185
           report="$PWD/reconciliation-report"
           git config user.name "Darmaltoon integration review"
           git config user.email "integration-review@users.noreply.github.com"
@@ -372,8 +372,12 @@ jobs:
           matches = list(re.finditer(pattern, s))
           assert len(matches) == 2, len(matches)
           assert 'inv-locations-link' in matches[0].group(1) and 'inventory.import-template' in matches[1].group(1)
-          # Production's localized desktop layout is authoritative; retain its existing import form.
+          # Production's localized desktop layout is authoritative; replace only the stock import widget.
           s = re.sub(pattern, lambda m: m.group(1), s)
+          start = s.index('        <section class="rounded-2xl border border-slate-200 bg-white p-4" x-data="{ location:')
+          end = s.index('        </section>', start) + len('        </section>')
+          assert 'inventory.import-template' in s[start:end] and 'inventory.import' in s[start:end]
+          s = s[:start] + "        @include('pharmacy.partials.inventory-stock-import')" + s[end:]
           s = once(s, "!auth()->user()->branch_access_restricted", "auth()->user()->branch_access_mode === 'all'")
           s = once(s, '        <a href="{{ route(\'pharmacy.inventory.locations\') }}" class="inv-locations-link"', "        @if(auth()->user()->branch_access_mode === 'all')\n        <a href=\"{{ route('pharmacy.inventory.locations') }}\" class=\"inv-locations-link\"")
           s = once(s, '        </a>\n    </header>', '        </a>\n        @endif\n    </header>')
@@ -747,9 +751,9 @@ jobs:
           s = once(s, 'class="mt-2 grid grid-cols-7 gap-1 text-center text-[10px] text-slate-500"', 'class="mt-2 grid gap-1 text-center text-[10px] text-slate-500" style="grid-template-columns:repeat({{ count($salesTrend) }},minmax(0,1fr))"')
           s = once(s, "{{ substr($day['date'], 5) }}", "{{ $day['date'] }}")
           p.write_text(s)
-          # Keep the current dashboard and branch-aware shell as the default.
-          # Enable the recovered reference view only after visual acceptance.
-          guard = "config('pharmacy.reference_dashboard_enabled') && auth()->user()->branch_access_mode === 'all' && ! auth()->user()->branch_access_restricted"
+          # Recover original artwork for pharmacy-wide, unscoped dashboards only.
+          # No global feature flag or branch permission is changed.
+          guard = "auth()->user()->branch_access_mode === 'all' && ! auth()->user()->branch_access_restricted && ! app(\\App\\Services\\Branches\\WebBranchContext::class)->scoped(request())"
           s = once(s, "@section('content')\n", "@section('content')\n@if ("+guard+")\n    @include('pharmacy.dashboard-screenshot')\n@else\n")
           s = once(s, "@endsection", "@endif\n@endsection")
           p.write_text(s)
@@ -1101,7 +1105,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 2c8247d7b218d51931c7bfc558721d82e7a9a601
+          ref: 315c4fe541073d9719123042258069772ff5c185
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
