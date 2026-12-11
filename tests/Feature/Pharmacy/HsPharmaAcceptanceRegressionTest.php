@@ -123,7 +123,7 @@ class HsPharmaAcceptanceRegressionTest extends TestCase
 
         foreach (['/', '/medicines', '/medicines/create', '/purchase-orders', '/inventory', '/accounting', '/settings'] as $route) {
             $this->get($route)->assertOk()
-                ->assertSee('pharmacy-shell-theme.css?v=20261211-restore', false)
+                ->assertSee('pharmacy-shell-theme.css?v=20261211-reconcile', false)
                 ->assertSee('dt-tenant-workspace')
                 ->assertSee('darmaltoon.layout')
                 ->assertSee('value="classic"', false)
@@ -132,11 +132,11 @@ class HsPharmaAcceptanceRegressionTest extends TestCase
 
         $this->get('/inventory')->assertOk()
             ->assertSee('ref-inventory-page')
-            ->assertSee('pharmacy-inventory-desktop.css?v=20261211-restore', false)
+            ->assertSee('pharmacy-inventory-desktop.css?v=20261211-reconcile', false)
             ->assertDontSee('pharmacy-pos-desktop.css');
         $this->get('/pos')->assertOk()
-            ->assertSee('pharmacy-pos-desktop.css?v=20261211-restore', false)
-            ->assertSee('pharmacy-shell-theme.css?v=20261211-restore', false)
+            ->assertSee('pharmacy-pos-desktop.css?v=20261211-reconcile', false)
+            ->assertSee('pharmacy-shell-theme.css?v=20261211-reconcile', false)
             ->assertDontSee('pharmacy-inventory-desktop.css');
 
         $css = file_get_contents(public_path('css/pharmacy-shell-theme.css'));
@@ -204,6 +204,17 @@ class HsPharmaAcceptanceRegressionTest extends TestCase
         $this->assertSame(1, $field->length);
         $this->assertSame($second->id, $field->item(0)->getAttribute('value'));
         $this->assertSame(0, $xpath->query('//form[@id="stock-csv-upload"]//input[@name="stock_location_id"]')->length);
+        $opening = $xpath->query('//form[@id="opening-stock-csv-upload"]//select[@name="stock_location_id"][@required]/option[@selected]');
+        $this->assertSame(1, $opening->length);
+        $this->assertSame($second->id, $opening->item(0)->getAttribute('value'));
+        $branchCode = app(TenantContext::class)->run($tenant, fn () => $main->branch->code);
+        $legacyCsv = "medicine_code,branch_code,location_code,batch_number,expires_at,quantity,purchase_cost,sale_price\n"
+            .implode(',', [$medicine->medicine_code, $branchCode, $main->code, 'QA-OPENING-LOT', '', '1', '0', '2'])."\n";
+        $this->from('/inventory')->post('/inventory/opening-stock/import', [
+            'stock_location_id' => $second->id,
+            'file' => UploadedFile::fake()->createWithContent('opening.csv', $legacyCsv),
+        ])->assertRedirect()->assertSessionHasErrors('file');
+        app(TenantContext::class)->run($tenant, fn () => $this->assertSame(0, ProductBatch::query()->where('medicine_id', $medicine->id)->count()));
 
         $csv = implode(',', ImportInventoryStock::HEADERS)."\n".implode(',', [
             $medicine->id, $medicine->medicine_code, $medicine->brand_name, '',
