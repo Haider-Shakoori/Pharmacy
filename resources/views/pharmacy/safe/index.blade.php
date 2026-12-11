@@ -112,7 +112,7 @@
                 <form method="POST" action="{{ route('pharmacy.safe.closing.finalize', $safe) }}" class="flex flex-wrap items-end gap-3">
                     @csrf
                     <label class="text-sm">{{ __('safe.counted_balance') }}<input type="number" min="0" step="0.01" name="counted_balance" value="{{ is_scalar(old('counted_balance')) ? old('counted_balance') : '' }}" required class="mt-1 block rounded-lg border p-2"></label>
-                    <label class="flex-1 text-sm">{{ __('safe.notes') }}<input name="notes" maxlength="2000" value="{{ old('counted_balance') !== null && is_scalar(old('notes')) ? old('notes') : '' }}" class="mt-1 w-full rounded-lg border p-2"></label>
+                    <label class="flex-1 text-sm">{{ __('safe.notes') }}<input name="notes" maxlength="2000" value="{{ ($errors->has('counted_balance') || $errors->has('closing') || $errors->has('notes') || old('counted_balance') !== null) && is_scalar(old('notes')) ? old('notes') : '' }}" class="mt-1 w-full rounded-lg border p-2"></label>
                     <button @disabled(in_array(false, $closingPrerequisites, true)) class="rounded-lg bg-blue-700 px-4 py-2 text-white disabled:cursor-not-allowed disabled:opacity-50">{{ __('safe.finalize') }}</button>
                 </form>
             @else
