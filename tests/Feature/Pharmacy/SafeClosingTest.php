@@ -45,6 +45,7 @@ class SafeClosingTest extends TestCase
             $this->assertSame('0.0000', app(SafeService::class)->balance($safe));
         });
     }
+
     public function test_safe_closing_displays_prerequisites_and_validation_without_duplicate_cash(): void
     {
         $this->withoutVite();
@@ -76,22 +77,37 @@ class SafeClosingTest extends TestCase
         $this->onTenantDomain($tenant)->actingAs($owner);
         $url = '/safe?safe='.$safe->id;
         $close = '/safe/'.$safe->id.'/closing/finalize';
-        $this->get($url)->assertOk()
+        $initial = $this->get($url)->assertOk()
             ->assertSee('data-prerequisite="daily_finalized" data-complete="false"', false)
             ->assertSee('Go to Daily Closing')
             ->assertSee('location='.$location->id);
 
-        $this->from($url)->post($close, ['counted_balance' => '7.00', 'notes' => 'QA counted cash'])
+        // Feature requests do not automatically retain Set-Cookie like a browser.
+        // Carry the encrypted session cookie rather than relying on a shared in-memory store.
+        $cookieName = config('session.cookie');
+        $cookie = $initial->getCookie($cookieName, false);
+        $this->assertNotNull($cookie);
+        $this->withUnencryptedCookie($cookieName, $cookie->getValue());
+
+        $rejected = $this->from($url)->post($close, ['counted_balance' => '7.00', 'notes' => 'QA counted cash'])
             ->assertRedirect(route('pharmacy.safe.index', ['safe' => $safe->id]))
             ->assertSessionHasErrors(['closing' => 'Finalize Daily Closing for this location before Safe Closing.'])
             ->assertSessionHasInput('counted_balance', '7.00')
             ->assertSessionHasInput('notes', 'QA counted cash');
 
-        $this->get($url)->assertOk()
+        $redirectCookie = $rejected->getCookie($cookieName, false);
+        $this->assertNotNull($redirectCookie);
+        $this->withUnencryptedCookie($cookieName, $redirectCookie->getValue());
+        $this->get($rejected->headers->get('Location'))->assertOk()
             ->assertSee('data-safe-validation-errors', false)
             ->assertSee('Finalize Daily Closing for this location before Safe Closing.')
             ->assertSee('value="7.00"', false)
             ->assertSee('value="QA counted cash"', false);
+
+        // Flash feedback must expire after the redirected page has displayed it.
+        $this->get($url)->assertOk()
+            ->assertDontSee('data-safe-validation-errors', false)
+            ->assertDontSee('value="QA counted cash"', false);
 
         $tenant->run(function () use ($safe, $journalCount): void {
             $this->assertSame(0, SafeClosing::query()->count());
