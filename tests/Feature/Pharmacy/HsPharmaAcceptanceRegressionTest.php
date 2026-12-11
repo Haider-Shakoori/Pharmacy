@@ -156,7 +156,9 @@ class HsPharmaAcceptanceRegressionTest extends TestCase
         app(InventoryProvisioner::class)->ensureDefaults($tenant);
         $owner = app(RbacProvisioner::class)->provisionOwner($tenant, 'Owner', 'owner@dashboard-art.test', 'password123');
         $response = $this->onTenantDomain($tenant)->actingAs($owner, 'web')->get('/')->assertOk();
-        $response->assertSee('data-dashboard-version="screenshot-20261023-v2"', false)
+        $response->assertSee('data-dashboard-version="restored-production-design"', false)
+            ->assertDontSee('data-dashboard-version="screenshot-20261023-v2"', false)
+            ->assertDontSee('function phxDashboard(series)', false)
             ->assertSee('pharmacy-kpi-vivid.css', false)
             ->assertSee('ref-dashboard-page')
             ->assertSee('phx-progress')
