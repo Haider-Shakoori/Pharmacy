@@ -16,7 +16,7 @@
 <script>
 function phxDashboard(series) {
     return {
-        period: 'today', series,
+        period: @js($selectedPeriod ?? 'today'), series,
         lastRefresh: Date.now(),
         init() {
             this.visibilityHandler = () => {
@@ -98,7 +98,7 @@ function phxDashboard(series) {
         </article>
         <article class="phx-kpi phx-violet">
             <span class="phx-kpi-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5H19V8M4 5V20H21V8H4Z M15 12H21V17H15Z"/></svg></span>
-            <div class="phx-kpi-copy"><span>{{ __('pharmacy_dashboard.cash_in_safe') }}</span><strong>AFN {{ number_format($cashSafeBalance, 2) }}</strong><small>{{ __('pharmacy_dashboard.recorded_balance') }}</small></div>
+            <div class="phx-kpi-copy"><span>{{ __('pharmacy_dashboard.cash_in_safe') }}</span><strong>@if($dashboardUser->hasPermission('safe.view'))AFN {{ number_format($cashSafeBalance, 2) }}@else — @endif</strong><small>@if($dashboardUser->hasPermission('safe.view')){{ __('pharmacy_dashboard.recorded_balance') }}@endif</small></div>
         </article>
     </section>
     <div class="phx-columns">
@@ -162,6 +162,7 @@ function phxDashboard(series) {
                     </table></div>
                 </section>
             </div>
+            @if($canSell)
             <section class="phx-panel phx-recent">
                 <div class="phx-panel-heading"><h2><span class="phx-heading-icon phx-ink-blue">▤</span> {{ __('pharmacy_dashboard.recent_transactions') }}</h2>@if($canSell)<a href="{{ route('pharmacy.pos.invoices') }}">{{ __('pharmacy_dashboard.view_all') }}</a>@endif</div>
                 <div class="phx-table-scroll"><table class="phx-table">
@@ -185,12 +186,15 @@ function phxDashboard(series) {
                     </tbody>
                 </table></div>
             </section>
+            @endif
         </div>
         <aside class="phx-rail">
             <section class="phx-panel phx-license">
                 <div class="phx-panel-heading"><h2><span class="phx-heading-icon phx-ink-green">⬡</span> {{ __('pharmacy_dashboard.license') }}</h2><span class="phx-license-tag">{{ ucfirst($licenseState) }}</span></div>
                 @if($licenseEnd)
-                    @php($licenseProgress = min(100, max(0, ((float) $licenseDays / 365) * 100)))
+                    @php
+                        $licenseProgress = min(100, max(0, ((365 - (float) $licenseDays) / 365) * 100));
+                    @endphp
                     <p>{{ __('pharmacy_dashboard.valid_until') }} {{ $licenseEnd->format('d F Y') }}</p>
                     <div class="phx-progress"><span style="width:{{ number_format($licenseProgress, 2, ".", "") }}%"></span></div>
                     <div class="phx-license-detail"><span>{{ number_format($licenseDays) }} {{ __('pharmacy_dashboard.days_remaining') }}</span><span>{{ $licenseDays > 0 ? __('pharmacy_review.active') : __('pharmacy_review.expired') }}</span></div>
