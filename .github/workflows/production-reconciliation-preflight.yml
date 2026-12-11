@@ -18,7 +18,7 @@ jobs:
         run: |
           set -euo pipefail
           BASE=b202e253fab651ee77fdb4d74a8125e6219f1ec8
-          CANDIDATE=d8863bafde378e386de0e1ba922a13ba0328e8a9
+          CANDIDATE=2c8247d7b218d51931c7bfc558721d82e7a9a601
           git cat-file -e "$BASE^{commit}"
           git cat-file -e "$CANDIDATE^{commit}"
           mkdir -p reconciliation-report
@@ -39,7 +39,7 @@ jobs:
         run: |
           set -euo pipefail
           BASE=b202e253fab651ee77fdb4d74a8125e6219f1ec8
-          CANDIDATE=d8863bafde378e386de0e1ba922a13ba0328e8a9
+          CANDIDATE=2c8247d7b218d51931c7bfc558721d82e7a9a601
           report="$PWD/reconciliation-report"
           git config user.name "Darmaltoon integration review"
           git config user.email "integration-review@users.noreply.github.com"
@@ -1069,7 +1069,7 @@ jobs:
           npm run build
           # A regression pass is insufficient if known production presentation assets are absent.
           missing=0
-          for name in dashboard-premium dashboard-reference inventory-desktop kpi-vivid operations-review pos-desktop qa screenshot-20261023 screenshot-exact workspace-glass workspace-reference; do
+          for name in dashboard-premium dashboard-reference inventory-desktop kpi-vivid operations-review pos-desktop qa screenshot-20261023 screenshot-exact workspace-glass workspace-reference shell-theme; do
             file="public/css/pharmacy-${name}.css"
             if [ ! -s "$file" ]; then
               echo "::error file=$file::Known production stylesheet missing from reconciled source"
@@ -1101,7 +1101,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: d8863bafde378e386de0e1ba922a13ba0328e8a9
+          ref: 2c8247d7b218d51931c7bfc558721d82e7a9a601
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
