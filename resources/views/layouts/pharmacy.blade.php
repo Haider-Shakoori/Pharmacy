@@ -7,8 +7,14 @@
     <script>try { document.documentElement.dataset.layoutTheme = localStorage.getItem('darmaltoon.layout') === 'classic' ? 'classic' : 'glassy'; } catch (e) { document.documentElement.dataset.layoutTheme = 'glassy'; }</script>
     <title>@yield('title', __('pharmacy.product'))</title>
     @vite(['resources/css/app.css', 'resources/js/app.js'])
+    @if(request()->routeIs('pharmacy.pos.index'))
+        <link rel="stylesheet" href="{{ asset('css/pharmacy-pos-desktop.css') }}?v=20261211-restore">
+    @elseif(request()->routeIs('pharmacy.inventory.index'))
+        <link rel="stylesheet" href="{{ asset('css/pharmacy-inventory-desktop.css') }}?v=20261211-restore">
+    @endif
+    <link rel="stylesheet" href="{{ asset('css/pharmacy-shell-theme.css') }}?v=20261211-restore">
 </head>
-<body class="@yield('body_class', 'bg-slate-50 text-slate-900 antialiased')">
+<body class="@yield('body_class', 'bg-slate-50 text-slate-900 antialiased') @hasSection('fullscreen') @else dt-tenant-workspace {{ request()->routeIs('pharmacy.inventory.index') ? 'ref-inventory-page' : '' }} @endif">
 @hasSection('fullscreen')
     @yield('content')
 @else
