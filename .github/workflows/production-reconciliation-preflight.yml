@@ -18,7 +18,7 @@ jobs:
         run: |
           set -euo pipefail
           BASE=b202e253fab651ee77fdb4d74a8125e6219f1ec8
-          CANDIDATE=315c4fe541073d9719123042258069772ff5c185
+          CANDIDATE=179239d8aa318b230a5c870f5a912ae0e12f96cd
           git cat-file -e "$BASE^{commit}"
           git cat-file -e "$CANDIDATE^{commit}"
           mkdir -p reconciliation-report
@@ -39,7 +39,7 @@ jobs:
         run: |
           set -euo pipefail
           BASE=b202e253fab651ee77fdb4d74a8125e6219f1ec8
-          CANDIDATE=315c4fe541073d9719123042258069772ff5c185
+          CANDIDATE=179239d8aa318b230a5c870f5a912ae0e12f96cd
           report="$PWD/reconciliation-report"
           git config user.name "Darmaltoon integration review"
           git config user.email "integration-review@users.noreply.github.com"
@@ -378,6 +378,10 @@ jobs:
           end = s.index('        </section>', start) + len('        </section>')
           assert 'inventory.import-template' in s[start:end] and 'inventory.import' in s[start:end]
           s = s[:start] + "        @include('pharmacy.partials.inventory-stock-import')" + s[end:]
+          start = s.index('                <form class="inv-import" method="POST"')
+          end = s.index('                </form>', start) + len('                </form>')
+          assert 'inventory.opening-stock.import' in s[start:end]
+          s = s[:start] + "                @include('pharmacy.partials.inventory-opening-stock-import')" + s[end:]
           s = once(s, "!auth()->user()->branch_access_restricted", "auth()->user()->branch_access_mode === 'all'")
           s = once(s, '        <a href="{{ route(\'pharmacy.inventory.locations\') }}" class="inv-locations-link"', "        @if(auth()->user()->branch_access_mode === 'all')\n        <a href=\"{{ route('pharmacy.inventory.locations') }}\" class=\"inv-locations-link\"")
           s = once(s, '        </a>\n    </header>', '        </a>\n        @endif\n    </header>')
@@ -1105,7 +1109,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 315c4fe541073d9719123042258069772ff5c185
+          ref: 179239d8aa318b230a5c870f5a912ae0e12f96cd
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
