@@ -14,11 +14,11 @@
     @endphp
     @vite(['resources/css/app.css', 'resources/js/app.js'])
     @if(request()->routeIs('pharmacy.pos.index'))
-        <link rel="stylesheet" href="{{ asset('css/pharmacy-pos-desktop.css') }}?v=20261211-restore">
+        <link rel="stylesheet" href="{{ asset('css/pharmacy-pos-desktop.css') }}?v=20261211-reconcile">
     @elseif(request()->routeIs('pharmacy.inventory.index'))
-        <link rel="stylesheet" href="{{ asset('css/pharmacy-inventory-desktop.css') }}?v=20261211-restore">
+        <link rel="stylesheet" href="{{ asset('css/pharmacy-inventory-desktop.css') }}?v=20261211-reconcile">
     @endif
-    <link rel="stylesheet" href="{{ asset('css/pharmacy-shell-theme.css') }}?v=20261211-restore">
+    <link rel="stylesheet" href="{{ asset('css/pharmacy-shell-theme.css') }}?v=20261211-reconcile">
 </head>
 <body class="@yield('body_class', 'bg-slate-50 text-slate-900 antialiased') @hasSection('fullscreen') @else dt-tenant-workspace {{ $restoreDashboard ? 'ref-page ref-dashboard-page' : 'ref-workspace-page' }} {{ request()->routeIs('pharmacy.inventory.index') ? 'ref-inventory-page' : '' }} @endif">
 @hasSection('fullscreen')
