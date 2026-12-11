@@ -58,7 +58,17 @@ class OpeningStockController extends Controller
 
     public function import(Request $request, OpeningStockService $service, WebBranchContext $branch): RedirectResponse
     {
-        $request->validate(['file' => ['required', 'file', 'max:5120', 'mimes:csv,txt']]);
+        $data = $request->validate([
+            'file' => ['required', 'file', 'max:5120', 'mimes:csv,txt'],
+            'stock_location_id' => ['nullable', 'ulid'],
+        ]);
+        $selectedLocation = $data['stock_location_id'] ?? null;
+        if ($selectedLocation !== null) {
+            $branch->assertLocation($request, $selectedLocation);
+            StockLocation::query()->where('is_active', true)
+                ->whereHas('branch', fn ($query) => $query->where('is_active', true))
+                ->findOrFail($selectedLocation);
+        }
         $handle = fopen($request->file('file')->getRealPath(), 'rb');
         if (! $handle) {
             throw ValidationException::withMessages(['file' => 'Unable to read the uploaded CSV file.']);
@@ -70,7 +80,7 @@ class OpeningStockController extends Controller
             if ($header !== self::HEADERS) {
                 throw ValidationException::withMessages(['file' => 'CSV headers must exactly match the downloadable template.']);
             }
-            $imported = DB::transaction(function () use ($handle, $service, $request, $branch): int {
+            $imported = DB::transaction(function () use ($handle, $service, $request, $branch, $selectedLocation): int {
                 $count = 0;
                 $rowNumber = 1;
                 while (($values = fgetcsv($handle, escape: '')) !== false) {
@@ -102,6 +112,9 @@ class OpeningStockController extends Controller
                         throw ValidationException::withMessages(['file' => "CSV row {$rowNumber}: medicine or location not found."]);
                     }
                     $branch->assertLocation($request, (string) $location->id);
+                    if ($selectedLocation !== null && $selectedLocation !== (string) $location->id) {
+                        throw ValidationException::withMessages(['file' => __('inventory_import.opening_location_mismatch', ['row' => $rowNumber])]);
+                    }
                     try {
                         $service->create([
                             'medicine_id' => $medicine->id,
