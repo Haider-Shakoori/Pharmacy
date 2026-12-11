@@ -1,0 +1,66 @@
+/* Restore the deployed Darmaltoon branded sidebar independently of the optional reference dashboard. */
+.phx-sidebar-inner{display:flex;flex-direction:column;height:100vh;min-height:0;position:relative;background:radial-gradient(ellipse at 0% 82%,rgba(183,202,255,.45),transparent 58%),radial-gradient(ellipse at 100% 20%,rgba(255,255,255,.95),transparent 58%)}
+.phx-sidebar-inner:before{content:"";position:absolute;pointer-events:none;inset:auto -130px -35px -100px;height:260px;background:url('/images/darmaltoon/pharmacy-bottles.webp') center bottom/contain no-repeat;opacity:.28;transform:rotate(-16deg)}
+.phx-sidebar-inner:after{content:"";position:absolute;pointer-events:none;inset:auto -130px -30px -80px;height:230px;border:2px solid rgba(255,255,255,.65);border-radius:50%;transform:rotate(-20deg)}
+.phx-brand{position:relative;z-index:1;flex-shrink:0;height:136px;padding:32px 13px 0}
+.phx-brand>a{display:block;height:51px;max-width:242px}
+.phx-brand img{display:block;width:228px;height:auto;max-height:49px;object-fit:contain;object-position:left center}
+.phx-tagline{font-size:11px;color:#405777;white-space:nowrap;margin-top:12px}
+.phx-collapse{position:absolute;top:110px;inset-inline-end:14px;display:flex;align-items:center;gap:7px;border:0;background:transparent;color:#536a8d;font-size:10px;padding:2px;cursor:pointer}
+.phx-collapse>span:first-child{font-size:16px}
+.phx-side-nav{position:relative;z-index:1;flex:1;min-height:0;overflow-y:auto;padding:0 11px 10px;scrollbar-width:thin;scrollbar-color:#b7c9e9 transparent}
+.phx-side-item,.ref-page .phx-side-item{display:flex!important;align-items:center!important;gap:11px!important;width:100%;height:38px!important;min-height:38px!important;padding:0 13px!important;margin:0!important;border-radius:10px!important;color:#334a6b!important;font-size:13px!important;font-weight:500!important;text-decoration:none!important;background:transparent!important;box-shadow:none!important;transition:background .15s ease,color .15s ease}
+.phx-side-item .phx-side-icon{display:grid;place-items:center;width:22px;min-width:22px;height:22px}
+.phx-side-icon svg{display:block;width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.phx-side-item.tone-blue .phx-side-icon{color:#2c78d4}.phx-side-item.tone-green .phx-side-icon{color:#079a70}.phx-side-item.tone-purple .phx-side-icon{color:#814be4}.phx-side-item.tone-orange .phx-side-icon{color:#ff941a}.phx-side-item.tone-teal .phx-side-icon{color:#03a1a8}.phx-side-item.tone-red .phx-side-icon{color:#ee5365}.phx-side-item.tone-slate .phx-side-icon{color:#5d748d}
+.phx-side-item:hover:not(.phx-side-disabled){background:rgba(212,228,255,.9)!important;color:#1a4e9a!important}
+.phx-side-item[aria-current="page"],.ref-page .phx-side-item[aria-current="page"]{background:#316aff!important;color:#fff!important;font-weight:650!important;box-shadow:none!important}
+.phx-side-item[aria-current="page"] .phx-side-icon{color:white!important}
+.phx-side-disabled{opacity:.58;cursor:not-allowed!important}
+.phx-side-bottom{position:relative;z-index:1;flex-shrink:0;padding:10px 18px 14px;color:#1b2b48}
+.phx-side-bottom strong{display:block;font-size:11px;font-weight:650}
+.phx-side-bottom small{display:block;font-size:10px;color:#788bab;margin-top:5px}
+
+.dt-sidebar .phx-sidebar-inner{background:transparent!important;overflow:hidden}
+.dt-sidebar .phx-sidebar-inner::before,.dt-sidebar .phx-sidebar-inner::after{display:none}
+.dt-sidebar .phx-brand{height:119px;padding-top:19px}
+.dt-sidebar .phx-tagline{margin-top:9px}
+.dt-sidebar .phx-collapse{top:96px}
+.dt-sidebar .phx-side-item{height:34px!important;min-height:34px!important;font-size:12px!important}
+.dt-sidebar.dt-sidebar-compact :is(.dt-sidebar-copy,.phx-side-text,.phx-tagline,.phx-side-bottom){display:none!important}
+.dt-sidebar.dt-sidebar-compact .phx-brand>a{width:48px!important;overflow:hidden}
+.dt-sidebar.dt-sidebar-compact .phx-brand img{width:235px!important;max-width:none!important}
+.dt-sidebar.dt-sidebar-compact .phx-collapse{inset-inline-end:18px}
+.dt-sidebar.dt-sidebar-compact .phx-side-item{justify-content:center!important;padding:0!important}
+.dt-sidebar .phx-side-item:focus-visible,.dt-sidebar .phx-collapse:focus-visible{outline:2px solid #2466ed!important;outline-offset:2px}
+.dt-tenant-workspace .dt-sidebar{position:sticky;top:0;height:100dvh;width:278px;min-width:278px;overflow:hidden}
+.dt-tenant-workspace .dt-sidebar.dt-sidebar-compact{width:76px;min-width:76px}
+.dt-tenant-workspace .dt-shell>.min-w-0{min-width:0}
+.dt-tenant-workspace .dt-topbar{z-index:30}
+.dt-tenant-workspace .dt-topbar .dt-locale{flex-wrap:wrap;justify-content:flex-end}
+.dt-tenant-workspace .dt-main :is(.overflow-x-auto,.overflow-auto){max-width:100%;-webkit-overflow-scrolling:touch}
+/* Glassy uses the original wallpaper and pre-blurred sidebar artwork. Classic remains solid. */
+html[data-layout-theme="glassy"] body.dt-tenant-workspace{
+ background:#eaf2ff url('/images/darmaltoon/dashboard-desktop-wallpaper.webp') center center/cover no-repeat fixed!important;color:#15223c;font-family:Inter,"Segoe UI",Arial,sans-serif
+}
+html[data-layout-theme="glassy"] .dt-tenant-workspace .dt-shell,
+html[data-layout-theme="glassy"] .dt-tenant-workspace .dt-shell>.min-w-0{background:transparent!important}
+html[data-layout-theme="glassy"] .dt-tenant-workspace .dt-sidebar{
+ background:linear-gradient(180deg,rgba(246,250,255,.64),rgba(250,252,255,.45) 44%,rgba(240,247,255,.46)),url('/images/darmaltoon/dashboard-sidebar-glass.webp') center/cover no-repeat fixed!important;
+ border:0!important;border-inline-end:1px solid rgba(255,255,255,.68)!important;box-shadow:inset -1px 0 0 rgba(255,255,255,.28)!important
+}
+html[data-layout-theme="glassy"] .dt-tenant-workspace .dt-topbar{background:rgba(249,251,255,.8)!important;border-color:rgba(222,233,249,.88)!important;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+html[data-layout-theme="glassy"] .dt-tenant-workspace .dt-main{background:rgba(246,250,255,.35)!important;min-height:calc(100dvh - 64px)}
+html[data-layout-theme="glassy"] .dt-tenant-workspace .dt-main :is(section,article,form,div):is(.rounded-xl,.rounded-2xl,.rounded-3xl).bg-white{background-color:rgba(255,255,255,.82)!important;border-color:rgba(255,255,255,.88)!important;box-shadow:0 5px 18px rgba(77,112,170,.08);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+html[data-layout-theme="glassy"] .dt-tenant-workspace #mobilePharmacyNav{background:rgba(245,249,255,.97)!important;border-color:#d9e7fa!important}
+html[data-layout-theme="classic"] body.dt-tenant-workspace,
+html[data-layout-theme="classic"] .dt-tenant-workspace .dt-shell,
+html[data-layout-theme="classic"] .dt-tenant-workspace .dt-main{background:#f5f8fc!important}
+html[data-layout-theme="classic"] .dt-tenant-workspace .dt-sidebar,
+html[data-layout-theme="classic"] .dt-tenant-workspace .dt-topbar{background:#fff!important;box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+html[data-layout-theme="classic"] body.dt-pos-body{background:#f5f8fc!important}
+html[data-layout-theme="classic"] body.dt-pos-body :is(.pos-sidebar,.pos-topbar,.pos-workspace,.pos-right){background:#fff!important;backdrop-filter:none!important}
+@media(min-width:1024px) and (max-width:1300px){.dt-tenant-workspace .dt-sidebar{width:238px;min-width:238px}.dt-tenant-workspace .dt-sidebar.dt-sidebar-compact{width:76px;min-width:76px}.dt-sidebar .phx-brand img{width:208px}}
+@media(max-width:1023px){.dt-tenant-workspace .dt-sidebar{display:none!important}html[data-layout-theme="glassy"] body.dt-tenant-workspace{background-attachment:scroll!important}}
+@media(max-width:640px){.dt-tenant-workspace .dt-topbar>div:first-child{height:auto;min-height:64px;flex-wrap:wrap;padding-block:8px;gap:8px}}
+@media print{html[data-layout-theme] body.dt-tenant-workspace,html[data-layout-theme] .dt-tenant-workspace .dt-main{background:white!important}.dt-tenant-workspace :is(.dt-sidebar,.dt-topbar){display:none!important}.dt-tenant-workspace .dt-main{padding:0!important}}
