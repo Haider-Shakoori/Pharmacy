@@ -24,7 +24,6 @@ class UpdateMedicineRequest extends FormRequest
 
     public function rules(): array
     {
-        $tenantId = app(TenantContext::class)->id();
         $medicine = $this->route('medicine');
 
         return [
