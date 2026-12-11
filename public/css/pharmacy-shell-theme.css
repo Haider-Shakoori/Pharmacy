@@ -125,3 +125,11 @@ html[data-layout-theme="classic"] body.ref-dashboard-page.dt-tenant-workspace .d
 @media(max-width:1023px){.dt-tenant-workspace .phx-mobile-menu{display:block;flex-shrink:0}.dt-tenant-workspace .phx-search kbd{display:none}}
 @media(max-width:760px){.dt-tenant-workspace .phx-tenant,.dt-tenant-workspace .phx-profile-text{display:none}.dt-tenant-workspace .phx-topbar-search{flex-basis:100%}.dt-tenant-workspace .phx-language{display:flex}.dt-tenant-workspace .phx-theme-controls{flex-wrap:wrap}.dt-tenant-workspace .phx-topbar-inner{padding:8px!important}}
 @media print{.dt-tenant-workspace .phx-topbar-inner{display:none!important}}
+
+/* Default dashboard retains server-side period navigation and all authorized actions. */
+[data-dashboard-version="restored-production-design"] .phx-chart-tabs a{display:inline-flex;align-items:center;padding:7px 12px;border-radius:7px;color:#536a89;font-size:11px;font-weight:650;text-decoration:none;white-space:nowrap}
+[data-dashboard-version="restored-production-design"] .phx-chart-tabs a.selected{background:#316aff;color:#fff}
+[data-dashboard-version="restored-production-design"] .phx-chart-tabs a:focus-visible{outline:2px solid #2466ed;outline-offset:2px}
+[data-dashboard-version="restored-production-design"] .phx-quick{height:auto!important;min-height:0!important}
+[data-dashboard-version="restored-production-design"] .phx-action-stack{max-height:none!important}
+@media(max-width:760px){[data-dashboard-version="restored-production-design"] .phx-chart-tabs a{padding:5px 7px;font-size:10px}}
