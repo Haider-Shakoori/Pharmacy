@@ -1,0 +1,102 @@
+name: Unsigned iOS private acceptance IPA
+
+# Test distribution only. No publishing, installation, activation, or production changes.
+on:
+  push:
+    branches: [ci/unsigned-ios-acceptance-20261212]
+    paths: ['.github/workflows/unsigned-ios-acceptance.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    env:
+      DARMALTOON_LICENSE_PUBLIC_KEY: ${{ vars.DARMALTOON_LICENSE_PUBLIC_KEY }}
+      DARMALTOON_RELEASE_PUBLIC_KEY_B64: ${{ vars.DARMALTOON_RELEASE_PUBLIC_KEY_B64 }}
+      DARMALTOON_CANDIDATE_VERSION: '2.0.5'
+      DARMALTOON_RELEASE_MINIMUM_VERSION: ${{ vars.DARMALTOON_MOBILE_RELEASE_MINIMUM_VERSION }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require independently approved non-rehearsal verification pins
+        working-directory: mobile
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64, os
+          forbidden = {
+              bytes.fromhex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"),
+              bytes.fromhex("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"),
+          }
+          for name in ("DARMALTOON_LICENSE_PUBLIC_KEY", "DARMALTOON_RELEASE_PUBLIC_KEY_B64"):
+              try:
+                  key = base64.b64decode(os.environ.get(name, ""), validate=True)
+                  if len(key) != 32 or key in forbidden:
+                      raise ValueError()
+              except ValueError:
+                  raise SystemExit("Configure approved non-rehearsal public verification pin: " + name)
+          PY
+          source tool/licensing_v2_candidate_args.sh
+  package:
+    needs: preflight
+    runs-on: macos-26
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: mobile
+        shell: bash
+    env:
+      DARMALTOON_LICENSE_PUBLIC_KEY: ${{ vars.DARMALTOON_LICENSE_PUBLIC_KEY }}
+      DARMALTOON_RELEASE_PUBLIC_KEY_B64: ${{ vars.DARMALTOON_RELEASE_PUBLIC_KEY_B64 }}
+      DARMALTOON_CANDIDATE_VERSION: '2.0.5'
+      DARMALTOON_RELEASE_MINIMUM_VERSION: ${{ vars.DARMALTOON_MOBILE_RELEASE_MINIMUM_VERSION }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.5'
+          channel: stable
+          cache: true
+      - name: Validate source and native host
+        run: |
+          set -euo pipefail
+          source tool/licensing_v2_candidate_args.sh
+          test "$(xcrun --sdk iphoneos --show-sdk-version | cut -d. -f1)" -ge 26
+          flutter pub get
+          dart run build_runner build --delete-conflicting-outputs
+          flutter analyze
+          flutter test
+          python3 -m unittest discover -s tool -p 'test_release_trust_pins.py'
+          python3 -m unittest discover -s tool -p 'test_ios_receipt_privacy.py'
+      - name: Build unsigned physical-device IPA
+        run: |
+          set -euo pipefail
+          source tool/licensing_v2_candidate_args.sh
+          flutter build ios --release --no-codesign "${licensing_v2_args[@]}"
+          app=build/ios/iphoneos/Runner.app
+          test -s "$app/Runner"
+          xcrun lipo -verify_arch arm64 "$app/Runner"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")" = "$DARMALTOON_CANDIDATE_VERSION"
+          test ! -e "$app/embedded.mobileprovision"
+          test ! -d "$app/_CodeSignature"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload" "$RUNNER_TEMP/unsigned-ios"
+          ditto "$app" "$RUNNER_TEMP/ipa/Payload/Runner.app"
+          out="$RUNNER_TEMP/unsigned-ios"
+          name="Darmaltoon-2.0.5-unsigned.ipa"
+          (cd "$RUNNER_TEMP/ipa" && zip -q -r -y "$out/$name" Payload)
+          unzip -t "$out/$name"
+          (cd "$out" && shasum -a 256 "$name" > SHA256SUMS.txt)
+          printf 'Source: %s\nUnsigned device IPA; private QA only. Requires valid iOS signing/provisioning before installation.\nNo activation or customer distribution authorized.\n' "$GITHUB_SHA" > "$out/README.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Darmaltoon-iOS-2.0.5-unsigned-QA
+          path: ${{ runner.temp }}/unsigned-ios/
+          retention-days: 7
+          if-no-files-found: error
