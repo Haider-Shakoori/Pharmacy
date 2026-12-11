@@ -14,6 +14,17 @@
         <div role="status" class="rounded-xl border border-green-200 bg-green-50 p-4 text-green-800">{{ session('success') }}</div>
     @endif
 
+    @if ($errors->any())
+        <div role="alert" data-safe-validation-errors class="rounded-xl border border-red-300 bg-red-50 p-4 text-red-800">
+            <p class="font-semibold">{{ __('safe.validation_failed') }}</p>
+            <ul class="mt-2 list-disc space-y-1 ps-5">
+                @foreach ($errors->all() as $error)
+                    <li>{{ $error }}</li>
+                @endforeach
+            </ul>
+        </div>
+    @endif
+
     <div class="rounded-2xl border border-slate-200 bg-white p-5">
         <form method="GET" action="{{ route('pharmacy.safe.index') }}" class="flex flex-wrap items-end gap-3">
             <label class="flex-1 text-sm font-medium text-slate-700">Safe
@@ -81,11 +92,28 @@
             <h2 class="mb-3 text-lg font-bold">{{ __('safe.closing') }} · {{ $businessDate }}</h2>
             <p class="mb-3 text-sm text-slate-600">{{ __('safe.expected_balance') }}: {{ $money($snapshot['expected_balance'] ?? 0) }} AFN</p>
             @if (!$closing)
+                <div data-safe-closing-prerequisites class="mb-4 rounded-lg border border-slate-200 p-3 text-sm">
+                    <p class="font-semibold">{{ __('safe.prerequisites') }}</p>
+                    <ul class="mt-2 space-y-2">
+                        @foreach ($closingPrerequisites as $key => $complete)
+                            <li data-prerequisite="{{ $key }}" data-complete="{{ $complete ? 'true' : 'false' }}" class="flex flex-wrap gap-2">
+                                <span class="{{ $complete ? 'text-green-700' : 'text-amber-800' }}">{{ __($complete ? 'safe.complete' : 'safe.required') }}</span>
+                                <span>{{ __('safe.checks.'.$key) }}</span>
+                            </li>
+                        @endforeach
+                    </ul>
+                    @if (!$closingPrerequisites['daily_finalized'] && auth()->user()->hasPermission('daily_closing.perform'))
+                        <a class="mt-3 inline-block font-semibold text-blue-700 underline" href="{{ route('pharmacy.daily-closing.index', ['location' => $safe->stock_location_id]) }}">{{ __('safe.go_daily_closing') }}</a>
+                    @endif
+                    @if (in_array(false, $closingPrerequisites, true))
+                        <p class="mt-2 text-amber-800">{{ __('safe.finish_prerequisites') }}</p>
+                    @endif
+                </div>
                 <form method="POST" action="{{ route('pharmacy.safe.closing.finalize', $safe) }}" class="flex flex-wrap items-end gap-3">
                     @csrf
-                    <label class="text-sm">Counted balance<input type="number" min="0" step="0.01" name="counted_balance" required class="mt-1 block rounded-lg border p-2"></label>
-                    <label class="flex-1 text-sm">Notes<input name="notes" class="mt-1 w-full rounded-lg border p-2"></label>
-                    <button class="rounded-lg bg-blue-700 px-4 py-2 text-white">{{ __('safe.finalize') }}</button>
+                    <label class="text-sm">{{ __('safe.counted_balance') }}<input type="number" min="0" step="0.01" name="counted_balance" value="{{ is_scalar(old('counted_balance')) ? old('counted_balance') : '' }}" required class="mt-1 block rounded-lg border p-2"></label>
+                    <label class="flex-1 text-sm">{{ __('safe.notes') }}<input name="notes" maxlength="2000" value="{{ old('counted_balance') !== null && is_scalar(old('notes')) ? old('notes') : '' }}" class="mt-1 w-full rounded-lg border p-2"></label>
+                    <button @disabled(in_array(false, $closingPrerequisites, true)) class="rounded-lg bg-blue-700 px-4 py-2 text-white disabled:cursor-not-allowed disabled:opacity-50">{{ __('safe.finalize') }}</button>
                 </form>
             @else
                 <p class="text-sm">Status: {{ $closing->status instanceof \BackedEnum ? $closing->status->value : $closing->status }}</p>
