@@ -206,6 +206,34 @@ class HsPharmaAcceptanceRegressionTest extends TestCase
         $this->assertSame(1, $field->length);
         $this->assertSame($second->id, $field->item(0)->getAttribute('value'));
         $this->assertSame(0, $xpath->query('//form[@id="stock-csv-upload"]//input[@name="stock_location_id"]')->length);
+        // Exercise the real rendered native download form, independently of upload validation.
+        $downloadForm = $xpath->query('//form[@id="stock-csv-template"][@method="GET"]');
+        $this->assertSame(1, $downloadForm->length);
+        $downloadAction = $downloadForm->item(0)->getAttribute('action');
+        $this->assertSame('/inventory/import-template', parse_url($downloadAction, PHP_URL_PATH));
+        $this->assertSame(1, $xpath->query('//form[@id="stock-csv-template"]//select[@name="stock_location_id"][@required]')->length);
+        $this->assertSame($second->id, $xpath->query('//form[@id="stock-csv-template"]//option[@selected]')->item(0)->getAttribute('value'));
+        $this->assertSame(1, $xpath->query('//form[@id="stock-csv-template"]//button[@type="submit"]')->length);
+        $this->assertSame(0, $xpath->query('//form[@id="stock-csv-template"]//input | //form[@id="stock-csv-template"]//*[@onclick] | //form[@id="stock-csv-upload"]//*[@onclick]')->length);
+        $this->assertSame(1, $xpath->query('//form[@id="stock-csv-upload"]//input[@type="file"][@required]')->length);
+
+        $downloadedTokens = [];
+        foreach ([$main, $second] as $destination) {
+            $response = $this->get($downloadAction.'?'.http_build_query(['stock_location_id' => $destination->id]))
+                ->assertOk()->assertDownload('inventory-stock-template.csv');
+            $csvLines = preg_split('/\r?\n/', trim($response->streamedContent()));
+            $header = str_getcsv(preg_replace('/^\xEF\xBB\xBF/', '', $csvLines[0]), ',', '"', '');
+            $this->assertSame(ImportInventoryStock::HEADERS, $header);
+            $medicineRow = str_getcsv($csvLines[1], ',', '"', '');
+            $this->assertSame($medicine->id, $medicineRow[0]);
+            $downloadToken = $medicineRow[count($header) - 1];
+            $claims = json_decode(\Illuminate\Support\Facades\Crypt::decryptString($downloadToken), true, flags: JSON_THROW_ON_ERROR);
+            $this->assertSame((string) $tenant->id, $claims['tenant']);
+            $this->assertSame($destination->id, $claims['location']);
+            $downloadedTokens[$destination->id] = $downloadToken;
+        }
+        // Use the downloaded token, not a synthetic service token, for import/replay tests.
+        $token = $downloadedTokens[$second->id];
         $opening = $xpath->query('//form[@id="opening-stock-csv-upload"]//select[@name="stock_location_id"][@required]/option[@selected]');
         $this->assertSame(1, $opening->length);
         $this->assertSame($second->id, $opening->item(0)->getAttribute('value'));
