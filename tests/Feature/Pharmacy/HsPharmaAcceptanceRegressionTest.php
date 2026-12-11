@@ -104,6 +104,45 @@ class HsPharmaAcceptanceRegressionTest extends TestCase
         });
     }
 
+    public function test_pharmacy_theme_and_module_styles_are_loaded_without_reference_dashboard(): void
+    {
+        $this->withoutVite();
+        config(['pharmacy.reference_dashboard_enabled' => false]);
+        $tenant = $this->createTenant();
+        app(TrialProvisioner::class)->provision($tenant);
+        app(InventoryProvisioner::class)->ensureDefaults($tenant);
+        $owner = app(RbacProvisioner::class)->provisionOwner($tenant, 'Owner', 'owner@theme-render.test', 'password123');
+
+        $this->onTenantDomain($tenant)->get('/login')->assertOk()
+            ->assertDontSee('pharmacy-shell-theme.css');
+        $this->onTenantDomain($tenant)->actingAs($owner, 'web');
+
+        foreach (['/', '/medicines', '/medicines/create', '/purchase-orders', '/inventory', '/accounting', '/settings'] as $route) {
+            $this->get($route)->assertOk()
+                ->assertSee('pharmacy-shell-theme.css?v=20261211-restore', false)
+                ->assertSee('dt-tenant-workspace')
+                ->assertSee('darmaltoon.layout')
+                ->assertSee('value="classic"', false)
+                ->assertSee('value="glassy"', false);
+        }
+
+        $this->get('/inventory')->assertOk()
+            ->assertSee('ref-inventory-page')
+            ->assertSee('pharmacy-inventory-desktop.css?v=20261211-restore', false)
+            ->assertDontSee('pharmacy-pos-desktop.css');
+        $this->get('/pos')->assertOk()
+            ->assertSee('pharmacy-pos-desktop.css?v=20261211-restore', false)
+            ->assertSee('pharmacy-shell-theme.css?v=20261211-restore', false)
+            ->assertDontSee('pharmacy-inventory-desktop.css');
+
+        $css = file_get_contents(public_path('css/pharmacy-shell-theme.css'));
+        $this->assertStringContainsString('html[data-layout-theme="glassy"] body.dt-tenant-workspace', $css);
+        $this->assertStringContainsString('html[data-layout-theme="classic"] body.dt-tenant-workspace', $css);
+        $this->assertStringContainsString('dashboard-desktop-wallpaper.webp', $css);
+        $this->assertStringContainsString('dashboard-sidebar-glass.webp', $css);
+        $this->assertStringContainsString('.phx-side-icon svg', $css);
+    }
+
     public function test_sidebar_navigation_labels_render_in_each_supported_locale(): void
     {
         $this->withoutVite();
