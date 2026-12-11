@@ -175,7 +175,7 @@ class HsPharmaAcceptanceRegressionTest extends TestCase
         app(TrialProvisioner::class)->provision($tenant);
         $main = app(InventoryProvisioner::class)->ensureDefaults($tenant);
         $owner = app(RbacProvisioner::class)->provisionOwner($tenant, 'Owner', 'owner@csv-destination.test', 'password123');
-        [$second, $medicine, $token] = app(TenantContext::class)->run($tenant, function () use ($main): array {
+        [$second, $medicine] = app(TenantContext::class)->run($tenant, function () use ($main): array {
             $second = StockLocation::query()->create([
                 'branch_id' => $main->branch_id,
                 'code' => 'QA-CSV',
@@ -189,7 +189,7 @@ class HsPharmaAcceptanceRegressionTest extends TestCase
                 'expiry_tracking_required' => false,
             ]);
 
-            return [$second, $medicine, app(ImportInventoryStock::class)->token($second)];
+            return [$second, $medicine];
         });
         $this->onTenantDomain($tenant)->actingAs($owner, 'web');
         $html = $this->get('/inventory?location='.$second->id)->assertOk()->getContent();
@@ -224,7 +224,8 @@ class HsPharmaAcceptanceRegressionTest extends TestCase
             $csvLines = preg_split('/\r?\n/', trim($response->streamedContent()));
             $header = str_getcsv(preg_replace('/^\xEF\xBB\xBF/', '', $csvLines[0]), ',', '"', '');
             $this->assertSame(ImportInventoryStock::HEADERS, $header);
-            $medicineRow = str_getcsv($csvLines[1], ',', '"', '');
+            $medicineRow = collect(array_slice($csvLines, 1))->map(fn (string $line) => str_getcsv($line, ',', '"', ''))->first(fn (array $row) => $row[0] === $medicine->id);
+            $this->assertNotNull($medicineRow);
             $this->assertSame($medicine->id, $medicineRow[0]);
             $downloadToken = $medicineRow[count($header) - 1];
             $claims = json_decode(\Illuminate\Support\Facades\Crypt::decryptString($downloadToken), true, flags: JSON_THROW_ON_ERROR);
