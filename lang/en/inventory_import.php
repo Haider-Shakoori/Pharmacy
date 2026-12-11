@@ -19,4 +19,7 @@ return [
     'export_expired' => 'Export expired stock',
     'export_low_stock' => 'Export low stock',
     'page_size' => 'Rows per page',
+    'opening_csv' => 'Opening-stock CSV',
+    'opening_csv_help' => 'Choose the receiving location. Every CSV row must contain the matching branch and location codes.',
+    'opening_location_mismatch' => 'CSV row :row: branch or location code does not match the selected receiving location.',
 ];
