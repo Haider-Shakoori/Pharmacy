@@ -3,6 +3,10 @@
 namespace Tests\Feature\Pharmacy;
 
 use App\Models\Medicine;
+use App\Models\ProductBatch;
+use App\Models\StockLocation;
+use App\Services\Inventory\ImportInventoryStock;
+use Illuminate\Http\UploadedFile;
 use App\Services\Access\RbacProvisioner;
 use App\Services\Inventory\InventoryProvisioner;
 use App\Services\Subscriptions\TrialProvisioner;
@@ -141,6 +145,87 @@ class HsPharmaAcceptanceRegressionTest extends TestCase
         $this->assertStringContainsString('dashboard-desktop-wallpaper.webp', $css);
         $this->assertStringContainsString('dashboard-sidebar-glass.webp', $css);
         $this->assertStringContainsString('.phx-side-icon svg', $css);
+    }
+
+    public function test_original_dashboard_artwork_and_license_progress_render_with_default_configuration(): void
+    {
+        $this->withoutVite();
+        config(['pharmacy.reference_dashboard_enabled' => false]);
+        $tenant = $this->createTenant();
+        app(TrialProvisioner::class)->provision($tenant);
+        app(InventoryProvisioner::class)->ensureDefaults($tenant);
+        $owner = app(RbacProvisioner::class)->provisionOwner($tenant, 'Owner', 'owner@dashboard-art.test', 'password123');
+        $response = $this->onTenantDomain($tenant)->actingAs($owner, 'web')->get('/')->assertOk();
+        $response->assertSee('data-dashboard-version="screenshot-20261023-v2"', false)
+            ->assertSee('pharmacy-kpi-vivid.css', false)
+            ->assertSee('ref-dashboard-page')
+            ->assertSee('phx-progress')
+            ->assertSee('phx-topbar-inner')
+            ->assertSee('phx-theme-controls');
+        $this->assertSame(5, substr_count($response->getContent(), 'class="phx-kpi-art"'));
+        $this->assertFalse(config('pharmacy.reference_dashboard_enabled'));
+    }
+
+    public function test_stock_import_uses_explicit_selected_location_and_rejects_wrong_location_replay(): void
+    {
+        $this->withoutVite();
+        $tenant = $this->createTenant();
+        app(TrialProvisioner::class)->provision($tenant);
+        $main = app(InventoryProvisioner::class)->ensureDefaults($tenant);
+        $owner = app(RbacProvisioner::class)->provisionOwner($tenant, 'Owner', 'owner@csv-destination.test', 'password123');
+        [$second, $medicine, $token] = app(TenantContext::class)->run($tenant, function () use ($main): array {
+            $second = StockLocation::query()->create([
+                'branch_id' => $main->branch_id,
+                'code' => 'QA-CSV',
+                'name' => 'QA CSV destination',
+                'kind' => 'store',
+                'is_active' => true,
+            ]);
+            $medicine = Medicine::query()->create([
+                'medicine_code' => 'QA-CSV-MED',
+                'brand_name' => 'QA CSV medicine',
+                'expiry_tracking_required' => false,
+            ]);
+
+            return [$second, $medicine, app(ImportInventoryStock::class)->token($second)];
+        });
+        $this->onTenantDomain($tenant)->actingAs($owner, 'web');
+        $html = $this->get('/inventory?location='.$second->id)->assertOk()->getContent();
+        $document = new \DOMDocument;
+        $previous = libxml_use_internal_errors(true);
+        try {
+            $document->loadHTML($html);
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($previous);
+        }
+        $xpath = new \DOMXPath($document);
+        $field = $xpath->query('//form[@id="stock-csv-upload"]//select[@name="stock_location_id"][@required]/option[@selected]');
+        $this->assertSame(1, $field->length);
+        $this->assertSame($second->id, $field->item(0)->getAttribute('value'));
+        $this->assertSame(0, $xpath->query('//form[@id="stock-csv-upload"]//input[@name="stock_location_id"]')->length);
+
+        $csv = implode(',', ImportInventoryStock::HEADERS)."\n".implode(',', [
+            $medicine->id, $medicine->medicine_code, $medicine->brand_name, '',
+            'QA-CSV-LOT', '0', '2', '', '3', $token,
+        ])."\n";
+        $payload = fn ($location) => [
+            'stock_location_id' => $location,
+            'confirm_add_stock' => '1',
+            'csv' => UploadedFile::fake()->createWithContent('stock.csv', $csv),
+        ];
+        $this->from('/inventory')->post('/inventory/import', $payload($main->id))
+            ->assertRedirect()->assertSessionHasErrors('csv');
+        app(TenantContext::class)->run($tenant, fn () => $this->assertSame(0, ProductBatch::query()->where('medicine_id', $medicine->id)->count()));
+        $this->from('/inventory')->post('/inventory/import', $payload($second->id))
+            ->assertRedirect()->assertSessionHasNoErrors();
+        $this->from('/inventory')->post('/inventory/import', $payload($second->id))
+            ->assertRedirect()->assertSessionHasNoErrors();
+        app(TenantContext::class)->run($tenant, function () use ($second, $medicine): void {
+            $batch = ProductBatch::query()->where('medicine_id', $medicine->id)->sole();
+            $this->assertSame($second->id, $batch->stock_location_id);
+            $this->assertSame('3.0000', $batch->available_quantity);
+        });
     }
 
     public function test_sidebar_navigation_labels_render_in_each_supported_locale(): void
