@@ -1,0 +1,77 @@
+name: Unsigned iOS compatibility QA
+on:
+  push:
+    branches: [ci/unsigned-ios-compatibility-qa-20261212]
+    paths: ['.github/workflows/unsigned-ios-compatibility-qa.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: macos-26
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: mobile
+        shell: bash
+    env:
+      DARMALTOON_QA_LICENSE_PUBLIC_KEY: 'gtxLpVaUH/6OJ2CfSw2z+8hmUE6vu18Veb5q0IuWH1Y='
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.5'
+          channel: stable
+          cache: true
+      - name: Test current mobile source
+        run: |
+          set -euo pipefail
+          flutter pub get
+          dart run build_runner build --delete-conflicting-outputs
+          flutter analyze
+          flutter test
+          python3 -m unittest discover -s tool -p 'test_release_trust_pins.py'
+          python3 -m unittest discover -s tool -p 'test_ios_receipt_privacy.py'
+      - name: Compile unsigned compatibility app with verified existing license trust
+        run: |
+          set -euo pipefail
+          test "$(xcrun --sdk iphoneos --show-sdk-version | cut -d. -f1)" -ge 26
+          # Existing signed license checks remain intact. No v2 release manifest trust
+          # or production signing material is fabricated for this QA build.
+          flutter build ios --release --no-codesign \
+            --build-name=2.0.5 --build-number=7 \
+            --dart-define=DARMALTOON_RELEASED_MOBILE=false \
+            --dart-define=DARMALTOON_OFFLINE_PUBLIC_KEY_B64="$DARMALTOON_QA_LICENSE_PUBLIC_KEY" \
+            --dart-define=DARMALTOON_LICENSE_PUBLIC_KEY="$DARMALTOON_QA_LICENSE_PUBLIC_KEY" \
+            --dart-define=API_BASE_URL=https://darmaltoon.com
+          app=build/ios/iphoneos/Runner.app
+          test -s "$app/Runner"
+          xcrun lipo -verify_arch arm64 "$app/Runner"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")" = '2.0.5'
+          test ! -e "$app/embedded.mobileprovision"
+          test ! -d "$app/_CodeSignature"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload" "$RUNNER_TEMP/qa-plain"
+          ditto "$app" "$RUNNER_TEMP/ipa/Payload/Runner.app"
+          out="$RUNNER_TEMP/qa-plain"
+          name=Darmaltoon-2.0.5-unsigned-compatibility-QA.ipa
+          (cd "$RUNNER_TEMP/ipa" && zip -q -r -y "$out/$name" Payload)
+          unzip -t "$out/$name"
+          (cd "$out" && shasum -a 256 "$name" > SHA256SUMS.txt)
+          printf 'Source: %s\nUnsigned compatibility QA only. Existing license verification retained. Released Mobile mode disabled. Requires iOS signing and provisioning before installation. No customer distribution.\n' "$GITHUB_SHA" > "$out/README.txt"
+      - name: Encrypt packages before uploading
+        run: |
+          python3 -m pip install --disable-pip-version-check cryptography
+          python3 ../tools/encrypt-qa-artifact.py "$RUNNER_TEMP/qa-plain" "$RUNNER_TEMP/qa-encrypted"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Darmaltoon-iOS-2.0.5-unsigned-compatibility-QA-encrypted
+          path: ${{ runner.temp }}/qa-encrypted/
+          retention-days: 7
+          if-no-files-found: error
