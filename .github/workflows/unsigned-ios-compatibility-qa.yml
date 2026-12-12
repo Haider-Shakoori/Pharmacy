@@ -53,7 +53,8 @@ jobs:
             --dart-define=API_BASE_URL=https://darmaltoon.com
           app=build/ios/iphoneos/Runner.app
           test -s "$app/Runner"
-          xcrun lipo -verify_arch arm64 "$app/Runner"
+          xcrun lipo "$app/Runner" -verify_arch arm64
+          xcrun lipo "$app/Runner" -info
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")" = '2.0.5'
           test ! -e "$app/embedded.mobileprovision"
           test ! -d "$app/_CodeSignature"
