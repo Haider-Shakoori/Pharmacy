@@ -8,11 +8,19 @@ class OfflineSalesSummary {
     required this.salesCount,
     required this.total,
     required this.pendingSync,
-  });
+    FixedDecimal? pendingTotal,
+    this.rejectedCount = 0,
+    FixedDecimal? rejectedTotal,
+  }) : _pendingTotal = pendingTotal, _rejectedTotal = rejectedTotal;
 
   final int salesCount;
   final FixedDecimal total;
   final int pendingSync;
+  final FixedDecimal? _pendingTotal;
+  FixedDecimal get pendingTotal => _pendingTotal ?? FixedDecimal.zero;
+  final int rejectedCount;
+  final FixedDecimal? _rejectedTotal;
+  FixedDecimal get rejectedTotal => _rejectedTotal ?? FixedDecimal.zero;
 }
 
 class OfflineDailySales {
@@ -85,17 +93,28 @@ class OfflineSalesSummaryRepository {
 
     FixedDecimal total = FixedDecimal.zero;
     int pendingSync = 0;
+    FixedDecimal pendingTotal = FixedDecimal.zero;
     for (final QueryRow row in rows) {
       total += FixedDecimal.parse(row.read<String>('total'));
       if (!['synced', 'standalone'].contains(row.read<String>('sync_state'))) {
         pendingSync++;
+        pendingTotal += FixedDecimal.parse(row.read<String>('total'));
       }
     }
 
+    final rejected = await database.customSelect(
+      "SELECT total FROM local_sales WHERE status='completed' AND currency='AFN' AND sync_state='rejected' AND business_date >= ? AND business_date <= ?",
+      variables: [Variable<String>(startDate), Variable<String>(endDate)],
+    ).get();
+    final rejectedTotal = rejected.fold<FixedDecimal>(FixedDecimal.zero,
+      (sum, row) => sum + FixedDecimal.parse(row.read<String>('total')));
     return OfflineSalesSummary(
       salesCount: rows.length,
       total: total,
       pendingSync: pendingSync,
+      pendingTotal: pendingTotal,
+      rejectedCount: rejected.length,
+      rejectedTotal: rejectedTotal,
     );
   }
 
