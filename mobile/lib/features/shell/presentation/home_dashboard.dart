@@ -260,6 +260,30 @@ class _HomeDashboardState extends ConsumerState<HomeDashboard> {
                   '${today.salesCount} ${s.invoices}',
                   style: const TextStyle(color: Colors.white),
                 ),
+              if (today != null) ...[
+                Text(
+                  _local(context,
+                    'Confirmed: AFN ${(today.total - today.pendingTotal).compact}',
+                    'تأیید شده: AFN ${(today.total - today.pendingTotal).compact}',
+                    'تایید شوی: AFN ${(today.total - today.pendingTotal).compact}'),
+                  style: const TextStyle(color: Colors.white),
+                ),
+                Text(
+                  _local(context,
+                    'Pending: ${today.pendingSync} · AFN ${today.pendingTotal.compact}',
+                    'در انتظار: ${today.pendingSync} · AFN ${today.pendingTotal.compact}',
+                    'په تمه: ${today.pendingSync} · AFN ${today.pendingTotal.compact}'),
+                  style: const TextStyle(color: Colors.white),
+                ),
+                if (today.rejectedCount > 0)
+                  Text(
+                    _local(context,
+                      'Rejected (excluded): ${today.rejectedCount} · AFN ${today.rejectedTotal.compact}',
+                      'رد شده (خارج از مجموع): ${today.rejectedCount} · AFN ${today.rejectedTotal.compact}',
+                      'رد شوی (په مجموعه کې نشته): ${today.rejectedCount} · AFN ${today.rejectedTotal.compact}'),
+                    style: const TextStyle(color: Colors.white),
+                  ),
+              ],
               if (compare != null)
                 Text(
                   _local(
