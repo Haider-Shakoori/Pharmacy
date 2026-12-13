@@ -138,7 +138,8 @@ class _SyncStatusCardState extends ConsumerState<SyncStatusCard> {
         _message =
             '${strings.syncCompleted}: '
             '${result.pushed} ${strings.syncPushed}, '
-            '${result.pulled} ${strings.syncPulled}.';
+            '${result.pulled} ${strings.syncPulled}. '
+            '${strings.syncRejected}: ${result.status.rejected}.';
       });
     } on MobileSyncException catch (error) {
       reportAppFailure(FailureArea.foregroundSync, error);
