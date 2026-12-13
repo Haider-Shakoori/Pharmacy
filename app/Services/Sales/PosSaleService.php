@@ -47,6 +47,13 @@ class PosSaleService
             $existing = Sale::query()->where('idempotency_key', $data['idempotency_key'])->first();
 
             if ($existing) {
+                if (($data['_authenticated_sync'] ?? false) && (
+                    (string) $existing->created_by !== (string) $user->id
+                    || (string) $existing->stock_location_id !== (string) $data['stock_location_id']
+                    || $existing->status !== 'completed'
+                )) {
+                    throw ValidationException::withMessages(['idempotency_key' => 'The transaction key belongs to a different location or cashier, or is not completed.']);
+                }
                 if ($requireWebPrescriptionReview) {
                     app(BranchAccessPolicy::class)->assertLocation($user, $existing->stock_location_id);
                     if ((string) $existing->created_by !== (string) $user->id || (string) $existing->stock_location_id !== (string) $data['stock_location_id'] || $existing->status !== 'completed') {
