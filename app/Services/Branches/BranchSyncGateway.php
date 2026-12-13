@@ -242,6 +242,22 @@ final class BranchSyncGateway
                 || array_key_exists('branch_id', $event['payload']));
     }
 
+    public function saleRecoveryStatus(SyncAccessContext $session, string $key, string $location, ?string $revision): array
+    {
+        return $this->withinTenant($session, function () use ($session, $key, $location, $revision): array {
+            $scope = $this->checkedScope($session, $revision);
+            abort_unless(in_array('pos.sell', $scope['permissions'], true)
+                && in_array($location, $scope['location_ids'], true), 403);
+            $sale = Sale::query()->where('idempotency_key', $key)->first();
+            if ($sale === null) {
+                return ['status' => 'unposted', 'idempotency_key' => $key];
+            }
+            abort_unless((string) $sale->created_by === (string) $session->userId
+                && (string) $sale->stock_location_id === $location, 409);
+            return ['status' => 'existing', 'idempotency_key' => $key];
+        });
+    }
+
     private function checkedScope(SyncAccessContext $session, ?string $revision): array
     {
         $scope = $this->scopes->forUser($session->userId);
