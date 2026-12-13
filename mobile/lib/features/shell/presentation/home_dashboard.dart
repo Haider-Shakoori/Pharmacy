@@ -55,12 +55,20 @@ class _HomeDashboardState extends ConsumerState<HomeDashboard> {
       _db = db;
       _user = user;
       _date = dashboardDate(now);
-      _stream = db
-          .customSelect('SELECT 1', readsFrom: db.allTables.toSet())
-          .watch()
-          .asyncMap((_) => DashboardRepository(db).load(user, DateTime.now()));
+      _stream = _watchDashboard(db, user);
     }
     return _stream!;
+  }
+
+  // Raw SQL and background-isolate writes do not always emit Drift table
+  // notifications. Re-read the local snapshot while the dashboard is mounted.
+  Stream<DashboardSnapshot> _watchDashboard(
+    PharmacyDatabase db, MobileRegistration user,
+  ) async* {
+    while (true) {
+      yield await DashboardRepository(db).load(user, DateTime.now());
+      await Future<void>.delayed(const Duration(seconds: 5));
+    }
   }
 
   @override
@@ -132,7 +140,7 @@ class _HomeDashboardState extends ConsumerState<HomeDashboard> {
                 data: (db) => StreamBuilder<DashboardSnapshot>(
                   stream: _load(db, user, now),
                   builder: (context, snapshot) {
-                    if (snapshot.connectionState != ConnectionState.done &&
+                    if (!snapshot.hasError && snapshot.connectionState != ConnectionState.done &&
                         !snapshot.hasData) {
                       return Column(
                         children: [
