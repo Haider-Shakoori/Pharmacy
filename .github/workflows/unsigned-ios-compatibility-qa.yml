@@ -2,7 +2,7 @@ name: Unsigned iOS compatibility QA
 on:
   push:
     branches: [ci/unsigned-ios-compatibility-qa-20261212, fix/mobile-sales-dashboard-recovery-20261213]
-    paths: ['.github/workflows/unsigned-ios-compatibility-qa.yml']
+    paths: ['.github/workflows/unsigned-ios-compatibility-qa.yml', 'mobile/**']
   workflow_dispatch:
 
 permissions:
