@@ -736,16 +736,16 @@ class MobileSyncRepository {
     String key,
     String actorId,
     String reference, {
-    required bool verifiedUnposted,
+    required Future<void> Function(String key, String location) verifyUnposted,
   }) async {
     final prescription = reference.trim();
-    if (!verifiedUnposted || prescription.isEmpty || prescription.length > 120) {
+    if (prescription.isEmpty || prescription.length > 120) {
       throw StateError('Verify the unposted sale and enter a valid prescription reference.');
     }
     await _database.transaction(() async {
       final row = await _database.customSelect(
         """
-        SELECT o.aggregate_id,o.payload_json,o.last_error
+        SELECT o.aggregate_id,o.payload_json,o.last_error,s.stock_location_id
         FROM sync_outbox_entries o JOIN local_sales s ON s.local_id=o.aggregate_id
         WHERE o.idempotency_key=? AND o.event_type='sale.completed'
           AND o.status='rejected' AND s.status='completed'
@@ -764,12 +764,13 @@ class MobileSyncRepository {
         throw StateError('Sale identity or ownership does not match.');
       }
       final posted = await _database.customSelect(
-        'SELECT id FROM local_report_sale_details WHERE idempotency_key=? LIMIT 1',
+        'SELECT 1 AS found FROM local_report_sale_details WHERE idempotency_key=? LIMIT 1',
         variables: [Variable<String>(key)],
       ).getSingleOrNull();
       if (posted != null) {
         throw StateError('A matching server sale exists.');
       }
+      await verifyUnposted(key, row.read<String>('stock_location_id'));
       final stamp = _seconds(DateTime.now());
       payload['prescription_reference'] = prescription;
       await _database.customStatement(
