@@ -1861,7 +1861,7 @@ class _CheckoutPageState extends State<_CheckoutPage> {
                       '${a.receiptChange}: ${currentPlan == null ? '—' : 'AFN ${currentPlan.change.compact}'}',
                       style: const TextStyle(fontWeight: FontWeight.w800),
                     ),
-                    if (requiresPrescription) ...[
+                    ...[
                       const SizedBox(height: 12),
                       TextField(
                         key: const ValueKey('pos-prescription-reference'),
@@ -1870,9 +1870,9 @@ class _CheckoutPageState extends State<_CheckoutPage> {
                         decoration: InputDecoration(
                           labelText: _posText(
                             context,
-                            'Prescription reference (required)',
-                            'شماره نسخه (ضروری)',
-                            'د نسخې شمېره (اړینه)',
+                            requiresPrescription ? 'Prescription reference (required)' : 'Prescription reference (if applicable)',
+                            requiresPrescription ? 'شماره نسخه (ضروری)' : 'شماره نسخه (در صورت نیاز)',
+                            requiresPrescription ? 'د نسخې شمېره (اړینه)' : 'د نسخې شمېره (که اړتیا وي)',
                           ),
                         ),
                       ),
