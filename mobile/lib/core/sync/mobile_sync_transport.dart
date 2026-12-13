@@ -63,6 +63,33 @@ class HttpMobileSyncTransport
     return MobileBranchScope.fromJson(data, registration);
   }
 
+  Future<void> verifyUnpostedSale({
+    required MobileRegistration registration,
+    required String key,
+    required String location,
+  }) async {
+    if (registration.standalone || registration.branchAuthority != null ||
+        !registration.permissions.contains('pos.sell') ||
+        registration.accessExpired || key.isEmpty || location.isEmpty) {
+      throw const MobileSyncException('Current sale recovery authority required.');
+    }
+    final origin = const RegisteredServerPolicy().requireCloud(registration);
+    final scope = await branchScope(registration: registration);
+    if (scope.mode != 'all' || !scope.hasCurrentPermissions(registration)) {
+      throw const MobileSyncException('Current branch authority required.');
+    }
+    final data = await _request(
+      method: 'POST',
+      uri: origin.resolve('/api/v1/mobile/sync/sale-recovery-status'),
+      registration: registration,
+      branchRevision: scope.revision,
+      body: {'idempotency_key': key, 'stock_location_id': location},
+    );
+    if (data['idempotency_key'] != key || data['status'] != 'unposted') {
+      throw const MobileSyncException('Original sale is not verified as unposted. Retain it for reconciliation.');
+    }
+  }
+
   /// Only for a separate online preview. Never materialize into the legacy DB.
   Future<SyncPullPage> pullBranchPreview({
     required MobileRegistration registration,
