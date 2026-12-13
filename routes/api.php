@@ -170,5 +170,6 @@ Route::prefix('/v1/mobile')
         Route::post('/csv/import', [NativeCsvController::class, 'mobileImport']);
         Route::post('/purchases/return-preview', [NativePurchasePreviewController::class, 'mobile']);
         Route::post('/sync/push', MobileSyncPushController::class);
+        Route::post('/sync/sale-recovery-status', \App\Http\Controllers\Api\MobileSaleRecoveryStatusController::class);
         Route::get('/sync/pull/{stream}', MobileSyncPullController::class);
     });
