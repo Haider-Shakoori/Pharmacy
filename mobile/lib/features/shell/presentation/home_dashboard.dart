@@ -27,23 +27,23 @@ class HomeDashboard extends ConsumerStatefulWidget {
 }
 
 class _HomeDashboardState extends ConsumerState<HomeDashboard> {
-  Future<DashboardSnapshot>? _future;
+  Stream<DashboardSnapshot>? _stream;
   PharmacyDatabase? _db;
   MobileRegistration? _user;
   String? _date;
   int? _selectedDay;
 
   void _refresh() => setState(() {
-    _future = null;
+    _stream = null;
     _selectedDay = null;
   });
 
-  Future<DashboardSnapshot> _load(
+  Stream<DashboardSnapshot> _load(
     PharmacyDatabase db,
     MobileRegistration user,
     DateTime now,
   ) {
-    if (_future == null ||
+    if (_stream == null ||
         !identical(_db, db) ||
         _user?.tenantId != user.tenantId ||
         _user?.userId != user.userId ||
@@ -55,9 +55,12 @@ class _HomeDashboardState extends ConsumerState<HomeDashboard> {
       _db = db;
       _user = user;
       _date = dashboardDate(now);
-      _future = DashboardRepository(db).load(user, now);
+      _stream = db
+          .customSelect('SELECT 1', readsFrom: db.allTables.toSet())
+          .watch()
+          .asyncMap((_) => DashboardRepository(db).load(user, DateTime.now()));
     }
-    return _future!;
+    return _stream!;
   }
 
   @override
@@ -126,8 +129,8 @@ class _HomeDashboardState extends ConsumerState<HomeDashboard> {
                     _quickSection(context, user),
                   ],
                 ),
-                data: (db) => FutureBuilder<DashboardSnapshot>(
-                  future: _load(db, user, now),
+                data: (db) => StreamBuilder<DashboardSnapshot>(
+                  stream: _load(db, user, now),
                   builder: (context, snapshot) {
                     if (snapshot.connectionState != ConnectionState.done &&
                         !snapshot.hasData) {
