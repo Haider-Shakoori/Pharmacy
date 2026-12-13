@@ -5,13 +5,18 @@ import 'package:drift/drift.dart';
 /// Totals for completed sales on this device, not tenant-wide figures.
 class OfflineSalesSummary {
   const OfflineSalesSummary({
+    // Nullable backing values preserve const callers and named public arguments.
     required this.salesCount,
     required this.total,
     required this.pendingSync,
     FixedDecimal? pendingTotal,
     this.rejectedCount = 0,
     FixedDecimal? rejectedTotal,
-  }) : _pendingTotal = pendingTotal, _rejectedTotal = rejectedTotal;
+  }) :
+       // ignore: prefer_initializing_formals
+       _pendingTotal = pendingTotal,
+       // ignore: prefer_initializing_formals
+       _rejectedTotal = rejectedTotal;
 
   final int salesCount;
   final FixedDecimal total;
