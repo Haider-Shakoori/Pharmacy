@@ -717,6 +717,59 @@ class MobileSyncRepository {
     });
   }
 
+  /// Requeue only a definitively rejected, unposted prescription sale.
+  /// Caller must hold exclusive local maintenance and verify server identity.
+  Future<void> correctRejectedPrescriptionSale(
+    String key,
+    String actorId,
+    String reference, {
+    required bool verifiedUnposted,
+  }) async {
+    final prescription = reference.trim();
+    if (!verifiedUnposted || prescription.isEmpty || prescription.length > 120) {
+      throw StateError('Verify the unposted sale and enter a valid prescription reference.');
+    }
+    await _database.transaction(() async {
+      final row = await _database.customSelect(
+        """
+        SELECT o.aggregate_id,o.payload_json,o.last_error
+        FROM sync_outbox_entries o JOIN local_sales s ON s.local_id=o.aggregate_id
+        WHERE o.idempotency_key=? AND o.event_type='sale.completed'
+          AND o.status='rejected' AND s.status='completed'
+          AND s.sync_state='rejected' AND s.server_id IS NULL
+        """,
+        variables: [Variable<String>(key)],
+      ).getSingleOrNull();
+      if (row == null || row.readNullable<String>('last_error') != prescriptionRejection) {
+        throw StateError('This sale is not eligible for prescription correction.');
+      }
+      final id = row.read<String>('aggregate_id');
+      final payload = jsonDecode(row.read<String>('payload_json'));
+      if (payload is! Map<String, dynamic> ||
+          payload['cashier_user_id']?.toString() != actorId ||
+          payload['local_id'] != id || payload['idempotency_key'] != key) {
+        throw StateError('Sale identity or ownership does not match.');
+      }
+      final posted = await _database.customSelect(
+        'SELECT id FROM local_report_sale_details WHERE idempotency_key=? LIMIT 1',
+        variables: [Variable<String>(key)],
+      ).getSingleOrNull();
+      if (posted != null) {
+        throw StateError('A matching server sale exists.');
+      }
+      final stamp = _seconds(DateTime.now());
+      payload['prescription_reference'] = prescription;
+      await _database.customStatement(
+        "UPDATE local_sales SET prescription_reference=?,sync_state='pending',updated_at=? WHERE local_id=?",
+        [prescription, stamp, id],
+      );
+      await _database.customStatement(
+        "UPDATE sync_outbox_entries SET payload_json=?,status='pending',last_error=NULL,next_attempt_at=NULL,updated_at=? WHERE idempotency_key=?",
+        [jsonEncode(payload), stamp, key],
+      );
+    });
+  }
+
   static const prescriptionRejection =
       'A prescription reference is required for prescription-only medicines.';
 
