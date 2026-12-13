@@ -298,6 +298,19 @@ class MobileSyncRepository {
         );
       }
 
+      if (event.eventType == 'sale.completed' &&
+          !result.retryable && result.message == prescriptionRejection) {
+        // The server has contradicted our cached prescription policy.
+        // Force a resumable authoritative medicine replay on the next pull.
+        await _database.customStatement(
+          "DELETE FROM sync_checkpoints WHERE stream='medicines'",
+        );
+        await _database.customStatement(
+          "INSERT INTO app_metadata(key,value,updated_at) VALUES ('sync.incomplete:medicines','1',?) ON CONFLICT(key) DO UPDATE SET value='1',updated_at=excluded.updated_at",
+          [_seconds(now)],
+        );
+      }
+
       if (event.eventType == 'sale.completed') {
         await _database.customStatement(
           '''
