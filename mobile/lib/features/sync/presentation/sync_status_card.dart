@@ -234,6 +234,71 @@ class _SyncStatusCardState extends ConsumerState<SyncStatusCard> {
     }
   }
 
+  Future<void> _correctSale(
+    RejectedMobileRequest sale,
+    MobileRegistration user,
+  ) async {
+    if (_syncing || MobileSyncEngine.isRunning ||
+        !user.permissions.contains('pos.sell')) return;
+    String reference = '';
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) => AlertDialog(
+          title: Text(medicineText(ctx, 'Correct & retry', 'اصلاح و تلاش دوباره', 'سمون او بیا هڅه')),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(medicineText(ctx,
+                'Verify this exact transaction is unposted on the server. Enter only a genuine prescription reference. Do not charge the customer again.',
+                'ثبت‌نشدن همین معامله را در سرور بررسی کنید. فقط شماره نسخه واقعی را وارد کنید. دوباره از مشتری پول نگیرید.',
+                'په سرور کې د همدې معاملې نه ثبت تایید کړئ. یوازې د اصلي نسخې شمېره ولیکئ. له پېرودونکي بیا پیسې مه اخلئ.')),
+              SelectableText(sale.key),
+              TextField(
+                maxLength: 120,
+                decoration: InputDecoration(labelText: medicineText(ctx, 'Prescription reference', 'شماره نسخه', 'د نسخې شمېره')),
+                onChanged: (value) => update(() => reference = value.trim()),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false),
+              child: Text(MaterialLocalizations.of(ctx).cancelButtonLabel)),
+            FilledButton(
+              onPressed: reference.isEmpty || reference.length > 120 ? null : () => Navigator.pop(ctx, true),
+              child: Text(medicineText(ctx, 'Verified — queue retry', 'بررسی شد — تلاش دوباره', 'تایید شو — بیا هڅه')),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (approved != true || !mounted) return;
+    try {
+      await MobileSyncEngine.exclusiveLocalMaintenance(() async {
+        final current = await ref.read(mobileRegistrationRepositoryProvider).load();
+        if (current == null || current.standalone ||
+            current.tenantId != user.tenantId || current.userId != user.userId ||
+            current.activationId != user.activationId ||
+            !current.permissions.contains('pos.sell')) {
+          throw StateError('Registration changed.');
+        }
+        final db = await ref.read(pharmacyDatabaseProvider.future);
+        await MobileSyncRepository(db).correctRejectedPrescriptionSale(
+          sale.key, user.userId, reference, verifiedUnposted: true,
+        );
+      });
+      if (!mounted) return;
+      setState(() {
+        _error = null;
+        _message = medicineText(context, 'Original sale queued. Sync now.', 'فروش اصلی در صف است؛ همگام کنید.', 'اصلي پلور په کتار کې دی؛ همغږي کړئ.');
+      });
+      await _load();
+    } catch (error) {
+      reportAppFailure(FailureArea.foregroundSync, error);
+      if (mounted) setState(() => _error = failureMessage(context, classifyFailure(error)));
+    }
+  }
+
   Future<void> _cancelTestSale(
     RejectedMobileRequest sale,
     MobileRegistration user,
@@ -418,6 +483,13 @@ class _SyncStatusCardState extends ConsumerState<SyncStatusCard> {
                           },
                           icon: const Icon(Icons.copy),
                         ),
+                        if (sale.error == MobileSyncRepository.prescriptionRejection &&
+                            value.permissions.contains('pos.sell'))
+                          IconButton(
+                            tooltip: medicineText(context, 'Correct & retry', 'اصلاح و تلاش دوباره', 'سمون او بیا هڅه'),
+                            onPressed: _syncing ? null : () => _correctSale(sale, value),
+                            icon: const Icon(Icons.edit_outlined),
+                          ),
                         if (sale.error ==
                                 MobileSyncRepository.prescriptionRejection &&
                             value.permissions.contains('pos.sell'))
