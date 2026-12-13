@@ -234,6 +234,71 @@ class _SyncStatusCardState extends ConsumerState<SyncStatusCard> {
     }
   }
 
+  Future<void> _correctSale(RejectedMobileRequest sale, MobileRegistration user) async {
+    if (_syncing || MobileSyncEngine.isRunning) return;
+    String reference = '';
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) => AlertDialog(
+          title: Text(medicineText(ctx, 'Correct & retry', 'اصلاح و تلاش دوباره', 'سمون او بیا هڅه')),
+          content: TextField(
+            maxLength: 120,
+            decoration: InputDecoration(labelText: medicineText(ctx, 'Genuine prescription reference', 'شماره نسخه واقعی', 'د اصلي نسخې شمېره')),
+            onChanged: (value) => update(() => reference = value.trim()),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(MaterialLocalizations.of(ctx).cancelButtonLabel)),
+            FilledButton(
+              onPressed: reference.isEmpty || reference.length > 120 ? null : () => Navigator.pop(ctx, true),
+              child: Text(medicineText(ctx, 'Verify & queue', 'بررسی و ارسال به صف', 'تایید او کتار ته لېږل')),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (approved != true || !mounted || _syncing) return;
+    final client = http.Client();
+    setState(() { _syncing = true; _error = null; _message = null; });
+    try {
+      await MobileSyncEngine.exclusiveLocalMaintenance(() async {
+        final registrations = ref.read(mobileRegistrationRepositoryProvider);
+        final current = await registrations.load();
+        if (current == null || current.standalone ||
+            current.tenantId != user.tenantId || current.userId != user.userId ||
+            current.activationId != user.activationId || current.deviceId != user.deviceId ||
+            !current.permissions.contains('pos.sell')) {
+          throw StateError('Registration changed.');
+        }
+        final db = await ref.read(pharmacyDatabaseProvider.future);
+        await MobileSyncRepository(db).correctRejectedPrescriptionSale(
+          sale.key, current.userId, reference,
+          verifyUnposted: (key, location) async {
+            await HttpMobileSyncTransport(client).verifyUnpostedSale(
+              registration: current, key: key, location: location,
+            );
+            final latest = await registrations.load();
+            if (latest == null || latest.tenantId != current.tenantId ||
+                latest.userId != current.userId || latest.activationId != current.activationId ||
+                latest.deviceId != current.deviceId || latest.accessToken != current.accessToken) {
+              throw StateError('Registration changed during verification.');
+            }
+          },
+        );
+      });
+      if (mounted) setState(() => _message = medicineText(context, 'Original sale queued. Sync now.', 'فروش اصلی در صف است؛ همگام کنید.', 'اصلي پلور په کتار کې دی؛ همغږي کړئ.'));
+    } catch (error) {
+      reportAppFailure(FailureArea.foregroundSync, error);
+      if (mounted) setState(() => _error = medicineText(context, 'Recovery could not be verified. Original sale retained.', 'بازیابی تایید نشد؛ فروش اصلی محفوظ است.', 'بیا رغونه تایید نه شوه؛ اصلي پلور ساتل شوی.'));
+    } finally {
+      client.close();
+      if (mounted) {
+        setState(() => _syncing = false);
+        await _load();
+      }
+    }
+  }
+
   Future<void> _cancelTestSale(
     RejectedMobileRequest sale,
     MobileRegistration user,
@@ -421,8 +486,8 @@ class _SyncStatusCardState extends ConsumerState<SyncStatusCard> {
                         if (sale.error == MobileSyncRepository.prescriptionRejection &&
                             value.permissions.contains('pos.sell'))
                           IconButton(
-                            tooltip: medicineText(context, 'Recovery requires server verification', 'بازیابی نیاز به بررسی سرور دارد', 'بیا رغونه د سرور تایید غواړي'),
-                            onPressed: null, // Fail closed until authoritative server verification is wired.
+                            tooltip: medicineText(context, 'Correct & retry', 'اصلاح و تلاش دوباره', 'سمون او بیا هڅه'),
+                            onPressed: _syncing || value.standalone || value.branchAuthority != null ? null : () => _correctSale(sale, value),
                             icon: const Icon(Icons.edit_outlined),
                           ),
                         if (sale.error ==
