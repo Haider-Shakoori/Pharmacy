@@ -66,6 +66,11 @@ jobs:
           php artisan view:cache
           find storage/framework/views -type f -name '*.php' -print0 | xargs -0 -r -n 1 php -l
 
+      - name: Verify mobile recovery route and run targeted backend regressions
+        run: |
+          set -euo pipefail
+          php artisan route:list --path=sync/sale-recovery-status --json | jq -e 'any(.[]; .method == "POST" and (.uri | endswith("sync/sale-recovery-status")))'
+          php artisan test --filter='MobileSyncApiTest|WebPrescriptionReviewTest'
       - name: Run Laravel tests
         run: php artisan test
 
