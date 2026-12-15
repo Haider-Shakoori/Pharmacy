@@ -1,0 +1,75 @@
+name: Android compatibility QA
+on:
+  push:
+    branches: [fix/mobile-sales-dashboard-recovery-20261213]
+    paths: ['.github/workflows/android-compatibility-qa.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: mobile
+        shell: bash
+    env:
+      DARMALTOON_QA_LICENSE_PUBLIC_KEY: 'gtxLpVaUH/6OJ2CfSw2z+8hmUE6vu18Veb5q0IuWH1Y='
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.5'
+          channel: stable
+          cache: true
+      - name: Validate Android and mobile source
+        run: |
+          set -euo pipefail
+          bash tool/bootstrap_android.sh
+          flutter pub get
+          dart run build_runner build --delete-conflicting-outputs
+          flutter analyze
+          flutter test
+          python3 -m unittest discover -s tool -p 'test_release_trust_pins.py'
+      - name: Build installable debug-signed QA APK
+        run: |
+          set -euo pipefail
+          flutter build apk --debug --build-name=2.0.6 --build-number=8 \
+            --dart-define=DARMALTOON_RELEASED_MOBILE=false \
+            --dart-define=DARMALTOON_OFFLINE_PUBLIC_KEY_B64="$DARMALTOON_QA_LICENSE_PUBLIC_KEY" \
+            --dart-define=DARMALTOON_LICENSE_PUBLIC_KEY="$DARMALTOON_QA_LICENSE_PUBLIC_KEY" \
+            --dart-define=API_BASE_URL=https://darmaltoon.com
+          apk=build/app/outputs/flutter-apk/app-debug.apk
+          test -s "$apk"
+          unzip -t "$apk"
+          tools=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$tools" verify --verbose "$apk"
+          "$(dirname "$tools")/aapt" dump badging "$apk" | head -n 1 > "$RUNNER_TEMP/apk-info.txt"
+          grep -F "versionName='2.0.6'" "$RUNNER_TEMP/apk-info.txt"
+          grep -F "versionCode='8'" "$RUNNER_TEMP/apk-info.txt"
+          mkdir -p "$RUNNER_TEMP/qa-plain"
+          out="$RUNNER_TEMP/qa-plain"
+          name=Darmaltoon-2.0.6-Android-debug-QA.apk
+          cp "$apk" "$out/$name"
+          (cd "$out" && sha256sum "$name" > SHA256SUMS.txt)
+          printf 'Source: %s\nDebug-signed QA only. Existing license verification retained. Released Mobile mode disabled. Do not uninstall an existing app to install this package. Different signing certificates prevent in-place updates.\n' "$GITHUB_SHA" > "$out/README.txt"
+      - name: Encrypt private QA package
+        run: |
+          python3 -m pip install --disable-pip-version-check cryptography
+          python3 ../tools/encrypt-qa-artifact.py "$RUNNER_TEMP/qa-plain" "$RUNNER_TEMP/qa-encrypted"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Darmaltoon-Android-2.0.6-debug-QA-encrypted
+          path: ${{ runner.temp }}/qa-encrypted/
+          retention-days: 7
+          if-no-files-found: error
