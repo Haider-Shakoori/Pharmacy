@@ -2,11 +2,13 @@
 
 namespace Tests\Feature\Pharmacy;
 
+use App\Models\CashierShift;
 use App\Models\Medicine;
 use App\Models\ProductBatch;
 use App\Models\Sale;
 use App\Models\User;
 use App\Services\Access\RbacProvisioner;
+use App\Services\DailyClosing\BusinessDateResolver;
 use App\Services\Inventory\InventoryProvisioner;
 use App\Services\Subscriptions\TrialProvisioner;
 use App\Support\Tenancy\TenantContext;
@@ -28,6 +30,17 @@ class WebPrescriptionReviewTest extends TestCase
             $cashier->roles()->sync([$roles['cashier']->id]);
             $pharmacist = User::query()->create(['name' => 'Pharmacist', 'email' => 'pharmacist@rx.test', 'password' => 'password', 'is_active' => true]);
             $pharmacist->roles()->sync([$roles['pharmacist']->id]);
+            // The deployed web checkout also requires an open cashier shift.
+            foreach ([$cashier, $pharmacist] as $operator) {
+                CashierShift::query()->create([
+                    'stock_location_id' => $location->id,
+                    'user_id' => $operator->id,
+                    'business_date' => app(BusinessDateResolver::class)->resolve($tenant),
+                    'status' => 'open',
+                    'opening_cash' => '0',
+                    'opened_at' => now(),
+                ]);
+            }
             $medicine = Medicine::query()->create(['medicine_code' => 'RX-1', 'brand_name' => 'Prescription medicine', 'prescription_required' => true]);
             ProductBatch::query()->create([
                 'medicine_id' => $medicine->id, 'branch_id' => $location->branch_id,
