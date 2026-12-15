@@ -159,6 +159,20 @@ class MobileSyncApiTest extends TestCase
         $this->accessToken = $registration->json('data.access_token');
     }
 
+    public function test_sale_recovery_status_is_authenticated_and_does_not_create_sales(): void
+    {
+        $location = $this->tenant->run(fn () => (string) StockLocation::query()->sole()->id);
+        $payload = ['idempotency_key' => 'sale:recovery-fixture:completed', 'stock_location_id' => $location];
+        $url = '/api/v1/mobile/sync/sale-recovery-status';
+
+        $this->postJson($url, $payload)->assertUnauthorized();
+        $this->withToken($this->accessToken)->postJson($url, $payload)->assertOk()
+            ->assertJsonPath('data.status', 'unposted')
+            ->assertJsonPath('data.idempotency_key', $payload['idempotency_key']);
+        $this->postJson($url, array_replace($payload, ['stock_location_id' => 'missing-location']))->assertForbidden();
+        $this->tenant->run(fn () => $this->assertSame(0, Sale::query()->count()));
+    }
+
     public function test_released_sync_gateway_keeps_outer_authority_transaction_and_requires_single_event(): void
     {
         $request = Request::create('/');
