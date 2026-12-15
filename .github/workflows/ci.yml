@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, 'feat/**', feature/multi-branch-management-v2, feature/batch8-mobile-licensing-integration, 'integration/darmaltoon-mobile-rehearsal-20261208']
+    branches: [main, fix/mobile-sales-dashboard-recovery-20261213, 'feat/**', feature/multi-branch-management-v2, feature/batch8-mobile-licensing-integration, 'integration/darmaltoon-mobile-rehearsal-20261208']
   pull_request:
     branches: [main]
 
