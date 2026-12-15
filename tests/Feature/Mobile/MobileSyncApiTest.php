@@ -1038,6 +1038,16 @@ class MobileSyncApiTest extends TestCase
 
         $serverId = $first->json('data.results.0.server_id');
 
+        $recovery = [
+            'idempotency_key' => $event['idempotency_key'],
+            'stock_location_id' => (string) $references['location_id'],
+        ];
+        $url = '/api/v1/mobile/sync/sale-recovery-status';
+        $this->withToken($this->accessToken)->postJson($url, $recovery)->assertOk()
+            ->assertJsonPath('data.status', 'existing')
+            ->assertJsonPath('data.idempotency_key', $event['idempotency_key'])
+            ->assertHeader('Cache-Control', 'no-store, private');
+
         $second = $this->withToken($this->accessToken)
             ->postJson('/api/v1/mobile/sync/push', [
                 'events' => [$event],
@@ -1055,6 +1065,30 @@ class MobileSyncApiTest extends TestCase
             );
             $this->assertNotNull(Sale::query()->find($serverId));
         });
+
+        $otherLocation = $this->tenant->run(function () use ($references): string {
+            $location = StockLocation::query()->findOrFail($references['location_id']);
+
+            return (string) StockLocation::query()->create([
+                'branch_id' => $location->branch_id,
+                'code' => 'SECOND',
+                'name' => 'Second store',
+                'is_active' => true,
+            ])->id;
+        });
+        $this->postJson($url, array_replace($recovery, ['stock_location_id' => $otherLocation]))
+            ->assertConflict();
+        $this->tenant->run(function () use ($serverId): void {
+            $other = User::query()->create([
+                'name' => 'Other Cashier',
+                'email' => 'other@sync.test',
+                'password' => 'password',
+                'is_active' => true,
+            ]);
+            Sale::query()->findOrFail($serverId)->update(['created_by' => $other->id]);
+        });
+        $this->postJson($url, $recovery)->assertConflict();
+        $this->tenant->run(fn () => $this->assertSame(1, Sale::query()->count()));
     }
 
     public function test_unbalanced_offline_sale_is_rejected_without_creating_sale(): void
