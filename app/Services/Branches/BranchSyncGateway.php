@@ -254,6 +254,7 @@ final class BranchSyncGateway
             }
             abort_unless((string) $sale->created_by === (string) $session->userId
                 && (string) $sale->stock_location_id === $location, 409);
+
             return ['status' => 'existing', 'idempotency_key' => $key];
         });
     }
