@@ -19,6 +19,7 @@ use App\Http\Controllers\Api\MobileBranchOperationsController;
 use App\Http\Controllers\Api\MobileDeviceRegistrationController;
 use App\Http\Controllers\Api\MobileMedicineCreateController;
 use App\Http\Controllers\Api\MobileMedicineDuplicateCheckController;
+use App\Http\Controllers\Api\MobileSaleRecoveryStatusController;
 use App\Http\Controllers\Api\MobileSessionLoginController;
 use App\Http\Controllers\Api\MobileSessionRefreshController;
 use App\Http\Controllers\Api\MobileSyncPullController;
@@ -170,6 +171,6 @@ Route::prefix('/v1/mobile')
         Route::post('/csv/import', [NativeCsvController::class, 'mobileImport']);
         Route::post('/purchases/return-preview', [NativePurchasePreviewController::class, 'mobile']);
         Route::post('/sync/push', MobileSyncPushController::class);
-        Route::post('/sync/sale-recovery-status', \App\Http\Controllers\Api\MobileSaleRecoveryStatusController::class);
+        Route::post('/sync/sale-recovery-status', MobileSaleRecoveryStatusController::class);
         Route::get('/sync/pull/{stream}', MobileSyncPullController::class);
     });
