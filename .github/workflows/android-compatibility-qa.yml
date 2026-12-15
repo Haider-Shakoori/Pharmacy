@@ -41,6 +41,22 @@ jobs:
           flutter analyze
           flutter test
           python3 -m unittest discover -s tool -p 'test_release_trust_pins.py'
+      - name: Prepare required Android NDK with bounded retries
+        run: |
+          set -euo pipefail
+          df -h
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          ndk="$ANDROID_HOME/ndk/28.2.13676358"
+          for attempt in 1 2 3; do
+            if test -s "$ndk/source.properties" && test -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"; then
+              break
+            fi
+            rm -rf "$ndk"
+            "$sdk" --install "ndk;28.2.13676358" || true
+            sleep 5
+          done
+          test -s "$ndk/source.properties"
+          test -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
       - name: Build installable debug-signed QA APK
         run: |
           set -euo pipefail
@@ -54,7 +70,7 @@ jobs:
           unzip -t "$apk"
           tools=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
           "$tools" verify --verbose "$apk"
-          "$(dirname "$tools")/aapt" dump badging "$apk" | head -n 1 > "$RUNNER_TEMP/apk-info.txt"
+          "$(dirname "$tools")/aapt" dump badging "$apk" > "$RUNNER_TEMP/apk-info.txt"
           grep -F "versionName='2.0.6'" "$RUNNER_TEMP/apk-info.txt"
           grep -F "versionCode='8'" "$RUNNER_TEMP/apk-info.txt"
           mkdir -p "$RUNNER_TEMP/qa-plain"
