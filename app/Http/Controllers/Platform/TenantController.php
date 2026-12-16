@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Services\Tenancy\TenantProvisioningService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
@@ -126,8 +127,17 @@ class TenantController extends Controller
     public function edit(Tenant $tenant): View
     {
         $tenant->load(['business.subscription.plan', 'business.subscription.license', 'domains', 'provisioningEvents']);
+        $onboardingUsername = $tenant->business?->owner_email;
+        $onboardingPassword = null;
+        if (is_string($tenant->provisioning_owner_password) && $tenant->provisioning_owner_password !== '') {
+            try {
+                $onboardingPassword = Crypt::decryptString($tenant->provisioning_owner_password);
+            } catch (\Throwable) {
+                $onboardingPassword = null;
+            }
+        }
 
-        return view('platform.tenants.edit', compact('tenant'));
+        return view('platform.tenants.edit', compact('tenant', 'onboardingUsername', 'onboardingPassword'));
     }
 
     public function update(UpdateTenantRequest $request, Tenant $tenant): RedirectResponse

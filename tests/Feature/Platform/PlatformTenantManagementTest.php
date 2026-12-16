@@ -42,7 +42,7 @@ class PlatformTenantManagementTest extends TestCase
             'locale' => 'fa',
             'owner_name' => 'Kabul Owner',
             'owner_email' => 'owner@kabul.test',
-            'owner_password' => 'password123',
+            'owner_password' => 'password1234',
         ])->assertRedirect();
 
         $tenant = Tenant::query()->whereHas('business', fn ($query) => $query->where('slug', 'kabul-central'))->firstOrFail();
@@ -109,7 +109,7 @@ class PlatformTenantManagementTest extends TestCase
             'locale' => 'en',
             'owner_name' => 'Owner',
             'owner_email' => 'owner@login.test',
-            'owner_password' => 'password123',
+            'owner_password' => 'password1234',
         ])->assertRedirect();
 
         $tenant = Tenant::query()->whereHas('business', fn ($query) => $query->where('slug', 'login-tracking'))->firstOrFail();
@@ -148,7 +148,7 @@ class PlatformTenantManagementTest extends TestCase
             'locale' => 'en',
             'owner_name' => 'Reserved Owner',
             'owner_email' => 'reserved@example.test',
-            'owner_password' => 'password123',
+            'owner_password' => 'password1234',
         ];
 
         $this->post('/platform/tenants', $payload)

@@ -16,7 +16,7 @@ android {
 
     defaultConfig {
         applicationId = "com.darmaltoon.businessos_pharmacy"
-        minSdk = flutter.minSdkVersion
+        minSdk = maxOf(flutter.minSdkVersion, 26)
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName

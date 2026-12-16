@@ -7,6 +7,7 @@ use App\Models\ProvisioningEvent;
 use App\Models\Tenant;
 use App\Services\Tenancy\TenantApplicationReadiness;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -29,7 +30,7 @@ class ProvisioningArchitectureTest extends TestCase
         $this->actingAs($admin, 'platform');
     }
 
-    public function test_successful_provisioning_is_audited_and_clears_temporary_owner_secret(): void
+    public function test_successful_provisioning_is_audited_and_retains_encrypted_onboarding_secret(): void
     {
         $this->post('/platform/tenants', [
             'name' => 'Audit Pharmacy',
@@ -48,7 +49,10 @@ class ProvisioningArchitectureTest extends TestCase
         $tenant = Tenant::query()->whereHas('business', fn ($query) => $query->where('slug', 'audit-pharmacy'))->firstOrFail();
 
         $this->assertSame('application_ready', $tenant->provisioning_status);
-        $this->assertNull($tenant->getAttribute('provisioning_owner_password'));
+        $encryptedPassword = $tenant->getAttribute('provisioning_owner_password');
+        $this->assertIsString($encryptedPassword);
+        $this->assertNotSame('secret-password', $encryptedPassword);
+        $this->assertSame('secret-password', Crypt::decryptString($encryptedPassword));
         $this->assertTrue(ProvisioningEvent::query()->where('tenant_id', $tenant->id)->where('step', 'database')->where('status', 'success')->exists());
         $this->assertTrue(ProvisioningEvent::query()->where('tenant_id', $tenant->id)->where('step', 'readiness')->where('status', 'success')->exists());
         $this->assertNull($tenant->subscription);
