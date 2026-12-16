@@ -44,3 +44,28 @@ dependencies {
     implementation 'com.google.mlkit:text-recognition:16.0.1'
     implementation 'androidx.exifinterface:exifinterface:1.3.7'
 }
+
+
+// Download at build time so the APK contains the models and never needs runtime network access.
+def ppocrv5Models = [
+    "src/main/assets/models/det/inference.onnx": "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/main/inference.onnx",
+    "src/main/assets/models/rec/inference.onnx": "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec_onnx/resolve/main/inference.onnx",
+    "src/main/assets/models/rec/inference.yml": "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec_onnx/resolve/main/inference.yml",
+]
+tasks.register("preparePpocrv5Models") {
+    outputs.files(ppocrv5Models.keySet().collect { file(it) })
+    doLast {
+        ppocrv5Models.each { relativePath, sourceUrl ->
+            def target = file(relativePath)
+            if (!target.exists() || target.length() == 0L) {
+                target.parentFile.mkdirs()
+                new URL(sourceUrl).withInputStream { input ->
+                    target.withOutputStream { output -> output << input }
+                }
+            }
+        }
+    }
+}
+tasks.matching { it.name == "preBuild" }.configureEach {
+    dependsOn("preparePpocrv5Models")
+}
