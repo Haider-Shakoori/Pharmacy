@@ -130,7 +130,11 @@ class TenantController extends Controller
         $onboardingUsername = $tenant->business?->owner_email;
         $onboardingPassword = null;
         if (is_string($tenant->provisioning_owner_password) && $tenant->provisioning_owner_password !== '') {
-            try { $onboardingPassword = Crypt::decryptString($tenant->provisioning_owner_password); } catch (\Throwable) { $onboardingPassword = null; }
+            try {
+                $onboardingPassword = Crypt::decryptString($tenant->provisioning_owner_password);
+            } catch (\Throwable) {
+                $onboardingPassword = null;
+            }
         }
 
         return view('platform.tenants.edit', compact('tenant', 'onboardingUsername', 'onboardingPassword'));
