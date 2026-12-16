@@ -43,7 +43,7 @@ class TrialProvisioningTest extends TestCase
             'locale' => 'fa',
             'owner_name' => 'Trial Owner',
             'owner_email' => 'owner@trial.test',
-            'owner_password' => 'password123',
+            'owner_password' => 'password1234',
         ])->assertRedirect();
 
         $business = Business::query()->where('slug', 'kabul-trial')->firstOrFail();
