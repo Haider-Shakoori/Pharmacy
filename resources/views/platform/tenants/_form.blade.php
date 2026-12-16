@@ -44,7 +44,7 @@
             <div class="grid gap-4 sm:grid-cols-2">
                 <label class="block"><span class="text-sm font-semibold">Owner name</span><input name="owner_name" value="{{ old('owner_name') }}" required class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5">@error('owner_name')<span class="text-xs text-red-600">{{ $message }}</span>@enderror</label>
                 <label class="block"><span class="text-sm font-semibold">Owner email</span><input type="email" name="owner_email" value="{{ old('owner_email') }}" required class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5">@error('owner_email')<span class="text-xs text-red-600">{{ $message }}</span>@enderror</label>
-                <label class="block sm:col-span-2"><span class="text-sm font-semibold">Temporary password</span><input type="password" name="owner_password" required class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5">@error('owner_password')<span class="text-xs text-red-600">{{ $message }}</span>@enderror</label>
+                <div class="rounded-xl border border-teal-200 bg-teal-50 p-3 text-sm text-teal-900 sm:col-span-2">A strong temporary password will be generated automatically and shown after creation for secure onboarding.</div>
             </div>
         </fieldset>
     @endunless
