@@ -21,7 +21,7 @@ android {
     compileSdk 35
 
     defaultConfig {
-        minSdk 23
+        minSdk 26
     }
 
     compileOptions {
@@ -36,7 +36,10 @@ repositories {
 }
 
 dependencies {
-    // Bundled Latin recognition model: not the Play Services download-on-demand variant.
+    // PP-OCRv5 mobile runtime. Models are bundled into the APK by CI; no runtime download.
+    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.21.1'
+    implementation 'com.quickbirdstudios:opencv:4.5.3.0'
+    // Retained as the validated fallback until PP-OCRv5 inference is enabled in the bridge.
     implementation 'com.google.mlkit:text-recognition:16.0.1'
     implementation 'androidx.exifinterface:exifinterface:1.3.7'
 }
