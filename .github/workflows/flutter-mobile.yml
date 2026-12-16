@@ -58,3 +58,15 @@ jobs:
 
       - name: Test
         run: flutter test
+
+
+      - name: Build offline Android APK
+        run: flutter build apk --debug
+
+      - name: Upload Darmaltoon APK
+        uses: actions/upload-artifact@v6
+        with:
+          name: Darmaltoon-offline-ppocrv5-debug
+          path: mobile/build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
