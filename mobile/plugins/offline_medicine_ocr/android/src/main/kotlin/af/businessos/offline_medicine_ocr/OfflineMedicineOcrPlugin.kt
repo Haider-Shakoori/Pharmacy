@@ -7,6 +7,8 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.paddle.ocr.PaddleOCR
+import com.paddle.ocr.PaddleOCRConfig
+import com.paddle.ocr.EngineConfig
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -30,6 +32,8 @@ class OfflineMedicineOcrPlugin : FlutterPlugin, MethodChannel.MethodCallHandler 
             try {
                 paddle = PaddleOCR.create(
                     binding.applicationContext,
+                    config = PaddleOCRConfig(),
+                    engineConfig = EngineConfig(),
                     detModelAssetPath = "models/det/inference.onnx",
                     recModelAssetPath = "models/rec/inference.onnx",
                     recConfigAssetPath = "models/rec/inference.yml",
