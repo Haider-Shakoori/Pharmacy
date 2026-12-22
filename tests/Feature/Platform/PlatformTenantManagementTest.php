@@ -116,6 +116,7 @@ class PlatformTenantManagementTest extends TestCase
         $tenant->run(function () use ($password): void {
             $owner = User::query()->where('email', 'qa-owner@example.test')->firstOrFail();
             $this->assertTrue(Hash::check($password, $owner->password));
+            $this->assertTrue($owner->must_change_password);
         });
 
         $reloaded = $this->get("/platform/tenants/{$tenant->id}/edit")

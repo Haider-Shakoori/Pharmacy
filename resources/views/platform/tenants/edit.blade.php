@@ -38,7 +38,7 @@
                 'Username: '.$onboardingUsername,
                 'Initial password: '.$onboardingPassword,
                 '',
-                'Please sign in and change your password immediately. Do not forward this message.',
+                'Please sign in to the web application. You must choose your own password on first login. Do not forward this message.',
             ]);
             $whatsappNumber = preg_replace('/[^0-9]/', '', (string) $tenant->business->phone_whatsapp);
             if (str_starts_with($whatsappNumber, '00')) {

@@ -15,6 +15,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
 use JsonException;
@@ -136,6 +137,12 @@ class TenantController extends Controller
         }
 
         if ($generated) {
+            $tenant->run(function () use ($data): void {
+                $owner = User::query()->where('email', Str::lower($data['owner_email']))->firstOrFail();
+                abort_unless(Hash::check($data['owner_password'], $owner->password), 409, 'Initial owner credential is no longer valid.');
+                $owner->forceFill(['must_change_password' => true])->save();
+            });
+
             $response->with('initial_owner_access', Crypt::encryptString(json_encode([
                 'tenant_id' => (string) $tenant->id,
                 'admin_id' => (string) $request->user('platform')->getAuthIdentifier(),
