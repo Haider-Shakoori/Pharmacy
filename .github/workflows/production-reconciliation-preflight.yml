@@ -1,7 +1,7 @@
 name: Production reconciliation preflight
 on:
   push:
-    branches: [ci/production-reconciliation-20261210]
+    branches: [ci/onboarding-production-preflight-20261222]
     paths: ['.github/workflows/production-reconciliation-preflight.yml']
 permissions:
   contents: read
@@ -18,7 +18,7 @@ jobs:
         run: |
           set -euo pipefail
           BASE=b202e253fab651ee77fdb4d74a8125e6219f1ec8
-          CANDIDATE=8fcc089bc5358f5649c9b5e15906465e720eb684
+          CANDIDATE=b784d777109db1c429d992cd164ead216cd5fbdf
           git cat-file -e "$BASE^{commit}"
           git cat-file -e "$CANDIDATE^{commit}"
           mkdir -p reconciliation-report
@@ -39,7 +39,7 @@ jobs:
         run: |
           set -euo pipefail
           BASE=b202e253fab651ee77fdb4d74a8125e6219f1ec8
-          CANDIDATE=8fcc089bc5358f5649c9b5e15906465e720eb684
+          CANDIDATE=b784d777109db1c429d992cd164ead216cd5fbdf
           report="$PWD/reconciliation-report"
           git config user.name "Darmaltoon integration review"
           git config user.email "integration-review@users.noreply.github.com"
@@ -1118,7 +1118,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 8fcc089bc5358f5649c9b5e15906465e720eb684
+          ref: b784d777109db1c429d992cd164ead216cd5fbdf
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
