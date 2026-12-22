@@ -154,6 +154,7 @@ class TenantProvisioningService
     {
         $tenant->setAttribute('provisioning_owner_name', null);
         $tenant->setAttribute('provisioning_owner_email', null);
+        $tenant->setAttribute('provisioning_owner_password', null);
         $tenant->save();
     }
 }

@@ -30,20 +30,36 @@
     @if($onboardingUsername && $onboardingPassword)
         @php
             $loginUrl = 'https://'.$tenant->business->slug.'.'.config('pharmacy.tenant_domain').'/login';
-            $onboardingMessage = "Welcome to Darmaltoon\\n\\nPharmacy: {$tenant->name}\\nLogin: {$loginUrl}\\nUsername: {$onboardingUsername}\\nTemporary password: {$onboardingPassword}\\n\\nPlease sign in and change your password immediately.";
-            $whatsappNumber = preg_replace('/[^0-9+]/', '', (string) $tenant->business->phone_whatsapp);
+            $onboardingMessage = implode("\n", [
+                'Welcome to Darmaltoon!',
+                '',
+                'Pharmacy: '.$tenant->name,
+                'Login: '.$loginUrl,
+                'Username: '.$onboardingUsername,
+                'Initial password: '.$onboardingPassword,
+                '',
+                'Please sign in and change your password immediately. Do not forward this message.',
+            ]);
+            $whatsappNumber = preg_replace('/[^0-9]/', '', (string) $tenant->business->phone_whatsapp);
+            if (str_starts_with($whatsappNumber, '00')) {
+                $whatsappNumber = substr($whatsappNumber, 2);
+            }
         @endphp
         <section class="mt-6 rounded-2xl border border-amber-200 bg-amber-50 p-5 sm:p-6">
-            <p class="text-sm font-semibold text-amber-800">Customer onboarding credentials</p>
-            <p class="mt-1 text-sm text-amber-900">Generated password is encrypted at rest. Share it only through the customer’s approved channel, then ask them to change it.</p>
-            <div class="mt-4 grid gap-2 text-sm sm:grid-cols-2">
-                <div><span class="font-semibold">Username:</span> {{ $onboardingUsername }}</div>
-                <div><span class="font-semibold">Temporary password:</span> <code>{{ $onboardingPassword }}</code></div>
-            </div>
+            <p class="text-sm font-semibold text-amber-800">Customer onboarding credentials (shown once)</p>
+            <p class="mt-1 text-sm text-amber-900">Copy this message now. The password cannot be retrieved after refreshing or leaving this page.</p>
+            @if($tenant->provisioning_status !== 'application_ready')
+                <p class="mt-2 text-sm text-amber-900">Wait for HTTPS readiness before giving the customer access.</p>
+            @endif
+            <label for="initial-owner-message" class="mt-4 block text-sm font-semibold">WhatsApp onboarding message</label>
+            <textarea id="initial-owner-message" readonly rows="9" class="mt-1 w-full rounded-xl border border-amber-300 bg-white p-3 text-sm">{{ $onboardingMessage }}</textarea>
             <div class="mt-4 flex flex-wrap gap-2">
-                <a target="_blank" rel="noopener" href="https://wa.me/{{ ltrim($whatsappNumber, '+') }}?text={{ rawurlencode($onboardingMessage) }}" class="rounded-xl bg-green-600 px-4 py-2.5 text-sm font-bold text-white">WhatsApp customer</a>
-                <a href="mailto:{{ $onboardingUsername }}?subject={{ rawurlencode('Darmaltoon pharmacy access') }}&body={{ rawurlencode($onboardingMessage) }}" class="rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white">Email customer</a>
+                <button type="button" onclick="const message = document.getElementById('initial-owner-message'); message.select(); if (navigator.clipboard) navigator.clipboard.writeText(message.value).catch(() => message.focus());" class="rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white">Copy login and password</button>
+                @if($tenant->provisioning_status === 'application_ready' && preg_match('/^[1-9][0-9]{7,14}$/', $whatsappNumber))
+                    <a target="_blank" rel="noopener noreferrer" href="https://wa.me/{{ $whatsappNumber }}" onclick="const message = document.getElementById('initial-owner-message'); if (navigator.clipboard) navigator.clipboard.writeText(message.value).catch(() => {});" class="rounded-xl bg-green-600 px-4 py-2.5 text-sm font-bold text-white">Copy and open WhatsApp</a>
+                @endif
             </div>
+            <p class="mt-2 text-xs text-slate-600">Paste the copied message into WhatsApp and send it to the verified customer. The password is not embedded in a web address.</p>
         </section>
     @endif
 

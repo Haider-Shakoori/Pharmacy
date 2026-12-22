@@ -11,8 +11,10 @@ use App\Models\User;
 use App\Services\Tenancy\TenantProvisioningService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\View\View;
 
 class TenantController extends Controller
@@ -106,7 +108,13 @@ class TenantController extends Controller
         StoreTenantRequest $request,
         TenantProvisioningService $provisioner,
     ): RedirectResponse {
-        [$tenant, $licenseKey] = $provisioner->provision($request->validated());
+        $data = $request->validated();
+        $generated = ! isset($data['owner_password']);
+        if ($generated) {
+            $data['owner_password'] = Str::password(20);
+        }
+
+        [$tenant, $licenseKey] = $provisioner->provision($data);
 
         $response = redirect()
             ->route('platform.tenants.edit', $tenant)
@@ -121,19 +129,42 @@ class TenantController extends Controller
             $response->with('generated_license_key', $licenseKey);
         }
 
+        if ($generated) {
+            $response->with('initial_owner_access', Crypt::encryptString(json_encode([
+                'tenant_id' => (string) $tenant->id,
+                'admin_id' => (string) $request->user('platform')->getAuthIdentifier(),
+                'password' => $data['owner_password'],
+                'expires_at' => now()->addMinutes(10)->timestamp,
+            ], JSON_THROW_ON_ERROR)));
+        }
+
         return $response;
     }
 
-    public function edit(Tenant $tenant): View
+    public function edit(Request $request, Tenant $tenant): Response
     {
         $tenant->load(['business.subscription.plan', 'business.subscription.license', 'domains', 'provisioningEvents']);
         $onboardingUsername = $tenant->business?->owner_email;
         $onboardingPassword = null;
-        if (is_string($tenant->provisioning_owner_password) && $tenant->provisioning_owner_password !== '') {
-            try { $onboardingPassword = Crypt::decryptString($tenant->provisioning_owner_password); } catch (\Throwable) { $onboardingPassword = null; }
+        $encrypted = $request->session()->pull('initial_owner_access');
+
+        if (is_string($encrypted)) {
+            try {
+                $access = json_decode(Crypt::decryptString($encrypted), true, flags: JSON_THROW_ON_ERROR);
+                if (($access['tenant_id'] ?? null) === (string) $tenant->id
+                    && ($access['admin_id'] ?? null) === (string) $request->user('platform')->getAuthIdentifier()
+                    && ($access['expires_at'] ?? 0) > now()->timestamp
+                    && is_string($access['password'] ?? null)) {
+                    $onboardingPassword = $access['password'];
+                }
+            } catch (\Illuminate\Contracts\Encryption\DecryptException|\JsonException) {
+                // A corrupt or expired one-time disclosure must not reveal credentials.
+            }
         }
 
-        return view('platform.tenants.edit', compact('tenant', 'onboardingUsername', 'onboardingPassword'));
+        return response()->view('platform.tenants.edit', compact('tenant', 'onboardingUsername', 'onboardingPassword'))
+            ->header('Cache-Control', 'private, no-store')
+            ->header('Referrer-Policy', 'no-referrer');
     }
 
     public function update(UpdateTenantRequest $request, Tenant $tenant): RedirectResponse

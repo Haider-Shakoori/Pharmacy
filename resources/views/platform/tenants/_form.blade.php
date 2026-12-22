@@ -6,7 +6,15 @@
 
     <div class="grid gap-4 sm:grid-cols-2">
         <label class="block sm:col-span-2"><span class="text-sm font-semibold">Pharmacy name</span><input name="name" value="{{ old('name', $tenant->name ?? '') }}" required class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5">@error('name')<span class="text-xs text-red-600">{{ $message }}</span>@enderror</label>
-        <label class="block sm:col-span-2"><span class="text-sm font-semibold">Pharmacy code / slug</span><input name="slug" value="{{ old('slug', $tenant->slug ?? '') }}" required class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5">@error('slug')<span class="text-xs text-red-600">{{ $message }}</span>@enderror</label>
+        <label class="block sm:col-span-2" for="pharmacy-subdomain">
+            <span class="text-sm font-semibold">{{ $editing ? 'Pharmacy subdomain' : 'Choose your pharmacy subdomain' }}</span>
+            <div class="mt-1 flex flex-wrap items-center gap-2">
+                <input id="pharmacy-subdomain" name="slug" value="{{ old('slug', $tenant->slug ?? '') }}" required maxlength="63" pattern="[a-z0-9]+(-[a-z0-9]+)*" autocapitalize="none" spellcheck="false" placeholder="my-pharmacy" class="min-w-0 flex-1 rounded-xl border border-slate-300 px-3 py-2.5">
+                <span class="text-sm font-semibold text-slate-600">.{{ config('pharmacy.tenant_domain') }}</span>
+            </div>
+            <span class="mt-1 block text-xs text-slate-500">Enter only the part before .{{ config('pharmacy.tenant_domain') }}. Use lowercase letters, numbers and hyphens.</span>
+            @error('slug')<span class="text-xs text-red-600">{{ $message }}</span>@enderror
+        </label>
         <label class="block"><span class="text-sm font-semibold">Contact person</span><input name="contact_person" value="{{ old('contact_person', $tenant->business?->contact_person ?? '') }}" required class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5">@error('contact_person')<span class="text-xs text-red-600">{{ $message }}</span>@enderror</label>
         <label class="block"><span class="text-sm font-semibold">Phone / WhatsApp</span><input name="phone_whatsapp" value="{{ old('phone_whatsapp', $tenant->business?->phone_whatsapp ?? '') }}" required class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5">@error('phone_whatsapp')<span class="text-xs text-red-600">{{ $message }}</span>@enderror</label>
         <label class="block sm:col-span-2"><span class="text-sm font-semibold">Location</span><input name="location" value="{{ old('location', $tenant->business?->location ?? '') }}" required class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5">@error('location')<span class="text-xs text-red-600">{{ $message }}</span>@enderror</label>
@@ -44,7 +52,7 @@
             <div class="grid gap-4 sm:grid-cols-2">
                 <label class="block"><span class="text-sm font-semibold">Owner name</span><input name="owner_name" value="{{ old('owner_name') }}" required class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5">@error('owner_name')<span class="text-xs text-red-600">{{ $message }}</span>@enderror</label>
                 <label class="block"><span class="text-sm font-semibold">Owner email</span><input type="email" name="owner_email" value="{{ old('owner_email') }}" required class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5">@error('owner_email')<span class="text-xs text-red-600">{{ $message }}</span>@enderror</label>
-                <div class="rounded-xl border border-teal-200 bg-teal-50 p-3 text-sm text-teal-900 sm:col-span-2">A strong temporary password will be generated automatically and shown after creation for secure onboarding.</div>
+                <div class="rounded-xl border border-teal-200 bg-teal-50 p-3 text-sm text-teal-900 sm:col-span-2">A strong initial password is generated automatically and shown once after creation. Copy the WhatsApp message before leaving that page.</div>
             </div>
         </fieldset>
     @endunless
