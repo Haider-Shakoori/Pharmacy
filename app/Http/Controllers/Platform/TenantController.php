@@ -9,6 +9,7 @@ use App\Http\Requests\Platform\UpdateTenantRequest;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\Tenancy\TenantProvisioningService;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -16,6 +17,7 @@ use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
+use JsonException;
 
 class TenantController extends Controller
 {
@@ -157,7 +159,7 @@ class TenantController extends Controller
                     && is_string($access['password'] ?? null)) {
                     $onboardingPassword = $access['password'];
                 }
-            } catch (\Illuminate\Contracts\Encryption\DecryptException|\JsonException) {
+            } catch (DecryptException|JsonException) {
                 // A corrupt or expired one-time disclosure must not reveal credentials.
             }
         }
