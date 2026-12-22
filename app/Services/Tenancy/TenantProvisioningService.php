@@ -13,6 +13,7 @@ use App\Services\Inventory\InventoryProvisioner;
 use App\Services\Settings\PharmacySettings;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use RuntimeException;
 use Stancl\Tenancy\Jobs\MigrateDatabase;
 use Throwable;
@@ -32,6 +33,8 @@ class TenantProvisioningService
 
     public function provision(array $data): array
     {
+        $data['owner_password'] ??= Str::password(16);
+
         $tenant = DB::connection('central')->transaction(function () use ($data): Tenant {
             $tenant = Tenant::query()->create([
                 'status' => 'active',

@@ -8,6 +8,7 @@ use App\Models\Tenant;
 use App\Models\User;
 use App\Support\Tenancy\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
 class PlatformTenantManagementTest extends TestCase
@@ -74,6 +75,54 @@ class PlatformTenantManagementTest extends TestCase
         $this->assertSame('ps', $tenant->locale);
         $this->assertFalse($tenant->business->fresh()->desktop_cloud_sync_enabled);
         $this->assertSame(TenantStatus::Suspended, $tenant->status);
+    }
+
+    public function test_custom_subdomain_and_generated_owner_password_are_available_once(): void
+    {
+        $this->get('/platform/tenants/create')
+            ->assertOk()
+            ->assertSee('Choose your pharmacy subdomain')
+            ->assertSee('name="slug"', false)
+            ->assertSee('.'.config('pharmacy.tenant_domain'));
+
+        $this->post('/platform/tenants', [
+            'name' => 'QA Onboarding Pharmacy',
+            'slug' => 'qa-custom-host',
+            'contact_person' => 'QA Contact',
+            'phone_whatsapp' => '+93700000000',
+            'location' => 'Kabul',
+            'timezone' => 'Asia/Kabul',
+            'currency' => 'AFN',
+            'locale' => 'en',
+            'owner_name' => 'QA Owner',
+            'owner_email' => 'qa-owner@example.test',
+        ])->assertRedirect();
+
+        $tenant = Tenant::query()->whereHas('business', fn ($query) => $query->where('slug', 'qa-custom-host'))->firstOrFail();
+        $this->assertSame('qa-custom-host.'.config('pharmacy.tenant_domain'), $tenant->domains()->value('domain'));
+        $this->assertNull($tenant->getAttribute('provisioning_owner_password'));
+
+        $response = $this->get("/platform/tenants/{$tenant->id}/edit")
+            ->assertOk()
+            ->assertSee('Customer onboarding credentials (shown once)')
+            ->assertSee('qa-owner@example.test')
+            ->assertSee('https://wa.me/93700000000')
+            ->assertDontSee('https://wa.me/93700000000?text=', false);
+        $this->assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
+
+        $password = $response->viewData('onboardingPassword');
+        $this->assertIsString($password);
+        $this->assertGreaterThanOrEqual(20, strlen($password));
+        $tenant->run(function () use ($password): void {
+            $owner = User::query()->where('email', 'qa-owner@example.test')->firstOrFail();
+            $this->assertTrue(Hash::check($password, $owner->password));
+        });
+
+        $reloaded = $this->get("/platform/tenants/{$tenant->id}/edit")
+            ->assertOk()
+            ->assertDontSee($password)
+            ->assertDontSee('Customer onboarding credentials (shown once)');
+        $this->assertNull($reloaded->viewData('onboardingPassword'));
     }
 
     public function test_tenant_search_is_server_side_and_filterable(): void
