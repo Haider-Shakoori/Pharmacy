@@ -35,6 +35,7 @@ class UpdateMedicineRequest extends FormRequest
                 'nullable',
                 Rule::exists('manufacturers', 'id'),
             ],
+            'medicine_code' => ['sometimes', 'required', 'string', 'max:80', Rule::in([$medicine->medicine_code])],
             'barcode' => [
                 'nullable', 'string', 'max:120',
                 Rule::unique('medicines', 'barcode')->ignore($medicine),

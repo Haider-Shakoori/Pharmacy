@@ -836,7 +836,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for path in app/Services/Inventory/ImportMedicineCatalog.php app/Http/Controllers/Pharmacy/MedicineController.php resources/views/pharmacy/medicines/index.blade.php lang/en/catalog_import.php lang/fa/catalog_import.php lang/ps/catalog_import.php app/Models/Medicine.php app/Http/Requests/Pharmacy/StoreMedicineRequest.php app/Http/Requests/Pharmacy/UpdateMedicineRequest.php resources/views/pharmacy/medicines/_form.blade.php app/Services/Mobile/MobileMedicineCatalogService.php tests/Feature/Pharmacy/AutomaticMedicineCodeTest.php tests/Feature/Pharmacy/CombinedMedicineStockImportTest.php; do
+          for path in app/Services/Inventory/ImportMedicineCatalog.php app/Http/Controllers/Pharmacy/MedicineController.php resources/views/pharmacy/medicines/index.blade.php lang/en/catalog_import.php lang/fa/catalog_import.php lang/ps/catalog_import.php app/Models/Medicine.php app/Http/Requests/Pharmacy/StoreMedicineRequest.php app/Http/Requests/Pharmacy/UpdateMedicineRequest.php resources/views/pharmacy/medicines/_form.blade.php app/Services/Mobile/MobileMedicineCatalogService.php tests/Feature/Pharmacy/AutomaticMedicineCodeTest.php tests/Feature/Pharmacy/CombinedMedicineStockImportTest.php tests/Feature/Pharmacy/HsPharmaAcceptanceRegressionTest.php; do
             if git cat-file -e "b784d777109db1c429d992cd164ead216cd5fbdf:$path" 2>/dev/null; then
               test -f "$path"
               test "$(git hash-object "$path")" = "$(git rev-parse "b784d777109db1c429d992cd164ead216cd5fbdf:$path")" || { echo "Reconciled baseline differs: $path"; exit 1; }
