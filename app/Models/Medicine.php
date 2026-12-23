@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Concerns\HasUlids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Str;
 
 #[Fillable([
     'desktop_last_modified_at',
@@ -44,6 +45,17 @@ class Medicine extends Model
         'expiry_tracking_required' => true,
         'is_active' => true,
     ];
+
+    protected static function booted(): void
+    {
+        static::creating(function (Medicine $medicine): void {
+            if (blank($medicine->medicine_code)) {
+                // Offline/sync clients may supply a stable legacy code; never replace it.
+                // An independent ULID avoids a read-max-write sequence and its races.
+                $medicine->medicine_code = 'MED-'.strtoupper((string) Str::ulid());
+            }
+        });
+    }
 
     public function category(): BelongsTo
     {
