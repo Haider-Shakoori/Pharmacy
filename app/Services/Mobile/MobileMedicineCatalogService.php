@@ -16,7 +16,7 @@ final class MobileMedicineCatalogService
     {
         $data = Validator::make($payload, [
             'pharmacist_approved' => ['required', 'accepted'],
-            'medicine_code' => ['required', 'string', 'max:80', Rule::unique('medicines', 'medicine_code')],
+            'medicine_code' => ['nullable', 'string', 'max:80', Rule::unique('medicines', 'medicine_code')],
             'brand_name' => ['required', 'string', 'max:180'],
             'barcode' => ['nullable', 'string', 'max:120', Rule::unique('medicines', 'barcode')],
             'purchase_unit' => ['required', 'string', 'max:50'],

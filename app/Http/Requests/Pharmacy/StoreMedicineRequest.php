@@ -34,7 +34,7 @@ class StoreMedicineRequest extends FormRequest
                 Rule::exists('manufacturers', 'id'),
             ],
             'medicine_code' => [
-                'required', 'string', 'max:80',
+                'nullable', 'string', 'max:80',
                 Rule::unique('medicines', 'medicine_code'),
             ],
             'barcode' => [

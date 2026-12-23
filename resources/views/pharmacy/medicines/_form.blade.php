@@ -18,11 +18,14 @@
             <input name="generic_name" value="{{ old('generic_name', $medicine->generic_name ?? '') }}" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5">
         </label>
 
-        <label class="block">
-            <span class="text-sm font-semibold">Medicine code</span>
-            <input name="medicine_code" value="{{ old('medicine_code', $medicine->medicine_code ?? '') }}" required class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5">
-            @error('medicine_code')<span class="mt-1 block text-xs text-red-600">{{ $message }}</span>@enderror
-        </label>
+        @if ($editing)
+            <label class="block">
+                <span class="text-sm font-semibold">Medicine code</span>
+                <input value="{{ $medicine->medicine_code }}" readonly class="mt-1 w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2.5">
+            </label>
+        @else
+            <p class="self-end pb-3 text-sm text-slate-500">Medicine code will be generated automatically.</p>
+        @endif
 
         <label class="block">
             <span class="text-sm font-semibold">Barcode (optional)</span>
