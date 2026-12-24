@@ -39,6 +39,7 @@ use App\Http\Controllers\Pharmacy\SaleReturnController;
 use App\Http\Controllers\Pharmacy\SettingsController as PharmacySettingsController;
 use App\Http\Controllers\Pharmacy\SupplierController;
 use App\Http\Controllers\Pharmacy\SupplierPaymentController;
+use App\Http\Controllers\Pharmacy\SupplierReturnController;
 use App\Http\Controllers\Pharmacy\UserController as PharmacyUserController;
 use App\Http\Controllers\Platform\PharmacyAccessSetupController;
 use App\Http\Middleware\EnforceFirstPasswordChange;
@@ -113,6 +114,8 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
             Route::resource('roles', PharmacyRoleController::class)
                 ->except(['show', 'destroy'])
                 ->middleware('permission:roles.manage');
+
+            Route::post('/suppliers/{supplier}/returns', [SupplierReturnController::class, 'store'])->middleware(['permission:purchases.manage', 'permission:inventory.adjust'])->name('suppliers.returns.store');
 
             Route::get('/medicines/import-template', [PharmacyMedicineController::class, 'template'])->middleware('permission:medicines.manage')->name('medicines.import-template');
             Route::get('/labels', [LabelPrintingController::class, 'index'])->middleware('permission:medicines.manage')->name('labels.index');

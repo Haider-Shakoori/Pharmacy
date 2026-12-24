@@ -5,13 +5,13 @@ namespace Tests\Feature\Pharmacy;
 use App\Models\Medicine;
 use App\Models\ProductBatch;
 use App\Models\StockLocation;
-use App\Services\Inventory\ImportInventoryStock;
-use Illuminate\Http\UploadedFile;
 use App\Services\Access\RbacProvisioner;
+use App\Services\Inventory\ImportInventoryStock;
 use App\Services\Inventory\InventoryProvisioner;
 use App\Services\Subscriptions\TrialProvisioner;
 use App\Support\Tenancy\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Lang;
 use Tests\TestCase;
 
@@ -30,11 +30,11 @@ class HsPharmaAcceptanceRegressionTest extends TestCase
 
         $this->get('/medicines/create')->assertOk()
             ->assertSee('name="brand_name"', false)
-            ->assertSee('name="medicine_code"', false)
+            ->assertDontSee('name="medicine_code"', false)
+            ->assertSee(__('catalog_import.auto_code'))
             ->assertSee('Create medicine');
 
         $this->post('/medicines', [
-            'medicine_code' => 'QA-RENDER-01',
             'brand_name' => 'QA medicine fixture',
             'purchase_unit' => 'pack',
             'sale_unit' => 'unit',
@@ -46,7 +46,8 @@ class HsPharmaAcceptanceRegressionTest extends TestCase
             'is_active' => true,
         ])->assertRedirect()->assertSessionHasNoErrors();
 
-        $medicine = app(TenantContext::class)->run($tenant, fn () => Medicine::query()->where('medicine_code', 'QA-RENDER-01')->sole());
+        $medicine = app(TenantContext::class)->run($tenant, fn () => Medicine::query()->where('brand_name', 'QA medicine fixture')->sole());
+        $this->assertStringStartsWith('MED-', $medicine->medicine_code);
         $this->get('/medicines/'.$medicine->id.'/edit')->assertOk()
             ->assertSee('QA medicine fixture')
             ->assertSee('Save medicine')

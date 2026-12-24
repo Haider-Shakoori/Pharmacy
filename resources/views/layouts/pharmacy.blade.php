@@ -13,6 +13,14 @@
             && ! app(\App\Services\Branches\WebBranchContext::class)->scoped(request());
     @endphp
     @vite(['resources/css/app.css', 'resources/js/app.js'])
+    @if($restoreDashboard)
+        <link rel="stylesheet" href="{{ asset('css/pharmacy-qa.css') }}">
+        <link rel="stylesheet" href="{{ asset('css/pharmacy-dashboard-reference.css') }}">
+        <link rel="stylesheet" href="{{ asset('css/pharmacy-workspace-reference.css') }}">
+        <link rel="stylesheet" href="{{ asset('css/pharmacy-screenshot-exact.css') }}">
+        <link rel="stylesheet" href="{{ asset('css/pharmacy-kpi-vivid.css') }}">
+        <link rel="stylesheet" href="{{ asset('css/pharmacy-operations-review.css') }}">
+    @endif
     @if(request()->routeIs('pharmacy.pos.index'))
         <link rel="stylesheet" href="{{ asset('css/pharmacy-pos-desktop.css') }}?v=20261211-reconcile">
     @elseif(request()->routeIs('pharmacy.inventory.index'))

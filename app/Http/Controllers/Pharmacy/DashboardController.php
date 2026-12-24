@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Pharmacy;
 
 use App\Http\Controllers\Controller;
+use App\Models\CashSafe;
 use App\Models\Customer;
 use App\Models\Medicine;
 use App\Models\ProductBatch;
@@ -10,8 +11,11 @@ use App\Models\PurchaseOrder;
 use App\Models\Sale;
 use App\Models\Supplier;
 use App\Services\Alerts\OperationalAlertService;
+use App\Services\Branches\WebBranchContext;
+use App\Services\Safe\SafeService;
 use App\Services\Subscriptions\SubscriptionHealthService;
 use App\Support\Tenancy\TenantContext;
+use Brick\Math\BigDecimal;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
@@ -35,10 +39,12 @@ class DashboardController extends Controller
 
         $recentSales = Sale::query()
             ->where('status', 'completed')
-            ->with('customer:id,name')
+            ->select(['id', 'sale_number', 'customer_id', 'grand_total', 'payment_status', 'completed_at'])
+            ->with(['customer:id,name', 'payments'])
+            ->withCount('lines')
             ->orderByDesc('completed_at')
             ->limit(6)
-            ->get(['id', 'sale_number', 'customer_id', 'grand_total', 'payment_status', 'completed_at']);
+            ->get();
 
         $salesByDay = Sale::query()
             ->where('status', 'completed')
@@ -84,7 +90,53 @@ class DashboardController extends Controller
             ->whereDate('order_date', '>=', $date->startOfMonth()->toDateString())
             ->whereDate('order_date', '<=', $businessDate)->count();
 
+        $dailySeries = Sale::query()
+            ->where('status', 'completed')
+            ->whereDate('business_date', '>=', $date->startOfYear()->toDateString())
+            ->whereDate('business_date', '<=', $businessDate)
+            ->selectRaw('business_date, COUNT(*) as invoices, COALESCE(SUM(grand_total), 0) as revenue')
+            ->groupBy('business_date')->get()->keyBy(fn ($row) => $row->business_date->toDateString());
+        $chartSeries = [];
+        foreach (['today' => $date, 'week' => $date->startOfWeek(), 'month' => $date->startOfMonth()] as $range => $start) {
+            $chartSeries[$range] = [];
+            for ($day = $start; $day->lte($date); $day = $day->addDay()) {
+                $row = $dailySeries->get($day->toDateString());
+                $chartSeries[$range][] = [
+                    'label' => $day->format('d M'),
+                    'sales' => (float) ($row?->revenue ?? 0),
+                    'invoices' => (int) ($row?->invoices ?? 0),
+                ];
+            }
+        }
+        $chartSeries['year'] = [];
+        for ($month = $date->startOfYear(); $month->lte($date); $month = $month->addMonth()) {
+            $rows = $dailySeries->filter(fn ($row) => $row->business_date->format('Y-m') === $month->format('Y-m'));
+            $chartSeries['year'][] = [
+                'label' => $month->format('M'),
+                'sales' => (float) $rows->sum('revenue'),
+                'invoices' => (int) $rows->sum('invoices'),
+            ];
+        }
+
+        $cashSafeBalance = BigDecimal::zero();
+        if ($request->user()->hasPermission('safe.view') && ! app(WebBranchContext::class)->scoped($request)) {
+            foreach (CashSafe::query()->where('is_active', true)->get() as $safe) {
+                $cashSafeBalance = $cashSafeBalance->plus(app(SafeService::class)->balance($safe));
+            }
+        }
+        $monthPurchaseValue = PurchaseOrder::query()
+            ->whereDate('order_date', '>=', $date->startOfMonth()->toDateString())
+            ->whereDate('order_date', '<=', $businessDate)->sum('grand_total');
+
         return view('pharmacy.dashboard', [
+            'businessDate' => $businessDate,
+            'todaySales' => (float) $snapshot['today_sales'],
+            'todayTransactions' => $todayTransactions,
+            'activeCustomers' => $activeCustomers,
+            'cashSafeBalance' => (string) $cashSafeBalance,
+            'monthSalesValue' => $overviewMonthSales,
+            'monthPurchaseValue' => (float) $monthPurchaseValue,
+            'chartSeries' => $chartSeries,
             'selectedPeriod' => $selectedPeriod,
             'periodSales' => (float) ($periodTotals?->revenue ?? 0),
             'periodInvoiceCount' => (int) ($periodTotals?->invoices ?? 0),

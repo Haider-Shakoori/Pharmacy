@@ -3,6 +3,11 @@
 @section('title', __('pharmacy.dashboard').' — '.__('pharmacy.product'))
 
 @section('content')
+@if (config('pharmacy.reference_dashboard_enabled') && auth()->user()->branch_access_mode === 'all' && ! auth()->user()->branch_access_restricted && ! app(\App\Services\Branches\WebBranchContext::class)->scoped(request()))
+    @include('pharmacy.dashboard-screenshot')
+@elseif (auth()->user()->branch_access_mode === 'all' && ! auth()->user()->branch_access_restricted && ! app(\App\Services\Branches\WebBranchContext::class)->scoped(request()))
+    @include('pharmacy.partials.dashboard-visual', ['referenceMode' => false])
+@else
 <style>
 .dt-reference-dashboard {font-family:'Segoe UI',Inter,ui-sans-serif,system-ui,sans-serif}
 .dt-reference-dashboard .dt-glass-kpi {isolation:isolate; box-shadow:0 5px 14px #7892b524,inset 0 1px 0 #fff}
@@ -154,4 +159,5 @@
         </aside>
     </div>
 </div>
+@endif
 @endsection

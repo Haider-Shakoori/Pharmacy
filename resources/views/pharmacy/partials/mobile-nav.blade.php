@@ -11,7 +11,7 @@
         <a href="{{ route('pharmacy.pos.index') }}" class="rounded-lg bg-blue-50 px-3 py-2 font-bold text-blue-800">{{ __('pharmacy.nav.pos') }}</a>
     @endif
     @if (auth()->user()->hasPermission('pos.sell'))
-        <a href="{{ route('pharmacy.pos.invoices') }}" class="rounded-lg px-3 py-2 font-semibold text-slate-700">POS Invoices</a>
+        <a href="{{ route('pharmacy.pos.invoices') }}" class="rounded-lg px-3 py-2 font-semibold text-slate-700">{{ __('pharmacy.nav.pos_invoices') }}</a>
     @endif
     @if (auth()->user()->hasPermission('customers.manage'))
         <a href="{{ route('pharmacy.customers.index') }}" class="rounded-lg px-3 py-2 font-semibold text-slate-700">{{ __('pharmacy.nav.customers') }}</a>
@@ -21,16 +21,16 @@
         <a href="{{ route('pharmacy.labels.index') }}" class="rounded-lg px-3 py-2 font-semibold text-slate-700">{{ __('labels.page_title') }}</a>
     @endif
     @if (auth()->user()->hasAnyPermission(['purchases.manage', 'purchases.approve', 'purchases.pay']))
-        <a href="{{ route('pharmacy.purchase-orders.index') }}" class="rounded-lg px-3 py-2 font-semibold text-slate-700">Purchasing</a>
+        <a href="{{ route('pharmacy.purchase-orders.index') }}" class="rounded-lg px-3 py-2 font-semibold text-slate-700">{{ __('pharmacy.nav.purchasing') }}</a>
     @endif
     @if (auth()->user()->hasPermission('purchases.manage'))
-        <a href="{{ route('pharmacy.suppliers.index') }}" class="rounded-lg px-3 py-2 font-semibold text-slate-700">Suppliers</a>
+        <a href="{{ route('pharmacy.suppliers.index') }}" class="rounded-lg px-3 py-2 font-semibold text-slate-700">{{ __('pharmacy.nav.supplier_list') }}</a>
     @endif
     @if (auth()->user()->hasPermission('inventory.manage'))
         <a href="{{ route('pharmacy.inventory.index') }}" class="rounded-lg px-3 py-2 font-semibold text-slate-700">{{ __('pharmacy.nav.inventory') }}</a>
     @endif
     @if (auth()->user()->hasPermission('daily_closing.perform'))
-        <a href="{{ route('pharmacy.daily-closing.index') }}" class="rounded-lg px-3 py-2 font-semibold text-slate-700">Daily Closing</a>
+        <a href="{{ route('pharmacy.daily-closing.index') }}" class="rounded-lg px-3 py-2 font-semibold text-slate-700">{{ __('pharmacy.nav.daily_closing') }}</a>
     @endif
     @if (auth()->user()->hasPermission('safe.view'))
         <a href="{{ route('pharmacy.safe.index') }}" class="rounded-lg bg-amber-50 px-3 py-2 font-bold text-amber-900">{{ __('safe.nav') }}</a>
@@ -39,7 +39,7 @@
         <a href="{{ route('pharmacy.users.index') }}" class="rounded-lg px-3 py-2 font-semibold text-slate-700">{{ __('pharmacy.nav.users') }}</a>
     @endif
     @if (auth()->user()->hasPermission('roles.manage'))
-        <a href="{{ route('pharmacy.roles.index') }}" class="rounded-lg px-3 py-2 font-semibold text-slate-700">Roles & Permissions</a>
+        <a href="{{ route('pharmacy.roles.index') }}" class="rounded-lg px-3 py-2 font-semibold text-slate-700">{{ __('pharmacy.nav.roles_permissions') }}</a>
     @endif
     @if (auth()->user()->hasPermission('reports.view'))
         <a href="{{ route('pharmacy.reports.index') }}" class="rounded-lg px-3 py-2 font-semibold text-slate-700">{{ __('pharmacy.nav.reports') }}</a>
