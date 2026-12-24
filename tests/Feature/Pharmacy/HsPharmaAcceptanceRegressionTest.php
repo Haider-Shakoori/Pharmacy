@@ -12,6 +12,7 @@ use App\Services\Subscriptions\TrialProvisioner;
 use App\Support\Tenancy\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Lang;
 use Tests\TestCase;
 
@@ -229,7 +230,7 @@ class HsPharmaAcceptanceRegressionTest extends TestCase
             $this->assertNotNull($medicineRow);
             $this->assertSame($medicine->id, $medicineRow[0]);
             $downloadToken = $medicineRow[count($header) - 1];
-            $claims = json_decode(\Illuminate\Support\Facades\Crypt::decryptString($downloadToken), true, flags: JSON_THROW_ON_ERROR);
+            $claims = json_decode(Crypt::decryptString($downloadToken), true, flags: JSON_THROW_ON_ERROR);
             $this->assertSame((string) $tenant->id, $claims['tenant']);
             $this->assertSame($destination->id, $claims['location']);
             $downloadedTokens[$destination->id] = $downloadToken;

@@ -15,7 +15,7 @@ Artisan::command('marketing:gsc:sync {--backfill : Re-import Search Console repo
         $this->info('Verified Search Console rows: '.$result['recent_rows'].'; history months: '.$result['backfilled_months']);
 
         return 0;
-    } catch (\Throwable) {
+    } catch (Throwable) {
         $this->error('Search Console synchronization failed. Review private sync status.');
 
         return 1;

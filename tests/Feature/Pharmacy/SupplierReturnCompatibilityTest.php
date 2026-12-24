@@ -2,12 +2,12 @@
 
 namespace Tests\Feature\Pharmacy;
 
+use App\Models\JournalEntry;
 use App\Models\Medicine;
 use App\Models\ProductBatch;
+use App\Models\StockMovement;
 use App\Models\Supplier;
 use App\Models\SupplierReturn;
-use App\Models\StockMovement;
-use App\Models\JournalEntry;
 use App\Services\Access\RbacProvisioner;
 use App\Services\Inventory\InventoryProvisioner;
 use App\Services\Subscriptions\TrialProvisioner;

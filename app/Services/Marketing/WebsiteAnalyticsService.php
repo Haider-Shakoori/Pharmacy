@@ -152,8 +152,8 @@ class WebsiteAnalyticsService
             if ($tableExists('search_console_queries')) {
                 // Prefer the latest API-settled 28-day window, even if historical
                 // backfill was imported after it. Manual CSV remains a fallback.
-                if (!empty($gscStatus['last_success_at'])
-                    && !empty($gscStatus['latest_start']) && !empty($gscStatus['latest_end'])) {
+                if (! empty($gscStatus['last_success_at'])
+                    && ! empty($gscStatus['latest_start']) && ! empty($gscStatus['latest_end'])) {
                     $searchPeriod = [
                         'period_start' => $gscStatus['latest_start'],
                         'period_end' => $gscStatus['latest_end'],

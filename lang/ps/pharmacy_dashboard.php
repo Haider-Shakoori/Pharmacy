@@ -1,4 +1,5 @@
 <?php
+
 return [
     'welcome' => 'بېرته ښه راغلاست،',
     'sales_today' => 'د نن ټول پلور',

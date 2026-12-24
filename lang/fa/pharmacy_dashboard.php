@@ -1,4 +1,5 @@
 <?php
+
 return [
     'welcome' => 'خوش آمدید،',
     'sales_today' => 'مجموع فروش امروز',

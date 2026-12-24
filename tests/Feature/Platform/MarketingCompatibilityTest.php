@@ -3,6 +3,7 @@
 namespace Tests\Feature\Platform;
 
 use App\Services\Marketing\GoogleSearchConsoleSyncService;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -27,6 +28,6 @@ class MarketingCompatibilityTest extends TestCase
 
     public function test_search_console_command_is_registered(): void
     {
-        $this->assertArrayHasKey('marketing:gsc:sync', \Illuminate\Support\Facades\Artisan::all());
+        $this->assertArrayHasKey('marketing:gsc:sync', Artisan::all());
     }
 }

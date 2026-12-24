@@ -1,4 +1,5 @@
 <?php
+
 return [
     'shift_required_pos' => 'Open your cashier shift in Daily Closing before starting a sale.',
     'report_only' => 'This pharmacy operates continuously. Daily Closing is a read-only report unless cashier shifts are enabled.',

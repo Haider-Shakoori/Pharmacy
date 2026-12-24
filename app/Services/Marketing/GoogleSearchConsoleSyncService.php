@@ -13,12 +13,15 @@ use Throwable;
 final class GoogleSearchConsoleSyncService
 {
     private const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
+
     private const SEARCH_API = 'https://www.googleapis.com/webmasters/v3/sites/';
+
     private const SCOPES = 'https://www.googleapis.com/auth/webmasters.readonly';
 
     public function configured(): bool
     {
         $path = (string) config('pharmacy.gsc_credentials_path', '');
+
         return $path !== '' && is_file($path) && is_readable($path)
             && (string) config('pharmacy.gsc_site_url', '') !== '';
     }
@@ -33,14 +36,15 @@ final class GoogleSearchConsoleSyncService
         ];
         try {
             $db = $this->db();
-            if (!$db) {
+            if (! $db) {
                 return $default;
             }
             $exists = (bool) $db->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='search_console_sync_status'")->fetchColumn();
-            if (!$exists) {
+            if (! $exists) {
                 return $default;
             }
             $row = $db->query('SELECT * FROM search_console_sync_status WHERE id=1')->fetch(PDO::FETCH_ASSOC);
+
             return $row ? array_merge($default, $row, ['configured' => $default['configured']]) : $default;
         } catch (Throwable) {
             return $default;
@@ -50,12 +54,12 @@ final class GoogleSearchConsoleSyncService
     public function sync(bool $backfill = false): array
     {
         $db = $this->db();
-        if (!$db) {
+        if (! $db) {
             throw new RuntimeException('Existing private analytics database is unavailable.');
         }
         $this->tables($db);
         $this->writeStatus($db, ['last_attempt_at' => gmdate('Y-m-d H:i:s')]);
-        if (!$this->configured()) {
+        if (! $this->configured()) {
             $this->fail($db, 'Search Console service-account credentials have not been configured.');
         }
         try {
@@ -89,8 +93,10 @@ final class GoogleSearchConsoleSyncService
                     $cursor = $cursor->addMonth();
                 }
                 $this->writeStatus($db, ['history_backfilled_at' => gmdate('Y-m-d H:i:s')]);
+
                 return ['recent_rows' => count($rows), 'backfilled_months' => $periods, 'period' => [$startDate, $endDate]];
             }
+
             return ['recent_rows' => count($rows), 'backfilled_months' => 0, 'period' => [$startDate, $endDate]];
         } catch (Throwable $e) {
             $this->writeStatus($db, ['last_error' => $this->safeError($e)]);
@@ -101,7 +107,7 @@ final class GoogleSearchConsoleSyncService
     private function db(): ?PDO
     {
         $path = (string) config('pharmacy.marketing_analytics_db_path');
-        if ($path === '' || !is_file($path) || !is_readable($path) || !is_writable($path)) {
+        if ($path === '' || ! is_file($path) || ! is_readable($path) || ! is_writable($path)) {
             return null;
         }
         $db = new PDO('sqlite:'.$path, null, null, [
@@ -110,6 +116,7 @@ final class GoogleSearchConsoleSyncService
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
         ]);
         $db->exec('PRAGMA busy_timeout=10000');
+
         return $db;
     }
 
@@ -131,10 +138,12 @@ final class GoogleSearchConsoleSyncService
 
     private function writeStatus(PDO $db, array $fields): void
     {
-        $allowed = ['site_url','last_attempt_at','last_success_at','last_error',
-            'history_backfilled_at','latest_start','latest_end','last_row_count'];
+        $allowed = ['site_url', 'last_attempt_at', 'last_success_at', 'last_error',
+            'history_backfilled_at', 'latest_start', 'latest_end', 'last_row_count'];
         $fields = array_intersect_key($fields, array_flip($allowed));
-        if (!$fields) return;
+        if (! $fields) {
+            return;
+        }
         $assign = implode(',', array_map(static fn ($key) => "$key=?", array_keys($fields)));
         $stmt = $db->prepare("UPDATE search_console_sync_status SET $assign WHERE id=1");
         $stmt->execute(array_values($fields));
@@ -150,7 +159,7 @@ final class GoogleSearchConsoleSyncService
     {
         $path = (string) config('pharmacy.gsc_credentials_path');
         $json = json_decode((string) @file_get_contents($path), true);
-        if (!is_array($json) || ($json['type'] ?? '') !== 'service_account'
+        if (! is_array($json) || ($json['type'] ?? '') !== 'service_account'
             || empty($json['client_email']) || empty($json['private_key'])) {
             throw new RuntimeException('Invalid Google service-account file.');
         }
@@ -160,16 +169,17 @@ final class GoogleSearchConsoleSyncService
             'iss' => $json['client_email'], 'scope' => self::SCOPES,
             'aud' => self::GOOGLE_TOKEN_URL, 'iat' => $issued - 30, 'exp' => $issued + 3000,
         ]);
-        if (!openssl_sign($parts, $signature, $json['private_key'], OPENSSL_ALGO_SHA256)) {
+        if (! openssl_sign($parts, $signature, $json['private_key'], OPENSSL_ALGO_SHA256)) {
             throw new RuntimeException('Unable to sign Google service-account assertion.');
         }
         $jwt = $parts.'.'.rtrim(strtr(base64_encode($signature), '+/', '-_'), '=');
         $response = Http::asForm()->timeout(20)->post(self::GOOGLE_TOKEN_URL, [
             'grant_type' => 'urn:ietf:params:oauth:grant-type:jwt-bearer', 'assertion' => $jwt,
         ]);
-        if (!$response->successful() || !is_string($response->json('access_token'))) {
+        if (! $response->successful() || ! is_string($response->json('access_token'))) {
             throw new RuntimeException('Google authentication failed (HTTP '.$response->status().').');
         }
+
         return $response->json('access_token');
     }
 
@@ -183,11 +193,11 @@ final class GoogleSearchConsoleSyncService
                 'startDate' => $from, 'endDate' => $to, 'dimensions' => ['query'],
                 'type' => 'web', 'dataState' => 'final', 'rowLimit' => 2500, 'startRow' => $offset,
             ]);
-            if (!$response->successful()) {
+            if (! $response->successful()) {
                 throw new RuntimeException('Search Console request failed (HTTP '.$response->status().'). Confirm property and service-account access.');
             }
             $batch = $response->json('rows', []);
-            if (!is_array($batch)) {
+            if (! is_array($batch)) {
                 throw new RuntimeException('Google returned an unexpected Search Console response.');
             }
             foreach ($batch as $row) {
@@ -198,12 +208,17 @@ final class GoogleSearchConsoleSyncService
                 $position = (float) ($row['position'] ?? 0);
                 if ($query === '' || mb_strlen($query) > 250 || $clicks < 0
                     || $impressions < $clicks || $ctr < 0 || $ctr > 1
-                    || $position < 0 || $position > 1000) continue;
+                    || $position < 0 || $position > 1000) {
+                    continue;
+                }
                 $rows[] = [$from, $to, $query, $clicks, $impressions,
                     round($ctr * 100, 4), $position, gmdate('Y-m-d H:i:s')];
             }
-            if (count($batch) < 2500) break;
+            if (count($batch) < 2500) {
+                break;
+            }
         }
+
         return $rows;
     }
 
@@ -232,6 +247,7 @@ final class GoogleSearchConsoleSyncService
         if ($e::class === RuntimeException::class && preg_match('/^(Google authentication failed|Search Console request failed|Invalid Google service-account file|Unable to sign Google service-account assertion|Google returned an unexpected Search Console response)/', $e->getMessage())) {
             return mb_substr($e->getMessage(), 0, 240);
         }
+
         return 'Search Console sync failed. See private application logs.';
     }
 }

@@ -1,4 +1,5 @@
 <?php
+
 return [
     'welcome' => 'Welcome back,',
     'sales_today' => 'Total Sales Today',
