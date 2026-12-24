@@ -1,0 +1,37 @@
+name: UI release formatting preflight
+
+on:
+  push:
+    branches: ['ci/darmaltoon-ui-formatting-20261224']
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo_sqlite, sodium
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Format PHP and print patch
+        run: |
+          vendor/bin/pint
+          git diff --binary --no-color > /tmp/darmaltoon-pint.patch
+          echo 'BEGIN_DARMALTOON_FORMAT_PATCH'
+          base64 -w 0 /tmp/darmaltoon-pint.patch
+          echo
+          echo 'END_DARMALTOON_FORMAT_PATCH'
+          git diff --stat
+          vendor/bin/pint --test
+      - name: Security audit
+        run: composer audit --no-interaction
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm run build
