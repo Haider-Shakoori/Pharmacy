@@ -80,7 +80,9 @@
     </form>
 
     <div class="ops-table overflow-hidden ops-panel rounded-2xl border border-slate-200 bg-white">
-        @php($baseFilters = request()->only(['search','location','per_page']))
+        @php
+            $baseFilters = request()->only(['search', 'location', 'per_page']);
+        @endphp
         <div class="ops-table-title"><h2 class="font-bold">{{ __('operations_ui.batches') }}</h2><p>{{ $batches->total() }} {{ __('operations_ui.matching') }}</p></div>
         <div class="ops-tabs p-3" aria-label="{{ __('inventory_ui.batch_list') }}">
             @foreach([
