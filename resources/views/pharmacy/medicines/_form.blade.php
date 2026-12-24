@@ -20,11 +20,11 @@
 
         @if ($editing)
             <label class="block">
-                <span class="text-sm font-semibold">Medicine code</span>
+                <span class="text-sm font-semibold">{{ __('catalog_import.medicine_code') }}</span>
                 <input value="{{ $medicine->medicine_code }}" readonly class="mt-1 w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2.5">
             </label>
         @else
-            <p class="self-end pb-3 text-sm text-slate-500">Medicine code will be generated automatically.</p>
+            <p class="self-end pb-3 text-sm text-slate-500">{{ __('catalog_import.auto_code') }}</p>
         @endif
 
         <label class="block">

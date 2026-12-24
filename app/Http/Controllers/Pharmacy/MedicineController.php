@@ -8,6 +8,8 @@ use App\Http\Requests\Pharmacy\UpdateMedicineRequest;
 use App\Models\Manufacturer;
 use App\Models\Medicine;
 use App\Models\MedicineCategory;
+use App\Models\StockLocation;
+use App\Services\Branches\WebBranchContext;
 use App\Services\Inventory\ImportMedicineCatalog;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -16,7 +18,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class MedicineController extends Controller
 {
-    public function index(Request $request): View
+    public function index(Request $request, WebBranchContext $branch): View
     {
         $search = trim((string) $request->query('search'));
         $category = (string) $request->query('category');
@@ -40,7 +42,11 @@ class MedicineController extends Controller
             ->paginate(config('pharmacy.performance.default_page_size'))
             ->withQueryString();
 
+        $canImportStock = $this->canImportStock($request);
+
         return view('pharmacy.medicines.index', [
+            'canImportStock' => $canImportStock,
+            'importLocations' => $canImportStock ? $branch->locations($request)->with('branch')->orderByDesc('is_default')->orderBy('name')->get() : collect(),
             'medicines' => $medicines,
             'categories' => MedicineCategory::query()->orderBy('name')->get(['id', 'name']),
             'search' => $search,
@@ -54,17 +60,34 @@ class MedicineController extends Controller
         return response()->streamDownload(function (): void {
             $output = fopen('php://output', 'wb');
             fwrite($output, "\xEF\xBB\xBF");
-            fputcsv($output, ImportMedicineCatalog::HEADERS, ',', '"', '');
+            fputcsv($output, ImportMedicineCatalog::TEMPLATE_HEADERS, ',', '"', '');
             fclose($output);
         }, 'medicine-import-template.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 
-    public function import(Request $request, ImportMedicineCatalog $importer): RedirectResponse
+    public function import(Request $request, ImportMedicineCatalog $importer, WebBranchContext $branch): RedirectResponse
     {
-        $request->validate(['csv' => ['required', 'file', 'max:5120', 'extensions:csv']]);
-        $result = $importer->import($request->file('csv')->getRealPath());
+        $data = $request->validate([
+            'csv' => ['required', 'file', 'max:5120', 'extensions:csv'],
+            'stock_location_id' => ['nullable', 'ulid'],
+            'confirm_add_stock' => ['sometimes', 'accepted'],
+        ]);
+        $location = null;
+        if ($request->boolean('confirm_add_stock')) {
+            abort_unless($this->canImportStock($request), 403);
+            $request->validate(['stock_location_id' => ['required', 'ulid']]);
+            $branch->assertLocation($request, $data['stock_location_id']);
+            abort_unless($branch->locations($request)->whereKey($data['stock_location_id'])->exists(), 403);
+            $location = StockLocation::query()->where('is_active', true)->findOrFail($data['stock_location_id']);
+        }
+        $result = $importer->import($request->file('csv')->getRealPath(), $location, $location ? (int) $request->user()->id : null);
 
-        return back()->with('success', __('catalog_import.success', $result));
+        return back()->with('success', __(isset($result['stock_created']) ? 'catalog_import.stock_success' : 'catalog_import.success', $result));
+    }
+
+    private function canImportStock(Request $request): bool
+    {
+        return $request->user()->hasPermission('inventory.adjust') && $request->user()->hasPermission('accounting.manage');
     }
 
     public function create(): View

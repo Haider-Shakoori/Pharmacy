@@ -23,6 +23,24 @@
         <form method="POST" action="{{ route('pharmacy.medicines.import') }}" enctype="multipart/form-data" class="mt-3 flex flex-wrap items-center gap-3">
             @csrf
             <input type="file" name="csv" accept=".csv,text/csv" required class="max-w-full text-sm">
+            @if ($canImportStock)
+                <div class="w-full space-y-2 rounded-xl bg-slate-50 p-3">
+                    <label for="medicine-import-location" class="block text-sm font-semibold">{{ __('catalog_import.receiving_location') }}</label>
+                    <select id="medicine-import-location" name="stock_location_id" class="max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
+                        <option value="">{{ __('catalog_import.no_stock') }}</option>
+                        @foreach ($importLocations as $item)
+                            <option value="{{ $item->id }}" @selected(old('stock_location_id', $importLocations->count() === 1 ? $item->id : '') === $item->id)>{{ $item->branch?->name }} · {{ $item->name }}</option>
+                        @endforeach
+                    </select>
+                    <label class="flex items-start gap-2 text-sm">
+                        <input type="checkbox" name="confirm_add_stock" value="1" @checked(old('confirm_add_stock'))>
+                        {{ __('catalog_import.confirm_stock') }}
+                    </label>
+                    <p class="text-xs text-slate-500">{{ __('catalog_import.stock_help') }}</p>
+                    @error('stock_location_id')<p role="alert" class="text-sm text-red-700">{{ $message }}</p>@enderror
+                    @error('confirm_add_stock')<p role="alert" class="text-sm text-red-700">{{ $message }}</p>@enderror
+                </div>
+            @endif
             <button class="rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white">{{ __('catalog_import.upload') }}</button>
         </form>
         @if ($errors->has('csv'))

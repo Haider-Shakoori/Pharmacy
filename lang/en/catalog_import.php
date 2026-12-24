@@ -1,8 +1,8 @@
 <?php
 
 return [
-    'title' => 'Import medicines',
-    'help' => 'Only brand_name is required. Other columns are optional. Existing medicines are never overwritten. UTF-8 CSV, up to 5,000 rows.',
+    'title' => 'Import medicines and opening stock',
+    'help' => 'Only brand_name is required for a medicine-only import. Codes are automatic. Existing medicines are never overwritten. UTF-8 CSV, up to 5,000 rows.',
     'download' => 'Download CSV template',
     'upload' => 'Import CSV',
     'invalid_file' => 'Unable to read the CSV file.',
@@ -13,4 +13,13 @@ return [
     'empty_file' => 'The CSV contains no medicines.',
     'conflict' => 'Medicine code or barcode conflicts with an existing medicine.',
     'success' => 'Imported :created medicines; skipped :skipped existing medicines.',
+    'receiving_location' => 'Receiving stock location',
+    'no_stock' => 'Medicine catalog only',
+    'confirm_stock' => 'Also receive the stock specified in the CSV',
+    'stock_help' => 'For stock, enter the quantity in sale units, purchase cost per sale unit, actual batch number and expiry date (YYYY-MM-DD). Sale price is optional; stock without it is not sellable. Leave all five stock fields blank for medicine-only rows.',
+    'stock_confirmation' => 'Select the receiving location and confirm opening-stock import, or leave all stock fields blank.',
+    'duplicate_stock' => 'A stock batch already exists. Use a stock adjustment instead.',
+    'stock_success' => 'Imported :created medicines, matched :skipped existing medicines, and received :stock_created opening-stock batches.',
+    'medicine_code' => 'Medicine code',
+    'auto_code' => 'Medicine code will be generated automatically.',
 ];
