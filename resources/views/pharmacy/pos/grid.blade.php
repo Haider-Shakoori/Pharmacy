@@ -4,6 +4,7 @@
 @section('fullscreen', '1')
 @section('body_class', 'dt-pos-body ref-page ref-dashboard-page text-slate-900 antialiased')
 
+@section('operations_ui', '1')
 @section('content')
 <style>
 .dt-rx-review{display:block;padding:16px!important;margin-top:16px;border:1px solid #e8c68f!important;border-radius:14px;background:#fffcf5!important;color:#493416;max-height:none!important}
@@ -293,7 +294,7 @@ body.dt-pos-body .dt-pos-root .pos-cart-scroll{background:#f2f6fc}
                             </button>
                         </template>
                     </section>
-                    <details class="dt-pos-history" x-show="railTab==='held'" x-cloak><summary>{{ __('pharmacy_ui.pos_recent_invoices') }}</summary>
+                    <details class="dt-pos-history"><summary>{{ __('pharmacy_ui.pos_recent_invoices') }}</summary>
                 <section class="pos-right-card pos-recent">
                     <header><h2>{{ __('pharmacy_ui.pos_recent_invoices') }}</h2><button type="button" @click="refreshRecent()" :disabled="recentBusy">{{ __('pharmacy_ui.pos_refresh') }}</button></header>
                     <div class="pos-recent-scroll"><table><thead><tr><th>{{ __('pharmacy_ui.pos_invoice') }}</th><th>{{ __('pharmacy_ui.pos_total') }}</th><th>{{ __('pharmacy_ui.pos_status') }}</th></tr></thead><tbody class="pos-recent-table-body" x-ref="recentRows">

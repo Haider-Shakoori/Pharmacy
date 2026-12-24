@@ -2,16 +2,17 @@
 
 @section('title', 'Accounting — '.__('pharmacy.product'))
 
+@section('operations_ui', '1')
 @section('content')
 @php($fmt = fn ($value) => number_format((float) $value, 2))
-<div class="mx-auto max-w-7xl space-y-6">
-    <div class="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+<div class="dt-ops mx-auto max-w-7xl space-y-6">
+    <div class="ops-heading">
         <div>
             <p class="text-sm font-semibold text-blue-700">Finance control</p>
             <h1 class="mt-1 text-3xl font-bold tracking-tight">Accounting</h1>
             <p class="mt-1 text-sm text-slate-500">Double-entry tenant ledger with source-document links, reversals and fixed-precision AFN values.</p>
         </div>
-        <form method="GET" class="flex flex-wrap items-end gap-2 rounded-xl border border-slate-200 bg-white p-3">
+        <form method="GET" class="ops-panel flex flex-wrap items-end gap-2 bg-white p-3">
             <label class="text-xs font-semibold text-slate-600">From<input type="date" name="from" value="{{ $from }}" class="mt-1 block rounded-lg border border-slate-300 px-2.5 py-2 text-sm"></label>
             <label class="text-xs font-semibold text-slate-600">To<input type="date" name="to" value="{{ $to }}" class="mt-1 block rounded-lg border border-slate-300 px-2.5 py-2 text-sm"></label>
             <label class="min-w-48 text-xs font-semibold text-slate-600">Account
@@ -22,7 +23,7 @@
                     @endforeach
                 </select>
             </label>
-            <button class="rounded-lg bg-slate-900 px-4 py-2 text-sm font-bold text-white">Apply</button><a href="{{ route('pharmacy.accounting.index') }}" class="self-center text-sm font-semibold text-blue-700">Reset</a>
+            <button class="ops-primary">Apply</button><a href="{{ route('pharmacy.accounting.index') }}" class="self-center text-sm font-semibold text-blue-700">Reset</a>
         </form>
     </div>
 
@@ -32,7 +33,7 @@
         </div>
     @endif
 
-    <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+    <div class="ops-kpis">
         @foreach ([
             ['Cash', $keyBalances['cash_on_hand']],
             ['Bank', $keyBalances['bank']],
@@ -43,15 +44,15 @@
             ['Expenses', $profitAndLoss['expenses']],
             ['Net income', $profitAndLoss['net_income']],
         ] as [$label, $value])
-            <div class="rounded-2xl border border-slate-200 bg-white p-4">
+            <div class="ops-kpi rounded-2xl border border-slate-200 bg-white p-4">
                 <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">{{ $label }}</p>
                 <p class="mt-2 text-2xl font-black tracking-tight">{{ $fmt($value) }} <span class="text-xs font-semibold text-slate-400">AFN</span></p>
             </div>
         @endforeach
     </div>
 
-    <div class="grid gap-5 xl:grid-cols-3">
-        <section class="rounded-2xl border border-slate-200 bg-white p-5">
+    <div class="ops-section-grid">
+        <section class="ops-panel rounded-2xl border border-slate-200 bg-white p-5">
             <p class="text-sm font-semibold text-blue-700">Inventory reconciliation</p>
             <dl class="mt-4 space-y-3 text-sm">
                 <div class="flex justify-between gap-4"><dt class="text-slate-500">Ledger inventory</dt><dd class="font-bold">{{ $fmt($inventoryReconciliation['ledger_inventory']) }} AFN</dd></div>
@@ -59,23 +60,23 @@
                 <div class="flex justify-between gap-4"><dt class="text-slate-500">{{ __('branches.in_transit_value') }}</dt><dd class="font-bold">{{ $fmt($inventoryReconciliation['in_transit_value']) }} AFN</dd></div>
                 <div class="flex justify-between gap-4"><dt class="text-slate-500">{{ __('branches.total_stock_value') }}</dt><dd class="font-bold">{{ $fmt($inventoryReconciliation['total_stock_value']) }} AFN</dd></div>
                 @if($inventoryReconciliation['unvalued_transfer_lines'] > 0)<p class="text-sm text-amber-800">{{ __('branches.valuation_warning') }}</p>@endif
-                <div class="flex justify-between gap-4 border-t border-slate-100 pt-3"><dt class="font-semibold">Difference</dt><dd class="font-black">{{ $fmt($inventoryReconciliation['difference']) }} AFN</dd></div>
+                <div class="flex justify-between gap-4 border-t border-slate-100 pt-3"><dt class="font-semibold">Difference</dt><dd class="{{ (float) $inventoryReconciliation['difference'] !== 0.0 ? 'ops-recon-diff' : 'font-black' }}">{{ $fmt($inventoryReconciliation['difference']) }} AFN</dd></div>
             </dl>
             <p class="mt-3 text-xs leading-5 text-slate-500">Timing differences can exist when supplier invoices and physical receipts occur on different dates. Batch stock is valued using the recorded weighted acquisition cost.</p>
         </section>
 
-        <section class="rounded-2xl border border-slate-200 bg-white p-5">
+        <section class="ops-panel rounded-2xl border border-slate-200 bg-white p-5">
             <p class="text-sm font-semibold text-blue-700">Receivable aging</p>
-            <div class="mt-4 grid grid-cols-2 gap-2 text-sm">
+            <div class="ops-aging mt-4 grid grid-cols-2 gap-2 text-sm">
                 @foreach (['current' => 'Current', '1_30' => '1–30 days', '31_60' => '31–60 days', '61_90' => '61–90 days', '90_plus' => '90+ days'] as $key => $label)
                     <div class="rounded-xl bg-slate-50 p-3"><p class="text-xs text-slate-500">{{ $label }}</p><p class="mt-1 font-bold">{{ $fmt($receivableAging[$key]) }} AFN</p></div>
                 @endforeach
             </div>
         </section>
 
-        <section class="rounded-2xl border border-slate-200 bg-white p-5">
+        <section class="ops-panel rounded-2xl border border-slate-200 bg-white p-5">
             <p class="text-sm font-semibold text-blue-700">Payable aging</p>
-            <div class="mt-4 grid grid-cols-2 gap-2 text-sm">
+            <div class="ops-aging mt-4 grid grid-cols-2 gap-2 text-sm">
                 @foreach (['current' => 'Current', '1_30' => '1–30 days', '31_60' => '31–60 days', '61_90' => '61–90 days', '90_plus' => '90+ days'] as $key => $label)
                     <div class="rounded-xl bg-slate-50 p-3"><p class="text-xs text-slate-500">{{ $label }}</p><p class="mt-1 font-bold">{{ $fmt($payableAging[$key]) }} AFN</p></div>
                 @endforeach
@@ -83,8 +84,8 @@
         </section>
     </div>
 
-    <div class="grid gap-5 xl:grid-cols-3">
-        <section class="rounded-2xl border border-slate-200 bg-white p-5">
+    <div class="ops-section-grid">
+        <section class="ops-panel rounded-2xl border border-slate-200 bg-white p-5">
             <h2 class="text-lg font-bold">Post expense</h2>
             <form method="POST" action="{{ route('pharmacy.accounting.expenses.store') }}" class="mt-4 space-y-3">
                 @csrf
@@ -100,11 +101,11 @@
                     <label class="text-xs font-semibold">Reference<input name="reference" value="{{ old('reference') }}" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"></label>
                     <label class="text-xs font-semibold">Notes<textarea name="notes" rows="2" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">{{ old('notes') }}</textarea></label>
                 </div>
-                <button class="rounded-lg bg-blue-700 px-4 py-2 text-sm font-bold text-white">Post expense</button>
+                <button class="ops-primary">Post expense</button>
             </form>
         </section>
 
-        <section class="rounded-2xl border border-slate-200 bg-white p-5">
+        <section class="ops-panel rounded-2xl border border-slate-200 bg-white p-5">
             <h2 class="text-lg font-bold">Audited adjustment</h2>
             <p class="mt-1 text-xs text-slate-500">Use for authorized corrections and owner drawings/equity movements. Original journals are never edited.</p>
             <form method="POST" action="{{ route('pharmacy.accounting.adjustments.store') }}" class="mt-4 space-y-3">
@@ -118,11 +119,11 @@
                 <label class="block text-xs font-semibold">Location<select name="stock_location_id" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"><option value="">General</option>@foreach($locations as $location)<option value="{{ $location->id }}">{{ $location->name }}</option>@endforeach</select></label>
                 <label class="block text-xs font-semibold">Reference<input name="reference" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"></label>
                 <label class="block text-xs font-semibold">Reason<textarea name="reason" rows="2" required class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"></textarea></label>
-                <button class="rounded-lg bg-slate-900 px-4 py-2 text-sm font-bold text-white">Post adjustment</button>
+                <button class="ops-primary">Post adjustment</button>
             </form>
         </section>
 
-        <section class="rounded-2xl border border-slate-200 bg-white p-5">
+        <section class="ops-panel rounded-2xl border border-slate-200 bg-white p-5">
             <h2 class="text-lg font-bold">Add ledger account</h2>
             <form method="POST" action="{{ route('pharmacy.accounting.accounts.store') }}" class="mt-4 space-y-3">
                 @csrf
@@ -140,7 +141,7 @@
         </section>
     </div>
 
-    <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+    <section class="ops-table overflow-hidden ops-panel rounded-2xl border border-slate-200 bg-white">
         <div class="border-b border-slate-100 px-5 py-4"><h2 class="text-lg font-bold">Trial balance</h2><p class="text-xs text-slate-500">{{ $from }} through {{ $to }}</p></div>
         <div class="overflow-x-auto">
             <table class="min-w-full text-sm">
@@ -154,8 +155,8 @@
         </div>
     </section>
 
-    <div class="grid gap-5 xl:grid-cols-2">
-        <section class="rounded-2xl border border-slate-200 bg-white p-5">
+    <div class="ops-section-grid">
+        <section class="ops-panel rounded-2xl border border-slate-200 bg-white p-5">
             <h2 class="text-lg font-bold">Recent expenses</h2>
             <div class="mt-3 divide-y divide-slate-100">
                 @forelse($recentExpenses as $expense)
@@ -167,7 +168,7 @@
             </div>
         </section>
 
-        <section class="rounded-2xl border border-slate-200 bg-white p-5">
+        <section class="ops-panel rounded-2xl border border-slate-200 bg-white p-5">
             <h2 class="text-lg font-bold">Recent adjustments</h2>
             <div class="mt-3 divide-y divide-slate-100">
                 @forelse($recentAdjustments as $adjustment)
@@ -181,7 +182,7 @@
         </section>
     </div>
 
-    <section class="rounded-2xl border border-slate-200 bg-white p-5">
+    <section class="ops-panel rounded-2xl border border-slate-200 bg-white p-5">
         <h2 class="text-lg font-bold">Journal history</h2>
         <p class="mt-1 text-xs text-slate-500">Source-linked entries are immutable. A reversal appears as a new journal.</p>
         <div class="mt-4 space-y-2">

@@ -25,8 +25,10 @@ use App\Http\Controllers\Pharmacy\HeldPosInvoiceController;
 use App\Http\Controllers\Pharmacy\InventoryAdjustmentController;
 use App\Http\Controllers\Pharmacy\InventoryController;
 use App\Http\Controllers\Pharmacy\InventoryLocationController;
+use App\Http\Controllers\Pharmacy\LabelPrintingController;
 use App\Http\Controllers\Pharmacy\MedicineController as PharmacyMedicineController;
 use App\Http\Controllers\Pharmacy\MedicineReferenceController as PharmacyMedicineReferenceController;
+use App\Http\Controllers\Pharmacy\OpeningStockController;
 use App\Http\Controllers\Pharmacy\PosController;
 use App\Http\Controllers\Pharmacy\PurchaseInvoiceController;
 use App\Http\Controllers\Pharmacy\PurchaseOrderController;
@@ -113,6 +115,10 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
                 ->middleware('permission:roles.manage');
 
             Route::get('/medicines/import-template', [PharmacyMedicineController::class, 'template'])->middleware('permission:medicines.manage')->name('medicines.import-template');
+            Route::get('/labels', [LabelPrintingController::class, 'index'])->middleware('permission:medicines.manage')->name('labels.index');
+            Route::get('/labels/designer', [LabelPrintingController::class, 'designer'])->middleware('permission:medicines.manage')->name('labels.designer');
+            Route::match(['get', 'post'], '/labels/print', [LabelPrintingController::class, 'print'])->middleware('permission:medicines.manage')->name('labels.print');
+            Route::post('/labels/designs', [LabelPrintingController::class, 'save'])->middleware('permission:medicines.manage')->name('labels.save');
             Route::post('/medicines/import', [PharmacyMedicineController::class, 'import'])->middleware('permission:medicines.manage')->name('medicines.import');
             Route::resource('medicines', PharmacyMedicineController::class)
                 ->except(['show', 'destroy'])
@@ -176,6 +182,11 @@ Route::domain('{pharmacy}.'.config('pharmacy.tenant_domain'))->middleware([
                 Route::get('/inventory/export', [InventoryController::class, 'export'])->name('inventory.export');
                 Route::get('/inventory/import-template', [InventoryController::class, 'template'])->name('inventory.import-template');
                 Route::post('/inventory/import', [InventoryController::class, 'import'])->name('inventory.import');
+                Route::middleware(['permission:inventory.adjust', 'permission:accounting.manage'])->group(function (): void {
+                    Route::get('/inventory/opening-stock/template', [OpeningStockController::class, 'template'])->name('inventory.opening-stock.template');
+                    Route::post('/inventory/opening-stock', [OpeningStockController::class, 'store'])->name('inventory.opening-stock.store');
+                    Route::post('/inventory/opening-stock/import', [OpeningStockController::class, 'import'])->name('inventory.opening-stock.import');
+                });
                 Route::get('/inventory/locations', [InventoryLocationController::class, 'index'])->name('inventory.locations');
                 Route::post('/inventory/branches', [InventoryLocationController::class, 'storeBranch'])->name('inventory.branches.store');
                 Route::patch('/inventory/branches/{branch}/status', [InventoryLocationController::class, 'branchStatus'])->name('inventory.branches.status');

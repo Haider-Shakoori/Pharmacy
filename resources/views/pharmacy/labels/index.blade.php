@@ -1,10 +1,47 @@
 @extends('layouts.pharmacy')
 @section('title', __('labels.page_title'))
+@section('operations_ui', '1')
 @section('content')
-<section class="label-page mx-auto max-w-6xl space-y-5">
-<div class="flex flex-col justify-between gap-4 rounded-3xl bg-gradient-to-r from-white/85 to-white/65 p-7 text-slate-900 shadow-xl sm:flex-row sm:items-center"><div><p class="text-sm font-semibold uppercase tracking-widest text-blue-700">{{ __('labels.inventory') }}</p><h1 class="mt-1 text-3xl font-black">{{ __('labels.page_title') }}</h1><p class="mt-1 text-sm text-slate-600">{{ __('labels.choose_print') }}</p></div><a class="rounded-xl bg-white px-5 py-3 font-bold text-blue-700 shadow" href="{{ route('pharmacy.labels.designer') }}">{{ __('labels.create_design') }}</a></div>
-<div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><form method="GET" class="flex flex-col gap-3 sm:flex-row"><input class="flex-1 rounded-xl border border-slate-300 px-4 py-3" name="search" value="{{ $search }}" placeholder="{{ __('labels.search_placeholder') }}"><button class="rounded-xl bg-slate-900 px-5 py-3 font-bold text-white">{{ __('labels.search') }}</button></form></div>
-<form action="{{ route('pharmacy.labels.print') }}" target="_blank" onsubmit="this.ids.value=Array.from(this.querySelectorAll('input[type=checkbox]:checked'),e=>e.value).join(',');return !!this.ids.value" class="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><input type="hidden" name="ids"><div class="flex flex-col gap-3 border-b pb-4 sm:flex-row sm:items-end sm:justify-between"><label class="flex-1 text-sm font-semibold text-slate-700">{{ __('labels.label_design') }}<select required name="design" class="mt-1 w-full rounded-xl border border-slate-300 px-4 py-3 font-normal"><option value="">{{ __('labels.choose_design') }}</option>@foreach($designs as $id=>$design)<option value="{{ $id }}" @selected(request('design')==$id)>{{ $design['name'] }}</option>@endforeach</select></label><button class="rounded-xl bg-blue-700 px-5 py-3 font-bold text-white shadow">{{ __('labels.print_selected') }}</button></div><div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">@foreach($medicines as $medicine)<label class="flex cursor-pointer items-center gap-3 rounded-xl border border-slate-200 p-3 transition hover:border-blue-500 hover:bg-blue-50"><input type="checkbox" value="{{ $medicine->id }}" class="h-4 w-4"><span><span class="block font-semibold text-slate-800">{{ $medicine->brand_name }}</span><span class="text-xs text-slate-500">{{ $medicine->medicine_code }}</span></span></label>@endforeach</div></form>
+<section class="dt-ops space-y-5">
+    <header class="ops-heading">
+        <div><p class="text-sm font-semibold text-blue-700">{{ __('labels.inventory') }}</p><h1 class="mt-1 text-3xl font-bold">{{ __('labels.page_title') }}</h1><p class="mt-1 text-sm text-slate-600">{{ __('labels.choose_print') }}</p></div>
+        <a class="ops-primary" href="{{ route('pharmacy.labels.designer') }}">{{ __('labels.create_design') }}</a>
+    </header>
+    <form method="GET" class="ops-panel ops-filter bg-white">
+        <input type="hidden" name="design" value="{{ is_string(request('design')) ? request('design') : '' }}">
+        <input class="rounded-xl border border-slate-300 px-4 py-3" name="search" value="{{ $search }}" aria-label="{{ __('labels.search_placeholder') }}" placeholder="{{ __('labels.search_placeholder') }}">
+        <button class="ops-primary">{{ __('labels.search') }}</button>
+    </form>
+    <form action="{{ route('pharmacy.labels.print') }}" method="POST" target="_blank"
+        x-data="{ selected: [], all: @js($medicines->pluck('id')->map(fn ($id) => (string) $id)->values()->all()) }"
+        onsubmit="this.elements.ids.value=Array.from(this.querySelectorAll('input[type=checkbox]:checked'),e=>e.value).join(',');return !!this.elements.ids.value"
+        class="ops-panel space-y-4 bg-white p-5">
+        @csrf
+        <input type="hidden" name="ids">
+        <label class="block text-sm font-semibold">{{ __('labels.label_design') }}
+            <select required name="design" class="mt-1 w-full rounded-xl border border-slate-300 px-4 py-3 font-normal">
+                <option value="">{{ __('labels.choose_design') }}</option>
+                @foreach($designs as $id=>$design)<option value="{{ $id }}" @selected(request('design')==$id)>{{ $design['name'] }}</option>@endforeach
+            </select>
+        </label>
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+            <h2 class="font-bold">{{ __('operations_ui.medicines') }} <span class="ops-badge">{{ $medicines->count() }}</span></h2>
+            <button type="button" x-cloak class="ops-secondary" @click="selected = selected.length === all.length ? [] : [...all]" :disabled="!all.length">
+                <span x-show="selected.length !== all.length">{{ __('operations_ui.select_all') }}</span>
+                <span x-show="selected.length === all.length">{{ __('operations_ui.clear_selection') }}</span>
+            </button>
+        </div>
+        <div class="ops-label-grid">
+            @forelse($medicines as $medicine)
+                <label class="ops-label-card"><input type="checkbox" value="{{ $medicine->id }}" x-model="selected"><span><span class="block font-semibold">{{ $medicine->brand_name }}</span><span class="text-xs text-slate-500">{{ $medicine->medicine_code }}</span></span></label>
+            @empty
+                <p class="ops-empty">{{ __('operations_ui.no_medicines') }}</p>
+            @endforelse
+        </div>
+        <div class="ops-label-footer">
+            <span x-cloak aria-live="polite"><strong x-text="selected.length">0</strong> {{ __('operations_ui.selected') }}</span>
+            <button class="ops-primary" :disabled="selected.length === 0">{{ __('labels.print_selected') }}</button>
+        </div>
+    </form>
 </section>
-<style>.label-page{color:#172554}.label-page input:focus,.label-page select:focus{outline:3px solid #bfdbfe;outline-offset:1px}.label-page button,.label-page a{transition:transform .15s ease,box-shadow .15s ease}.label-page button:hover,.label-page a:hover{transform:translateY(-1px);box-shadow:0 8px 20px #1e3a8a22}</style>
 @endsection

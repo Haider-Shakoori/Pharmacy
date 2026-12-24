@@ -19,6 +19,9 @@
         <link rel="stylesheet" href="{{ asset('css/pharmacy-inventory-desktop.css') }}?v=20261211-reconcile">
     @endif
     <link rel="stylesheet" href="{{ asset('css/pharmacy-shell-theme.css') }}?v=20261211-reconcile">
+    @hasSection('operations_ui')
+        <link rel="stylesheet" href="{{ asset('css/pharmacy-operations-ui.css') }}?v=20261224">
+    @endif
 </head>
 <body class="@yield('body_class', 'bg-slate-50 text-slate-900 antialiased') @hasSection('fullscreen') @else dt-tenant-workspace {{ $restoreDashboard ? 'ref-page ref-dashboard-page' : 'ref-workspace-page' }} {{ request()->routeIs('pharmacy.inventory.index') ? 'ref-inventory-page' : '' }} @endif">
 @hasSection('fullscreen')

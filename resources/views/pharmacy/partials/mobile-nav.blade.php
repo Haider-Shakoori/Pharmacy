@@ -18,6 +18,7 @@
     @endif
     @if (auth()->user()->hasPermission('medicines.manage'))
         <a href="{{ route('pharmacy.medicines.index') }}" class="rounded-lg px-3 py-2 font-semibold text-slate-700">{{ __('pharmacy.nav.medicines') }}</a>
+        <a href="{{ route('pharmacy.labels.index') }}" class="rounded-lg px-3 py-2 font-semibold text-slate-700">{{ __('labels.page_title') }}</a>
     @endif
     @if (auth()->user()->hasAnyPermission(['purchases.manage', 'purchases.approve', 'purchases.pay']))
         <a href="{{ route('pharmacy.purchase-orders.index') }}" class="rounded-lg px-3 py-2 font-semibold text-slate-700">Purchasing</a>
@@ -45,6 +46,7 @@
     @endif
     @if (auth()->user()->hasPermission('accounting.manage'))
         <a href="{{ route('pharmacy.accounting.index') }}" class="rounded-lg px-3 py-2 font-semibold text-slate-700">Accounting</a>
+        <a href="{{ route('pharmacy.accounting.expenses.index') }}" class="rounded-lg px-3 py-2 font-semibold text-slate-700">{{ __('branches.expenses') }}</a>
     @endif
     @if (auth()->user()->hasPermission('settings.manage'))
         <a href="{{ route('pharmacy.settings.edit') }}" class="rounded-lg px-3 py-2 font-semibold text-slate-700">{{ __('pharmacy.nav.settings') }}</a>

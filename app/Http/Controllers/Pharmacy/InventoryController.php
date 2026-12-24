@@ -44,11 +44,21 @@ class InventoryController extends Controller
             ->withQueryString();
 
         $totals = null;
+        $sellableTotals = null;
         if ($request->user()->hasPermission('accounting.manage')) {
             $totals = ProductBatch::query()
                 ->when($branch->scoped($request), fn ($q) => $q->whereIn('stock_location_id', $branch->locations($request)->select('id')))
                 ->where('available_quantity', '>', 0)
-                ->selectRaw('COALESCE(SUM(available_quantity * purchase_cost), 0) AS stock_cost, COALESCE(SUM(available_quantity), 0) AS quantity')
+                ->selectRaw('COALESCE(SUM(available_quantity * purchase_cost), 0) AS stock_cost, COALESCE(SUM(available_quantity), 0) AS quantity, COUNT(*) AS batch_count')
+                ->first();
+            $sellableTotals = ProductBatch::query()
+                ->when($branch->scoped($request), fn ($q) => $q->whereIn('stock_location_id', $branch->locations($request)->select('id')))
+                ->where('available_quantity', '>', 0)
+                ->where('status', 'active')
+                ->whereNotNull('sale_price')
+                ->whereHas('medicine', fn ($query) => $query->where('is_active', true))
+                ->where(fn ($query) => $query->whereNull('expires_at')->orWhereDate('expires_at', '>=', today()))
+                ->selectRaw('COALESCE(SUM(available_quantity * sale_price), 0) AS selling_value, COALESCE(SUM(available_quantity * (sale_price - purchase_cost)), 0) AS potential_profit, COUNT(*) AS batch_count')
                 ->first();
         }
 
@@ -63,6 +73,10 @@ class InventoryController extends Controller
             'policy' => $policy,
             'perPage' => $perPage,
             'totals' => $totals,
+            'sellableTotals' => $sellableTotals,
+            'openingMedicines' => ! $branch->scoped($request) && $request->user()->hasPermission('inventory.adjust') && $request->user()->hasPermission('accounting.manage')
+                ? Medicine::query()->where('is_active', true)->orderBy('brand_name')->get(['id', 'brand_name', 'medicine_code', 'strength'])
+                : collect(),
         ]);
     }
 
@@ -80,7 +94,7 @@ class InventoryController extends Controller
 
         return ProductBatch::query()
             ->when($branch->scoped($request), fn ($q) => $q->whereIn('stock_location_id', $branch->locations($request)->select('id')))
-            ->with(['medicine:id,medicine_code,brand_name,generic_name,strength,reorder_level', 'location.branch'])
+            ->with(['medicine:id,medicine_code,brand_name,generic_name,strength,reorder_level,is_active', 'location.branch'])
             ->when($search !== '', fn ($query) => $query->where(fn ($query) => $query
                 ->where('batch_number', 'like', "%{$search}%")
                 ->orWhereHas('medicine', fn ($medicine) => $medicine
@@ -97,11 +111,16 @@ class InventoryController extends Controller
             ->when($eligibility === 'sellable', fn ($query) => $query
                 ->where('status', 'active')
                 ->where('available_quantity', '>', 0)
+                ->whereNotNull('sale_price')
+                ->whereHas('medicine', fn ($medicine) => $medicine->where('is_active', true))
                 ->where(fn ($query) => $query->whereNull('expires_at')->orWhereDate('expires_at', '>=', today())))
             ->when($eligibility === 'blocked', fn ($query) => $query->where(fn ($query) => $query
                 ->where('status', '!=', 'active')
                 ->orWhere('available_quantity', '<=', 0)
-                ->orWhereDate('expires_at', '<', today())));
+                ->orWhereNull('sale_price')
+                ->orWhereHas('medicine', fn ($medicine) => $medicine->where('is_active', false))
+                ->orWhereDate('expires_at', '<', today())))
+            ->when($eligibility === 'low_batch', fn ($query) => $query->where('available_quantity', '<=', $policy['low_stock_threshold']));
     }
 
     public function export(Request $request, WebBranchContext $branch, PharmacySettings $settings, TenantContext $tenantContext): StreamedResponse
